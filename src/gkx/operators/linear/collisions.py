@@ -589,10 +589,7 @@ class LandauBlocks:
             + (pair * self.field_diagonal)[own, own]
         )
 
-    def apply(self, hamiltonian: jnp.ndarray, **frequencies: Any) -> jnp.ndarray:
-        """Apply the operator to the ``(s, l, m, ...)`` response ``H``."""
-
-        state = jnp.asarray(hamiltonian)
+    def _apply_blocks(self, state: jnp.ndarray, **frequencies: Any) -> jnp.ndarray:
         ns, nl, nm = map(int, state.shape[:3])
         dtype = jnp.real(state).dtype
         # Real and imaginary parts as two real products; XLA otherwise promotes
@@ -641,6 +638,49 @@ class LandauBlocks:
         if jnp.iscomplexobj(state):
             return jax.lax.complex(result[..., 0], result[..., 1])
         return result
+
+    def apply(
+        self,
+        hamiltonian: jnp.ndarray,
+        *,
+        out_slice: tuple[Any, int, Any, int] | None = None,
+        **frequencies: Any,
+    ) -> jnp.ndarray:
+        """Apply the operator to the ``(s, l, m, ...)`` response ``H``."""
+
+        state = jnp.asarray(hamiltonian)
+        ns, nl, nm = map(int, state.shape[:3])
+        k = ns * nl * nm
+        if k <= 384 and int(np.prod(state.shape[3:])) > k:
+            dtype = jnp.real(state).dtype
+            cmat = self._apply_blocks(
+                jnp.eye(k, dtype=dtype).reshape(ns, nl, nm, k), **frequencies
+            )
+            if out_slice is not None:
+                s0, ns_l, m0, nm_l = out_slice
+                cmat = jax.lax.dynamic_slice_in_dim(cmat, s0, ns_l, axis=0)
+                cmat = jax.lax.dynamic_slice_in_dim(cmat, m0, nm_l, axis=2)
+                out_shape = (ns_l, nl, nm_l, *state.shape[3:])
+            else:
+                out_shape = state.shape
+            cmat = cmat.reshape(-1, k)
+
+            def mm(part: jnp.ndarray) -> jnp.ndarray:
+                return jnp.matmul(
+                    cmat, part.reshape(k, -1), precision=jax.lax.Precision.HIGHEST
+                ).reshape(out_shape)
+
+            return (
+                jax.lax.complex(mm(state.real), mm(state.imag))
+                if jnp.iscomplexobj(state)
+                else mm(state)
+            )
+        out = self._apply_blocks(state, **frequencies)
+        if out_slice is None:
+            return out
+        s0, ns_l, m0, nm_l = out_slice
+        out = jax.lax.dynamic_slice_in_dim(out, s0, ns_l, axis=0)
+        return jax.lax.dynamic_slice_in_dim(out, m0, nm_l, axis=2)
 
 
 def apply_linearized_landau(

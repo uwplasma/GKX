@@ -155,20 +155,30 @@ def _nonlinear_heat_flux_window_total(
             project_state=project_state,
             state_dtype=state.dtype,
         )
-        _, fields = rhs(next_state)
-        zero = jnp.zeros_like(fields.phi)
-        heat = heat_flux_total(
+
+        def tail_heat(s: jnp.ndarray) -> jnp.ndarray:
+            fields = compute_fields_cached(
+                s, cache, params, terms=term_cfg, use_custom_vjp=False
+            )
+            zero = jnp.zeros_like(fields.phi)
+            return heat_flux_total(
+                s,
+                fields.phi,
+                zero if fields.apar is None else fields.apar,
+                zero if fields.bpar is None else fields.bpar,
+                cache,
+                grid,
+                params,
+                flux_factor,
+            ).astype(total_heat.dtype)
+
+        heat = jax.lax.cond(
+            index >= count - tail,
+            tail_heat,
+            lambda _s: jnp.zeros_like(total_heat),
             next_state,
-            fields.phi,
-            zero if fields.apar is None else fields.apar,
-            zero if fields.bpar is None else fields.bpar,
-            cache,
-            grid,
-            params,
-            flux_factor,
         )
-        include = jnp.asarray(index >= count - tail, dtype=heat.dtype)
-        return (next_state, total_heat + include * heat), None
+        return (next_state, total_heat + heat), None
 
     (_, total_heat), _ = checkpointed_explicit_scan(
         advance,
@@ -200,41 +210,10 @@ def nonlinear_heat_flux_window(
 ) -> jnp.ndarray:
     r"""Mean physical heat flux over a differentiable nonlinear window.
 
-    ``saturated_state`` is detached: first run GKX to saturation,
-    then differentiate this finite window through ``geom`` and ``params``.
-    Reverse-mode AD follows the exact discrete Runge--Kutta map. Block
-    checkpointing retains :math:`O(\sqrt{N})` distribution states instead of
-    :math:`O(N)` for a window of ``N`` steps.
-
-    On a linked (twist-shift) deck ``saturated_state`` is projected onto the
-    linked chain cover before the window starts: it is a state
-    this function did not build, and the ExB bracket takes the whole state to
-    real space while dealiasing only its output, so off-chain rows would alias
-    back onto the chain rows and change the flux this objective returns. The
-    projection does not change the gradient contract, which is that
-    ``saturated_state`` is detached and only ``geom`` and ``params`` carry
-    derivatives. Periodic and full-cover decks are untouched.
-
-    ``collision_operator`` is the same custom model
-    :func:`integrate_nonlinear` accepts, and must be passed here too: a run
-    saturated with a custom operator and then differentiated without one is a
-    derivative of different physics from the trajectory it starts on.
-
-    ``steps`` above ``divergence_knee_steps`` warns. Past the measured knee the
-    windowed adjoint grows with the leading Lyapunov exponent and stops being a
-    useful design direction; pass ``None`` to silence the check when the knee
-    has been checked against centered finite differences for the case at hand.
-
-    ``adjoint_memory_budget_bytes`` bounds the reverse pass's checkpoint
-    storage. When the block-only schedule fits, each step's forward runs twice
-    in a gradient instead of three times; otherwise, or with ``None``, the
-    nested :math:`O(\sqrt{N})` schedule is used. It changes cost, not the
-    discrete adjoint.
-
-    Host-side geometry/layout preparation stays here. The differentiated scan
-    in :func:`_nonlinear_heat_flux_window_total` reuses its executable for
-    matching shapes, topology and static options, with geometry arrays passed
-    as operands. See ``docs/nonlinear_autodiff.rst`` for scope and evidence.
+    ``saturated_state`` is detached (and projected onto the linked cover on
+    twist-shift decks) so reverse-mode AD differentiates the discrete RK window
+    with respect to ``geom`` and ``params`` using :math:`O(\sqrt{N})` or
+    budgeted block checkpointing. See ``docs/nonlinear_autodiff.rst``.
     """
 
     count = int(steps)

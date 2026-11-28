@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import functools
 import math
+from typing import Any
 
 import jax
 import jax.numpy as jnp
@@ -396,13 +397,13 @@ def _lm_views(H):
     return view
 
 
-def mirror_term(H, ell, sqrt_m, sqrt_m_p1, nodal=False):
+def mirror_term(H, ell, sqrt_m, sqrt_m_p1, nodal=False, view=None):
     """Mirror coupling ``(l, m) <- (l, m+1), (l-1, m+1), (l, m-1), (l+1, m-1)``.
 
     Nodal: ``ell`` is ``mu_j B`` and ``[(x-1) sqrt(m) H_{m-1} - (x+1) sqrt(m+1) H_{m+1}] / 2``.
     """
 
-    view = _lm_views(H)
+    view = _lm_views(H) if view is None else view
     if nodal:
         return 0.5 * (
             sqrt_m * (ell - 1.0) * view(0, -1) - sqrt_m_p1 * (ell + 1.0) * view(0, 1)
@@ -415,13 +416,13 @@ def mirror_term(H, ell, sqrt_m, sqrt_m_p1, nodal=False):
     )
 
 
-def curvature_term(H, m):
+def curvature_term(H, m, view=None):
     """Curvature coupling ``m -> m, m +- 2``."""
 
     # Hermite indices are structural: an instantiated zero tangent through
     # sqrt(m (m - 1)) at m = 0 is 0 * inf = NaN in forward mode.
     m = jax.lax.stop_gradient(m)
-    view = _lm_views(H)
+    view = _lm_views(H) if view is None else view
     # Materialized: fused, XLA:CPU evaluates the square roots once per state element.
     up, down = jax.lax.optimization_barrier(
         (jnp.sqrt((m + 1.0) * (m + 2.0)), jnp.sqrt(m * (m - 1.0)))
@@ -429,12 +430,12 @@ def curvature_term(H, m):
     return up * view(0, 2) + (2.0 * m + 1.0) * H + down * view(0, -2)
 
 
-def gradb_term(H, ell, nodal=False):
+def gradb_term(H, ell, nodal=False, view=None):
     """Grad-B coupling ``l -> l, l +- 1`` (nodal: ``mu_j B`` times ``H``)."""
 
     if nodal:
         return ell * H
-    view = _lm_views(H)
+    view = _lm_views(H) if view is None else view
     return (ell + 1.0) * view(1, 0) + (2.0 * ell + 1.0) * H + ell * view(-1, 0)
 
 
@@ -448,8 +449,9 @@ def mirror_contribution(
     sqrt_m_p1: jnp.ndarray,
     weight: jnp.ndarray,
     nodal: bool = False,
+    view: Any = None,
 ) -> jnp.ndarray:
-    mirror = mirror_term(H, ell, sqrt_m, sqrt_m_p1, nodal)
+    mirror = mirror_term(H, ell, sqrt_m, sqrt_m_p1, nodal, view=view)
     bgrad_s = bgrad[None, None, None, None, None, :]
     vth_s = vth[:, None, None, None, None, None]
     return -weight * vth_s * bgrad_s * mirror
@@ -468,9 +470,11 @@ def curvature_gradb_contribution(
     weight_curv: jnp.ndarray,
     weight_gradb: jnp.ndarray,
     nodal: bool = False,
+    view: Any = None,
 ) -> jnp.ndarray:
-    curv = curvature_term(H, m)
-    gradb = gradb_term(H, ell, nodal)
+    view = _lm_views(H) if view is None else view
+    curv = curvature_term(H, m, view=view)
+    gradb = gradb_term(H, ell, nodal, view=view)
     tz_s = tz[:, None, None, None, None, None]
     icv = imag * tz_s * omega_d_scale * cv_d[None, None, None, ...]
     igb = imag * tz_s * omega_d_scale * gb_d[None, None, None, ...]
@@ -490,6 +494,7 @@ def drift_contributions(H, cache, *, vth, tz, omega_d_scale, weights, imag):
     w_mirror, w_curv, w_gradb = weights
     nodal = getattr(cache, "mu_grid", False)
     ell = mu_energy(cache, 5) if nodal else cache.l
+    view = _lm_views(H)
     mirror = mirror_contribution(
         H,
         vth=vth,
@@ -499,25 +504,22 @@ def drift_contributions(H, cache, *, vth, tz, omega_d_scale, weights, imag):
         sqrt_m_p1=cache.sqrt_m_p1,
         weight=w_mirror,
         nodal=nodal,
+        view=view,
     )
-    zero = jnp.asarray(0.0, dtype=w_curv.dtype)
-    kwargs = dict(
-        tz=tz,
-        omega_d_scale=omega_d_scale,
-        cv_d=cache.cv_d,
-        gb_d=cache.gb_d,
-        ell=ell,
-        m=cache.m,
-        imag=imag,
-        nodal=nodal,
+    scale = imag * tz[:, None, None, None, None, None] * omega_d_scale
+    curv = (
+        -w_curv
+        * scale
+        * cache.cv_d[None, None, None, ...]
+        * curvature_term(H, cache.m, view=view)
     )
-    curvature = curvature_gradb_contribution(
-        H, weight_curv=w_curv, weight_gradb=zero, **kwargs
+    gradb = (
+        -w_gradb
+        * scale
+        * cache.gb_d[None, None, None, ...]
+        * gradb_term(H, ell, nodal, view=view)
     )
-    gradb = curvature_gradb_contribution(
-        H, weight_curv=zero, weight_gradb=w_gradb, **kwargs
-    )
-    return mirror, curvature, gradb
+    return mirror, curv, gradb
 
 
 def _laguerre_gradient_profile(

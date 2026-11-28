@@ -1,9 +1,4 @@
-"""IMEX nonlinear solve policies.
-
-The public nonlinear facade builds operators and diagnostics.  This module owns
-the small, reusable fixed-point predictor and GMRES solve step used by cached
-and diagnostic IMEX paths.
-"""
+"""IMEX nonlinear solve policies: fixed-point predictor, GMRES, and chain-implicit ARK."""
 
 from __future__ import annotations
 
@@ -324,20 +319,7 @@ def make_imex_solve_step(
     """Return the GMRES solve-step closure used by IMEX scan policies."""
 
     policy = _imex_solve_policy(
-        linear_rhs_fn=linear_rhs_fn,
-        cache=cache,
-        params=params,
-        linear_cfg=linear_cfg,
-        external_phi=external_phi,
-        dt_val=dt_val,
-        implicit_iters=implicit_iters,
-        implicit_relax=implicit_relax,
-        matvec=matvec,
-        shape=shape,
-        implicit_tol=implicit_tol,
-        implicit_maxiter=implicit_maxiter,
-        implicit_restart=implicit_restart,
-        precond_op=precond_op,
+        **{k: v for k, v in locals().items() if k != "solve_step_fn"}
     )
 
     def solve_step(G_in: jnp.ndarray, G_rhs: jnp.ndarray) -> jnp.ndarray:
@@ -366,28 +348,10 @@ def make_imex_solve_step_with_stats(
         solve_imex_step_with_stats
     ),
 ) -> StatsSolveStepFn:
-    """Return :func:`make_imex_solve_step`'s closure, threading solve status.
-
-    The closure maps ``(state, rhs, stats)`` to ``(next state, stats)``, the
-    same shape the implicit linear scan's step uses, so a diagnostic scan can
-    carry its convergence channel without a host callback inside the scan.
-    """
+    """Return :func:`make_imex_solve_step`'s closure, threading solve status."""
 
     policy = _imex_solve_policy(
-        linear_rhs_fn=linear_rhs_fn,
-        cache=cache,
-        params=params,
-        linear_cfg=linear_cfg,
-        external_phi=external_phi,
-        dt_val=dt_val,
-        implicit_iters=implicit_iters,
-        implicit_relax=implicit_relax,
-        matvec=matvec,
-        shape=shape,
-        implicit_tol=implicit_tol,
-        implicit_maxiter=implicit_maxiter,
-        implicit_restart=implicit_restart,
-        precond_op=precond_op,
+        **{k: v for k, v in locals().items() if k != "solve_step_fn"}
     )
 
     def solve_step(
@@ -652,30 +616,9 @@ def integrate_cached_imex_scan(
     return G_out, fields_t
 
 
-# --- Per-chain implicit linear operator (imex-ars3) ---------------------------
-#
-# Implicit linear operator per linked chain, for ``imex-ars3``.
-#
-# Kinetic-electron runs are step-limited by electron parallel streaming and the
-# electromagnetic electron mode (|lambda| ~ 500-1500 against drift rates ~ 10),
-# not by accuracy. Only the stiff part is implicit: parallel streaming with
-# its dissipation (end damping, hypercollisions, hyperdiffusion) and the field
-# response, L = S + U Q. It couples modes only along one (ky, kx) twist-shift
-# chain; per chain, S is block-tridiagonal in Hermite with N x N blocks
-# (N = links * Nz) and no species or Laguerre coupling, and Q is z-local
-# (rank nf N). I - gamma dt S is factored by block Thomas, the fields enter
-# by Woodbury. Every block is probed from the run's own RHS assembly, and one
-# solve's residual certifies the structure. The electron mirror force is in
-# S too (it set dt otherwise: |lambda| 57 against drifts ~3 at (4, 8)); it is
-# z-local but couples l to l +- 1, so electron blocks are Nl N x Nl N.
-# Drifts, the ion mirror and drive stay explicit with the bracket. Collisions
-# are a local backward-Euler sub-step after each step (``_LocalCollisions``).
-#
-# The time step is an Ascher-Ruuth-Spiteri IMEX Runge-Kutta scheme: L-stable
-# SDIRK with one diagonal coefficient for the linear part (one factorization
-# per dt). Memory per chain is ~(Nm + 6) ns Nl N^2 complex entries against
-# the dense (ns Nl Nm N)^2: 1.5 GB against 53 GB at 64x64x24, (Nl, Nm) =
-# (4, 8).
+# --- Per-chain implicit linear operator (imex-ars3 / imex-ark3) ---------------
+# Block-Thomas + Woodbury per twist-shift chain for stiff streaming, dissipation,
+# field response, and fast-species mirror terms; local implicit Landau sub-step.
 
 
 _G3 = 0.4358665215
@@ -774,22 +717,12 @@ class _ChainGroup:
         "spec",
         "dims",
         "collisions",
+        "krylov_tol",
     ],
 )
 @dataclass(frozen=True)
 class ChainImplicitLinear:
-    """Structured ``(I - gamma dt L)^{-1}`` for the stiff linear terms.
-
-    ``L = S + U Q`` per twist-shift chain: ``S`` is streaming with its
-    dissipation (block-tridiagonal in Hermite, an ``N x N`` block per
-    ``(species, Laguerre)``, ``N = links * Nz``) and ``U Q`` the field
-    response (``Q`` z-local, rank ``nf N``). ``I - gamma dt S`` is factored by
-    block Thomas and the fields enter by Woodbury, so memory is
-    ``O(ns Nl Nm N^2)`` per chain instead of ``O((ns Nl Nm N)^2)``. Species
-    group by mirror and by moment count (``spec``, ``dims``): each group is
-    factored at its own ``(Nl, Nm)`` and the zero-padded rows above it stay the
-    identity, so the cost follows the counts the species actually keep.
-    """
+    """Structured ``(I - gamma dt L)^{-1}`` via per-chain Hermite Thomas + Woodbury."""
 
     groups: tuple[_ChainGroup, ...]
     shape: tuple[int, ...]
@@ -803,6 +736,7 @@ class ChainImplicitLinear:
     on: Any = None  # solved-row mask: refine each solve once (see ``solve``)
     cfac: Any = None  # collision sub-step factors at ``dt`` (``_LocalCollisions``)
     collisions: Any = None  # the local collision sub-step, or None (explicit)
+    krylov_tol: float | None = None  # GMRES tolerance when mirror stays unfactored
 
     @property
     def nbytes(self) -> int:
@@ -841,13 +775,22 @@ class ChainImplicitLinear:
         return out
 
     def solve(self, R: jnp.ndarray) -> jnp.ndarray:
-        """``(I - gamma dt L)^{-1} R`` on the chains (identity elsewhere).
-
-        With ``on`` set, one step of iterative refinement (set at build when
-        the check residual exceeds 1e-2; one step takes 3e-2 to 1e-5 and 0.8
-        to 4e-3 at dt 0.2 and 0.8, 32x32, (4, 8), complex64).
-        """
+        """``(I - gamma dt L)^{-1} R`` on the chains (identity elsewhere)."""
         y = self._solve(R)
+        if self.krylov_tol is not None:
+            on = 1.0 if self.on is None else self.on
+            gdt, lin = self.gamma_dt, self.linear
+            sol = gmres(
+                lambda v: v - (gdt * on * lin(v)).astype(R.dtype),
+                R,
+                x0=y,
+                precond=self._solve,
+                restart=30,
+                rtol=self.krylov_tol,
+                atol=0.0,
+                max_restarts=5,
+            )
+            return sol.x
         if self.on is None:
             return y
         return y - self._solve(self.on * (y - self.gamma_dt * self.linear(y) - R))
@@ -875,12 +818,7 @@ class ChainImplicitLinear:
         *,
         with_error: bool = False,
     ) -> Any:
-        """One IMEX step; ``dG = rhs(G)`` is the full (linear + bracket) RHS.
-
-        Collisions given to the factor are not in ``rhs``: the step ends with
-        their sub-step (Lie splitting). ``with_error`` also returns the
-        embedded error estimate (schemes with an embedded pair only).
-        """
+        """One IMEX step with optional Lie-split collisions and embedded error."""
         a_exp, a_imp, b_exp, b_imp, b_hat = ARS_TABLEAUX[self.scheme]
         dt, gam = self.dt, a_imp[1][1]
         # Stage 1 is explicit: dG minus the stiff linear terms, no further RHS.
@@ -940,8 +878,6 @@ def _chains(lin: Callable, shape: tuple[int, ...], modes: np.ndarray, dtype) -> 
             a = parent[a]
         return a
 
-    # Modes at different ky never couple, so one probe per kx column finds the
-    # kx links of every row at once.
     for j in np.nonzero(modes.any(axis=0))[0]:
         rows = np.nonzero(modes[:, j])[0]
         v = np.zeros(shape, dtype=complex)
@@ -960,39 +896,26 @@ def _chains(lin: Callable, shape: tuple[int, ...], modes: np.ndarray, dtype) -> 
     return [sorted(c) for c in sets.values()]
 
 
-# Full fp32 products: XLA otherwise lowers batched complex64 matmuls to TF32
-# on Ampere, a 1e-3 error that the zonal A_par block (cond ~1e5) turns into
-# an O(1) solve residual.
 _HI = jax.lax.Precision.HIGHEST
-
-# Probes evaluated per vmapped batch while building the factor: one probe is
-# one RHS assembly, too small to fill a GPU alone.
 _PROBE_BATCH = 8
 _FACTORS: dict[Any, ChainImplicitLinear] = {}
 
 
-def _mv(a: jnp.ndarray, x: jnp.ndarray) -> jnp.ndarray:
-    return jnp.einsum("...ij,...j->...i", a, x, precision=_HI)
-
-
 @jax.jit
 def _thomas_factor(diag, d, a_lo, a_up, e_lo, e_up, gdt) -> tuple[Any, ...]:
-    """Block Thomas over Hermite for ``I - gdt S``, a scan over ``m``.
-
-    ``diag`` is the Laguerre-diagonal ``N x N`` block (``N = links * Nz``) per
-    ``(chains, s, l, m)``; off-diagonal blocks are the chain's parallel-gradient
-    matrix ``d`` times a Hermite-ladder scalar ``a_lo``/``a_up`` ``(c, s, l, m)``,
-    plus, with ``e_lo``/``e_up`` ``(s, m, Nl, Nl, N)``, the z-local mirror force
-    that couples ``l`` to ``l +- 1`` (one ``Nl N x Nl N`` inverse per ``(s, m)``,
-    Nl x the memory). Stored: ``d``, the scalars, ``e`` and the Schur inverses
-    (not LU: small batched triangular solves are launch-bound) stacked on ``m``.
-    """
+    """Block Thomas over Hermite for ``I - gdt S`` via a scan over ``m``."""
+    if e_lo is not None and e_lo.ndim == 3:
+        lr = min(1, diag.shape[2] - 1)
+        diag, a_lo, a_up = (x[:, :, lr : lr + 1] for x in (diag, a_lo, a_up))
+        e_lo, e_up = e_lo[:, :, None], e_up[:, :, None]
     c, ns, nl, nm, n, _ = diag.shape
-    k = 1 if e_lo is None else nl
+    k = nl if (e_lo is not None and e_lo.ndim == 5) else 1
     eye_k = jnp.eye(k, dtype=diag.dtype)
     eye = jnp.eye(k * n, dtype=diag.dtype)
 
-    def dense(blocks, e):  # (c, s, l, N, N) [+ e (s, k, k, N)] -> (c, s, b, kN, kN)
+    def dense(blocks, e):
+        if k == 1:
+            return blocks if e is None else blocks + (e[:, :, :, None] * eye)[None]
         x = blocks.reshape(c, ns, nl // k, k, n, n)
         x = jnp.einsum("csbkij,kq->csbkiqj", x, eye_k)
         if e is not None:
@@ -1020,7 +943,7 @@ def _thomas_factor(diag, d, a_lo, a_up, e_lo, e_up, gdt) -> tuple[Any, ...]:
     def step(prev, row):  # prev is the inverse of row m - 1 (zero for m = 0)
         dg, a, a_p, e, e_p = row
         blk = eye - gdt * dense(dg, None)
-        if k == 1:
+        if e is None:
             coef = gdt**2 * a * a_p
             blk = blk - coef[..., None, None] * mm(
                 mm(d[:, :, None], prev), d[:, :, None]
@@ -1042,29 +965,46 @@ def _thomas_factor(diag, d, a_lo, a_up, e_lo, e_up, gdt) -> tuple[Any, ...]:
 
 def _thomas_solve(factors: tuple[Any, ...], x: jnp.ndarray) -> jnp.ndarray:
     dinv, d, lo, up, e_lo, e_up = factors
-    c, ns, nl, nm, n = x.shape
-    shape = (c, ns, dinv.shape[3], -1)
+    vec = x.ndim == 5
+    x6 = x[..., None] if vec else x
+    c, ns, nl, _nm, n, r = x6.shape
+    shape = (c, ns, dinv.shape[3], dinv.shape[4], r)
 
     def off(a, e, v):  # (a D + e) v, D shared over Laguerre
-        y = a[..., None] * jnp.einsum("csij,cslj->csli", d, v, precision=_HI)
+        y = a[..., None, None] * jnp.einsum("csij,csljr->cslir", d, v, precision=_HI)
         if e is not None:
-            y = y + jnp.einsum("skqn,csqn->cskn", e, v, precision=_HI)
+            y = y + (
+                e[None, ..., None] * v
+                if e.ndim == 3
+                else jnp.einsum("skqn,csqnr->csknr", e, v, precision=_HI)
+            )
         return y
+
+    def apply_dm(dm, rhs_m):
+        if dm.shape[2] == 1 and dm.shape[3] == n and nl > 1:
+            z = jnp.swapaxes(rhs_m, 2, 3).reshape(c, ns, n, nl * r)
+            return jnp.swapaxes(
+                jnp.matmul(dm[:, :, 0], z, precision=_HI).reshape(c, ns, n, nl, r),
+                2,
+                3,
+            )
+        return jnp.matmul(dm, rhs_m.reshape(shape), precision=_HI).reshape(rhs_m.shape)
 
     def fwd(w, row):
         xm, dm, a, e = row
-        w = _mv(dm, (xm - off(a, e, w)).reshape(shape)).reshape(xm.shape)
+        w = apply_dm(dm, xm - off(a, e, w))
         return w, w
 
     def bwd(o, row):
         wm, dm, a, e = row
-        o = wm - _mv(dm, off(a, e, o).reshape(shape)).reshape(wm.shape)
+        o = wm - apply_dm(dm, off(a, e, o))
         return o, o
 
-    zero = jnp.zeros((c, ns, nl, n), x.dtype)
-    _, w = jax.lax.scan(fwd, zero, (jnp.moveaxis(x, 3, 0), dinv, lo, e_lo))
+    zero = jnp.zeros((c, ns, nl, n, r), x.dtype)
+    _, w = jax.lax.scan(fwd, zero, (jnp.moveaxis(x6, 3, 0), dinv, lo, e_lo))
     _, out = jax.lax.scan(bwd, zero, (w, dinv, up, e_up), reverse=True)
-    return jnp.moveaxis(out, 0, 3)
+    out = jnp.moveaxis(out, 0, 3)
+    return out[..., 0] if vec else out
 
 
 def _slots(a: jnp.ndarray, x: jnp.ndarray, act: Any = None) -> jnp.ndarray:
@@ -1078,25 +1018,13 @@ def _slots(a: jnp.ndarray, x: jnp.ndarray, act: Any = None) -> jnp.ndarray:
 
 
 class _LocalCollisions:
-    """Collisions as a local backward-Euler sub-step, ``y = (I - tau C_H)^{-1} x``.
-
-    The collision operator acts on ``H = G + h(F)``: ``C_H = C + U_C Q`` with
-    ``C`` the dense ``n x n`` velocity matrix (``n = ns Nl Nm``, one matrix at
-    every point) and ``U_C = C h`` its response to the fields. It is not
-    tridiagonal in Hermite (Landau couples ``m`` to ``m +- 2k``), so it cannot
-    join the block-Thomas factor; it is local in ``(ky, kx, z)``, so the sub-step
-    is a dense solve ``A = I - tau C`` plus a Woodbury correction of rank
-    ``nf`` per point. ``w^T C_H = 0`` for the density, momentum and energy
-    functionals, so the sub-step conserves them to rounding at any ``tau``.
-    """
+    """Collisions as a local backward-Euler sub-step, ``y = (I - tau C_H)^{-1} x``."""
 
     def __init__(self, coll, fields, shape, dtype, moments=None) -> None:
         self.coll, self.fields, self.shape, self.dtype = coll, fields, shape, dtype
         ns, nl, nm, *_r = shape
         n, npts = ns * nl * nm, int(np.prod(shape[3:]))
         self.zero_f = zero_f = jnp.zeros_like(fields(jnp.zeros(shape, dtype)))
-        # Slots a species keeps (the state is zero above its counts): ``C`` is
-        # ``n_act x n_act``, not ``n x n``.
         keep = np.zeros((ns, nl, nm), bool)
         for i, (kl, km) in enumerate(moments or [(nl, nm)] * ns):
             keep[i, :kl, :km] = True
@@ -1147,11 +1075,7 @@ class _LocalCollisions:
         return z + tau * _slots(ainv, self.coll(jnp.zeros_like(G), f), self.act)
 
 
-# Activate the local collision sub-step before the explicit collision
-# stiffness rho(C) dt exceeds its configured safety threshold.
 COLLISION_STIFFNESS = 2.0
-# Bound collision splitting error separately: the embedded estimate does
-# not include the local collision sub-step's splitting error.
 COLLISION_DT_CAP = 5.0
 
 
@@ -1173,16 +1097,7 @@ def _unit(n: int, j: jnp.ndarray, dtype) -> jnp.ndarray:
 
 
 def _probe_columns(idx, nz: int, make: Callable, probe: Callable, take: Callable):
-    """Columns ``j < N_g`` of a probed operator for every chain group at once.
-
-    Groups hold disjoint modes and their chains do not couple, so one probe
-    state carries local impulse ``j`` in every group with ``N_g > j``:
-    ``max N_g`` probes instead of ``sum N_g`` (3.5x fewer at 64x64x24).
-    ``probe`` is one compiled, vmapped RHS, ``_PROBE_BATCH`` states per call;
-    ``make(k, x, n, j)`` scatters a group's impulse into a state and
-    ``take(k, x, out)`` gathers its response. Indices ``j >= n`` make zero
-    impulses.
-    """
+    """Columns ``j < N_g`` of a probed operator for every chain group at once."""
     ns = [k.shape[1] * nz for k, _ in idx]
 
     def make_all(j):
@@ -1304,7 +1219,12 @@ def _factor_chain_group(
         e: list[Any] = [None, None]
         if e_mirror is not None and sp[0] in e_mirror[0]:
             e = [
-                jnp.tile(a[np.array(sp)][:, :gm, :gl, :gl], k.shape[1])
+                jnp.tile(
+                    a[np.array(sp)][:, :gm, :gl, :gl]
+                    if a.ndim == 5
+                    else a[np.array(sp)][:, :gm],
+                    k.shape[1],
+                )
                 for a in e_mirror[1:]
             ]
         raw.append((blocks[gi], e))
@@ -1331,8 +1251,7 @@ def _put(full: jnp.ndarray, part: jnp.ndarray, i: int, axis: int) -> jnp.ndarray
 
 
 def _factor_chunked(sel, e, gdt, chunk_bytes: float = 4e8):
-    """``_thomas_factor`` over chain slices of the host blocks, into preallocated
-    outputs: the peak is the factor plus one slice (10 GB for 7 GB at 64x64, (8, 16))."""
+    """Run ``_thomas_factor`` over chain slices into preallocated outputs."""
     c = sel[0].shape[0]
     parts = np.array_split(
         np.arange(c), int(min(c, max(1, -(-sum(b.nbytes for b in sel) // chunk_bytes))))
@@ -1354,19 +1273,14 @@ def _factor_chunked(sel, e, gdt, chunk_bytes: float = 4e8):
 
 def _refactor_group(g: _ChainGroup, raw, gdt, rows_m, cols_m, dims) -> _ChainGroup:
     factors = tuple(_factor_chunked(blocks, e, gdt) for blocks, e in raw)
-    cap, dr, dc = _capacitance(factors, g.u, g.w, gdt, rows_m, cols_m, dims)
+    cap, dr, dc = _capacitance_chunked(factors, g.u, g.w, gdt, rows_m, cols_m, dims)
     return dataclasses.replace(g, factors=factors, cap=cap, dr=dr, dc=dc)
 
 
 def refactor_chain_implicit_linear(
     op: ChainImplicitLinear, dt: float, *, free: bool = False
 ) -> Any:
-    """``op`` at a new ``dt``: refactor from the probed blocks, no new probes.
-
-    Same pytree structure, so a scan compiled for ``op`` reuses its executable.
-    ``free`` releases ``op``'s device factors first (two copies do not fit at
-    production size); ``op`` is unusable afterwards.
-    """
+    """Refactor ``op`` at ``dt`` from cached probed blocks without new probes."""
     if free:
         _FACTORS.clear()  # the reuse cache may hold ``op``
         for g in op.groups:
@@ -1387,22 +1301,7 @@ def refactor_chain_implicit_linear(
 
 
 class ImexDtControl:
-    """Chunk-level dt for the chain IMEX step (``fixed_dt = false``).
-
-    Between chunks: ``dt = min(cfl 17 / w_nl, cfl 2.5 / rho, dt_err,
-    dt_max)`` (``dt_max`` also stays below ``COLLISION_DT_CAP / rho(C)`` when
-    collisions are a sub-step). ``rho`` is the spectral radius of the explicit linear remainder
-    (drifts, ion mirror, drive) by Arnoldi at startup and 2.5 the measured
-    ARK3/ARS3 interval on it (0.82 x 3.6); ``w_nl`` the bracket CFL rate of the
-    current fields; 17 = 10 x 1.7: Cyclone KE 32x32 stays finite and within 2 SE of
-    rk4-pi to 34 at beta 1e-4, 1e-3 and 0.015, and steps stop shrinking above 17; ``dt_err`` the embedded
-    ARK3(2) estimate against ``rtol``: 1e-3 of the state per step, 2x the steps of
-    1e-2, which put the saturated heat flux 6% above ``rk4-pi`` (three seeds,
-    Cyclone KE 32x32x16, m_e/m_i 1/1836); 1e-3 is within 1% on the seed mean (docs/guidance.rst).
-    The factor is rebuilt only when dt
-    moves by more than 20% (down) or grows past 1.2x, and a non-finite chunk
-    is rejected and redone at half the step.
-    """
+    """Chunk-level dt controller for chain IMEX (ARK3(2) error + explicit remainder CFL)."""
 
     def __init__(self, op, cfl_rate, *, dt_max, cfl=0.9, rtol=1e-3, iters=20):
         rhs, project = op.__dict__["_rhs"]
@@ -1464,33 +1363,80 @@ def _static(a: np.ndarray) -> tuple:
 def _capacitance(factors, u, wq, gdt, rows_m, cols_m, dims):
     """Equilibrated ``(I - gdt Q B^-1 U)^-1`` and its row/column scalings."""
     c, n, k = u[0].shape[0], u[0].shape[4], u[0].shape[-1]
-    dtype = u[0].dtype
+    dtype = jnp.result_type(u[0], *wq)
+    rdtype = jnp.real(jnp.empty((), dtype)).dtype
+    if k == 0:
+        return (
+            jnp.zeros((c, 0, 0), dtype),
+            jnp.ones((c, 0), rdtype),
+            jnp.ones((c, 0), rdtype),
+        )
+    B = min(32, k)
+    nb = -(-k // B)
+    k_pad = nb * B
+    u_pad = [
+        jnp.pad(ug, ((0, 0),) * 5 + ((0, k_pad - k),)) if k_pad > k else ug for ug in u
+    ]
 
-    def column(i):
-        tot = 0.0
-        for fac, ug, w, (_gl, gm) in zip(factors, u, wq, dims):
+    def body(b_idx, acc):
+        j0 = b_idx * B
+        tot = jnp.zeros((c, wq[0].shape[1], n, B), dtype)
+        for fac, ug, w, (_gl, gm) in zip(factors, u_pad, wq, dims):
+            ub = jax.lax.dynamic_slice_in_dim(ug, j0, B, axis=-1)
             ui = (
-                jnp.zeros((c, *ug.shape[1:3], gm, n), dtype)
+                jnp.zeros((c, *ug.shape[1:3], gm, n, B), ug.dtype)
                 .at[:, :, :, list(rows_m)]
-                .set(ug[..., i])
+                .set(ub)
             )
             y = _thomas_solve(fac, ui)[:, :, :, list(cols_m)]
-            tot = tot + jnp.einsum("cfslmn,cslmn->cfn", w, y, precision=_HI)
-        return tot.reshape(c, -1)
+            tot = tot + jnp.einsum("cfslmn,cslmnr->cfnr", w, y, precision=_HI).astype(
+                dtype
+            )
+        return jax.lax.dynamic_update_slice_in_dim(
+            acc, tot.reshape(c, k, B), j0, axis=2
+        )
 
-    qbu = jnp.moveaxis(
-        jax.lax.map(column, jnp.arange(k), batch_size=_PROBE_BATCH), 0, -1
-    )
+    qbu = jax.lax.fori_loop(0, nb, body, jnp.zeros((c, k, k_pad), dtype))[:, :, :k]
     cap = jnp.eye(k, dtype=dtype) - gdt * qbu
-    # Equilibrate before inverting: near-zonal chains carry field blocks four
-    # orders apart (A_par against phi), cond 2e8 raw and ~1e3 balanced.
-    dr = jnp.ones(cap.shape[:2], jnp.real(cap).dtype)
-    dc = jnp.ones_like(dr)
+    dr = dc = jnp.ones(cap.shape[:2], rdtype)
     for _ in range(8):
         dr = dr / jnp.sqrt(jnp.abs(dr[:, :, None] * cap * dc[:, None]).max(2))
         dc = dc / jnp.sqrt(jnp.abs(dr[:, :, None] * cap * dc[:, None]).max(1))
     cap = jnp.linalg.inv(dr[:, :, None] * cap * dc[:, None])
     return cap, dr.astype(dtype), dc.astype(dtype)
+
+
+def _capacitance_chunked(factors, u, wq, gdt, rows_m, cols_m, dims, chunk_bytes=2.0e8):
+    c, n, k = u[0].shape[0], u[0].shape[4], u[0].shape[-1]
+    item = u[0].dtype.itemsize
+    fac_per_chain = sum(int(fac[0].nbytes) for fac in factors) // max(c, 1)
+    per_chain = (
+        fac_per_chain
+        + max(
+            ug.shape[1] * gl * gm * n * min(32, max(k, 1)) * item
+            for ug, (gl, gm) in zip(u, dims)
+        )
+        + 4 * k * k * item
+    )
+    parts = np.array_split(
+        np.arange(c), int(min(c, max(1, -(-(c * per_chain) // chunk_bytes))))
+    )
+    if len(parts) == 1:
+        return _capacitance(factors, u, wq, gdt, rows_m, cols_m, dims)
+    axes, full = (1, 0, 1, 1), cast(Any, None)
+    for ix in parts:
+        a, b = int(ix[0]), int(ix[-1]) + 1
+        f_sl = tuple(
+            (*(x[:, a:b] if ax else x[a:b] for x, ax in zip(fac[:4], axes)), *fac[4:])
+            for fac in factors
+        )
+        part = _capacitance(
+            f_sl, [ug[a:b] for ug in u], [w[a:b] for w in wq], gdt, rows_m, cols_m, dims
+        )
+        if full is None:
+            full = [jnp.zeros((c, *x.shape[1:]), x.dtype) for x in part]
+        full = [_put(f, x, a, 0) for f, x in zip(full, part)]
+    return tuple(full)
 
 
 def build_chain_implicit_linear(
@@ -1506,32 +1452,14 @@ def build_chain_implicit_linear(
     mirror_rhs: Callable[[jnp.ndarray, jnp.ndarray], jnp.ndarray] | None = None,
     collision_rhs: Callable[[jnp.ndarray, jnp.ndarray], jnp.ndarray] | None = None,
     moments: Sequence[tuple[int, int]] | None = None,
+    max_dinv_bytes: int = 3_000_000_000,
 ) -> ChainImplicitLinear:
-    """Probe the stiff linear terms per chain and factor ``I - gamma dt L``.
-
-    ``fields(G)`` is the linear field solve, stacked ``(nf, Nky, Nkx, Nz)``;
-    ``split_rhs(G, F)`` the implicit terms' RHS of ``G`` with the fields ``F``
-    imposed. ``L G = split_rhs(G, fields(G))``; ``S = split_rhs(., 0)`` and
-    ``U = split_rhs(0, .)`` are probed separately, ``Q`` from unit moments.
-    ``modes`` (``Nky x Nkx`` bool) selects what is solved: every ``ky >= 0``
-    mode, dealiased or not (leaving dealiased-out modes explicit makes their
-    stiff terms explicit). ``ky < 0`` rows pass through; the projector
-    rebuilds them. ``mirror_rhs`` is the part of ``split_rhs`` that is the
-    mirror force (species it is nonzero for get the ``Nl N`` blocks).
-    ``collision_rhs(G, F)`` is the collision operator alone, same convention:
-    given, every step ends with its local backward-Euler sub-step
-    (:class:`_LocalCollisions`), so ``nu`` does not bound ``dt``; the caller
-    then leaves collisions out of the explicit RHS. The factorization is
-    checked by the residual of one solve. ``moments`` gives each species'
-    ``(Nl, Nm)`` when the state is zero-padded above them: species factor, and
-    the collision sub-step acts, at their own counts.
-    """
+    """Probe the stiff linear terms per chain and factor ``I - gamma dt L``."""
     ns, nl, nm, _nky, _nkx, nz = shape
     split, fld = cached_jit(split_rhs), cached_jit(fields)
     coll = None if collision_rhs is None else cached_jit(collision_rhs)
     zero = jnp.zeros(shape, dtype)
     zero_f = jnp.zeros_like(fld(zero))
-    # Graph digests cover geometry and parameters bitwise: same deck+dt, same factor.
     keyed: tuple[Any, ...] = (
         getattr(split, "key")(zero, zero_f),
         getattr(fld, "key")(zero),
@@ -1543,7 +1471,7 @@ def build_chain_implicit_linear(
     reuse = (
         None
         if None in keyed
-        else (*keyed, shape, dt, scheme, dtype, check_tol, bits, counts)
+        else (*keyed, shape, dt, scheme, dtype, check_tol, bits, counts, max_dinv_bytes)
     )
     if reuse in _FACTORS:
         return _FACTORS[reuse]
@@ -1552,24 +1480,34 @@ def build_chain_implicit_linear(
     def lin(v):
         return split(v, fld(v))
 
-    # Q: the field solve is local in (ky, kx, z), so one unit moment per
-    # (s, l, m) slot over every mode gives all of its weights.
+    mc = nm
+    if nm > 2:
+        rng_q = np.random.default_rng(1)
+        hi = rng_q.normal(size=(ns, nl, nm - 2, *shape[3:])) + 1j * rng_q.normal(
+            size=(ns, nl, nm - 2, *shape[3:])
+        )
+        probe_hi = jnp.pad(
+            jnp.asarray(hi, dtype), ((0, 0), (0, 0), (2, 0), *([(0, 0)] * 3))
+        )
+        if float(jnp.max(jnp.abs(fld(probe_hi)))) == 0.0:
+            mc = 2
+
     def unit_fields():
         return jax.lax.map(
             lambda i: fld(
                 jnp.broadcast_to(
-                    jnp.zeros(ns * nl * nm, dtype)
-                    .at[i]
-                    .set(1)
-                    .reshape(ns, nl, nm, 1, 1, 1),
+                    jnp.pad(
+                        jnp.zeros(ns * nl * mc, dtype).at[i].set(1).reshape(ns, nl, mc),
+                        ((0, 0), (0, 0), (0, nm - mc)),
+                    )[..., None, None, None],
                     shape,
                 )
             ),
-            jnp.arange(ns * nl * nm),
+            jnp.arange(ns * nl * mc),
+            batch_size=_PROBE_BATCH,
         )
 
-    w_all = cached_jit(unit_fields)()
-    w_all = w_all.reshape(ns, nl, nm, *zero_f.shape)  # (s, l, m, nf, ky, kx, z)
+    w_all = cached_jit(unit_fields)().reshape(ns, nl, mc, *zero_f.shape)
     w_np = np.abs(np.asarray(w_all))
     act = np.nonzero(w_np.max(axis=(0, 1, 2, 4, 5, 6)) > 0)[0]
     cols_m = tuple(int(m) for m in np.nonzero(w_np.max(axis=(0, 1, 3, 4, 5, 6)) > 0)[0])
@@ -1591,38 +1529,53 @@ def build_chain_implicit_linear(
     if mirror_rhs is not None:
         mir = cached_jit(mirror_rhs)
         r0, c0 = np.argwhere(modes)[-1]
+        nr = min(nm, 3)
 
-        # z- and mode-local, the same at every mode: one probe per slot.
         def unit_mirror():
-            return jax.lax.map(
-                lambda i: mir(
-                    jnp.zeros(ns * nl * nm, dtype)
-                    .at[i]
-                    .set(1)
-                    .reshape(ns, nl, nm, 1, 1, 1)
-                    * jnp.ones(shape, dtype),
-                    zero_f,
-                )[..., r0, c0, :],
-                jnp.arange(ns * nl * nm),
-            )
+            def one(idx_lr):
+                l0, res = idx_lr // nr, idx_lr % nr
+                m_mask = (jnp.arange(nm) % 3 == res).astype(dtype)
+                l_mask = (jnp.arange(nl) == l0).astype(dtype)
+                v = jnp.broadcast_to(
+                    (l_mask[:, None] * m_mask)[None, :, :, None, None, None], shape
+                )
+                return mir(v, zero_f)[..., r0, c0, :]
 
-        ef = cached_jit(unit_mirror)()
-        ef = np.asarray(ef).reshape(ns, nl, nm, ns, nl, nm, nz)
-        mono = [i for i in range(ns) if np.abs(ef[i, :, :, i]).max() > 0]
-        e_lo, e_up = (np.zeros((ns, nm, nl, nl, nz), ef.dtype) for _ in range(2))
-        for i in mono:  # e[s, m, l, l'] couples (l', m -+ 1) into (l, m)
-            e_lo[i, 1:] = np.diagonal(ef[i, :, :, i], 1, 1, 3).transpose(3, 1, 0, 2)
-            e_up[i, :-1] = np.diagonal(ef[i, :, :, i], -1, 1, 3).transpose(3, 1, 0, 2)
+            return jax.lax.map(one, jnp.arange(nl * nr), batch_size=_PROBE_BATCH)
+
+        raw_m = np.asarray(cached_jit(unit_mirror)()).reshape(nl, nr, ns, nl, nm, nz)
+        e_lo, e_up, e_dg = (
+            np.zeros((ns, nm, nl, nl, nz), raw_m.dtype) for _ in range(3)
+        )
+        for l0 in range(nl):
+            for res in range(nr):
+                src = np.arange(res, nm, 3)
+                e_dg[:, src, :, l0, :] = raw_m[l0, res, :, :, src, :]
+                lo_s = src[src + 1 < nm]
+                if lo_s.size:
+                    e_lo[:, lo_s + 1, :, l0, :] = raw_m[l0, res, :, :, lo_s + 1, :]
+                up_s = src[src >= 1]
+                if up_s.size:
+                    e_up[:, up_s - 1, :, l0, :] = raw_m[l0, res, :, :, up_s - 1, :]
+        mono = [
+            i
+            for i in range(ns)
+            if max(np.abs(e_lo[i]).max(), np.abs(e_up[i]).max(), np.abs(e_dg[i]).max())
+            > 0
+        ]
         plain = tuple(i for i in range(ns) if i not in mono)
         spec = tuple(g for g in (plain, tuple(mono)) if g)
-        e_mirror = (tuple(mono), jnp.asarray(e_lo, dtype), jnp.asarray(e_up, dtype))
-
-        # S probes have F = 0, where the mirror is the probed z-local ef:
-        # applying it is cheaper than a second RHS assembly per probe.
-        ef_s = jnp.asarray(np.einsum("plmpqnz->pqnlmz", ef), dtype)
+        el_j, eu_j, ed_j = (jnp.asarray(a, dtype) for a in (e_lo, e_up, e_dg))
+        e_mirror = (tuple(mono), el_j, eu_j)
 
         def s_only(v, F):
-            return split(v, F) - jnp.einsum("sqnlmz,slmyxz->sqnyxz", ef_s, v)
+            vp = jnp.pad(v, ((0, 0), (0, 0), (1, 1), (0, 0), (0, 0), (0, 0)))
+            mv = (
+                jnp.einsum("smqnz,snmyxz->sqmyxz", ed_j, v)
+                + jnp.einsum("smqnz,snmyxz->sqmyxz", el_j, vp[:, :, :-2])
+                + jnp.einsum("smqnz,snmyxz->sqmyxz", eu_j, vp[:, :, 2:])
+            )
+            return split(v, F) - mv
 
     # The fields reach moments up to max(rows_m, cols_m): a species keeping
     # fewer stays at the state's counts.
@@ -1642,6 +1595,32 @@ def build_chain_implicit_linear(
     probed = _probe_stiff_blocks(
         idx, probe_s, probe_u, zero, zero_f, act, rows_m, spec, dims
     )
+    dinv_bytes = (
+        0
+        if e_mirror is None
+        else sum(
+            k.shape[0]
+            * sum(
+                len(sp)
+                * gm
+                * ((gl if sp[0] in e_mirror[0] else 1) * k.shape[1] * nz) ** 2
+                for sp, (gl, gm) in zip(spec, dims)
+            )
+            * jnp.dtype(dtype).itemsize
+            for k, _ in idx
+        )
+    )
+    krylov_tol = (
+        (1.0e-4 if jnp.finfo(dtype).bits <= 32 else 1.0e-8)
+        if dinv_bytes > max_dinv_bytes
+        else None
+    )
+    lr = min(1, nl - 1)
+    fac_mirror = (
+        (e_mirror[0], *(a[:, :, lr, lr] for a in e_mirror[1:]))
+        if krylov_tol is not None and e_mirror is not None
+        else e_mirror
+    )
     built = [
         _factor_chain_group(
             k,
@@ -1656,7 +1635,7 @@ def build_chain_implicit_linear(
             gdt,
             spec,
             dims,
-            e_mirror,
+            fac_mirror,
         )
         for (k, x), (s_parts, u_cols) in zip(idx, probed)
     ]
@@ -1666,10 +1645,18 @@ def build_chain_implicit_linear(
         mask[k, x] = True
     on = jnp.asarray(mask, dtype)[None, None, None, :, :, None]
     op = ChainImplicitLinear(
-        tuple(groups), tuple(shape), float(dt), scheme, rows_m, cols_m, lin, spec, dims
+        tuple(groups),
+        tuple(shape),
+        float(dt),
+        scheme,
+        rows_m,
+        cols_m,
+        lin,
+        spec,
+        dims,
+        on=on if krylov_tol is not None else None,
+        krylov_tol=krylov_tol,
     )
-    # One solve's residual certifies every structural assumption at once
-    # (Hermite tridiagonality, z-local fields, the chain partition).
     r = on * jnp.asarray(rng.normal(size=shape) + 1j * rng.normal(size=shape), dtype)
 
     def residual(op):  # only the solved rows: ky < 0 rows are rebuilt
@@ -1677,14 +1664,9 @@ def build_chain_implicit_linear(
         return float(jnp.linalg.norm(on * (y - gdt * lin(y) - r)) / jnp.linalg.norm(r))
 
     err = residual(op)
-    # Refine (one more linear apply and solve per stage) only where needed:
-    # 32x32, (4, 8), complex64: 1e-3 at dt 0.05, 3e-2 at 0.2, 0.8 at 0.8.
-    if e_mirror is not None and err > 1.0e-2:
+    if krylov_tol is None and e_mirror is not None and err > 1.0e-2:
         op = dataclasses.replace(op, on=on)
         err = residual(op)
-    # I - gamma dt L reaches cond 4e5 on the Cyclone tutorial box (A_par at
-    # small k_perp), so a complex64 solve, dense or structured, leaves a
-    # ~5e-3 residual; a broken structural assumption leaves O(1).
     if check_tol is None:
         check_tol = 5.0e-2 if jnp.finfo(dtype).bits <= 32 else 1.0e-6
     if not err < check_tol:

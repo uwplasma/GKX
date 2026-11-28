@@ -1214,6 +1214,43 @@ def test_shard_map_nonlinear_run_matches_serial_diagnostics(
         np.testing.assert_allclose(model_gradients[1][1], fd, rtol=1e-3, atol=1e-10)
 
 
+@pytest.mark.parametrize("collision_operator", ["landau", "lenard_bernstein"])
+def test_species_hermite_shard_map_matches_serial_with_conserving_collisions(
+    collision_operator: str,
+) -> None:
+    """Hermite-sharded runs reproduce serial conserving Landau and Dougherty collisions."""
+
+    _require_devices(2)
+    cfg = _live_cfg(ky_layout="half")
+    sp0 = replace(cfg.species[0], nu=0.05)
+    cfg = replace(
+        cfg,
+        species=(sp0,),
+        physics=replace(cfg.physics, collisions=True),
+        terms=replace(cfg.terms, collisions=1.0),
+        time=replace(
+            cfg.time,
+            method="rk4-pi",
+            fixed_dt=False,
+            run_to="t_max",
+            collision_operator=collision_operator,
+        ),
+    )
+    opts = {**_RUN_KWARGS, "Nl": 4, "Nm": 8, "steps": 4, "return_state": True}
+    serial = run_runtime_nonlinear(cfg, **opts)
+    parallel = RuntimeParallelConfig(
+        strategy="shard_map", axis="species_hermite", num_devices=2
+    )
+    messages: list[str] = []
+    sharded = run_runtime_nonlinear(
+        replace(cfg, parallel=parallel), status_callback=messages.append, **opts
+    )
+    assert any("RHS with production post-step diagnostics" in m for m in messages)
+    np.testing.assert_allclose(
+        np.asarray(sharded.state), np.asarray(serial.state), rtol=1e-4, atol=5e-6
+    )
+
+
 def _inject_shard_perturbation(monkeypatch) -> None:
     """Offset the sharded initial state far above the identity tolerance.
 

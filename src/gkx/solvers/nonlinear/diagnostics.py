@@ -183,18 +183,7 @@ class _ExplicitScanComponents:
 
 @dataclass(frozen=True)
 class PreparedExplicitNonlinearDiagnostics:
-    """Reusable compiled simulation with fixed geometry and numerical policy.
-
-    New states of the prepared shape and dtype reuse the compiled scan.
-    Fixed-step sensitivity studies may pass matched geometry/cache/params.
-    The function entry point uses the same graph, but takes its caller's state
-    dtype; this object casts states to its prepared dtype.
-
-    Supplied states are projected onto the linked-chain cover before the ExB
-    bracket can alias unreachable rows back onto the chains. The topology-only
-    mask holds under jit and reverse AD, with zero gradients off the cover.
-    Periodic and full-cover decks are unchanged.
-    """
+    """Reusable compiled simulation with fixed geometry and numerical policy."""
 
     initial_state: jnp.ndarray
     geometry: Any
@@ -226,19 +215,9 @@ class PreparedExplicitNonlinearDiagnostics:
         cache: LinearCache | None = None,
         params: LinearParams | None = None,
         time_horizon: float | None = None,
+        _sample_offset: int = 0,
     ) -> tuple[jnp.ndarray, tuple[Any, Any, Any], FieldState]:
-        """Run the compiled scan without host conversion or artifact assembly.
-
-        State is dynamic and projected onto the linked-chain cover. Fixed-step
-        differentiation may supply matched cache/params and geometry. Adaptive
-        model overrides are refused; its operator remains fixed.
-        Runtime preparation without an explicit step budget uses host chunks
-        through ``run``; prepare with ``steps`` for this finite-window interface.
-
-        ``time_horizon`` (adaptive runs) stops stepping once the run time
-        reaches it. It is a traced operand, so changing it between calls
-        reuses the compiled scan; it overrides any prepared horizon.
-        """
+        """Run the compiled scan without host conversion or artifact assembly."""
 
         if self._retention_interval is not None:
             if self._retention_indices is None:
@@ -270,9 +249,6 @@ class PreparedExplicitNonlinearDiagnostics:
         if initial_state is None:
             state = self.initial_state
         else:
-            # The cover belongs to the operator this call will use, so a
-            # dynamic cache supplies its own instead of reusing the prepared
-            # one; on a periodic or full-cover deck both are ``None``.
             state = (
                 mask_supplied_state(jnp.asarray(initial_state), cache)
                 if cache is not None
@@ -281,9 +257,16 @@ class PreparedExplicitNonlinearDiagnostics:
                 )
             )
         if geometry is None and cache is None:
-            if time_horizon is None:
-                return self._run_raw(jnp.asarray(state))[:3]
-            return self._run_raw(jnp.asarray(state), jnp.asarray(time_horizon))[:3]
+            horizon = None if time_horizon is None else jnp.asarray(time_horizon)
+            if _sample_offset:
+                return self._run_raw(
+                    jnp.asarray(state), horizon, sample_offset=_sample_offset
+                )[:3]
+            return (
+                self._run_raw(jnp.asarray(state))[:3]
+                if horizon is None
+                else self._run_raw(jnp.asarray(state), horizon)[:3]
+            )
         if time_horizon is not None:
             raise ValueError("time_horizon cannot be combined with dynamic inputs")
         if not self.fixed_dt:
@@ -313,6 +296,7 @@ class PreparedExplicitNonlinearDiagnostics:
         cache: LinearCache | None = None,
         params: LinearParams | None = None,
         time_horizon: float | None = None,
+        _sample_offset: int = 0,
     ) -> tuple[jnp.ndarray, SimulationDiagnostics | None, jnp.ndarray, FieldState]:
         """Advance one state through the prepared compiled simulation."""
 
@@ -357,6 +341,7 @@ class PreparedExplicitNonlinearDiagnostics:
             cache=cache,
             params=params,
             time_horizon=time_horizon,
+            _sample_offset=_sample_offset,
         )
         return self._finalize_arrays(G_final, scan_diag_out, fields_final)
 
@@ -620,6 +605,10 @@ def _make_explicit_scan_step(
     collision_scheme: str,
     time_horizon: float | None,
     collision_interval: int = 1,
+    collision_rhs_fn: Callable[..., Any] | None = None,
+    resolved_stride: int = 1,
+    sample_offset: Any = 0,
+    compute_scalar_diag: Callable[..., Any] | None = None,
 ) -> Callable[..., Any]:
     """Build the explicit scan-step closure from prepared policies."""
 
@@ -649,6 +638,7 @@ def _make_explicit_scan_step(
             prepared.cache,
             params,
             external_phi,
+            collision_rhs_fn=collision_rhs_fn,
         ),
         time_horizon=time_horizon,
         collision_interval=collision_interval,
@@ -658,6 +648,9 @@ def _make_explicit_scan_step(
             if policies.collision_policy.rate > 0.0
             else None
         ),
+        resolved_stride=resolved_stride,
+        sample_offset=sample_offset,
+        compute_scalar_diag=compute_scalar_diag,
     )
 
 
@@ -666,13 +659,18 @@ def _explicit_collision_split_fn(
     cache: Any,
     params: LinearParams,
     external_phi: jnp.ndarray | float | None,
+    collision_rhs_fn: Callable[..., Any] | None = None,
 ) -> Callable[..., jnp.ndarray]:
     """Split update: one forward-Euler collision step, then the diagonal damping."""
 
     def apply(G, damping, dt_local, scheme):
         if collision_terms is not None:
-            dC, _ = nonlinear_rhs_cached(
-                G, cache, params, collision_terms, external_phi=external_phi
+            dC, _ = (
+                collision_rhs_fn(G)
+                if collision_rhs_fn is not None
+                else nonlinear_rhs_cached(
+                    G, cache, params, collision_terms, external_phi=external_phi
+                )
             )
             G = G + dt_local * dC.astype(G.dtype)
         return (
@@ -806,16 +804,7 @@ def _run_explicit_diagnostic_scan_raw(
 def stiff_linear_split(
     cache: Any, params: Any, terms: Any, compute_fields_fn: Callable[..., Any]
 ) -> tuple[Callable, Callable, Callable | None, Callable]:
-    """Return ``(split_rhs, fields, mirror_rhs, collision_rhs)`` for :func:`build_chain_implicit_linear`.
-
-    Implicit: streaming with its dissipation, the field response and, for
-    species much faster than the slowest (electrons), the mirror force, whose
-    explicit bound otherwise sets dt (|lambda| 57 against drifts ~3 on Cyclone
-    at (4, 8)). It couples Laguerre moments, so those species get ``Nl N``
-    blocks. Drifts, the ion mirror and drive stay explicit with the bracket.
-    ``mirror_rhs`` is the mirror part of ``split_rhs`` (``None`` without a fast
-    species); ``collision_rhs`` is the collision operator alone.
-    """
+    """Return ``(split_rhs, fields, mirror_rhs, collision_rhs)`` for chain IMEX."""
     from gkx.terms.assembly import assemble_rhs_cached_with_fields
     from gkx.terms.config import FieldState
 
@@ -932,6 +921,8 @@ def _build_explicit_scan_closures(
     *,
     options: _ExplicitDiagnosticOptions,
     rhs_fn: Callable[..., Any] | None = None,
+    collision_rhs_fn: Callable[..., Any] | None = None,
+    resolved_stride: int = 1,
 ) -> tuple[Callable[..., Any], Callable[..., Any]]:
     """Build diagnostic scan closures after state and policies are prepared."""
 
@@ -1000,6 +991,20 @@ def _build_explicit_scan_closures(
         wphi_scale=options.wphi_scale,
         resolved_diagnostics=options.resolved_diagnostics,
     )
+    compute_scalar_diag = (
+        _make_explicit_diagnostic_callable(
+            prepared,
+            grid,
+            params=params,
+            omega_ky_index=options.omega_ky_index,
+            omega_kx_index=options.omega_kx_index,
+            flux_scale=options.flux_scale,
+            wphi_scale=options.wphi_scale,
+            resolved_diagnostics=False,
+        )
+        if options.resolved_diagnostics and resolved_stride > 1
+        else None
+    )
     make_step = partial(
         _make_explicit_scan_step,
         prepared,
@@ -1008,15 +1013,15 @@ def _build_explicit_scan_closures(
         compute_diag_from_state,
         params,
         method=options.method,
-        # Refresh diagnostics on the rows the output keeps: a sample stride
-        # that is not a multiple of diagnostics_stride would otherwise retain
-        # rows whose diagnostics belong to an earlier step.
         diagnostics_stride=max(options.sample_stride, options.diagnostics_stride, 1),
         show_progress=options.show_progress,
         steps=options.steps,
         external_phi=options.external_phi,
         collision_scheme=options.collision_scheme,
         collision_interval=options.collision_interval,
+        collision_rhs_fn=collision_rhs_fn,
+        resolved_stride=resolved_stride,
+        compute_scalar_diag=compute_scalar_diag,
     )
     step = make_step(time_horizon=options.time_horizon)
     # The adaptive chunk loop changes only the horizon between chunks; this
@@ -1028,11 +1033,7 @@ def _build_explicit_scan_closures(
 
 @contextlib.contextmanager
 def _bound_chain(step: Any, chain: Any) -> Any:
-    """Trace with ``chain`` (an operand) as the step's chain implicit operator.
-
-    Keeping the factor as an operand avoids embedding it in the executable
-    and hashing its contents for the compilation cache.
-    """
+    """Trace with ``chain`` as the step's chain implicit operator operand."""
     rhs = getattr(step, "rhs_fn", None)
     if chain is None:
         yield
@@ -1075,12 +1076,7 @@ def _build_explicit_scan_components(
         fixed_mode_ky_index=options.fixed_mode_ky_index,
         fixed_mode_kx_index=options.fixed_mode_kx_index,
     )
-    # Supplied-state contract. ``G0`` is a state this module did
-    # not build, so on a linked deck it can carry kx rows the chains never
-    # reach; the bracket would alias them back onto the chain rows. Project it
-    # once here, where both the prepared object and the function entry point
-    # pass, so both routes use the same graph. Periodic and
-    # full-cover decks get ``None`` and the same object back.
+    # Project supplied states onto the linked-chain cover once for both routes.
     cover_mask = linked_cover_mask_from_cache(prepared.cache)
     prepared = replace(prepared, G0=project_to_linked_cover(prepared.G0, cover_mask))
     policies = _build_explicit_runtime_policies(
@@ -1183,13 +1179,14 @@ def prepare_explicit_nonlinear_diagnostics_impl(
     resolved_diagnostics: bool = True,
     show_progress: bool = False,
     _rhs_factory: Callable[..., Any] | None = None,
+    _resolved_stride: int = 1,
 ) -> PreparedExplicitNonlinearDiagnostics:
     """Prepare one compile-stable explicit nonlinear diagnostic simulation."""
 
     if _rhs_factory is not None and (
         method not in {"rk2", "rk3", "rk4", "sspx3", "rk4-pi"}
         or checkpoint
-        or collision_split
+        or collision_split is True
         or external_phi is not None
         or fixed_mode_ky_index is not None
         or fixed_mode_kx_index is not None
@@ -1197,18 +1194,29 @@ def prepare_explicit_nonlinear_diagnostics_impl(
         raise ValueError("named diagnostics require supported explicit policy")
     options = _explicit_options_from_values(locals())
     components = _build_explicit_scan_components(
-        G0,
-        grid,
-        geom,
-        params,
-        cache=cache,
-        terms=terms,
-        options=options,
+        G0, grid, geom, params, cache=cache, terms=terms, options=options
     )
-    named_rhs, named_sharding = (
-        _rhs_factory(components.prepared, components.policies, params)
-        if _rhs_factory is not None
-        else (None, None)
+
+    def _named_pair(prep, pol, par):
+        if _rhs_factory is None:
+            return None, None, None
+        rhs, sharding = _rhs_factory(prep, pol, par)
+        ct = pol.collision_policy.collision_terms
+        coll_pol = (
+            None
+            if ct is None
+            else replace(
+                pol, collision_policy=replace(pol.collision_policy, rhs_terms=ct)
+            )
+        )
+        return (
+            rhs,
+            sharding,
+            (None if coll_pol is None else _rhs_factory(prep, coll_pol, par)[0]),
+        )
+
+    named_rhs, named_sharding, named_coll_rhs = _named_pair(
+        components.prepared, components.policies, params
     )
     stride = int(max(sample_stride, diagnostics_stride, 1))
     sampled_scan = stride > 1 and jax.default_backend() != "cpu"
@@ -1219,11 +1227,13 @@ def prepare_explicit_nonlinear_diagnostics_impl(
         chain: Any = None,
         initial_dt: jnp.ndarray | None = None,
         rhs_fn: Any = None,
+        coll_rhs_fn: Any = None,
+        sample_offset: Any = 0,
     ) -> tuple[Any, Any, Any, Any]:
         if options.collision_interval > 1 and time_horizon is not None:
             raise ValueError("collision_interval > 1 does not support a time horizon")
         step = components.step
-        if rhs_fn is not None:
+        if rhs_fn is not None or _resolved_stride > 1:
             step, _ = _build_explicit_scan_closures(
                 components.prepared,
                 components.policies,
@@ -1231,10 +1241,17 @@ def prepare_explicit_nonlinear_diagnostics_impl(
                 params,
                 options=options,
                 rhs_fn=rhs_fn,
+                collision_rhs_fn=coll_rhs_fn,
+                resolved_stride=_resolved_stride,
             )
         with _bound_chain(step, chain):
-            if time_horizon is not None:
-                step = step.with_horizon(time_horizon=time_horizon)  # type: ignore[attr-defined]
+            if time_horizon is not None or _resolved_stride > 1:
+                step = step.with_horizon(  # type: ignore[attr-defined]
+                    time_horizon=options.time_horizon
+                    if time_horizon is None
+                    else time_horizon,
+                    sample_offset=sample_offset,
+                )
             return _run_explicit_diagnostic_scan_raw(
                 components.prepared,
                 components.policies,
@@ -1307,10 +1324,8 @@ def prepare_explicit_nonlinear_diagnostics_impl(
             compressed_real_fft=options.compressed_real_fft,
             collision_split=options.collision_split,
         )
-        dynamic_rhs = (
-            _rhs_factory(dynamic_prepared, dynamic_policies, dynamic_params)[0]
-            if _rhs_factory is not None
-            else None
+        dynamic_rhs, _, dynamic_coll_rhs = _named_pair(
+            dynamic_prepared, dynamic_policies, dynamic_params
         )
         dynamic_step, dynamic_diagnostics = _build_explicit_scan_closures(
             dynamic_prepared,
@@ -1319,6 +1334,7 @@ def prepare_explicit_nonlinear_diagnostics_impl(
             dynamic_params,
             options=options,
             rhs_fn=dynamic_rhs,
+            collision_rhs_fn=dynamic_coll_rhs,
         )
         return _run_explicit_diagnostic_scan_raw(
             dynamic_prepared,
@@ -1335,28 +1351,51 @@ def prepare_explicit_nonlinear_diagnostics_impl(
         )
 
     chain = _chain_operand(components.step)
-    output_shardings = None
+    output_shardings = replicated = None
+    cover_mask = components.cover_mask
+    init_G0 = components.prepared.G0
     if named_sharding is not None:
+        from gkx.parallel.integrators import stage_from_host
+
         replicated = jax.sharding.NamedSharding(
             named_sharding.mesh, jax.sharding.PartitionSpec()
         )
         output_shardings = (None, replicated, replicated, replicated)
+        init_G0 = stage_from_host(init_G0, named_sharding)
+        if cover_mask is not None:
+            cover_mask = stage_from_host(cover_mask, replicated)
 
-    # Digest-keyed executables survive re-preparation on the same deck.
     exe = (
         cached_jit
         if output_shardings is None
         else partial(jax.jit, out_shardings=output_shardings)
     )
     run_exec = exe(
-        lambda state, horizon, chain, dt: run_raw(state, horizon, chain, dt, named_rhs)
+        lambda state, horizon, chain, dt, offset: run_raw(
+            state, horizon, chain, dt, named_rhs, named_coll_rhs, offset
+        )
     )
 
-    def run_keyed(initial_state, time_horizon=None, chain=None, initial_dt=None):
-        return run_exec(initial_state, time_horizon, chain, initial_dt)
+    def run_keyed(
+        initial_state, time_horizon=None, chain=None, initial_dt=None, sample_offset=0
+    ):
+        offset = jnp.asarray(sample_offset, dtype=jnp.int32)
+        if named_sharding is not None:
+            from gkx.parallel.integrators import stage_from_host
+
+            initial_state = stage_from_host(initial_state, named_sharding)
+            offset = stage_from_host(offset, replicated)
+            if time_horizon is not None:
+                time_horizon = stage_from_host(
+                    jnp.asarray(time_horizon, components.prepared.real_dtype),
+                    replicated,
+                )
+            if initial_dt is not None:
+                initial_dt = stage_from_host(initial_dt, replicated)
+        return run_exec(initial_state, time_horizon, chain, initial_dt, offset)
 
     return PreparedExplicitNonlinearDiagnostics(
-        initial_state=components.prepared.G0,
+        initial_state=init_G0,
         geometry=components.prepared.setup.geom,
         cache=components.prepared.cache,
         params=params,
@@ -1368,7 +1407,7 @@ def prepare_explicit_nonlinear_diagnostics_impl(
         resolved_diagnostics=resolved_diagnostics,
         fixed_dt=options.fixed_dt,
         cfl_scales=getattr(components.policies.time_step_policy, "cfl_scales", None),
-        cover_mask=components.cover_mask,
+        cover_mask=cover_mask,
     )
 
 
@@ -1433,66 +1472,7 @@ def _integrate_nonlinear_explicit_diagnostics_impl(
 def _pack_resolved_diagnostics(
     resolved_t: tuple[np.ndarray, ...],
 ) -> ResolvedDiagnostics:
-    return ResolvedDiagnostics(
-        Phi2_kxt=resolved_t[0],
-        Phi2_kyt=resolved_t[1],
-        Phi2_kxkyt=resolved_t[2],
-        Phi2_zt=resolved_t[3],
-        Phi2_zonal_t=resolved_t[4],
-        Phi2_zonal_kxt=resolved_t[5],
-        Phi2_zonal_zt=resolved_t[6],
-        Phi_zonal_mode_kxt=resolved_t[7],
-        Phi_zonal_line_kxt=resolved_t[8],
-        Wg_kxst=resolved_t[9],
-        Wg_kyst=resolved_t[10],
-        Wg_kxkyst=resolved_t[11],
-        Wg_zst=resolved_t[12],
-        Wg_lmst=resolved_t[13],
-        Wphi_kxst=resolved_t[14],
-        Wphi_kyst=resolved_t[15],
-        Wphi_kxkyst=resolved_t[16],
-        Wphi_zst=resolved_t[17],
-        Wapar_kxst=resolved_t[18],
-        Wapar_kyst=resolved_t[19],
-        Wapar_kxkyst=resolved_t[20],
-        Wapar_zst=resolved_t[21],
-        HeatFlux_kxst=resolved_t[22],
-        HeatFlux_kyst=resolved_t[23],
-        HeatFlux_kxkyst=resolved_t[24],
-        HeatFlux_zst=resolved_t[25],
-        HeatFluxES_kxst=resolved_t[26],
-        HeatFluxES_kyst=resolved_t[27],
-        HeatFluxES_kxkyst=resolved_t[28],
-        HeatFluxES_zst=resolved_t[29],
-        HeatFluxApar_kxst=resolved_t[30],
-        HeatFluxApar_kyst=resolved_t[31],
-        HeatFluxApar_kxkyst=resolved_t[32],
-        HeatFluxApar_zst=resolved_t[33],
-        HeatFluxBpar_kxst=resolved_t[34],
-        HeatFluxBpar_kyst=resolved_t[35],
-        HeatFluxBpar_kxkyst=resolved_t[36],
-        HeatFluxBpar_zst=resolved_t[37],
-        ParticleFlux_kxst=resolved_t[38],
-        ParticleFlux_kyst=resolved_t[39],
-        ParticleFlux_kxkyst=resolved_t[40],
-        ParticleFlux_zst=resolved_t[41],
-        ParticleFluxES_kxst=resolved_t[42],
-        ParticleFluxES_kyst=resolved_t[43],
-        ParticleFluxES_kxkyst=resolved_t[44],
-        ParticleFluxES_zst=resolved_t[45],
-        ParticleFluxApar_kxst=resolved_t[46],
-        ParticleFluxApar_kyst=resolved_t[47],
-        ParticleFluxApar_kxkyst=resolved_t[48],
-        ParticleFluxApar_zst=resolved_t[49],
-        ParticleFluxBpar_kxst=resolved_t[50],
-        ParticleFluxBpar_kyst=resolved_t[51],
-        ParticleFluxBpar_kxkyst=resolved_t[52],
-        ParticleFluxBpar_zst=resolved_t[53],
-        TurbulentHeating_kxst=resolved_t[54],
-        TurbulentHeating_kyst=resolved_t[55],
-        TurbulentHeating_kxkyst=resolved_t[56],
-        TurbulentHeating_zst=resolved_t[57],
-    )
+    return ResolvedDiagnostics(*resolved_t[:58])
 
 
 def _sample_indices_with_final(length: int, stride: int) -> slice | np.ndarray:
@@ -1603,26 +1583,28 @@ def build_nonlinear_simulation_diagnostics(
     ) = diag
 
     if sample_indices is not None:
-        gamma_t = _sample_axis0(gamma_t, sample_indices)
-        omega_t = _sample_axis0(omega_t, sample_indices)
-        Wg_t = _sample_axis0(Wg_t, sample_indices)
-        Wphi_t = _sample_axis0(Wphi_t, sample_indices)
-        Wapar_t = _sample_axis0(Wapar_t, sample_indices)
-        heat_t = _sample_axis0(heat_t, sample_indices)
-        pflux_t = _sample_axis0(pflux_t, sample_indices)
-        turbulent_heat_t = _sample_axis0(turbulent_heat_t, sample_indices)
-        heat_s_t = _sample_axis0(heat_s_t, sample_indices)
-        pflux_s_t = _sample_axis0(pflux_s_t, sample_indices)
-        turbulent_heat_s_t = _sample_axis0(turbulent_heat_s_t, sample_indices)
-        phi_mode_t = _sample_axis0(phi_mode_t, sample_indices)
+        (
+            gamma_t,
+            omega_t,
+            Wg_t,
+            Wphi_t,
+            Wapar_t,
+            heat_t,
+            pflux_t,
+            turbulent_heat_t,
+            heat_s_t,
+            pflux_s_t,
+            turbulent_heat_s_t,
+            phi_mode_t,
+        ) = (_sample_axis0(arr, sample_indices) for arr in diag[:12])
         if resolved_diagnostics:
             resolved_t = _sample_resolved_axis0(
-                resolved_t,
-                sample_indices,
-                resolved_to_numpy=resolved_to_numpy,
+                resolved_t, sample_indices, resolved_to_numpy=resolved_to_numpy
             )
-        t = _sample_axis0(t, sample_indices)
-        dt_series = _sample_axis0(dt_series, sample_indices)
+        t, dt_series = (
+            _sample_axis0(t, sample_indices),
+            _sample_axis0(dt_series, sample_indices),
+        )
 
     resolved = _pack_resolved_diagnostics(resolved_t) if resolved_diagnostics else None
     return SimulationDiagnostics(
@@ -2350,11 +2332,10 @@ def integrate_nonlinear_explicit_diagnostics_state(
     resolved_diagnostics: bool = True,
     show_progress: bool = False,
     compile_cache: dict[Any, Any] | None = None,
+    _resolved_stride: int = 1,
+    _sample_offset: int = 0,
 ) -> tuple[jnp.ndarray, SimulationDiagnostics, jnp.ndarray, FieldState]:
-    """Return diagnostics and final state using the prepared reference graph.
-
-    A caller-owned compile cache reuses that graph between runtime chunks.
-    """
+    """Return diagnostics and final state using the prepared reference graph."""
 
     if method in _IMEX_METHODS:
         raise ValueError(
@@ -2366,22 +2347,23 @@ def integrate_nonlinear_explicit_diagnostics_state(
         return _integrate_nonlinear_explicit_diagnostics_impl(
             G0, grid, geom, params, dt, steps, **options
         )
+    if _resolved_stride > 1:
+        options = {**options, "_resolved_stride": _resolved_stride}
     prepared = _cached_explicit_diagnostics(
         G0, grid, geom, params, dt, steps, compile_cache, time_horizon, options
     )
-    return prepared.run(G0, time_horizon=time_horizon)
+    return prepared.run(G0, time_horizon=time_horizon, _sample_offset=_sample_offset)
 
 
 def _cached_explicit_diagnostics(
     G0, grid, geom, params, dt, steps, compile_cache, time_horizon, options
 ):
-    # Caller-owned cache: model and policy stay fixed for this trajectory.
-    # Only state, controller and horizon operands change between chunks.
     key = (
         int(steps),
         time_horizon is None,
         bool(options.get("show_progress", False)),
-        options.get("cfl_fac"),  # a retry at a smaller factor recompiles once
+        options.get("cfl_fac"),
+        int(options.get("_resolved_stride", 1)),
     )
     prepared = compile_cache.get(key)
     if prepared is None:
@@ -2403,17 +2385,26 @@ def _continue_nonlinear_diagnostics(
     dt,
     steps,
     time_horizon=None,
+    sample_offset=0,
     **options,
 ):
     """Continue a runtime chunk with its controller operand, without state mutation."""
 
+    sample_offset = options.pop("_sample_offset", sample_offset)
     prepared = _cached_explicit_diagnostics(
         G0, grid, geom, params, dt, steps, compile_cache, time_horizon, options
     )
+    state = (
+        jnp.asarray(G0)
+        if getattr(G0, "sharding", None) is not None
+        and not G0.sharding.is_fully_replicated
+        else project_to_linked_cover(jnp.asarray(G0), prepared.cover_mask)
+    )
     G_final, arrays, fields, dt_next = prepared._run_raw(
-        project_to_linked_cover(jnp.asarray(G0), prepared.cover_mask),
+        state,
         None if time_horizon is None else jnp.asarray(time_horizon),
         initial_dt=initial_dt,
+        sample_offset=sample_offset,
     )
     return prepared._finalize_arrays(G_final, arrays, fields), dt_next
 
@@ -2483,15 +2474,7 @@ def integrate_nonlinear_imex_diagnostics(
     show_progress: bool = False,
     return_solve_stats: bool = False,
 ) -> tuple[Any, ...]:
-    """IMEX nonlinear integrator with runtime diagnostics.
-
-    Returns ``(t, diagnostics)``, or ``(t, diagnostics, stats)`` with
-    ``return_solve_stats=True``. The scan cannot raise on a starved inner
-    budget, so ``stats``
-    (:class:`~gkx.solvers.linear.implicit.ImplicitSolveStats`) is this route's
-    convergence channel; a host-side caller turns it into a refusal with
-    :func:`~gkx.solvers.linear.implicit.require_converged_implicit_solves`.
-    """
+    """IMEX nonlinear integrator with runtime diagnostics (and optional stats)."""
 
     options = _options_from_scope(locals(), _IMEX_DIAGNOSTIC_OPTION_KEYS)
     return integrate_imex_nonlinear_diagnostics_impl(
@@ -2534,13 +2517,7 @@ def _warn_if_window_exceeds_divergence_knee(
 
 
 class ShearedTransportTrace(NamedTuple):
-    """Final state and compact heat-flux history from a sheared run.
-
-    ``solve_stats`` is the convergence summary of every implicit GMRES solve of
-    a ``method="imex"`` run, and is populated only when the caller asked for it
-    with ``return_solve_stats=True``; it stays ``None`` for explicit methods and
-    for runs that did not ask, so a graph that does not read it is unchanged.
-    """
+    """Final state, compact heat-flux history, and optional IMEX solve stats."""
 
     final_state: jnp.ndarray
     time: jnp.ndarray
