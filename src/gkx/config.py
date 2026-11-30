@@ -181,7 +181,10 @@ class TimeConfig:
     cfl: float = 0.9
     cfl_fac: float | None = None
     nstep_restart: int | None = None
-    collision_split: bool = False
+    # None: the explicit steppers apply the collision operator once per step.
+    collision_split: bool | None = None
+    # Explicit steppers: apply the split collision operator every N steps.
+    collision_interval: int = 1
     collision_scheme: str = "implicit"
     collision_operator: str = "landau"
     compressed_real_fft: bool = True
@@ -191,8 +194,8 @@ class TimeConfig:
     # physical-time heat-flux detector says saturated (t_max is the hard cap);
     # "t_max" integrates the full horizon. Linear runs ignore these keys.
     run_to: str = "saturation"
-    saturation_rel_sem: float = 0.10
-    saturation_t_min: float | None = None  # None: min(800, 0.95 t_max)
+    saturation_rel_sem: float = 0.05
+    saturation_t_min: float | None = None  # None: min(300, 0.95 t_max)
     saturation_drift_rel: float = 0.10
     damp_ends_rate: float | None = None
 
@@ -539,8 +542,14 @@ class RuntimePhysicsConfig:
     adiabatic_ions: bool = False
     tau_e: float = 1.0
     beta: float = 0.0
+    exb_shear: float = 0.0
+    zonal_flow: Any = ()
     collisions: bool = True
     hypercollisions: bool = True
+
+    def __post_init__(self) -> None:
+        if isinstance(self.zonal_flow, list):  # a TOML list round-trips as a tuple
+            object.__setattr__(self, "zonal_flow", tuple(self.zonal_flow))
 
     def to_dict(self) -> Dict[str, Any]:
         return asdict(self)
@@ -1062,6 +1071,9 @@ class RuntimeConfig:
             errors.append("a case needs at least one kinetic species")
         if bool(self.physics.linear) and bool(self.physics.nonlinear):
             errors.append("physics.linear and physics.nonlinear cannot both be true")
+        flow = self.physics.exb_shear != 0.0 or len(self.physics.zonal_flow)
+        if flow and not self.physics.nonlinear:
+            errors.append("exb_shear or zonal_flow needs physics.nonlinear = true")
         laguerre_sink_declared = any(
             float(getattr(self.collisions, name)) != 0.0
             for name in ("nu_hyper_l", "nu_hyper_lm")
@@ -1080,8 +1092,13 @@ class RuntimeConfig:
             errors.append("time.dt must be positive")
         if float(self.time.t_max) <= 0.0:
             errors.append("time.t_max must be positive")
-        if self.geometry.model == "vmec" and not self.geometry.vmec_file:
-            errors.append("geometry.model = 'vmec' requires geometry.vmec_file")
+        if (
+            self.geometry.model in {"vmec", "desc", "gvec"}
+            and not self.geometry.vmec_file
+        ):
+            errors.append(
+                f"geometry.model = '{self.geometry.model}' requires geometry.vmec_file"
+            )
         errors.extend(field_line_errors(self))
         if errors:
             raise ValueError("invalid case: " + "; ".join(errors))
