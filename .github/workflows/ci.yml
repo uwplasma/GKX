@@ -596,10 +596,13 @@ jobs:
           JAX_ENABLE_X64: "true"
           GKX_X64: "1"
         run: |
-          pytest -q -n 2 -o addopts= -m slow --durations=0 tests --ignore=tests/unit/parallel
+          # Both runs report even when the first fails.
+          rc=0
+          pytest -q -n 2 -o addopts= -m slow --durations=0 tests --ignore=tests/unit/parallel || rc=$?
           # The device tests need four logical CPU devices.
           XLA_FLAGS=--xla_force_host_platform_device_count=4 \
-            pytest -q -n 2 -o addopts= -m slow --durations=0 tests/unit/parallel
+            pytest -q -n 2 -o addopts= -m slow --durations=0 tests/unit/parallel || rc=$?
+          exit "$rc"
 
   nightly-full:
     if: github.event_name == 'workflow_dispatch' && inputs.run_nightly
