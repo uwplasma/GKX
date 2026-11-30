@@ -929,6 +929,7 @@ def _attach_chain_implicit_linear(
         return rhs_fn(state)
 
     rhs_with_chain_linear.chain_implicit_linear = chain_linear  # type: ignore[attr-defined]
+
     # Host-side, for ImexDtControl (the RHS without the chain operand).
     def host_rhs(state: jnp.ndarray) -> Any:
         dG, fields = rhs_fn(state)
@@ -955,7 +956,9 @@ def _build_explicit_scan_closures(
         rows, nkx = cache.ky.size, cache.kx.size
         nyc, nx = full.cache.ky.size, full.cache.kx.size
         cut = partial(jax.tree.map, partial(kept_block, rows=rows, nkx=nkx))
-        project = prepared.project_state  # also cuts a full-grid state (host dt control)
+        project = (
+            prepared.project_state
+        )  # also cuts a full-grid state (host dt control)
         prepared = replace(
             prepared,
             cache=cache,
@@ -1187,11 +1190,9 @@ def _kept_block_holds_the_run(
         return False
     if isinstance(G0, jax.core.Tracer):
         return bool(cache.linked_indices)  # linked: the cover projection zeroed it
-    nx, rows, nkx = cache.kx.size, kept_rows(cache.ny_full), 1 + 2 * ((cache.kx.size - 1) // 3)
-    block = pad_kept_block(
-        kept_block(G0, rows=rows, nkx=nkx), rows=cache.ky.size, nx=nx
-    )
-    return bool(jnp.array_equal(block, G0))
+    nx, ny = cache.kx.size, cache.ky.size
+    block = kept_block(G0, rows=kept_rows(cache.ny_full), nkx=1 + 2 * ((nx - 1) // 3))
+    return bool(jnp.array_equal(pad_kept_block(block, rows=ny, nx=nx), G0))
 
 
 def _run_explicit_scan_components(
