@@ -791,6 +791,23 @@ def write_netcdf_restart_state(
     return out
 
 
+def load_netcdf_restart_dt(path: str | Path) -> float | None:
+    """Return the adaptive controller's next step stored in a restart file.
+
+    ``None`` for a file without it (GX files and earlier GKX files), which
+    resume from the deck's first step as before.
+    """
+
+    if Path(path).suffix.lower() != ".nc":
+        return None
+    from netCDF4 import Dataset
+
+    with Dataset(Path(path), "r") as root:
+        if "dt_next" not in root.variables:
+            return None
+        return float(root.variables["dt_next"][...])
+
+
 def load_netcdf_restart_state(
     path: str | Path,
     *,
@@ -997,6 +1014,7 @@ __all__ = [
     "_write_csv",
     "_write_json",
     "_write_state",
+    "load_netcdf_restart_dt",
     "load_netcdf_restart_state",
     "load_nonlinear_netcdf_diagnostics",
     "validate_finite_array",

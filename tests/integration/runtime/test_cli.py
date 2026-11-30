@@ -2166,7 +2166,15 @@ def test_set_overrides_replace_deck_values(tmp_path):
     assert load_toml(deck)["run"]["Nl"] == 4
 
 
-def _restart_cli(deck: Path, out: Path, steps: int, *, x64: bool) -> None:
+def _restart_cli(
+    deck: Path,
+    out: Path,
+    steps: int,
+    *,
+    x64: bool,
+    method: str = "rk3",
+    dt: str = "0.05",
+) -> None:
     import os
     import subprocess
 
@@ -2177,7 +2185,7 @@ def _restart_cli(deck: Path, out: Path, steps: int, *, x64: bool) -> None:
         env.update(JAX_ENABLE_X64="true", GKX_X64="1")
     env["PYTHONPATH"] = str(Path(__import__("gkx").__file__).parents[1])
     cmd = [sys.executable, "-m", "gkx.cli", "run", "--config", str(deck)]
-    cmd += ["--method", "rk3", "--dt", "0.05", "--steps", str(steps)]
+    cmd += ["--method", method, "--dt", dt, "--steps", str(steps)]
     cmd += ["--out", str(out), "--no-plots", "--no-progress"]
     subprocess.run(cmd, env=env, check=True, capture_output=True, timeout=600)
 
@@ -2205,3 +2213,26 @@ def test_cli_split_restart_equals_uninterrupted_run(tmp_path: Path, x64: bool) -
     g = [Dataset(tmp_path / leg / "run.restart.nc")["G"][:] for leg in ("one", "two")]
     np.testing.assert_array_equal(g[1], g[0])
     assert g[0].dtype == (np.float64 if x64 else np.float32)
+
+
+def test_cli_split_adaptive_restart_equals_uninterrupted_run(tmp_path: Path) -> None:
+    """An adaptive rk4-pi run split 20 + 20 through the restart file is the 40-step run.
+
+    The controller's next step travels in the file; without it the resumed leg
+    re-derives its first step from the CFL limit and the two runs part there.
+    """
+
+    from netCDF4 import Dataset
+
+    deck = tmp_path / "case.toml"
+    deck.write_text(
+        (REPO_ROOT / "examples/03_nonlinear_tokamak/case.toml").read_text()
+        + "save_for_restart = true\nrestart_if_exists = true\n"
+    )
+    pi = dict(x64=True, method="rk4-pi", dt="0.5")
+    _restart_cli(deck, tmp_path / "one" / "run.out.nc", 40, **pi)
+    for _ in range(2):
+        _restart_cli(deck, tmp_path / "two" / "run.out.nc", 20, **pi)
+    files = [Dataset(tmp_path / leg / "run.restart.nc") for leg in ("one", "two")]
+    np.testing.assert_array_equal(files[1]["G"][:], files[0]["G"][:])
+    np.testing.assert_array_equal(files[1]["dt_next"][:], files[0]["dt_next"][:])
