@@ -836,14 +836,7 @@ def _nonlinear_cfg(
             boundary="periodic",
             ky_layout=ky_layout,
         ),
-        time=TimeConfig(
-            t_max=0.2,
-            dt=0.01,
-            method="rk2",
-            sample_stride=1,
-            diagnostics=False,
-            fixed_dt=True,
-        ),
+        time=TimeConfig(t_max=0.2, dt=0.01, method="rk2", sample_stride=1),
         geometry=GeometryConfig(q=1.4, s_hat=0.8, epsilon=0.18, R0=2.77778),
         init=InitializationConfig(
             init_field="density", init_amp=1.0e-8, gaussian_init=False
