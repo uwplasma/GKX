@@ -1544,7 +1544,10 @@ def test_linked_fft_gather_paths_match_scatter_for_derivative_and_abs() -> None:
     assert jnp.allclose(abs_gather, abs_scatter, atol=1.0e-5)
 
 
-def test_grad_z_linked_fft_restores_negative_ky_rows_by_conjugate_symmetry() -> None:
+@pytest.mark.parametrize("operator", ["grad", "abs"])
+def test_linked_fft_restores_negative_ky_rows_by_conjugate_symmetry(
+    operator: str,
+) -> None:
     ny, nx, nz = 8, 4, 8
     z = jnp.linspace(0.0, 2.0 * jnp.pi, nz, endpoint=False)
     dz = z[1] - z[0]
@@ -1554,35 +1557,14 @@ def test_grad_z_linked_fft_restores_negative_ky_rows_by_conjugate_symmetry() -> 
     kx_neg = jnp.asarray([0, 3, 2, 1], dtype=jnp.int32)
     f = f.at[7, :, :].set(jnp.conj(jnp.take(f[1], kx_neg, axis=0)))
 
-    idx_map = jnp.asarray([[1, 1 + ny]], dtype=jnp.int32)
-    kz_link = 2.0 * jnp.pi * jnp.fft.fftfreq(2 * nz, d=dz)
-    out = grad_z_linked_fft(
-        f,
-        dz=dz,
-        linked_indices=(idx_map,),
-        linked_kz=(kz_link,),
-    )
-
-    assert jnp.max(jnp.abs(out[7])) > 0.0
-    assert jnp.allclose(out[7], jnp.conj(jnp.take(out[1], kx_neg, axis=0)), atol=1.0e-5)
-
-
-def test_abs_z_linked_fft_restores_negative_ky_rows_by_conjugate_symmetry() -> None:
-    ny, nx, nz = 8, 4, 8
-    z = jnp.linspace(0.0, 2.0 * jnp.pi, nz, endpoint=False)
-    f = jnp.zeros((ny, nx, nz), dtype=jnp.complex64)
-    f = f.at[1, 0, :].set(jnp.exp(1j * z))
-    f = f.at[1, 1, :].set((1.0 + 0.25j) * jnp.exp(1j * 2.0 * z))
-    kx_neg = jnp.asarray([0, 3, 2, 1], dtype=jnp.int32)
-    f = f.at[7, :, :].set(jnp.conj(jnp.take(f[1], kx_neg, axis=0)))
-
-    idx_map = jnp.asarray([[1, 1 + ny]], dtype=jnp.int32)
-    kz_link = 2.0 * jnp.pi * jnp.fft.fftfreq(2 * nz, d=z[1] - z[0])
-    out = abs_z_linked_fft(
-        f,
-        linked_indices=(idx_map,),
-        linked_kz=(kz_link,),
-    )
+    linked = {
+        "linked_indices": (jnp.asarray([[1, 1 + ny]], dtype=jnp.int32),),
+        "linked_kz": (2.0 * jnp.pi * jnp.fft.fftfreq(2 * nz, d=dz),),
+    }
+    if operator == "grad":
+        out = grad_z_linked_fft(f, dz=dz, **linked)
+    else:
+        out = abs_z_linked_fft(f, **linked)
 
     assert jnp.max(jnp.abs(out[7])) > 0.0
     assert jnp.allclose(out[7], jnp.conj(jnp.take(out[1], kx_neg, axis=0)), atol=1.0e-5)

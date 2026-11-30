@@ -2983,11 +2983,20 @@ def test_run_adaptive_runtime_chunk_loop_keeps_exact_terminal_sample_with_stride
     np.testing.assert_allclose(np.asarray(result.fields.phi), [2.0 + 0.0j])
 
 
-def test_run_adaptive_runtime_chunk_loop_rejects_horizon_overshoot() -> None:
-    with pytest.raises(RuntimeError, match="must honor remaining_time"):
+@pytest.mark.parametrize(
+    ("t_end", "t_max", "match"),
+    [(0.8, 1.2, "must honor remaining_time"), (0.0, 1.0, "made no time-step progress")],
+    ids=["horizon_overshoot", "stalled_time_progress"],
+)
+def test_run_adaptive_runtime_chunk_loop_rejects_bad_chunk_time(
+    t_end: float, t_max: float, match: str
+) -> None:
+    with pytest.raises(RuntimeError, match=match):
         run_adaptive_runtime_chunk_loop(
-            integrate_chunk=lambda _show_progress, _remaining_time: _chunk([0.8], 1.0),
-            t_max=1.2,
+            integrate_chunk=lambda _show_progress, _remaining_time: _chunk(
+                [t_end], 1.0 if t_end else 0.0
+            ),
+            t_max=t_max,
             chunk_steps=8,
             label="test",
         )
@@ -3004,16 +3013,6 @@ def test_run_adaptive_runtime_chunk_loop_retries_a_rejected_only_chunk() -> None
     )
     np.testing.assert_allclose(np.asarray(result.diagnostics.t), [1.0])
     np.testing.assert_allclose(np.asarray(result.state), [2.0])
-
-
-def test_run_adaptive_runtime_chunk_loop_rejects_stalled_time_progress() -> None:
-    with pytest.raises(RuntimeError, match="made no time-step progress"):
-        run_adaptive_runtime_chunk_loop(
-            integrate_chunk=lambda _show_progress, _remaining_time: _chunk([0.0], 0.0),
-            t_max=1.0,
-            chunk_steps=8,
-            label="test",
-        )
 
 
 def test_run_adaptive_runtime_chunk_loop_rejects_nonfinite_diagnostics() -> None:
