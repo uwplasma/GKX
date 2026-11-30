@@ -3416,6 +3416,26 @@ def test_resume_with_same_deck_stops_at_absolute_t_max(
     assert np.asarray(load_nonlinear_netcdf_diagnostics(out_path).t).size == saved.size
 
 
+def test_resumed_saturation_check_keeps_the_absolute_horizon() -> None:
+    """A run resumed at t = 900 with t_max = 1000 keeps the floor and window of
+    the uninterrupted run (shortest window 250), so a flat 100-long tail is not
+    called saturated; checked against the remaining interval it would be."""
+
+    from gkx.workflows.nonlinear import _saturation_check
+
+    base = _base_runtime_cfg()
+    full = replace(base, time=replace(base.time, t_max=1000.0, run_to="saturation"))
+    left = replace(full, time=replace(full.time, t_max=100.0))  # as the runner resumes
+    t = np.linspace(0.0, 100.0, 401)
+    q = np.random.default_rng(0).lognormal(0.0, 0.1, t.size)
+
+    resumed = _saturation_check(left, (900.0, 1000.0))(t, q, True)
+    uninterrupted = _saturation_check(full)(t + 900.0, q, True)
+    assert not resumed["saturated"]
+    assert resumed["status"] == uninterrupted["status"]
+    assert _saturation_check(left)(t, q, True)["saturated"]
+
+
 def _linked_intake_cfg(boundary: str) -> RuntimeConfig:
     """A small linked (or periodic) deck whose chains leave kx rows uncovered."""
 
