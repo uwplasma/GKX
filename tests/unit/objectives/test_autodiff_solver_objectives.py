@@ -42,8 +42,6 @@ from gkx.diagnostics.quasilinear_transport import (
 )
 import sys
 from types import SimpleNamespace
-import ast
-import py_compile
 import re
 
 
@@ -1126,6 +1124,38 @@ def test_solver_growth_rate_from_geometry_has_finite_fd_checked_gradient() -> No
     np.testing.assert_allclose(grad_ad, np.asarray(grad_fd), rtol=rtol, atol=atol)
 
 
+def test_summed_ky_growth_rate_forward_gradient_and_descent_step() -> None:
+    """The objective of examples/10_vmex_optimization on a two-parameter geometry.
+
+    The forward-mode gradient of a growth rate summed over two ky matches central
+    differences, and one normalized gradient step lowers the sum.
+    """
+
+    theta = jnp.linspace(-jnp.pi, jnp.pi, 8, endpoint=False)
+
+    def objective(x: jnp.ndarray) -> jnp.ndarray:
+        geom = gkx.flux_tube_geometry_from_mapping(
+            solver_ready_geometry_mapping(x, theta), validate_finite=False
+        )
+        return sum(
+            solver_growth_rate_from_geometry(
+                geom, n_laguerre=2, n_hermite=3, ny=6, selected_ky_index=k
+            )
+            for k in (1, 2)
+        )
+
+    x = default_solver_geometry_design_params()
+    value = objective(x)
+    grad = np.asarray(jax.jacfwd(objective)(x))
+    step = 1.0e-2
+    fd = [
+        float(objective(x + step * e) - objective(x - step * e)) / (2 * step)
+        for e in jnp.eye(2, dtype=x.dtype)
+    ]
+    np.testing.assert_allclose(grad, fd, rtol=5.0e-2, atol=1.0e-3)
+    assert float(objective(x - 0.05 * grad / np.linalg.norm(grad))) < float(value)
+
+
 def test_solver_linear_operator_matrix_matches_growth_rate_path() -> None:
     theta = jnp.linspace(-jnp.pi, jnp.pi, 4, endpoint=False)
     geom = gkx.flux_tube_geometry_from_mapping(
@@ -1385,24 +1415,6 @@ def test_public_optimization_examples_exclude_reduced_synthetic_workflows() -> N
     assert not any(name.startswith("stellarator_itg_") for name in names)
     assert "_stellarator_itg_plotting.py" not in names
     assert "compare_stellarator_itg_optimizations.py" not in names
-
-
-def test_public_optimization_examples_keep_editable_constant_style() -> None:
-    examples = REPO_ROOT / "examples" / "10_vmex_optimization"
-    optimizer_scripts = {"run.py"}
-    for script in sorted(examples.glob("*.py")):
-        text = script.read_text(encoding="utf-8")
-        assert "argparse" not in text
-        assert "def main(" not in text
-        assert "def _main(" not in text
-        assert 'if __name__ == "__main__"' not in text
-        if script.name in optimizer_scripts:
-            assert "s_index=7" in text
-            assert "alpha=0.0" in text
-            assert "A_OVER_LT, A_OVER_LN = 3.0, 1.0" in text
-            assert "WINDOW_STEPS" in text
-        else:
-            raise AssertionError(f"unexpected optimization example {script.name}")
 
 
 # ---- from test_vmec_transport_objectives.py ----
@@ -1786,95 +1798,21 @@ EXAMPLES = ROOT / "examples" / "10_vmex_optimization"
 QA_SCRIPT = EXAMPLES / "run.py"
 
 
-def test_vmex_style_qa_script_appends_physical_autodiff_transport() -> None:
-    text = QA_SCRIPT.read_text(encoding="utf-8")
-
-    py_compile.compile(str(QA_SCRIPT), doraise=True)
-    assert "argparse" not in text
-    assert "MAX_MODES, MAX_NFEV = [1, 2, 3, 4, 5]" in text
-    assert "SEED_PERTURBATION = 0.01" in text
-    assert "ASPECT_TARGET, IOTA_TARGET = 6.0, 0.42" in text
-    assert "am=np.zeros_like(inp.am), pres_scale=0.0" in text
-    assert "A_OVER_LT, A_OVER_LN = 3.0, 1.0" in text
-    assert "kpar_scale=local_geometry.gradpar_value" in text
-    assert "p_hyper_m=float(min(20, max(NM // 2, 1)))" in text
-    assert "gkx.integrate_nonlinear(" in text
-    assert "gkx.nonlinear_heat_flux_window(" in text
-    assert 'implicit_jacobian_method="auto"' in text
-    assert "objective_function_terms = [" in text
-    assert "(qs, 0.0, QA_PRIORITY)," in text
-    assert "(opt.aspect_ratio, ASPECT_TARGET, ASPECT_PRIORITY)," in text
-    assert "(opt.mean_iota, IOTA_TARGET, IOTA_PRIORITY)," in text
-    assert "(turbulent_transport, 0.0, transport_weight)," in text
-    assert "result = least_squares(" in text
-    assert "def report(label, local_equilibrium):" in text
-    nodes = [
-        node
-        for node in ast.parse(text).body
-        if getattr(node, "name", None) == "initial_state"
-        or any(getattr(t, "id", None) == "grid" for t in getattr(node, "targets", ()))
-    ]
-    scope = dict(gkx=gkx, jnp=jnp, NX=8, NY=8, NZ=8, NL=2, NM=4)
-    module = ast.Module(body=nodes, type_ignores=[])
-    exec(compile(module, str(QA_SCRIPT), "exec"), scope)
-    state, grid = np.asarray(scope["initial_state"]()), scope["grid"]
-    assert state.shape[-3:] == (grid.ky.size, grid.kx.size, grid.z.size)
-    reverse = (-np.arange(8)) % 8
-    partner = np.take(np.take(state, reverse, axis=-3), reverse, axis=-2)
-    np.testing.assert_array_equal(state, np.conj(partner))
-
-
-def test_docs_link_the_runnable_qa_autodiff_example() -> None:
-    for path in (ROOT / "README.md", ROOT / "docs/stellarator_optimization.rst"):
+def test_docs_scope_the_vmex_example_as_a_linear_proxy() -> None:
+    for path in (
+        ROOT / "README.md",
+        ROOT / "docs/stellarator_optimization.rst",
+        ROOT / "docs/examples.rst",
+        ROOT / "docs/tutorials.rst",
+    ):
         assert "examples/10_vmex_optimization/run.py" in path.read_text(
             encoding="utf-8"
-        )
-    examples_readme = (EXAMPLES / "README.md").read_text(encoding="utf-8")
-    assert "[run.py](run.py)" in examples_readme
-    assert QA_SCRIPT.is_file()
-    assert "exact discrete differentiation" in re.sub(r"\s+", " ", examples_readme)
-
-
-def test_docs_scope_vmex_transport_optimizer_claims() -> None:
-    docs = [
-        ROOT / "README.md",
-        ROOT / "docs" / "stellarator_optimization.rst",
-        EXAMPLES / "README.md",
-    ]
-    for path in docs:
-        text = path.read_text(encoding="utf-8")
-        normalized = re.sub(r"\s+", " ", text)
-        assert "transport" in text, path
-        assert "nonlinear" in text, path
-        assert "post-saturation" in normalized, path
-
-
-def test_qa_example_keeps_the_input_needed_to_reproduce_the_workflow() -> None:
-    import ast
-
-    script = QA_SCRIPT.read_text(encoding="utf-8")
-    seed = "input.minimal_seed_nfp2"
-    assert seed in script
-    assert (ROOT / "examples/vmec" / seed).is_file()
-    tree = ast.parse(script)
-    assert any(
-        isinstance(node, ast.Call)
-        and isinstance(node.func, ast.Attribute)
-        and node.func.attr == "from_file"
-        for node in ast.walk(tree)
-    )
-
-
-def test_optimization_examples_document_user_customization_knobs() -> None:
-    examples_readme = (EXAMPLES / "README.md").read_text(encoding="utf-8")
-
-    assert "QA nonlinear transport" in examples_readme
-    assert "A_OVER_LT" in examples_readme
-    assert "A_OVER_LN" in examples_readme
-    assert "SATURATION_STEPS" in examples_readme
-    assert "WINDOW_STEPS" in examples_readme
-    assert "objective_function_terms" in examples_readme
-    assert "least_squares" in examples_readme
+        ), path
+    readme = re.sub(r"\s+", " ", (EXAMPLES / "README.md").read_text(encoding="utf-8"))
+    assert "[run.py](run.py)" in readme
+    assert "not turbulent transport" in readme
+    assert "not converged growth rates" in readme
+    assert sorted(p.name for p in EXAMPLES.iterdir()) == ["README.md", "run.py"]
 
 
 def test_readme_scopes_qa_claims_to_finite_window_derivatives() -> None:

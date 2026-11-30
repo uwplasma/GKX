@@ -161,8 +161,8 @@ lengths; assess a design change with independent long simulations
 
 [VMEX](https://github.com/uwplasma/vmex) composes its equilibrium derivative
 with GKX objectives in stellarator shape optimization; the
-[optimization example](examples/10_vmex_optimization/run.py) combines heat flux
-with equilibrium constraints. Quasilinear flux requires calibration and
+[optimization example](examples/10_vmex_optimization/run.py) lowers a linear
+growth rate at fixed aspect ratio and mean iota in about a minute on a laptop. Quasilinear flux requires calibration and
 held-out nonlinear validation before it supports an absolute transport
 prediction ([quasilinear](docs/quasilinear.rst),
 [stellarator optimization](docs/stellarator_optimization.rst)).

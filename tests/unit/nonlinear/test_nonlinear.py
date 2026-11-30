@@ -2166,9 +2166,6 @@ from gkx.operators.nonlinear.policies import (
 from gkx.operators.nonlinear.projection import (
     _make_hermitian_projector,
 )
-from gkx.solvers.nonlinear.diagnostics import (
-    DIVERGENCE_KNEE_STEPS,
-)
 from gkx.solvers.nonlinear.transport_window import (
     integrate_nonlinear_sheared,
     integrate_nonlinear_sheared_transport,
@@ -3635,20 +3632,6 @@ def test_window_at_or_below_the_knee_is_silent(case_grid, recwarn):
     _short_window(case_grid, divergence_knee_steps=2)
     _short_window(case_grid)
     assert not [w for w in recwarn if "divergence knee" in str(w.message)]
-
-
-def test_shipped_optimization_example_stays_at_or_below_the_knee():
-    """The QA example's window is the reason the guard exists; pin it."""
-
-    import re
-    from pathlib import Path
-
-    source = (
-        Path(__file__).resolve().parents[3] / "examples" / "10_vmex_optimization/run.py"
-    ).read_text()
-    match = re.search(r"WINDOW_STEPS\s*=\s*([\d_]+)", source)
-    assert match is not None
-    assert int(match.group(1).replace("_", "")) <= DIVERGENCE_KNEE_STEPS
 
 
 # --- Q29: the sheared IMEX route carries the same solve status ----------------
