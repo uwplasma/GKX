@@ -246,7 +246,11 @@ def estimate_resolution(
     target_error: str = "standard",
     deck_path: str | Path | None = None,
 ) -> dict[str, Any]:
-    """Estimate the minimum adequate grid for one VMEC/VMEX equilibrium."""
+    """Estimate the minimum adequate grid for one VMEC/VMEX equilibrium.
+
+    The line length comes from ``geometry.npol``; ``grid.zp`` has no effect on a
+    VMEC line.
+    """
 
     cfg, _ = load_runtime_from_toml(
         deck_path if deck_path is not None else default_wout_deck_path()
