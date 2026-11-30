@@ -187,7 +187,8 @@ reason = "The CFL estimate, the one-step kernels and the linear explicit drivers
 
 [[complexity_policy.exceptions]]
 path = "artifacts/nonlinear_netcdf.py"
-baseline_lines = 1183
+# 1183 -> 1187: NetCDF units table and its writer call.
+baseline_lines = 1187
 target_lines = 1000
 reason = "One NetCDF schema owner keeps dimensions, geometry, diagnostics, restart, and final-field variables consistent; reduce helper repetition without splitting the schema again."
 
@@ -270,7 +271,8 @@ recursive = true
 # 70561 -> 70576: VMEC ntheta counts the whole line.
 # 70576 -> 70586: a VMEC line with under 16 points per turn warns.
 # 70561 -> 70580: [[species]] keys and values checked at load.
-baseline = 70605
+# 70605 -> 70781: NetCDF units table and its writer call.
+baseline = 70781
 target = 45000
 
 [[line_budget_policy.counts]]
