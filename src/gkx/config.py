@@ -333,9 +333,8 @@ class GeometryConfig:
         }
         for name, value in values.items():
             object.__setattr__(self, name, value)
-        finite = ("q", "s_hat", "epsilon", "R0", "rhoc")
-        for name in (*finite, "shift", "akappa", "akappri", "tri", "tripri"):
-            if not math.isfinite(values[name]):
+        for name in "q s_hat epsilon R0 rhoc shift akappa akappri tri tripri".split():
+            if not math.isfinite(float(values[name])):  # type: ignore[arg-type]
                 raise ValueError(f"geometry.{name} must be finite, got {values[name]}")
         if q == 0.0:
             raise ValueError("geometry.q must be nonzero")
