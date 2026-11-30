@@ -260,6 +260,15 @@ in machine-readable form. ``gkx plot`` reads it back, so a re-plot shades the
 same window the run reported rather than falling back to the second half of
 the trace.
 
+``gkx run`` also writes the deck as it ran, with flag overrides folded in, to
+``<base>.resolved.toml``; rerunning it (with ``--out`` set elsewhere) gives the
+same physics values bit for bit on CPU. The summary's ``provenance`` block, and
+the root attributes of ``<base>.out.nc``, record the GKX, JAX, jaxlib and
+SOLVAX versions, ``jax_enable_x64``, the device kind and count, the command
+line (home directory written ``~``), the wall time and ``os.getloadavg()``.
+Neither the user name nor the host name is recorded. The command, wall time and
+load differ between two runs of the same deck.
+
 To re-render a saved bundle later, or to look at a GX run with the same
 command:
 

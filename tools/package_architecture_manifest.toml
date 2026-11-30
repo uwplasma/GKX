@@ -270,7 +270,8 @@ recursive = true
 # 70561 -> 70576: VMEC ntheta counts the whole line.
 # 70576 -> 70586: a VMEC line with under 16 points per turn warns.
 # 70561 -> 70580: [[species]] keys and values checked at load.
-baseline = 70605
+# 70605 -> 70725: run provenance and resolved deck.
+baseline = 70725
 target = 45000
 
 [[line_budget_policy.counts]]
