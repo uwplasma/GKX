@@ -202,13 +202,12 @@ parameter path, and autodiff against finite-difference Jacobians
 .. code-block:: bash
 
    pip install vmex
-   python examples/10_vmex_optimization/run.py   # set WIRING_RUN = True first for a tiny CPU check
+   python examples/10_vmex_optimization/run.py
 
-Adds the nonlinear heat flux, differentiated through a post-saturation window,
-to a VMEX quasi-axisymmetry objective and optimizes the boundary in stages. It
-prints each stage's terms and writes ``summary.json``, the optimized input and
-``wout``. The default ladder is a GPU research run; :doc:`stellarator_optimization`
-states the scope of the result.
+Lowers the summed linear ITG growth rate of a QA equilibrium over a few
+boundary coefficients at fixed aspect ratio and mean iota, after checking one
+Jacobian column against finite differences. About a minute on a laptop CPU;
+see :doc:`stellarator_optimization`.
 
 11. Parallel scans
 ------------------

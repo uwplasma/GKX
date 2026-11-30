@@ -1169,8 +1169,7 @@ Decision.
   ``tools/comparison/fixtures/parity``; the fixed-step KBM replays of
   ``benchmarks/cases/kbm_nonlinear*.toml`` (recorded at 0.1, CFL margin gated
   in ``tests/release``); the explicit pins of ``examples/05_kinetic_electrons``
-  (the step comparison); ``examples/10_vmex_optimization`` (recorded campaign);
-  and rate 0 where the case has no field-line ends or no layer (zonal and
+  (the step comparison); and rate 0 where the case has no field-line ends or no layer (zonal and
   periodic decks, the electron-scale ETG and the provisional TEM deck).
 
 Linear time stepping. Resolution as listed, default precision, laptop CPU,
