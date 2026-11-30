@@ -1,8 +1,29 @@
 """Route nonlinear parallel policy without dropping requested behavior.
 
 ``species_hermite`` uses the production species x Hermite mesh, replicating
-Laguerre, perpendicular, and parallel spatial axes across explicit steppers
-with conserving collisions, adaptive chunks, saturation checks, and ``strict_identity``.
+Laguerre, perpendicular and parallel spatial axes. Auto mode selects the
+largest compatible subset of the device budget; explicit counts raise
+when they cannot factor. Status reports selected and budgeted devices.
+
+Named collectives serve explicit ``rk2``/``rk3``/``rk4``/``rk4-pi``/``sspx3``
+runs with production diagnostics, adaptive chunks, saturation checks and progress.
+Fixed-step diagnostics-off runs retain the final-state scan where supported.
+Diagnosed preparation reuses the same backend with ``strict_identity=False``;
+model overrides remain unsupported. Active collisions, sources, fixed modes,
+checkpointing, additional state sharding, unequal species moment counts and
+reflectionless closures retain the ordinary solver. Uniform moment stamps must
+match the normalized state. Fallback reports whole-state placement and does not
+imply distributed RHS work.
+
+``ky`` is a single-process placement diagnostic with replicated work. FFT axes
+remain local; unsupported strategies and axes raise with their reasons.
+
+``strict_identity`` compares serial state and transport traces, accepting a
+maximum absolute error within ``atol`` or maximum scaled relative error within
+``rtol``. Multi-process callers must initialize JAX externally and enter on
+every rank; the selected mesh must include each process. Explicit global state
+returns gather the full array to every host. Identity checks compare local
+shards and exchange only error scalars.
 """
 
 from __future__ import annotations
@@ -389,7 +410,7 @@ def _supports_species_hermite_policy(cfg, ctx, policy, *, method, plan):
         and not policy.fixed_mode_on
         and not policy.source_on
         and not cfg.time.checkpoint
-        and cfg.time.collision_split is not True
+        and not cfg.time.collision_split
         and not cfg.time.state_sharding
         and (method is None or method == cfg.time.method)
         and cfg.time.method in {"rk2", "rk3", "rk4", "sspx3", "rk4-pi"}
@@ -401,13 +422,8 @@ def _supports_species_hermite_policy(cfg, ctx, policy, *, method, plan):
             if sp.kinetic
         )
         and (
-            int(plan.mesh_shape[1]) < 2
-            or float(ctx.terms.collisions) == 0.0
-            or (
-                getattr(ctx.params, "_nu_ei", None) is None
-                and str(getattr(cfg.physics, "laguerre_basis", "spectral")).lower()
-                != "grid"
-            )
+            float(ctx.terms.collisions) == 0.0
+            or not np.any(np.asarray(ctx.params.nu) != 0.0)
         )
     )
 

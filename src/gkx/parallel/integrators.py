@@ -60,7 +60,11 @@ def integrate_linear_sharded(
     terms: LinearTerms | None = None,
     state_sharding: Any | None = None,
 ) -> jnp.ndarray:
-    """Integrate the linear system with a pjit-sharded RK2 loop."""
+    """Integrate the linear system with a pjit-sharded RK2 loop.
+
+    This is intentionally minimal: it returns the final state only and avoids
+    saving time histories to focus on strong scaling of the RHS.
+    """
 
     if terms is None:
         terms = LinearTerms()
@@ -101,7 +105,13 @@ def integrate_linear_sharded(
 
 @dataclass(frozen=True)
 class _StateSplit:
-    """Split axis, mesh axis, physical extent, and padded extent of a sharded state."""
+    """Where the nonlinear state is split and how far it is padded.
+
+    ``axis`` is the one state axis ``state_sharding`` splits over the mesh
+    axis ``mesh_axis`` into ``count`` equal blocks. ``extent`` is the
+    physical length of that axis, and ``padded`` is the length rounded up to
+    a multiple of ``count``, the length of the array the scan carries.
+    """
 
     axis: int
     mesh_axis: str
@@ -209,7 +219,23 @@ def _compiled_nonlinear_sharded_runner(
         def step(
             G: jnp.ndarray, _unused: None
         ) -> tuple[jnp.ndarray, FieldState | None]:
-            """Advance the carried (possibly split) state inside one manual region."""
+            """Advance the carried (possibly split) state by one step.
+
+            With a split, the step runs inside one manual region per step.
+            Each device gathers the state along a leading axis, runs
+            :func:`full_step` on the unpadded array, and keeps its own block.
+            Leaving the step to the SPMD partitioner does not work on XLA:CPU.
+            The partitioner all-gathers the operand of every FFT, even when
+            only batch axes are split. XLA:CPU lays out an all-gather along a
+            non-leading axis with that axis most major, and that layout can
+            reach an FFT, whose thunk requires the default layout. The run
+            then fails with ``RET_CHECK ... IsMonotonicWithDim0Major``.
+            Gathering along a leading axis keeps the default layout. A single
+            region per step matters on XLA:GPU. With one region per RHS and
+            projector call, two regions fed each other inside a step and the
+            ky-split result came out wrong, although each region alone was
+            exact.
+            """
 
             if split is None or state_sharding is None:
                 return full_step(G, cache, params, dt_val)
@@ -281,7 +307,19 @@ def integrate_nonlinear_sharded(
     laguerre_mode: str = "grid",
     return_fields: bool = True,
 ) -> tuple[jnp.ndarray, FieldState] | jnp.ndarray:
-    """Integrate the nonlinear system with an explicit pjit-sharded diagnostic scan."""
+    """Integrate the nonlinear system with an explicit pjit-sharded scan.
+
+    The state array can be partitioned along a ``resolve_state_sharding`` axis
+    such as ``ky`` or ``kx``; an extent the device count does not divide is
+    zero-padded while it is carried (:func:`_resolve_state_split`). Every
+    device evaluates each step on the whole state, so only the carried state
+    is split: this spreads memory between steps, not work. It is a
+    diagnostic whole-state sharding primitive for identity gates and profiler
+    localization, not a production nonlinear domain decomposition or speedup
+    claim. Domain-sharding identity reports
+    are metadata gates only; they do not authorize routing through this
+    whole-state integrator.
+    """
 
     _validate_steps(steps)
     method_key = _validate_explicit_method(method)
@@ -326,8 +364,24 @@ def integrate_nonlinear_sharded(
     )
 
 
-# Production species x Hermite shard_map route: perpendicular, Laguerre, and z
-# stay whole so shard-local FFTs and brackets reuse the serial kernels.
+# ---------------------------------------------------------------------------
+# Production species x Hermite shard_map route
+# ---------------------------------------------------------------------------
+#
+# One device owns a species block and a Hermite block; the perpendicular plane,
+# Laguerre and z stay whole. That choice is what keeps the shard-local kernels
+# the *serial* kernels: every FFT in the bracket and in parallel streaming runs
+# over an axis this mesh never splits, so a shard is a slab the production RHS
+# already knows how to evaluate, and route overhead is structural rather than
+# tuned. See docs/parallelization.rst for the evidence behind the choice.
+#
+# Collectives, and nothing else:
+#   C1  psum   masked m = 0..3 moment head, then the species sum inside the
+#              field solve            -> quasineutrality, Ampere, fluxes
+#   C2  ppermute x2  one width-2 Hermite halo covering m+-1 (streaming, mirror)
+#              and m+-2 (curvature) in a single exchange, only when m is split
+#   C5  psum   scalar diagnostics, accumulated in the scan carry
+# Any all-to-all in the HLO of this route is a bug, not a cost.
 
 # Cache arrays carrying a species axis at dimension 0.
 _SPECIES_CACHE_NAMES = ("Jl", "JlB", "b", "laguerre_j0", "laguerre_j1_over_alpha")
@@ -504,28 +558,26 @@ def _species_hermite_local_rhs(
     """Evaluate the production nonlinear RHS on one shard of the mesh."""
 
     from gkx.operators.linear.cache_model import HermiteWindow
-    from gkx.operators.linear.moments import build_H
     from gkx.parallel.velocity_hermite import (
         hermite_field_moment_head,
         hermite_halo_extend,
         hermite_halo_interior,
     )
-    from gkx.terms.assembly import _rhs_field_views, assemble_rhs_cached_with_fields
+    from gkx.terms.assembly import assemble_rhs_cached_with_fields
     from gkx.terms.fields import _solve_fields_impl
     from gkx.terms.nonlinear import nonlinear_em_contribution
 
+    # ``index`` covers the *extended* slab; the head is built from the rows the
+    # shard actually owns, so it reads the interior window.
     interior = (
         slice(ghost_depth, ghost_depth + local.shape[2])
         if nm_chunks > 1
         else slice(None)
     )
-    has_landau = getattr(cache, "landau_pairs", None) is not None
-    coll_on = float(linear_cfg.collisions) != 0.0
-    need_rows = max(head_rows, 3 if nm_chunks > 1 and coll_on and not has_landau else 0)
     head = hermite_field_moment_head(
         local,
         index=index[interior],
-        rows=need_rows if nm_chunks > 1 else min(head_rows, local.shape[2]),
+        rows=head_rows if nm_chunks > 1 else min(head_rows, local.shape[2]),
         chunks=nm_chunks,
         axis_name="m",
     )
@@ -543,86 +595,23 @@ def _species_hermite_local_rhs(
         w_bpar=jnp.asarray(term_cfg.bpar, dtype=real_dtype),
         axis_name="s",
     )
-    es_fields = term_cfg.apar == 0.0 and term_cfg.bpar == 0.0
-    other_linear = any(
-        float(getattr(linear_cfg, k)) != 0.0
-        for k in (
-            "streaming",
-            "mirror",
-            "curvature",
-            "gradb",
-            "diamagnetic",
-            "hypercollisions",
-            "hyperdiffusion",
-            "end_damping",
-        )
-    ) or (coll_on and not has_landau)
-    flutter_halo = nm_chunks > 1 and term_cfg.nonlinear != 0.0 and term_cfg.apar != 0.0
-    extended = (
-        hermite_halo_extend(
-            local, chunks=nm_chunks, ghost_depth=ghost_depth, axis_name="m"
-        )
-        if other_linear or flutter_halo
-        else local
+    extended = hermite_halo_extend(
+        local, chunks=nm_chunks, ghost_depth=ghost_depth, axis_name="m"
     )
-    if other_linear:
-        dG = assemble_rhs_cached_with_fields(
-            extended,
-            cache,
-            params,
-            fields,
-            terms=replace(linear_cfg, collisions=0.0) if has_landau else linear_cfg,
-            force_electrostatic_fields=es_fields,
-            hermite_window=HermiteWindow(index=index, total=hermite_count),
-            moment_head=(
-                head[:, :, :3] if nm_chunks > 1 and coll_on and not has_landau else None
-            ),
-        )
-        dG = hermite_halo_interior(dG, chunks=nm_chunks, ghost_depth=ghost_depth)
-    else:
-        dG = jnp.zeros_like(local)
-    if coll_on and has_landau:
-        _, _, h_apar, h_bpar = _rhs_field_views(
-            fields, linear_cfg, force_electrostatic_fields=es_fields
-        )
-        H_loc = build_H(
-            local,
-            cache.Jl,
-            fields.phi,
-            params.tz,
-            apar=h_apar,
-            vth=params.vth,
-            bpar=h_bpar,
-            JlB=cache.JlB,
-            hermite_window=HermiteWindow(index=index[interior], total=hermite_count),
-        )
-        H_full = jax.lax.all_gather(
-            jax.lax.all_gather(H_loc, "m", axis=2, tiled=True), "s", axis=0, tiled=True
-        )
-        nu_f, den_f, chg_f = (
-            jax.lax.all_gather(a, "s", axis=0, tiled=True)
-            for a in (params.nu, params.density, params.charge_sign)
-        )
-        w_coll = jnp.asarray(linear_cfg.collisions, dtype=real_dtype)
-        ns_l, nm_l = local.shape[0], local.shape[2]
-        out_sl = (
-            jax.lax.axis_index("s") * ns_l,
-            ns_l,
-            jax.lax.axis_index("m") * nm_l,
-            nm_l,
-        )
-        dG = dG + jax.lax.cond(
-            jnp.all(nu_f == 0.0),
-            lambda: jnp.zeros_like(local),
-            lambda: (
-                w_coll
-                * cache.landau_pairs.apply(
-                    H_full, out_slice=out_sl, nu=nu_f, density=den_f, charge=chg_f
-                )
-            ).astype(local.dtype),
-        )
+    window = HermiteWindow(index=index, total=hermite_count)
+    dG = assemble_rhs_cached_with_fields(
+        extended,
+        cache,
+        params,
+        fields,
+        terms=linear_cfg,
+        force_electrostatic_fields=term_cfg.apar == 0.0 and term_cfg.bpar == 0.0,
+        hermite_window=window,
+    )
+    dG = hermite_halo_interior(dG, chunks=nm_chunks, ghost_depth=ghost_depth)
     if term_cfg.nonlinear == 0.0:
         return dG, fields, head
+    flutter_halo = nm_chunks > 1 and term_cfg.apar != 0.0
     bracket_state = extended if flutter_halo else local
     bracket_rows = slice(None) if flutter_halo else interior
     bracket = nonlinear_em_contribution(
@@ -692,24 +681,28 @@ def stage_from_host(value: Any, sharding: Any) -> Any:
     return jax.device_put(np.asarray(jax.device_get(value)), sharding)
 
 
-def _reject_unsharded_hermite_terms(term_cfg, params, plan, cache=None) -> None:
-    """Reject collision forms that do not yet have a Hermite-sharded reduction."""
+def _reject_unsharded_hermite_terms(term_cfg, params, plan) -> None:
+    """Raise on the one term family a split Hermite axis cannot serve yet.
+
+    The conserving-collision correction reads the ``m = 0, 1, 2`` moments of the
+    *local* slab. Those are the global moments only on the Hermite block that
+    owns them, so with the Hermite axis split the operator would quietly become a
+    different one on every other shard. Species sharding is unaffected -- and
+    species-first factoring means a two-device box with two species never enters
+    this branch.
+    """
 
     if int(plan.chunks.get("m", 1)) < 2 or float(term_cfg.collisions) == 0.0:
         return
     nu = np.asarray(jax.device_get(getattr(params, "nu", 0.0)), dtype=float)
-    nu_ei = getattr(params, "_nu_ei", None)
-    if not np.any(nu != 0.0) and nu_ei is None:
+    if not np.any(nu != 0.0):
         return
-    if (
-        nu_ei is not None
-        or getattr(cache, "mu_grid", False)
-        or np.size(getattr(cache, "collision_lam", ())) > 0
-    ):
-        raise NotImplementedError(
-            "Hermite-sharded collisions support Landau, Dougherty, and Lenard-Bernstein "
-            "on the spectral Laguerre basis without electron_ion"
-        )
+    raise NotImplementedError(
+        "conserving collisions need the m = 0, 1, 2 moments summed across the "
+        "Hermite mesh axis, which this route does not yet reduce; run with "
+        f"{int(plan.chunks.get('s', 1))} devices for a species-only mesh, or "
+        "with terms.collisions = 0."
+    )
 
 
 def _resolve_species_hermite_placement(
@@ -905,7 +898,7 @@ def _prepare_nonlinear_species_hermite(
     mesh, resolved, state_spec = _resolve_species_hermite_placement(
         state, cache, params, plan=plan, devices=devices, num_devices=num_devices
     )
-    _reject_unsharded_hermite_terms(term_cfg, params, resolved, cache)
+    _reject_unsharded_hermite_terms(term_cfg, params, resolved)
     record = grid is not None and vol_fac is not None and flux_fac is not None
     local_step, leaves, specs, state_spec = _species_hermite_mapped(
         state,
@@ -1006,7 +999,7 @@ def _prepare_species_hermite_rhs(
     mesh, resolved, state_spec = _resolve_species_hermite_placement(
         G0, cache, params, plan=plan, devices=devices, num_devices=None
     )
-    _reject_unsharded_hermite_terms(terms, params, resolved, cache)
+    _reject_unsharded_hermite_terms(terms, params, resolved)
     local, leaves, specs, _ = _species_hermite_mapped(
         G0,
         cache,

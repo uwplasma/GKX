@@ -178,8 +178,6 @@ def _collision_contribution_or_zero(
     weight: jnp.ndarray,
     mu_grid: tuple[jnp.ndarray, jnp.ndarray] | None = None,
     nu_ei: jnp.ndarray | None = None,
-    hermite_window: HermiteWindow | None = None,
-    moment_head: tuple[jnp.ndarray, jnp.ndarray] | None = None,
 ) -> jnp.ndarray:
     """Skip the collision operator when the configured operator is exactly zero."""
 
@@ -213,8 +211,6 @@ def _collision_contribution_or_zero(
             lb_lam=lb_lam,
             weight=weight,
             mu_grid=mu_grid,
-            hermite_window=hermite_window,
-            moment_head=moment_head,
         ),
         operand=None,
     )
@@ -518,7 +514,19 @@ def _shared_linked_streaming_hypercollisions(
     rhs_fields: _RHSFields,
     hermite_window: HermiteWindow | None = None,
 ) -> tuple[jnp.ndarray, jnp.ndarray] | None:
-    """Streaming and hypercollisions through one linked transform per chain class."""
+    """Streaming and hypercollisions through one linked transform per chain class.
+
+    On linked tubes both terms scale the state by coefficients that do not
+    depend on ``(ky, kx, z)`` and then apply one diagonal multiplier of the
+    same chain spectrum: ``i k_z`` for streaming, ``|k_z|`` for the
+    hypercollision branch. Stacked on a leading axis, the two operands share
+    each class's gather, FFT, IFFT and scatter, halving the transform launches
+    without changing any per-element operation. Chains of different lengths
+    still need their own transform (a length-``N`` chain owns the frequencies
+    ``2 pi j / (N dz)``), so launches stay proportional to the class count.
+    ``None`` means a static switch leaves one of the two terms off, or the
+    operands differ in dtype; the separate routes then apply.
+    """
 
     real_dtype = jnp.real(G).dtype
     kz_off = (
@@ -620,13 +628,10 @@ def _dissipation_contributions(
     weights: _TermWeights,
     hermite_window: HermiteWindow | None = None,
     hypercollisions: jnp.ndarray | None = None,
-    moment_head: tuple[jnp.ndarray, jnp.ndarray] | None = None,
-    collisions_off: bool = False,
 ) -> tuple[jnp.ndarray, jnp.ndarray, jnp.ndarray, jnp.ndarray]:
     pairs = getattr(cache, "landau_pairs", None)
-    if collisions_off or (
-        pairs is not None and _is_static_zero(weights.collisions, jnp.real(G).dtype)
-    ):
+    landau = pairs is not None
+    if landau and _is_static_zero(weights.collisions, jnp.real(G).dtype):
         collisions = jnp.zeros_like(H)
     elif pairs is not None:
         if hermite_window is not None:
@@ -634,6 +639,7 @@ def _dissipation_contributions(
                 "the linearized Landau operator couples all Hermite moments; "
                 "Hermite-sharded runs need collision_operator = 'lenard_bernstein'"
             )
+        # Traced zero weights (collisions switched off) skip the matrix product.
         collisions = jax.lax.cond(
             jnp.all(weights.collisions == 0.0),
             lambda: jnp.zeros_like(H),
@@ -649,11 +655,6 @@ def _dissipation_contributions(
             ),
         )
     else:
-        mu_g = (
-            (cache.mu_lb, mu_energy(cache, 4))
-            if getattr(cache, "mu_grid", False)
-            else None
-        )
         collisions = _collision_contribution_or_zero(
             H,
             G=G,
@@ -665,9 +666,11 @@ def _dissipation_contributions(
             collision_lam=cache.collision_lam,
             lb_lam=cache.lb_lam,
             weight=weights.collisions,
-            mu_grid=mu_g,
-            hermite_window=hermite_window,
-            moment_head=moment_head,
+            mu_grid=(
+                (cache.mu_lb, mu_energy(cache, 4))
+                if getattr(cache, "mu_grid", False)
+                else None
+            ),
         )
     if hypercollisions is None:
         hypercollisions = hypercollisions_contribution(
@@ -735,13 +738,16 @@ def _rhs_term_contributions(
     *,
     skip_dissipation: bool = False,
     hermite_window: HermiteWindow | None = None,
-    moment_head: tuple[jnp.ndarray, jnp.ndarray] | None = None,
-    collisions_off: bool = False,
 ) -> dict[str, jnp.ndarray]:
     """Return named RHS contributions in the fixed diagnostic sum convention."""
 
     mirror, curvature, gradb = _drift_contributions(
-        rhs_fields.H, cache, species, scalars, weights, state.imag
+        rhs_fields.H,
+        cache,
+        species,
+        scalars,
+        weights,
+        state.imag,
     )
     shared = (
         None
@@ -765,33 +771,29 @@ def _rhs_term_contributions(
                 weights,
                 hermite_window,
                 hypercollisions=None if shared is None else shared[1],
-                moment_head=moment_head,
-                collisions_off=collisions_off,
             )
         )
-    streaming = (
-        _streaming_contribution(
-            state.G, cache, species, scalars, weights, rhs_fields, hermite_window
-        )
-        if shared is None
-        else shared[0]
-    )
-    diamag = _diamagnetic_contribution(
-        state.G,
-        cache,
-        species,
-        scalars,
-        weights,
-        rhs_fields,
-        state.imag,
-        hermite_window,
-    )
     return {
-        "streaming": streaming,
+        "streaming": (
+            _streaming_contribution(
+                state.G, cache, species, scalars, weights, rhs_fields, hermite_window
+            )
+            if shared is None
+            else shared[0]
+        ),
         "mirror": mirror,
         "curvature": curvature,
         "gradb": gradb,
-        "diamagnetic": diamag,
+        "diamagnetic": _diamagnetic_contribution(
+            state.G,
+            cache,
+            species,
+            scalars,
+            weights,
+            rhs_fields,
+            state.imag,
+            hermite_window,
+        ),
         "collisions": collisions,
         "hypercollisions": hypercollisions,
         "hyperdiffusion": hyperdiffusion,
@@ -818,8 +820,6 @@ def _assemble_normalized_rhs(
     *,
     skip_dissipation: bool = False,
     hermite_window: HermiteWindow | None = None,
-    moment_head: tuple[jnp.ndarray, jnp.ndarray] | None = None,
-    collisions_off: bool = False,
 ) -> jnp.ndarray:
     contrib = _rhs_term_contributions(
         state,
@@ -830,11 +830,11 @@ def _assemble_normalized_rhs(
         rhs_fields,
         skip_dissipation=skip_dissipation,
         hermite_window=hermite_window,
-        moment_head=moment_head,
-        collisions_off=collisions_off,
     )
     dG = _sum_rhs_terms(contrib)
-    return (dG[0] if state.squeeze_species else dG).astype(state.out_dtype)
+    if state.squeeze_species:
+        dG = dG[0]
+    return dG.astype(state.out_dtype)
 
 
 def assemble_rhs_cached(
@@ -847,7 +847,14 @@ def assemble_rhs_cached(
     external_phi: jnp.ndarray | float | None = None,
     force_electrostatic_fields: bool = False,
 ) -> Tuple[jnp.ndarray, FieldState]:
-    """Assemble the cached full RHS from named physics stages."""
+    """Assemble the cached full RHS from named physics stages.
+
+    The production path shares the same state normalization, species/scalar
+    expansion, field/Hamiltonian construction, term contribution, and fixed-order
+    summation helpers used by the per-term diagnostic path. This keeps the fast
+    RHS and debug RHS numerically aligned while preserving the public return
+    convention for single-species states.
+    """
 
     term_cfg = terms or TermConfig()
     state = _normalized_rhs_state(G, cache)
@@ -885,16 +892,10 @@ def assemble_rhs_cached(
         force_electrostatic_fields=force_electrostatic_fields,
         build_H_fn=build_H,
     )
-    dG = _assemble_normalized_rhs(
-        state,
-        cache,
-        species,
-        scalars,
-        weights,
-        rhs_fields,
-        collisions_off=_is_static_zero(term_cfg.collisions),
+    return (
+        _assemble_normalized_rhs(state, cache, species, scalars, weights, rhs_fields),
+        rhs_fields.fields,
     )
-    return dG, rhs_fields.fields
 
 
 def assemble_rhs_cached_with_fields(
@@ -907,9 +908,15 @@ def assemble_rhs_cached_with_fields(
     force_electrostatic_fields: bool = False,
     skip_dissipation: bool = False,
     hermite_window: HermiteWindow | None = None,
-    moment_head: jnp.ndarray | None = None,
 ) -> jnp.ndarray:
-    """Assemble local RHS terms from fields reduced outside this state shard."""
+    """Assemble local RHS terms from fields reduced outside this state shard.
+
+    ``hermite_window`` names the global Hermite coordinates of ``G`` when the
+    caller passes a Hermite-sharded slab (optionally widened by ghost rows).
+    Without it every moment-index-dependent coefficient -- field drives, the
+    closure, the hypercollision normalization -- would be computed against the
+    slab's own ``arange`` and silently answer a different problem.
+    """
 
     term_cfg = terms or TermConfig()
     if hermite_window is not None and params._nu_ei is not None:
@@ -926,7 +933,7 @@ def assemble_rhs_cached_with_fields(
                 c,
                 p,
                 fields,
-                terms=jax.tree.map(
+                terms=jax.tree.map(  # species-shaped weights (the IMEX mirror) follow
                     lambda x: x[sl] if getattr(x, "ndim", 0) == 6 else x, term_cfg
                 ),
                 force_electrostatic_fields=force_electrostatic_fields,
@@ -940,23 +947,22 @@ def assemble_rhs_cached_with_fields(
     _, _, h_apar, h_bpar = _rhs_field_views(
         fields, term_cfg, force_electrostatic_fields=force_electrostatic_fields
     )
-    build_h = functools.partial(
-        build_H,
-        Jl=cache.Jl,
-        phi=fields.phi,
-        tz=species.tz,
-        apar=h_apar,
-        vth=species.vth,
-        bpar=h_bpar,
-        JlB=cache.JlB,
-    )
     rhs_fields = _RHSFields(
         fields=fields,
-        H=build_h(state.G, hermite_window=hermite_window),
+        H=build_H(
+            state.G,
+            cache.Jl,
+            fields.phi,
+            species.tz,
+            apar=h_apar,
+            vth=species.vth,
+            bpar=h_bpar,
+            JlB=cache.JlB,
+            hermite_window=hermite_window,
+        ),
         h_apar=h_apar,
         h_bpar=h_bpar,
     )
-    head_pair = None if moment_head is None else (build_h(moment_head), moment_head)
     return _assemble_normalized_rhs(
         state,
         cache,
@@ -966,8 +972,6 @@ def assemble_rhs_cached_with_fields(
         rhs_fields,
         skip_dissipation=skip_dissipation,
         hermite_window=hermite_window,
-        moment_head=head_pair,
-        collisions_off=_is_static_zero(term_cfg.collisions),
     )
 
 

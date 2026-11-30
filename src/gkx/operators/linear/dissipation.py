@@ -304,16 +304,13 @@ def _collision_moment_correction(
     b: jnp.ndarray,
     nu: jnp.ndarray,
     nu_ei: jnp.ndarray | None = None,
-    hermite_window: HermiteWindow | None = None,
-    moment_head: tuple[jnp.ndarray, jnp.ndarray] | None = None,
 ) -> jnp.ndarray:
     nu_s = nu[:, None, None, None, None]
     b_s = jnp.asarray(b, dtype=jnp.real(H).dtype)
-    Hm, Gm = (H, G) if moment_head is None else moment_head
-    Nm = hermite_total_of(hermite_window, H.shape[2])
-    H_m0 = Hm[:, :, 0, ...]
-    H_m1 = Hm[:, :, 1, ...] if Nm > 1 and Hm.shape[2] > 1 else jnp.zeros_like(H_m0)
-    G_m2 = Gm[:, :, 2, ...] if Nm > 2 and Gm.shape[2] > 2 else jnp.zeros_like(H_m0)
+    H_m0 = H[:, :, 0, ...]
+    Nm = H.shape[2]
+    H_m1 = H[:, :, 1, ...] if Nm > 1 else jnp.zeros_like(H_m0)
+    G_m2 = G[:, :, 2, ...] if Nm > 2 else jnp.zeros_like(H_m0)
 
     coeff_t, t_bar = _laguerre_temperature_coupling(H_m0, G_m2, Jl)
     uperp_moment = jnp.sum(JlB * H_m0, axis=1)
@@ -324,17 +321,12 @@ def _collision_moment_correction(
         nu_s * b_s[:, None, ...] * JlB * uperp_moment[:, None, ...]
         + nu_s * 2.0 * coeff_t * t_bar[:, None, ...]
     )
-    corr = corr + _hermite_mode_drive(corr, 0, corr_m0, hermite_window=hermite_window)
+    corr = corr + _hermite_mode_drive(corr, 0, corr_m0)
     if Nm > 1:
-        corr = corr + _hermite_mode_drive(
-            corr, 1, nu_s * Jl * upar_bar[:, None, ...], hermite_window=hermite_window
-        )
+        corr = corr + _hermite_mode_drive(corr, 1, nu_s * Jl * upar_bar[:, None, ...])
     if Nm > 2:
         corr = corr + _hermite_mode_drive(
-            corr,
-            2,
-            nu_s * jnp.sqrt(2.0) * Jl * t_bar[:, None, ...],
-            hermite_window=hermite_window,
+            corr, 2, nu_s * jnp.sqrt(2.0) * Jl * t_bar[:, None, ...]
         )
     if nu_ei is not None:
         # Retain analytic J_(Nl) in the separate e-i temperature contraction.
@@ -343,16 +335,10 @@ def _collision_moment_correction(
         t_ei = t_bar + (2.0 / 3.0) * tail * H_m0[:, -1]
         rate = nu_ei[:, None, None, None, None]
         corr = corr + _hermite_mode_drive(
-            corr,
-            0,
-            2.0 * rate * coeff_ei * t_ei[:, None],
-            hermite_window=hermite_window,
+            corr, 0, 2.0 * rate * coeff_ei * t_ei[:, None]
         )
         corr = corr + _hermite_mode_drive(
-            corr,
-            2,
-            jnp.sqrt(2.0) * rate * Jl * t_ei[:, None],
-            hermite_window=hermite_window,
+            corr, 2, jnp.sqrt(2.0) * rate * Jl * t_ei[:, None]
         )
     return corr
 
@@ -395,8 +381,6 @@ def collisions_contribution(
     weight: jnp.ndarray,
     mu_grid: tuple[jnp.ndarray, jnp.ndarray] | None = None,
     nu_ei: jnp.ndarray | None = None,
-    hermite_window: HermiteWindow | None = None,
-    moment_head: tuple[jnp.ndarray, jnp.ndarray] | None = None,
 ) -> jnp.ndarray:
     """``mu_grid = (rate, x)`` selects the nodal perpendicular operator and energy weights."""
 
@@ -437,17 +421,7 @@ def collisions_contribution(
     if G is None or Jl is None or JlB is None or b is None:
         return base
 
-    corr = _collision_moment_correction(
-        H,
-        G=G,
-        Jl=Jl,
-        JlB=JlB,
-        b=b,
-        nu=nu,
-        nu_ei=nu_ei,
-        hermite_window=hermite_window,
-        moment_head=moment_head,
-    )
+    corr = _collision_moment_correction(H, G=G, Jl=Jl, JlB=JlB, b=b, nu=nu, nu_ei=nu_ei)
     return base + weight * corr
 
 

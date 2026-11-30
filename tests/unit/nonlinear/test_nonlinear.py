@@ -4045,7 +4045,7 @@ def test_chain_factor_follows_each_species_moment_count():
     moments = species_moments(cache)
     assert moments == ((2, 4), (3, 6))
 
-    def build(counts, max_dinv_bytes=3_000_000_000):
+    def build(counts):
         return build_chain_implicit_linear(
             split,
             fields,
@@ -4057,20 +4057,16 @@ def test_chain_factor_follows_each_species_moment_count():
             mirror_rhs=mirror,
             collision_rhs=coll,
             moments=counts,
-            max_dinv_bytes=max_dinv_bytes,
         )
 
     grouped, padded = build(moments), build(None)
-    krylov = build(moments, max_dinv_bytes=0)
     assert grouped.dims == ((2, 4), (3, 6)) and padded.dims == ((3, 6), (3, 6))
     assert grouped.nbytes < 0.9 * padded.nbytes
-    assert krylov.krylov_tol is not None and krylov.nbytes < 0.7 * grouped.nbytes
     key = jax.random.PRNGKey(3)
     G = jax.random.normal(key, shape) + 1j * jax.random.normal(key + 1, shape)
     G = keep_moments(G, params.moments)
     ref = padded.solve(G)
     assert float(jnp.abs(grouped.solve(G) - ref).max() / jnp.abs(ref).max()) < 1e-12
-    assert float(jnp.abs(krylov.solve(G) - ref).max() / jnp.abs(ref).max()) < 1e-7
     again = refactor_chain_implicit_linear(grouped, 0.1)
     assert again.dims == grouped.dims
     cols = grouped.collisions, padded.collisions

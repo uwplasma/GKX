@@ -218,7 +218,14 @@ def advance_explicit_nonlinear_state(
     project_state: ProjectFn,
     state_dtype: jnp.dtype,
 ) -> jnp.ndarray:
-    """Advance one explicit nonlinear step with materialized stage barriers."""
+    """Advance one explicit nonlinear step with a static method string.
+
+    Barriers materialize every stage and stage derivative once. Unbarriered,
+    XLA:CPU fuses the whole linear RHS into the transpose feeding the
+    bracket's ``irfft2`` and recomputes it ~40 times per stage whenever the
+    projector is the identity (``ky >= 0`` layout): 30x on an RK3 step.
+    jaxlib < 0.11 drops the barrier before CPU fusion.
+    """
 
     materialized_rhs, materialized_projection = _materialized(rhs_fn, project_state)
 
@@ -338,7 +345,21 @@ def checkpointed_explicit_scan(
     checkpoint: bool,
     memory_budget_bytes: int | None = None,
 ) -> tuple[Any, Any]:
-    """Scan with a two-level or budgeted block discrete-adjoint checkpoint schedule."""
+    """Scan with a two-level discrete-adjoint checkpoint schedule.
+
+    A rematerialized step alone still leaves every scan carry on the reverse
+    tape.  Grouping steps into rematerialized blocks retains only block
+    boundaries, while the inner rematerialized scan retains the states needed
+    to reverse one block.  A block length near ``sqrt(steps)`` therefore lowers
+    state storage from ``O(steps)`` to ``O(sqrt(steps))`` without changing the
+    discrete time integrator. Requested scan outputs retain their inherent
+    ``O(steps)`` result storage.
+
+    That nested schedule runs each forward step three times. Under
+    ``memory_budget_bytes`` the per-step remat is dropped when the block-only
+    schedule fits (:func:`block_checkpoint_plan`, residuals sized from the
+    abstract pullback, which errs high), so it runs twice. Same discrete map.
+    """
 
     steps = int(indices.shape[0])
     scan_step = jax.checkpoint(step) if checkpoint else step
@@ -620,31 +641,10 @@ def _select_explicit_diagnostic(
     compute_diag_from_state: DiagnosticFn,
     select_diagnostics_fn: Callable[..., Any],
     steps: int,
-    resolved_stride: int = 1,
-    sample_offset: Any = 0,
-    max_dt: jnp.ndarray | None = None,
-    compute_scalar_diag: DiagnosticFn | None = None,
 ) -> Any:
     """Select or reuse the diagnostic payload for one explicit scan sample."""
 
     def compute_diag():
-        if resolved_stride > 1 and compute_scalar_diag is not None:
-            keep = ((sample_offset + idx) % resolved_stride == 0) | (idx == steps - 1)
-            if max_dt is not None:
-                keep = keep | (2.0 * dt_local >= max_dt)
-            return jax.lax.cond(
-                keep,
-                lambda _: compute_diag_from_state(
-                    G_new, fields_new, G_prev_step, fields_prev_step, dt_local
-                ),
-                lambda _: (
-                    *compute_scalar_diag(
-                        G_new, fields_new, G_prev_step, fields_prev_step, dt_local
-                    )[:12],
-                    diag_prev[12],
-                ),
-                operand=None,
-            )
         return compute_diag_from_state(
             G_new, fields_new, G_prev_step, fields_prev_step, dt_local
         )
@@ -684,9 +684,6 @@ def make_explicit_diagnostic_step(
     time_horizon: float | None = None,
     collision_interval: int = 1,
     collision_dt_cap: float | None = None,
-    resolved_stride: int = 1,
-    sample_offset: Any = 0,
-    compute_scalar_diag: DiagnosticFn | None = None,
 ) -> DiagnosticStepFn:
     """Build one explicit diagnostic scan step with injected runtime seams."""
 
@@ -732,10 +729,6 @@ def make_explicit_diagnostic_step(
                 compute_diag_from_state=compute_diag_from_state,
                 select_diagnostics_fn=select_diagnostics_fn,
                 steps=steps,
-                resolved_stride=resolved_stride,
-                sample_offset=sample_offset,
-                max_dt=max_dt,
-                compute_scalar_diag=compute_scalar_diag,
             )
             t_new = jnp.asarray(t_prev + dt_local, dtype=real_dtype)
             G_new = emit_progress_fn(

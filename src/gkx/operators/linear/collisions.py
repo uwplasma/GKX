@@ -544,6 +544,16 @@ def _landau_pair_frequency(nu: Any, density: Any, charge: Any, ns: int, dtype: A
     return rate[:, None] * weight[None, :] / weight[:, None]
 
 
+_HIGHEST = jax.lax.Precision.HIGHEST
+# Largest slot count ``k = s Nl Nm`` applied as one dense matrix. Measured in
+# float32, rebuild included: on one A4000 at 49 x 96 x 48 points the dense
+# product is 6.4x faster than the blocks at k = 32, 5.8x at 72, 2.4x at 768,
+# 1.6x at 1536 (25 x 48 x 48 points) and within 4% at 2048; on a 36-core CPU
+# at 33 x 64 x 48 points it is 4.2x to 6.7x faster for k = 32 to 256 and 4.3x
+# at 768.
+DENSE_LANDAU_SLOTS = 1536
+
+
 @jax.tree_util.register_pytree_node_class
 @dataclass(frozen=True)
 class LandauBlocks:
@@ -589,7 +599,39 @@ class LandauBlocks:
             + (pair * self.field_diagonal)[own, own]
         )
 
+    def apply(self, hamiltonian: jnp.ndarray, **frequencies: Any) -> jnp.ndarray:
+        """Apply the operator to the ``(s, l, m, ...)`` response ``H``.
+
+        With ``k = s Nl Nm`` velocity slots, the blocks applied to the ``k``
+        unit vectors give the dense ``k x k`` operator, and one real matrix
+        product applies it at every point. That is faster than the batched
+        block products while ``k <= DENSE_LANDAU_SLOTS`` (see there) and there
+        are more points than slots. The matrix is rebuilt on every call rather
+        than cached: building it is one block application to ``k`` columns,
+        ``k / points`` of the work on the state, and the frequencies it
+        depends on may be traced.
+        """
+
+        state = jnp.asarray(hamiltonian)
+        ns, nl, nm = map(int, state.shape[:3])
+        k = ns * nl * nm
+        if k > DENSE_LANDAU_SLOTS or k >= int(np.prod(state.shape[3:])):
+            return self._apply_blocks(state, **frequencies)
+        dtype = jnp.real(state).dtype
+        unit = jnp.eye(k, dtype=dtype).reshape(ns, nl, nm, k)
+        dense = self._apply_blocks(unit, **frequencies).reshape(k, k)
+
+        def product(part: jnp.ndarray) -> jnp.ndarray:
+            flat = part.reshape(k, -1)
+            return jnp.matmul(dense, flat, precision=_HIGHEST).reshape(state.shape)
+
+        if jnp.iscomplexobj(state):  # two real products, as in the block path
+            return jax.lax.complex(product(state.real), product(state.imag))
+        return product(state)
+
     def _apply_blocks(self, state: jnp.ndarray, **frequencies: Any) -> jnp.ndarray:
+        """The batched block products ``T B T^T`` on a ``(s, l, m, ...)`` array."""
+
         ns, nl, nm = map(int, state.shape[:3])
         dtype = jnp.real(state).dtype
         # Real and imaginary parts as two real products; XLA otherwise promotes
@@ -638,49 +680,6 @@ class LandauBlocks:
         if jnp.iscomplexobj(state):
             return jax.lax.complex(result[..., 0], result[..., 1])
         return result
-
-    def apply(
-        self,
-        hamiltonian: jnp.ndarray,
-        *,
-        out_slice: tuple[Any, int, Any, int] | None = None,
-        **frequencies: Any,
-    ) -> jnp.ndarray:
-        """Apply the operator to the ``(s, l, m, ...)`` response ``H``."""
-
-        state = jnp.asarray(hamiltonian)
-        ns, nl, nm = map(int, state.shape[:3])
-        k = ns * nl * nm
-        if k <= 384 and int(np.prod(state.shape[3:])) > k:
-            dtype = jnp.real(state).dtype
-            cmat = self._apply_blocks(
-                jnp.eye(k, dtype=dtype).reshape(ns, nl, nm, k), **frequencies
-            )
-            if out_slice is not None:
-                s0, ns_l, m0, nm_l = out_slice
-                cmat = jax.lax.dynamic_slice_in_dim(cmat, s0, ns_l, axis=0)
-                cmat = jax.lax.dynamic_slice_in_dim(cmat, m0, nm_l, axis=2)
-                out_shape = (ns_l, nl, nm_l, *state.shape[3:])
-            else:
-                out_shape = state.shape
-            cmat = cmat.reshape(-1, k)
-
-            def mm(part: jnp.ndarray) -> jnp.ndarray:
-                return jnp.matmul(
-                    cmat, part.reshape(k, -1), precision=jax.lax.Precision.HIGHEST
-                ).reshape(out_shape)
-
-            return (
-                jax.lax.complex(mm(state.real), mm(state.imag))
-                if jnp.iscomplexobj(state)
-                else mm(state)
-            )
-        out = self._apply_blocks(state, **frequencies)
-        if out_slice is None:
-            return out
-        s0, ns_l, m0, nm_l = out_slice
-        out = jax.lax.dynamic_slice_in_dim(out, s0, ns_l, axis=0)
-        return jax.lax.dynamic_slice_in_dim(out, m0, nm_l, axis=2)
 
 
 def apply_linearized_landau(

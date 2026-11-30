@@ -2294,8 +2294,13 @@ def test_landau_spitzer_harm_conductivity() -> None:
         assert abs(ratio - published) / published < 0.005, (charge, ratio)
 
 
-def test_landau_block_apply_equals_dense_and_is_differentiable_in_nu() -> None:
-    """The block-sparse runtime product equals the dense operator, e-i included."""
+@pytest.mark.parametrize("points", [(2, 1, 3), (4, 5, 6)])
+def test_landau_block_apply_equals_dense_and_is_differentiable_in_nu(points) -> None:
+    """The runtime product equals the dense operator, e-i included.
+
+    Six points are fewer than the 64 velocity slots, so the batched blocks
+    apply; 120 points take the assembled dense matrix.
+    """
 
     masses, temps = [1.0, 1.0 / 1836.0], [1.0, 3.0]
     blocks = linearized_landau_blocks(4, 8, masses, temps)
@@ -2306,7 +2311,7 @@ def test_landau_block_apply_equals_dense_and_is_differentiable_in_nu() -> None:
         pair * dense[1]
         + np.eye(2)[:, :, None, None] * np.sum(pair * dense[0], axis=1)[:, None]
     )
-    draws = np.random.default_rng(3).normal(size=(2, 2, 4, 8, 2, 1, 3))
+    draws = np.random.default_rng(3).normal(size=(2, 2, 4, 8, *points))
     state = jnp.asarray(draws[0] + 1j * draws[1])
     applied = apply_linearized_landau(
         state, blocks, nu=nu, density=jnp.ones(2), charge=charge

@@ -514,7 +514,12 @@ def _resolve_auto_stepper(
     exact_drift_ok: bool,
     status: Callable[[str], None],
 ) -> RuntimeConfig:
-    """Replace ``method = "auto"`` by ``lawson-rk4-pi`` or ``rk4-pi``."""
+    """Replace ``method = "auto"`` by ``lawson-rk4-pi`` or ``rk4-pi``.
+
+    ``margin`` is (``rk4-pi`` bound step, step cap over it, frequency bound ``(radial drift,
+    binormal drift, streaming)``): the exact drift pays where it is most of the bound and
+    the cap is well above the bound step.
+    """
 
     share = cap_ratio = 0.0
     if margin is not None:
@@ -568,7 +573,10 @@ def _report_nonlinear_cfl_margin(
     Nm: int,
     status: Callable[[str], None],
 ) -> None:
-    """Report the CFL margin when fixed steps bypass adaptive enforcement."""
+    """Report the CFL margin because fixed steps bypass adaptive enforcement.
+
+    Keep unsafe deck choices visible in logs and artifact metadata.
+    """
 
     margin = _nonlinear_cfl_margin(cfg, ctx, Nl=Nl, Nm=Nm)
     if margin is None:
@@ -609,16 +617,11 @@ def _run_chunked_diagnostics(
     step_capped = not ctx.adaptive_chunked
     step_bound = ctx.dt if cfg.time.fixed_dt else float(cfg.time.dt_max or ctx.dt)
     chunk_steps = min(ctx.steps, cfg.time.chunk_steps or 128)
-    G_chunk, steps_left, samples_seen = ctx.G0, ctx.steps, 0
+    G_chunk = ctx.G0
+    steps_left = ctx.steps
     compile_cache = {} if compile_cache is None else compile_cache
+    # Chain IMEX retunes its fixed factor between chunks.
     imex = ctx.adaptive_chunked and (method or cfg.time.method) in IMEX_CHAIN_METHODS
-    res_stride = (
-        max(policy.sample_stride, policy.diagnostics_stride, 1)
-        if cfg.time.diagnostics_interval is None
-        and policy.resolved_diagnostics
-        and not imex
-        else 1
-    )
     control: dict[str, Any] = {
         "dt": min(ctx.dt, float(cfg.time.dt_max or ctx.dt)),
         "next_dt": jnp.asarray(0.0, dtype=jnp.real(ctx.G0).dtype),
@@ -636,9 +639,6 @@ def _run_chunked_diagnostics(
                 compile_cache[key] = prepared.with_chain(control["op"])
         if rhs_factory is not None:
             kwargs["_rhs_factory"] = rhs_factory
-        if res_stride > 1:
-            kwargs["_resolved_stride"] = res_stride
-            kwargs["_sample_offset"] = samples_seen
         if continue_pi or rhs_factory is not None:
             out, control["next_dt"] = _continue_nonlinear_diagnostics(
                 G,
@@ -670,7 +670,7 @@ def _run_chunked_diagnostics(
         return out
 
     def run_chunk(chunk_show_progress: bool, remaining_time: float):
-        nonlocal G_chunk, steps_left, samples_seen
+        nonlocal G_chunk, steps_left
         steps_now = min(chunk_steps, steps_left) if step_capped else chunk_steps
         kwargs = _diagnostic_kwargs(
             cfg,
@@ -735,11 +735,7 @@ def _run_chunked_diagnostics(
                 control["op"], control["dt"], free=True
             )
         if imex:
-            t_end = (
-                float(np.asarray(diag_chunk.t)[-1]) if np.size(diag_chunk.t) else 0.0
-            )
-            if stop_condition is not None or t_end < remaining_time * (1.0 - 1.0e-6):
-                control["op"] = control["ctl"].retune(control["op"], dt_new)
+            control["op"] = control["ctl"].retune(control["op"], dt_new)
             control["dt"] = float(control["op"].dt)
             status(
                 "imex dt {:.3g} (error bound {dt_err:.3g}, CFL bound {dt_cfl:.3g}; "
@@ -749,8 +745,6 @@ def _run_chunked_diagnostics(
             )
         G_chunk = G_next
         steps_left -= steps_now
-        if not np.size(diag_chunk.t) or float(np.asarray(diag_chunk.t)[-1]) > 0.0:
-            samples_seen += steps_now
         return t_chunk, diag_chunk, G_next, fields_next
 
     def loop_stop(t: Any, q: Any, final: bool) -> dict[str, Any]:
@@ -974,7 +968,14 @@ def _run_sheared(
     policy: _DiagnosticPolicy,
     status: Callable[[str], None],
 ) -> tuple[RuntimeNonlinearResult, Any]:
-    """Integrate with the equilibrium ExB shear ``[physics] exb_shear``."""
+    """Integrate with the equilibrium ExB shear ``[physics] exb_shear``.
+
+    Shearing coordinates, rk2/rk3/imex (other methods run rk3). The run records
+    time and heat flux, goes to ``t_max`` and does not stop at saturation.
+    Adaptive steps run in fixed-size chunks. A restart (``[init] init_file``,
+    set by the artifact layer from ``[output] restart``) enters through ``ctx.G0``
+    and the shearing time restarts at 0.
+    """
 
     if cfg.time.collision_split:
         raise NotImplementedError("exb_shear does not support collision_split")
@@ -1415,4 +1416,7 @@ def run_runtime_nonlinear(
     return _run_once(cfg, ctx, policy, method=method, status=status)[0]
 
 
-__all__ = ["prepare", "run_runtime_nonlinear"]
+__all__ = [
+    "prepare",
+    "run_runtime_nonlinear",
+]
