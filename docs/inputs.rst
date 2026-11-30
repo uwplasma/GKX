@@ -184,21 +184,20 @@ Keys in ``[time]`` besides ``t_max``, ``dt`` and ``method``:
 - ``compressed_real_fft`` (default ``true``): compressed real-FFT nonlinear
   bracket; ``false`` uses a full complex FFT and requires two-sided
   ``ky_layout = "full"`` storage. A half-spectrum state is refused.
-- ``compact_modes`` (default ``false``, experimental): the explicit
-  ``rk3``, ``rk4`` and ``rk4-pi`` nonlinear step carries only the kept 2/3
-  ``(ky, kx)`` block and zero-pads it for the bracket transforms. The state,
-  restart files and diagnostics are unchanged, and the result equals the
-  full-grid step to round-off. Adiabatic electrons, electrostatic, linked
-  boundary, ``ky_layout = "half"`` and ``collision_operator =
-  "lenard_bernstein"`` or ``"none"`` only. The default ``"landau"`` operator
-  (and ``"sugama"``) is refused, so on a default deck the flag has no effect
-  until the collision operator is changed; other unsupported inputs are
-  refused by name. Measured on one RTX A4000, load
-  average 3 to 8 (timings are upper bounds), commit 7638098a, Cyclone G1 deck
-  192 x 64 x 24 at (4, 8), ``rk4-pi``: float32 28.2 to 22.5 ms per step
-  (1.25x); with ``nu_ii = 0.01`` 30.1 to 23.9 ms per step and 392 to 314 s
-  warm to ``t = 1000``; float64 95.8 to 74.1 ms per step (1.29x). Peak device
-  memory did not change (1.64 GB float32).
+- ``compact_modes`` (default ``true``): every explicit and chain-IMEX
+  nonlinear step carries only the ``(ky, kx)`` modes the 2/3 rule keeps and
+  zero-pads them for the bracket transforms; the state, restart files and
+  diagnostics keep the full grid. It covers every collision operator, adiabatic
+  and kinetic electrons, electromagnetic runs, linked and periodic boundaries
+  and per-species moment counts, and equals the full-grid step to float64
+  round-off. Runs it cannot carry exactly take the full grid: ``ky_layout =
+  "full"``, ``non_twist = true``, ``nonlinear_dealias = false``, a pinned mode or
+  external field, ``state_sharding``, or a starting state with power outside
+  the kept modes. ``false`` forces the full grid. One RTX A4000, float32,
+  ``rk4``, Landau: Cyclone 96 x 96 x 24 at (4, 8) 25.9 to 19.2 ms per step, at
+  (6, 12) 62.8 to 44.8; stellarator 96 x 96 x 48 at (4, 8) 53.8 to 37.1;
+  kinetic electrons 64 x 64 x 24 at (4, 16) 183 to 121. Laptop CPU, float64,
+  Cyclone 48 x 48 x 16 at (4, 8): 95.5 to 75.1.
 - ``checkpoint`` (default ``false``): rematerialize fixed-step explicit
   nonlinear scans during reverse-mode differentiation. This reduces retained
   intermediates at the cost of recomputation, including diagnosed and prepared
