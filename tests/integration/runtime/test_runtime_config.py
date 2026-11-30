@@ -251,6 +251,31 @@ def test_runtime_toml_rejects_misspelled_keys_and_sections(tmp_path: Path) -> No
     assert (cfg.geometry.s_hat, cfg.grid.Nz) == (0.3, 32)
 
 
+def test_runtime_toml_rejects_bad_species_at_load(tmp_path: Path) -> None:
+    """Probes 2 to 4 of the code review: species input fails at load, naming the key.
+
+    Before: ``tprimm`` gave a raw ``TypeError``, ``density = -1`` ran and was
+    certified (gamma 0.0993), ``temperature = -1`` failed after 9 s with a
+    ``LinAlgError`` that named no input.
+    """
+
+    from gkx.config import RuntimeSpeciesConfig
+
+    path = tmp_path / "case.toml"
+    head = "schema_version = 1\n[[species]]\nname = 'ion'\n"
+    for body, pattern in (
+        ("tprimm = 3.0\n", r"\[\[species\]\] 'ion'.*'tprimm'.*did you mean 'tprim'"),
+        ("density = -1.0\n", r"'ion': density must be finite and positive, got -1"),
+        ("temperature = -1.0\n", r"'ion': temperature must be finite and positive"),
+    ):
+        path.write_text(head + body, encoding="utf-8")
+        with pytest.raises(ValueError, match=pattern):
+            load_runtime_from_toml(path)
+    for key, value in (("charge", 0.0), ("mass", 0.0), ("nu", float("nan"))):
+        with pytest.raises(ValueError, match=f"'ion': {key} must be finite"):
+            RuntimeSpeciesConfig(**{key: value})
+
+
 def test_zonal_deck_kx_selects_the_fitted_mode() -> None:
     """``[run] kx`` picks the fitted kx; it used to be ignored for kx = 0.
 
@@ -939,7 +964,7 @@ def test_electron_ion_rates_scope_and_refusals() -> None:
     cases = {
         "one kinetic ion": dict(species=(ion,)),
         "finite positive": dict(
-            species=(ion, replace(electron, mass=0.0)),
+            species=(ion, replace(electron, nu=-0.1)),
         ),
         "kinetic, quasineutral": dict(species=(ion, replace(electron, density=2.0))),
         "beta=0 only": dict(physics=replace(physics, beta=1.0e-3)),
@@ -1163,6 +1188,30 @@ def test_estimate_resolution_from_an_analytic_flux_tube(monkeypatch) -> None:
     table = runtime_wout.format_estimate_table(est)
     assert table.splitlines()[0].startswith("geometry: shat=")
     assert all(f"{key:>6} =" in table for key in ("nx", "nz", "nm", "dt", "t_max"))
+
+
+def test_estimate_floor_counts_npol_turns_of_a_vmec_line(monkeypatch, tmp_path) -> None:
+    from gkx.config import CycloneBaseCase
+    from gkx.geometry import SAlphaGeometry
+    from gkx.geometry.core import ensure_flux_tube_geometry_data
+
+    geom = ensure_flux_tube_geometry_data(
+        SAlphaGeometry.from_config(CycloneBaseCase().geometry),
+        np.linspace(-np.pi, np.pi, 32, endpoint=False),
+    )
+    monkeypatch.setattr(runtime_wout, "build_runtime_geometry", lambda cfg: geom)
+    text = runtime_wout.default_wout_deck_path().read_text(encoding="utf-8")
+    deck = tmp_path / "npol5.toml"
+    deck.write_text(
+        text.replace("npol = 1.0", "npol = 5.0").replace("nperiod = 1", ""),
+        encoding="utf-8",
+    )
+    est = runtime_wout.estimate_resolution(
+        "wout_case.nc", deck_path=deck, target_error="cautious"
+    )
+    assert (
+        est["features"].zp == 5.0 and est["nz"] == 80
+    )  # 16 points per turn, not per deck nperiod
 
 
 def test_wout_flag_parsing_and_output_prefix_rules(tmp_path, monkeypatch) -> None:
@@ -1657,6 +1706,21 @@ def test_short_field_line_warns_only_below_threshold():
     with warnings.catch_warnings():
         warnings.simplefilter("error")
         RuntimeConfig(grid=GridConfig(nperiod=2)).validate()
+
+
+def test_vmec_line_with_few_points_per_turn_warns(tmp_path):
+    import warnings
+
+    from gkx.workflows.runtime.toml import load
+
+    deck = _vmec_deck(tmp_path, "ntheta = 32\nnperiod = 2", "npol = 3.0")
+    with pytest.warns(RuntimeWarning, match=r"32 points over 3 turns.*ntheta >= 48"):
+        load(deck).validate()
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        load(
+            _vmec_deck(tmp_path / "ok", "ntheta = 144\nnperiod = 2", "npol = 3.0")
+        ).validate()
 
 
 def _lenard_bernstein_runtime(nus, nu_hermite, nu_laguerre):
