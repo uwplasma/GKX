@@ -13,7 +13,7 @@ The same script then runs one Landreman-Paul QA equilibrium three ways: a VMEC
 wout (solved with vmex), ``case_desc.toml`` and ``case_gvec.toml``, and prints the
 three growth rates side by side; DESC and GVEC are skipped when ``gkx[desc]`` or
 ``gkx[gvec]`` is not installed. Writes ``summary.json``, the scan files and
-``linear_stellarator.png`` to ``outputs/02_linear_stellarator``. About 25 s on a
+``linear_stellarator.png`` to ``outputs/02_linear_stellarator``. About 30 s on a
 laptop CPU once the wouts exist.
 """
 

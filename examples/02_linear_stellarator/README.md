@@ -13,16 +13,18 @@ gkx run case_desc.toml
 gkx run case_gvec.toml
 ```
 
-Growth rate (a/v_ti) of the QA deck, Nl = 2, Nm = 4:
+Growth rate (a/v_ti) of the QA deck, Nl = 2, Nm = 4, 96 points on a 3-turn line:
 
 | ky rho_i | VMEC    | DESC    | GVEC    |
 |----------|---------|---------|---------|
-| 0.2      | 0.06784 | 0.06795 | 0.06766 |
-| 0.4      | 0.16660 | 0.16746 | 0.16654 |
-| 0.6      | 0.24354 | 0.24267 | 0.24386 |
-| 0.8      | 0.31277 | 0.31148 | 0.31318 |
+| 0.2      | 0.06818 | 0.06787 | 0.06789 |
+| 0.4      | 0.16762 | 0.16712 | 0.16710 |
+| 0.6      | 0.24040 | 0.23912 | 0.24010 |
+| 0.8      | 0.28836 | 0.28697 | 0.28823 |
 
-DESC is within 0.6% and GVEC within 0.3% of VMEC. On a laptop CPU (Apple M3 Max)
-`run.py` takes about 25 s once the wouts exist (vmex needs about 2 min
-for the HSX-like wout); `gkx run case_desc.toml` takes 15 s with a fresh
-conversion and 7 s from the cache, `gkx run case_gvec.toml` 8 s.
+DESC is within 0.6% and GVEC within 0.5% of VMEC. The VMEC column comes from the
+`mpol = ntor = 8` input in `examples/vmec`; against the `mpol = ntor = 5` wout that
+the DESC and GVEC files were fitted to, both agree to 0.35% or better. On a laptop
+CPU (Apple M3 Max) `run.py` takes about 30 s once the wouts exist (vmex needs about
+2 min for the HSX-like wout); `gkx run case_desc.toml` takes 15 s with a fresh
+conversion and 7 s from the cache, `gkx run case_gvec.toml` 5 s.

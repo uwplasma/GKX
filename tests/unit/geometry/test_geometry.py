@@ -2902,8 +2902,8 @@ def test_gvec_single_parameter_file_is_used(
 
 # VMEC growth rates of the QA deck (examples/02_linear_stellarator/case_desc.toml with
 # the vmex wout of the same mpol = ntor = 5 equilibrium the DESC and GVEC files fit).
-QA_VMEC_GAMMA = {0.2: 0.067625, 0.4: 0.166515}
-QA_GAMMA_RTOL = {"desc": 1e-2, "gvec": 3e-3}  # measured: DESC 0.6%, GVEC 0.1%
+QA_VMEC_GAMMA = {0.2: 0.067817, 0.4: 0.167024}
+QA_GAMMA_RTOL = {"desc": 3e-3, "gvec": 3e-3}  # measured: both within 0.1%
 
 
 @pytest.mark.parametrize("model", ["desc", "gvec"])

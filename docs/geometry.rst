@@ -205,8 +205,8 @@ One key takes all three equilibrium formats; the model follows from the suffix
 directory with no ``parameter.ini`` and several ``.ini`` files is an error. The
 other ``[geometry]`` keys (``torflux``, ``alpha``, ``npol``) mean what they mean
 for VMEC. ``examples/02_linear_stellarator`` runs one QA equilibrium from all three
-files; at ``ky = 0.4`` the growth rates are 0.16660 (VMEC), 0.16746 (DESC, +0.5%)
-and 0.16654 (GVEC, -0.04%). GKX samples the equilibrium on 16 flux surfaces in the code's own
+files; at ``ky = 0.4`` the growth rates are 0.16762 (VMEC), 0.16712 (DESC, -0.3%)
+and 0.16710 (GVEC, -0.3%). GKX samples the equilibrium on 16 flux surfaces in the code's own
 straight-field-line angles, Fourier analyses ``R``, ``Z``, ``lambda``, ``|B|`` and
 the covariant ``B`` components in the VMEC convention, and writes a
 stellarator-symmetric WOUT in the user cache (``$GKX_CACHE_DIR``, else
