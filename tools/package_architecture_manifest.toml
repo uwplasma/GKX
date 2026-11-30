@@ -270,7 +270,7 @@ recursive = true
 # 70391 -> 70499: [physics] exb_shear route.
 # 70499 -> 70561: [physics] zonal_flow.
 # 70561 -> 70780: time.compact_modes, the kept-mode explicit step.
-baseline = 70780
+baseline = 70782
 target = 45000
 
 [[line_budget_policy.counts]]

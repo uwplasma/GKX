@@ -276,6 +276,8 @@ def compact_cache(cache: LinearCache) -> LinearCache:
     """
 
     ny, nx = int(cache.ky.shape[0]), int(cache.kx.shape[0])
+    if cache.ny_full is None:
+        raise ValueError("compact_modes: the cache carries no half-ky layout")
     rows, nkx = kept_rows(cache.ny_full), 1 + 2 * ((nx - 1) // 3)
 
     def block(x: Any) -> Any:
