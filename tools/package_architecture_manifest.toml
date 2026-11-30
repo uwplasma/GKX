@@ -261,7 +261,8 @@ recursive = true
 # 70391 -> 70499: [physics] exb_shear route.
 # 70499 -> 70561: [physics] zonal_flow.
 # 70561 -> 70576: VMEC ntheta counts the whole line.
-baseline = 70576
+# 70576 -> 70586: a VMEC line with under 16 points per turn warns.
+baseline = 70586
 target = 45000
 
 [[line_budget_policy.counts]]

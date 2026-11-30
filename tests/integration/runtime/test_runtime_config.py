@@ -1655,6 +1655,21 @@ def test_short_field_line_warns_only_below_threshold():
         RuntimeConfig(grid=GridConfig(nperiod=2)).validate()
 
 
+def test_vmec_line_with_few_points_per_turn_warns(tmp_path):
+    import warnings
+
+    from gkx.workflows.runtime.toml import load
+
+    deck = _vmec_deck(tmp_path, "ntheta = 32\nnperiod = 2", "npol = 3.0")
+    with pytest.warns(RuntimeWarning, match=r"32 points over 3 turns.*ntheta >= 48"):
+        load(deck).validate()
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        load(
+            _vmec_deck(tmp_path / "ok", "ntheta = 144\nnperiod = 2", "npol = 3.0")
+        ).validate()
+
+
 def _lenard_bernstein_runtime(nus, nu_hermite, nu_laguerre):
     from gkx.workflows.runtime.startup import (
         build_runtime_geometry,
