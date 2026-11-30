@@ -155,7 +155,8 @@ public_facades = [
 [[complexity_policy.exceptions]]
 path = "config.py"
 # 1200 -> 1214: [[species]] keys and values checked at load.
-baseline_lines = 1214
+# 1214 -> 1224: geometry values checked at load.
+baseline_lines = 1224
 target_lines = 1200
 reason = "Each deck dataclass checks its own values at construction, so the load-time checks sit beside the fields they check."
 
@@ -271,8 +272,9 @@ recursive = true
 # 70561 -> 70576: VMEC ntheta counts the whole line.
 # 70576 -> 70586: a VMEC line with under 16 points per turn warns.
 # 70561 -> 70580: [[species]] keys and values checked at load.
-# 70605 -> 70630: t_max is the end time of a resumed run.
-baseline = 70630
+# 70561 -> 70571: geometry values checked at load.
+# 70615 -> 70640: t_max is the end time of a resumed run.
+baseline = 70640
 target = 45000
 
 [[line_budget_policy.counts]]
