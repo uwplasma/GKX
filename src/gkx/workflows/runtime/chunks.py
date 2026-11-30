@@ -139,6 +139,7 @@ class ProgressReporter:
         ):
             return
         self._last = now
+        callbacks._PROGRESS_LAST["wall"] = time.perf_counter()  # replaces a step line
         (w0, t0), rate = pts[0], 0.0
         if t > t0:
             rate = (t - t0) / max(now - w0, 1e-12)
