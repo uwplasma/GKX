@@ -563,10 +563,10 @@ rates and departures from the stepper carry a comment (:ref:`common-deck`).
    :header: "Key", "Type", "Default", "Meaning"
    :widths: 18, 9, 14, 59
 
-   "``model``","str","``""s-alpha""``","Geometry: ``s-alpha``, ``miller``, ``slab``, ``vmec``, ``imported-netcdf``."
+   "``model``","str","``""s-alpha""``","Geometry: ``s-alpha``, ``slab``, ``miller``, ``vmec``, ``desc``, ``gvec``, ``imported-netcdf``."
    "``geometry_backend``","str","``""auto""``","Backend that builds the Miller or VMEC field-line geometry; ``auto`` picks one."
    "``geometry_file``","str","unset","Imported ``*.eik.nc`` file, or the output path of a generated one."
-   "``vmec_file``","str","unset","VMEC or VMEX ``wout`` file for ``model = """"vmec""""``."
+   "``vmec_file``","str","unset","Equilibrium file for ``vmec``, ``desc`` or ``gvec``; ``equilibrium_file`` is the same key and picks the model from the suffix (``.nc``, ``.h5``, ``.dat``)."
    "``rhoc``","float","``0.5``","Miller flux-surface minor radius over ``a``."
    "``R_geo``","float","unset","Miller reference major radius; ``R0`` when unset."
    "``shift``","float","``0.0``","Miller Shafranov shift derivative."

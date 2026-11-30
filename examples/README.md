@@ -19,7 +19,7 @@ python examples/01_linear_tokamak/run.py
 | Directory | What it shows |
 |---|---|
 | [`01_linear_tokamak/`](01_linear_tokamak) | Cyclone ITG growth-rate scan and eigenfunction; velocity-resolution and eigensolver check; the same mode in Miller geometry (`case_miller.toml`) |
-| [`02_linear_stellarator/`](02_linear_stellarator) | the same in an HSX-like VMEC stellarator |
+| [`02_linear_stellarator/`](02_linear_stellarator) | the same in an HSX-like VMEC stellarator, and one QA equilibrium from VMEC, DESC and GVEC files |
 | [`03_nonlinear_tokamak/`](03_nonlinear_tokamak) | nonlinear Cyclone ITG; a run to saturation with the saturation verdict and the window mean and standard error |
 | [`04_nonlinear_stellarator/`](04_nonlinear_stellarator) | nonlinear ITG in the stellarator flux tube |
 | [`05_kinetic_electrons/`](05_kinetic_electrons) | kinetic electrons, tokamak and QA stellarator, per-species `Nl`/`Nm`, explicit and `imex-ars3` |
