@@ -1804,7 +1804,7 @@ def test_run_runtime_nonlinear_adaptive_chunk_forwards_fixed_mode_and_collision_
     assert captured[0]["collision_scheme"] == "exp"
     assert captured[0]["fixed_mode_ky_index"] == 1
     assert captured[0]["fixed_mode_kx_index"] == 0
-    assert all(call["show_progress"] is False for call in captured)
+    assert all(call["show_progress"] is True for call in captured)
     progress = capsys.readouterr().out
     assert "t=0.2/0.35" in progress
     assert "t=0.35/0.35" in progress
