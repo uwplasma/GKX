@@ -17,7 +17,7 @@ from functools import partial
 from typing import Any, Callable, NamedTuple, cast
 from gkx.config import LAWSON_METHODS, resolve_nonlinear_cfl_fac
 from gkx.core_grid import SpectralGrid, _gyrokinetic_moment_shape
-from gkx.core_ky_layout import kept_block, pad_kept_block, source_ny_full
+from gkx.core_ky_layout import kept_block, kept_rows, pad_kept_block, source_ny_full
 from gkx.diagnostics_contract import ResolvedDiagnostics, SimulationDiagnostics
 from gkx.geometry import FluxTubeGeometryLike, ensure_flux_tube_geometry_data
 from gkx.operators.collision import CollisionOperator
@@ -887,8 +887,13 @@ def _attach_chain_implicit_linear(
     dt: float,
     scheme: str,
     implicit_collisions: bool = False,
+    pad: Callable[..., Any] = lambda tree: tree,
 ) -> Callable[..., Any]:
-    """Return ``rhs_fn`` carrying the per-chain implicit operator of imex-ars*."""
+    """Return ``rhs_fn`` carrying the per-chain implicit operator of imex-ars*.
+
+    ``pad`` returns the fields on the full grid for the host dt control's
+    bracket rate when the step carries only the kept 2/3 block.
+    """
 
     from gkx.solvers.nonlinear.imex import build_chain_implicit_linear
 
@@ -925,7 +930,11 @@ def _attach_chain_implicit_linear(
 
     rhs_with_chain_linear.chain_implicit_linear = chain_linear  # type: ignore[attr-defined]
     # Host-side, for ImexDtControl (the RHS without the chain operand).
-    object.__setattr__(chain_linear, "_rhs", (rhs_fn, prepared.project_state))
+    def host_rhs(state: jnp.ndarray) -> Any:
+        dG, fields = rhs_fn(state)
+        return dG, pad(fields)
+
+    object.__setattr__(chain_linear, "_rhs", (host_rhs, prepared.project_state))
     return rhs_with_chain_linear
 
 
@@ -940,12 +949,19 @@ def _build_explicit_scan_closures(
 ) -> tuple[Callable[..., Any], Callable[..., Any]]:
     """Build diagnostic scan closures after state and policies are prepared."""
 
-    full = prepared
+    full, pad = prepared, lambda tree: tree
     if options.compact_modes:  # the step carries only the kept (ky, kx) block
-        prepared = replace(prepared, cache=compact_cache(prepared.cache))
-        rows, nkx = prepared.cache.ky.size, prepared.cache.kx.size
+        cache = compact_cache(prepared.cache)
+        rows, nkx = cache.ky.size, cache.kx.size
         nyc, nx = full.cache.ky.size, full.cache.kx.size
         cut = partial(jax.tree.map, partial(kept_block, rows=rows, nkx=nkx))
+        project = prepared.project_state  # also cuts a full-grid state (host dt control)
+        prepared = replace(
+            prepared,
+            cache=cache,
+            G0=cut(prepared.G0),
+            project_state=lambda G: project(cut(G)),
+        )
         pad = partial(jax.tree.map, partial(pad_kept_block, rows=nyc, nx=nx))
         update_dt = policies.time_step_policy.update_dt
         policies = replace(
@@ -1009,6 +1025,7 @@ def _build_explicit_scan_closures(
             dt=options.dt,
             scheme=options.method,
             implicit_collisions=implicit_collisions,
+            pad=pad,
         )
     compute_diag_from_state = _make_explicit_diagnostic_callable(
         full,
@@ -1110,8 +1127,8 @@ def _build_explicit_scan_components(
     # full-cover decks get ``None`` and the same object back.
     cover_mask = linked_cover_mask_from_cache(prepared.cache)
     prepared = replace(prepared, G0=project_to_linked_cover(prepared.G0, cover_mask))
-    if options.compact_modes:
-        _refuse_uncovered_compact_modes(prepared, params, options)
+    if options.compact_modes and not _kept_block_holds_the_run(prepared, options):
+        options = replace(options, compact_modes=False)
     policies = _build_explicit_runtime_policies(
         prepared,
         grid,
@@ -1146,38 +1163,35 @@ def _build_explicit_scan_components(
     )
 
 
-def _refuse_uncovered_compact_modes(
-    prepared: _ExplicitPreparedState,
-    params: LinearParams,
-    options: _ExplicitDiagnosticOptions,
-) -> None:
-    """Name every input of this run that the compact-mode step does not cover."""
+def _kept_block_holds_the_run(
+    prepared: _ExplicitPreparedState, options: _ExplicitDiagnosticOptions
+) -> bool:
+    """Whether the kept 2/3 block carries this run exactly (else: the full grid).
 
-    cache, terms = prepared.cache, prepared.term_cfg
-    rows = int(cache.ky.shape[0])
-    uncovered = {
-        f"time.method = {options.method!r}": options.method
-        not in {"rk3", "rk4", "rk4-pi"},
-        "kinetic electrons": bool(np.any(np.asarray(params.charge_sign) < 0.0)),
-        "electromagnetic fields": not (
-            _is_static_zero(terms.apar) and _is_static_zero(terms.bpar)
-        ),
-        "a periodic boundary": not (cache.use_twist_shift and cache.linked_indices),
-        'grid.ky_layout = "full"': cache.ny_full is None or rows == cache.ny_full,
-        "the non-twisting flux tube": cache.ntft_m0 is not None,
-        "per-species moment counts": cache.groups is not None,
-        # The default operator: its velocity blocks are not restricted to the kept
-        # modes yet. Set time.collision_operator = "lenard_bernstein" or "none".
-        'time.collision_operator = "landau" or "sugama"': cache.landau_pairs
-        is not None,
-        "time.collision_split": options.collision_split,
-        "time.compressed_real_fft = false": not options.compressed_real_fft,
-        "a fixed mode or an external field": options.fixed_mode_ky_index is not None
-        or options.external_phi is not None,
-    }
-    named = [name for name, hit in uncovered.items() if hit]
-    if named:
-        raise ValueError(f"time.compact_modes does not support {', '.join(named)}")
+    It does not when the run needs modes outside the block (no dealiasing, the
+    non-twisting tube's kx shift, a pinned mode or an external field, a
+    starting state with power there) or a layout the block is not cut from
+    (the full ky axis, the full-complex bracket).
+    """
+
+    cache, G0 = prepared.cache, prepared.G0
+    if (
+        not options.use_dealias_mask
+        or not options.compressed_real_fft
+        or options.fixed_mode_ky_index is not None
+        or options.external_phi is not None
+        or getattr(cache, "ny_full", None) is None
+        or int(cache.ky.shape[0]) == cache.ny_full
+        or cache.ntft_m0 is not None
+    ):
+        return False
+    if isinstance(G0, jax.core.Tracer):
+        return bool(cache.linked_indices)  # linked: the cover projection zeroed it
+    nx, rows, nkx = cache.kx.size, kept_rows(cache.ny_full), 1 + 2 * ((cache.kx.size - 1) // 3)
+    block = pad_kept_block(
+        kept_block(G0, rows=rows, nkx=nkx), rows=cache.ky.size, nx=nx
+    )
+    return bool(jnp.array_equal(block, G0))
 
 
 def _run_explicit_scan_components(
@@ -1245,7 +1259,7 @@ def prepare_explicit_nonlinear_diagnostics_impl(
     external_phi: jnp.ndarray | float | None = None,
     resolved_diagnostics: bool = True,
     show_progress: bool = False,
-    compact_modes: bool = False,
+    compact_modes: bool = True,
     _rhs_factory: Callable[..., Any] | None = None,
 ) -> PreparedExplicitNonlinearDiagnostics:
     """Prepare one compile-stable explicit nonlinear diagnostic simulation."""
@@ -1259,8 +1273,7 @@ def prepare_explicit_nonlinear_diagnostics_impl(
         or fixed_mode_kx_index is not None
     ):
         raise ValueError("named diagnostics require supported explicit policy")
-    if compact_modes and _rhs_factory is not None:
-        raise ValueError("time.compact_modes does not support time.state_sharding")
+    compact_modes = compact_modes and _rhs_factory is None  # sharded: full grid
     options = _explicit_options_from_values(locals())
     components = _build_explicit_scan_components(
         G0,
@@ -1480,7 +1493,7 @@ def _integrate_nonlinear_explicit_diagnostics_impl(
     external_phi: jnp.ndarray | float | None = None,
     resolved_diagnostics: bool = True,
     show_progress: bool = False,
-    compact_modes: bool = False,
+    compact_modes: bool = True,
 ) -> tuple[jnp.ndarray, SimulationDiagnostics, jnp.ndarray, FieldState]:
     """Integrate an explicit nonlinear run and return diagnostics plus final state."""
 
@@ -2340,7 +2353,7 @@ def integrate_nonlinear_explicit_diagnostics(
     external_phi: jnp.ndarray | float | None = None,
     resolved_diagnostics: bool = True,
     show_progress: bool = False,
-    compact_modes: bool = False,
+    compact_modes: bool = True,
     return_solve_stats: bool = False,
 ) -> tuple[Any, ...]:
     """Integrate nonlinear system and return runtime diagnostics.
@@ -2350,8 +2363,6 @@ def integrate_nonlinear_explicit_diagnostics(
     """
 
     if method in _IMEX_METHODS:
-        if compact_modes:
-            raise ValueError(f"time.compact_modes does not support method {method!r}")
         if collision_interval != 1:
             raise ValueError("collision_interval must be 1 for IMEX")
         return integrate_nonlinear_imex_diagnostics(
@@ -2421,7 +2432,7 @@ def integrate_nonlinear_explicit_diagnostics_state(
     external_phi: jnp.ndarray | float | None = None,
     resolved_diagnostics: bool = True,
     show_progress: bool = False,
-    compact_modes: bool = False,
+    compact_modes: bool = True,
     compile_cache: dict[Any, Any] | None = None,
 ) -> tuple[jnp.ndarray, SimulationDiagnostics, jnp.ndarray, FieldState]:
     """Return diagnostics and final state using the prepared reference graph.

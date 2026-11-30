@@ -4660,22 +4660,58 @@ def _compact_modes_deck(method: str = "rk4-pi", **time):
         init=replace(cfg.init, init_amp=1.0),
         time=replace(
             cfg.time,
-            t_max=3.0,
             run_to="t_max",
             method=method,
-            collision_operator="lenard_bernstein",
             chunk_steps=16,
             sample_stride=1,
             diagnostics_stride=1,
-            **time,
+            **{"collision_operator": "lenard_bernstein", "t_max": 3.0, **time},
         ),
     )
 
 
-@pytest.mark.parametrize("method", ["rk4-pi", "rk3"])
-def test_compact_modes_step_is_identical_to_the_full_grid_step(method, monkeypatch):
-    """Identity between two code paths, flag on and off, over about 40 steps."""
+def _compact_and_full(cfg, nl=2, nm=4, monkeypatch=None):
+    """Run ``cfg`` with the flag off and on; return both results."""
     from gkx.runtime import run_runtime_nonlinear
+
+    def run(compact):
+        case = replace(cfg, time=replace(cfg.time, compact_modes=compact))
+        return run_runtime_nonlinear(case, Nl=nl, Nm=nm, return_state=True)
+
+    return run(False), run(True)
+
+
+def _assert_same_run(full, compact, tol=1e-12):
+    """State, heat flux, free energy and the ky spectra agree to ``tol`` of their scale."""
+
+    assert compact.state.shape == full.state.shape
+    pairs = [(full.state, compact.state)]
+    for d_full, d_compact in ((full.diagnostics, compact.diagnostics),):
+        assert np.asarray(d_full.t).size >= 3
+        np.testing.assert_allclose(d_compact.t, d_full.t, rtol=tol, atol=0.0)
+        pairs += [(d_full.heat_flux_t, d_compact.heat_flux_t)]
+        pairs += [(d_full.Wg_t, d_compact.Wg_t)]
+        for name in ("Wg_kyst", "Phi2_kyt", "HeatFlux_kyst"):
+            pairs += [(getattr(d_full.resolved, name), getattr(d_compact.resolved, name))]
+    for a, b in pairs:
+        a, b = np.asarray(a), np.asarray(b)
+        scale = np.max(np.abs(a))
+        assert scale > 0.0
+        assert np.max(np.abs(b - a)) <= tol * scale
+
+
+@pytest.mark.parametrize(
+    "operator", ["none", "lenard_bernstein", "landau", "sugama", "improved_sugama"]
+)
+def test_compact_modes_step_is_identical_for_every_collision_operator(
+    operator, monkeypatch
+):
+    """Identity between two code paths, flag on and off, over about 30 steps.
+
+    The operators act on whatever (ky, kx) block they are handed: the velocity
+    blocks of Landau and Sugama do not depend on k, Lenard-Bernstein reads the
+    block's own b. Same sums in a different order: float64 round-off.
+    """
     from gkx.solvers.nonlinear import diagnostics as step_module
 
     built = []
@@ -4686,46 +4722,154 @@ def test_compact_modes_step_is_identical_to_the_full_grid_step(method, monkeypat
         return built[-1]
 
     monkeypatch.setattr(step_module, "compact_cache", counting)
-
-    def run(compact):
-        cfg = _compact_modes_deck(method, compact_modes=compact)
-        options = dict(Nl=2, Nm=4, return_state=True, resolved_diagnostics=False)
-        return run_runtime_nonlinear(cfg, **options)
-
-    full = run(False)
-    assert not built  # the flag off never builds the compact cache
-    compact = run(True)
+    full, compact = _compact_and_full(_compact_modes_deck(collision_operator=operator))
     # The flag reached the step: it ran on the 4 x 7 kept block of the 7 x 12 grid.
     assert built and (built[-1].ky.size, built[-1].kx.size) == (4, 7)
-    d_full, d_compact = full.diagnostics, compact.diagnostics
-    assert np.asarray(d_full.t).size > 30
-    assert compact.state.shape == full.state.shape
-    # Double-precision round-off from a different operation order, grown over the
-    # steps; single precision gets the float32 equivalent.
-    tol = 1e-12 if full.state.dtype == np.complex128 else 2e-5
-    scale = np.max(np.abs(full.state))
-    assert np.max(np.abs(compact.state - full.state)) <= tol * scale
-    np.testing.assert_allclose(d_compact.t, d_full.t, rtol=tol, atol=0.0)
-    q_full = np.asarray(d_full.heat_flux_t)
-    q_scale = np.max(np.abs(q_full))
-    assert q_scale > 0.0
-    np.testing.assert_allclose(d_compact.heat_flux_t, q_full, atol=tol * q_scale)
+    _assert_same_run(full, compact)
+
+
+def _ke_deck(**time):
+    """Example 05 at 12 x 12 x 8, Landau at nu_i = 0.01, ions (2, 2) and
+    electrons (2, 3) moments: kinetic electrons with per-species counts."""
+    cfg = load(REPO_ROOT / "examples/05_kinetic_electrons/case.toml")
+    ion, electron = cfg.species
+    return replace(
+        cfg,
+        species=(
+            replace(ion, nu=0.01, Nl=2, Nm=2),
+            replace(electron, nu=0.01 / electron.mass**0.5, Nl=2, Nm=3),
+        ),
+        grid=replace(cfg.grid, Nx=12, Ny=12, Nz=8, ntheta=8),
+        init=replace(cfg.init, init_amp=1e-3),
+        time=replace(
+            cfg.time,
+            run_to="t_max",
+            chunk_steps=16,
+            sample_stride=1,
+            diagnostics_stride=1,
+            **time,
+        ),
+    )
+
+
+# Each case changes one thing of the Cyclone deck (or uses the kinetic-electron or
+# KBM deck); all are float64 round-off identities. ``rk4-pi`` with kinetic
+# electrons is left out on purpose: its controller swings dt by 5x per step there
+# and amplifies round-off (3e-15 -> 4e-7 over 80 steps, the same with the flag off
+# and fixed dt gives 2e-14), so it is not an identity test.
+_COMPACT_CASES = {
+    "rk2": lambda: _compact_modes_deck("rk2"),
+    "rk3": lambda: _compact_modes_deck("rk3"),
+    "rk4": lambda: _compact_modes_deck("rk4"),
+    "sspx3": lambda: _compact_modes_deck("sspx3"),
+    "lawson-rk4-pi": lambda: _compact_modes_deck("lawson-rk4-pi"),
+    "collision_split": lambda: _compact_modes_deck(
+        collision_operator="landau", collision_split=True
+    ),
+    "periodic": lambda: _grid_case(boundary="periodic"),
+    "odd Ny": lambda: _grid_case(Ny=13),
+    "single ky": lambda: _grid_case(Ny=4),
+    "Nx = 1": lambda: _grid_case(Nx=1),
+    "odd Nx": lambda: _grid_case(Nx=13),
+    "kinetic electrons, rk4": lambda: _ke_deck(
+        method="rk4", fixed_dt=True, dt=5e-5, t_max=2e-3
+    ),
+    # fixed dt: the Landau operator becomes the implicit sub-step of the chain
+    "kinetic electrons, imex-ars3": lambda: _ke_deck(
+        method="imex-ars3", fixed_dt=True, dt=0.01, t_max=0.05
+    ),
+}
+
+
+def _grid_case(**grid):
+    cfg = _compact_modes_deck(collision_operator="landau")
+    return replace(cfg, grid=replace(cfg.grid, **grid))
+
+
+@pytest.mark.parametrize("case", list(_COMPACT_CASES))
+def test_compact_modes_step_is_identical_across_steppers_and_grids(case):
+    cfg = _COMPACT_CASES[case]()
+    full, compact = _compact_and_full(cfg, nm=3 if "electrons" in case else 4)
+    # Kinetic electrons: a heat flux 1e-10 of its own terms in the linear phase,
+    # and for imex the chain factor eliminated in a different order.
+    _assert_same_run(full, compact, tol=1e-10 if "electrons" in case else 1e-12)
+
+
+def test_compact_modes_step_is_identical_electromagnetic():
+    """KBM deck (kinetic electrons, A_parallel, beta 0.015) at 12 x 12 x 8."""
+    cfg = load(REPO_ROOT / "benchmarks/cases/kbm_nonlinear_short.toml")
+    cfg = replace(
+        cfg,
+        species=tuple(replace(s, Nl=None, Nm=None) for s in cfg.species),
+        grid=replace(cfg.grid, Nx=12, Ny=12, Nz=8, ntheta=8),
+        init=replace(cfg.init, init_amp=1e-3),
+        time=replace(cfg.time, t_max=0.01, chunk_steps=16),
+    )
+    _assert_same_run(*_compact_and_full(cfg, nm=3))
+
+
+@pytest.mark.parametrize("first", [False, True])
+def test_compact_modes_restarts_across_the_two_paths(first, tmp_path):
+    """A restart file written by one path continues on the other.
+
+    The file holds the full grid in either case. Half a run with the flag
+    ``first``, the second half from its file with the flag flipped and, for the
+    reference, with the flag kept: same file in, round-off out.
+    """
+    from gkx.runtime import run_runtime_nonlinear
+
+    deck = _compact_modes_deck(collision_operator="landau", t_max=1.5)
+    half = run_runtime_nonlinear(
+        replace(deck, time=replace(deck.time, compact_modes=first)),
+        Nl=2,
+        Nm=4,
+        return_state=True,
+    )
+    path = tmp_path / "half.bin"
+    np.asarray(half.state, dtype=np.complex64).tofile(path)
+    resumed = replace(deck, init=replace(deck.init, init_file=str(path)))
+    same, flipped = (
+        _compact_and_full(resumed) if not first else _compact_and_full(resumed)[::-1]
+    )
+    _assert_same_run(same, flipped)
 
 
 @pytest.mark.parametrize(
-    ("deck", "named"),
-    [("kinetic_electrons", "kinetic electrons"), ("lawson", "lawson-rk4-pi")],
+    "change",
+    [
+        {"grid": {"ky_layout": "full"}},
+        {"grid": {"ky_layout": "full"}, "time": {"compressed_real_fft": False}},
+        {"grid": {"non_twist": True}},
+        {"time": {"nonlinear_dealias": False}},
+        {"grid": {"boundary": "periodic"}, "outside": True},
+    ],
 )
-def test_compact_modes_refuses_what_it_does_not_cover(deck, named):
-    from gkx.runtime import run_runtime_nonlinear
+def test_compact_modes_falls_back_to_the_full_grid(change, monkeypatch, tmp_path):
+    """Runs the kept block cannot carry exactly take the full grid, flag on.
 
-    if deck == "lawson":
-        cfg, nl, nm = _compact_modes_deck("lawson-rk4-pi"), 2, 4
-    else:
-        cfg, nl, nm = _tiny_kinetic_electron_box()[0], KE_NL, KE_NM
-    cfg = replace(cfg, time=replace(cfg.time, compact_modes=True, t_max=0.01))
-    with pytest.raises(ValueError, match=f"compact_modes.*{named}"):
-        run_runtime_nonlinear(cfg, Nl=nl, Nm=nm, resolved_diagnostics=False)
+    Each needs modes or a layout outside the block: the two-sided ky axis (and
+    the full-complex bracket on it), the non-twisting tube's kx shift, an
+    undealiased bracket, or a periodic start with power outside the block.
+    """
+    from gkx.runtime import run_runtime_nonlinear
+    from gkx.solvers.nonlinear import diagnostics as step_module
+
+    def refuse(cache):
+        raise AssertionError("the kept block was built")
+
+    monkeypatch.setattr(step_module, "compact_cache", refuse)
+    cfg = _compact_modes_deck(t_max=0.05)
+    cfg = replace(
+        cfg,
+        grid=replace(cfg.grid, **change.get("grid", {})),
+        time=replace(cfg.time, **change.get("time", {})),
+    )
+    if change.get("outside"):  # every stored mode set, the dealiased ones too
+        path = tmp_path / "noise.bin"
+        np.full((1, 2, 4, 7, 12, 8), 1e-3, np.complex64).tofile(path)
+        cfg = replace(cfg, init=replace(cfg.init, init_file=str(path)))
+    out = run_runtime_nonlinear(cfg, ky_target=0.2, Nl=2, Nm=4, return_state=True)
+    assert np.all(np.isfinite(np.asarray(out.state)))
 
 
 @pytest.mark.parametrize("ny_full", [16, 13])

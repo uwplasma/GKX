@@ -281,6 +281,8 @@ def compact_cache(cache: LinearCache) -> LinearCache:
     rows, nkx = kept_rows(cache.ny_full), 1 + 2 * ((nx - 1) // 3)
 
     def block(x: Any) -> Any:
+        if x.size == 0:  # e.g. no linked damping profile on a periodic grid
+            return x
         axis = x.ndim - 3 if x.ndim >= 3 else 0
         if tuple(x.shape[axis : axis + 2]) != (ny, nx):
             raise ValueError(f"cache field of shape {x.shape} is not on the grid")
@@ -290,22 +292,30 @@ def compact_cache(cache: LinearCache) -> LinearCache:
         ky, kx = jnp.mod(idx, ny), idx // ny
         return ky + rows * jnp.where(kx >= (nkx + 1) // 2, kx - (nx - nkx), kx)
 
-    linked = tuple(
-        renumber(jnp.asarray(i, dtype=jnp.int32)) for i in cache.linked_indices
-    )
-    flat = jnp.concatenate([i.reshape(-1) for i in linked])
-    if not jnp.array_equal(jnp.sort(flat), jnp.arange(rows * nkx)):
-        raise ValueError("compact_modes: the linked chains do not cover the kept block")
+    fields = {name: block(getattr(cache, name)) for name in _KYKX_FIELDS}
+    if cache.groups is not None:  # per-species moment counts: one cache per group
+        fields["groups"] = tuple(compact_cache(g) for g in cache.groups)
+    if cache.linked_indices:  # a periodic boundary has no chains to renumber
+        linked = tuple(
+            renumber(jnp.asarray(i, dtype=jnp.int32)) for i in cache.linked_indices
+        )
+        flat = jnp.concatenate([i.reshape(-1) for i in linked])
+        if not jnp.array_equal(jnp.sort(flat), jnp.arange(rows * nkx)):
+            raise ValueError(
+                "compact_modes: the linked chains do not cover the kept block"
+            )
+        fields.update(
+            linked_indices=linked,
+            linked_inverse_permutation=jnp.argsort(flat).astype(jnp.int32),
+            linked_full_cover=True,
+            linked_use_gather=False,
+            linked_gather_map=jnp.asarray([], dtype=jnp.int32),
+            linked_gather_mask=jnp.asarray([], dtype=bool),
+        )
     return replace(
         cache,
-        **{name: block(getattr(cache, name)) for name in _KYKX_FIELDS},
+        **fields,
         ky=cache.ky[:rows],
         kx=kept_block(cache.kx[None], rows=None, nkx=nkx, axis=0)[0],
-        linked_indices=linked,
-        linked_inverse_permutation=jnp.argsort(flat).astype(jnp.int32),
-        linked_full_cover=True,
-        linked_use_gather=False,
-        linked_gather_map=jnp.asarray([], dtype=jnp.int32),
-        linked_gather_mask=jnp.asarray([], dtype=bool),
         nx_full=nx,
     )

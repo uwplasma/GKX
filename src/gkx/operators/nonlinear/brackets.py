@@ -189,7 +189,7 @@ def _spectral_bracket_half_core(
     ifft_scale, fft_scale = _fft_scales(
         ky_grid,
         real_dtype=real_dtype,
-        fft_norm=float(ny * nx) if fft_norm is None and nx != nkx else fft_norm,
+        fft_norm=float(ny * nx) if fft_norm is None and nx_full else fft_norm,
         ny_full=ny,
     )
 
@@ -209,7 +209,9 @@ def _spectral_bracket_half_core(
     own = (scale * (imag * real_fft_ordered_kx(kx)[None, :] - ky_half))[..., None]
     mirror = (scale * (imag * kx[:1] + ky_half))[..., None]
     pad = (
-        (lambda f: f) if nx == nkx else partial(pad_kept_block, rows=ny // 2 + 1, nx=nx)
+        (lambda f: f)
+        if nx_full is None
+        else partial(pad_kept_block, rows=ny // 2 + 1, nx=nx)
     )
     own, mirror = pad(own), pad(mirror)
     pairs = slice(1, paired_row_limit(ny))
@@ -233,7 +235,7 @@ def _spectral_bracket_half_core(
     if combine is not None:  # linear in the real-space products: one forward FFT
         bracket = combine(bracket)
     positive_ky = jnp.fft.rfft2(bracket, axes=(-2, -3)) * fft_scale
-    if nx != nkx:
+    if nx_full is not None:
         positive_ky = kept_block(positive_ky, rows=rows, nkx=nkx)
     else:
         mask = half_dealias_mask(mask, ny_full=ny)
