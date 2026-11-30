@@ -54,13 +54,23 @@ def field_line_errors(case: Any) -> list[str]:
 
 
 def warn_short_field_line(case: Any) -> None:
-    """Warn below npol = 3 (VMEC) or nperiod = 2 (analytic geometry)."""
+    """Warn below npol = 3 (VMEC) or nperiod = 2 (analytic geometry), and on a VMEC
+    line with fewer than 16 points per poloidal turn."""
 
     model, npol, nperiod = case.geometry.model, case.geometry.npol, case.grid.nperiod
     if model in {"vmec", "desc", "gvec"}:
         if npol is None and nperiod is not None:
             npol = 2 * nperiod - 1
         detail = None if npol is None or npol >= 3 else f"geometry.npol = {npol:g}"
+        ntheta = case.grid.ntheta
+        if npol and ntheta and ntheta < 16 * npol:
+            warnings.warn(
+                f"{ntheta} points over {npol:g} turns is {ntheta / npol:.0f} per turn; "
+                f"use ntheta >= 48 npol = {48 * npol:.0f} for a converged run "
+                "(grid.ntheta counts the points of the whole VMEC line)",
+                RuntimeWarning,
+                stacklevel=3,
+            )
     elif model != "imported-netcdf":
         detail = (
             None if nperiod is None or nperiod >= 2 else f"grid.nperiod = {nperiod}"
