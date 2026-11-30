@@ -295,6 +295,7 @@ def run_adaptive_runtime_chunk_loop(
     state_chunk = None
     t_elapsed = 0.0
     stalled = 0
+    rejected, chain_residual = 0, None
     stride = _effective_diagnostics_stride(diagnostics_stride)
     # Preserve the global stride phase across chunks.
     samples_seen = 0
@@ -333,6 +334,9 @@ def run_adaptive_runtime_chunk_loop(
         terminal = np.flatnonzero(np.asarray(diag_chunk.t) >= float(t_max) - time_tol)
         if terminal.size:
             diag_chunk = slice_runtime_diagnostics(diag_chunk, int(terminal[0]) + 1)
+        rejected += int(np.sum(np.asarray(diag_chunk.dt_t) == 0.0))
+        if diag_chunk.chain_residual is not None:
+            chain_residual = diag_chunk.chain_residual
         validate_finite_runtime_diagnostics(
             diag_chunk, label=f"adaptive {label} chunk {chunk_index}"
         )
@@ -419,7 +423,11 @@ def run_adaptive_runtime_chunk_loop(
 
     if spill_dir is not None:
         diag_chunks = [_load_spilled_chunk(path) for path in spill_paths]
-    diag = concat_runtime_diagnostics(diag_chunks)
+    diag = replace(
+        concat_runtime_diagnostics(diag_chunks),
+        rejected_steps=rejected,
+        chain_residual=chain_residual,
+    )
     if fields_final is None:
         raise RuntimeError(f"adaptive {label} runtime did not produce final fields")
     return AdaptiveChunkResult(

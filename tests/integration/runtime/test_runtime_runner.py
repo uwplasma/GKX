@@ -3006,6 +3006,32 @@ def test_run_adaptive_runtime_chunk_loop_retries_a_rejected_only_chunk() -> None
     np.testing.assert_allclose(np.asarray(result.state), [2.0])
 
 
+def test_run_adaptive_runtime_chunk_loop_counts_rejected_steps_before_striding() -> (
+    None
+):
+    # A rejected rk4-pi step records dt = 0; striding keeps every other sample, so
+    # the count has to come from the unstrided chunk.
+    def chunk(times, dts, value):
+        t, diag, state, fields = _chunk(times, value)
+        return t, replace(diag, dt_t=np.asarray(dts)), state, fields
+
+    chunks = iter(
+        [
+            chunk([0.2, 0.2, 0.4, 0.4], [0.2, 0.0, 0.2, 0.0], 1.0),
+            chunk([0.2, 0.2, 0.4], [0.2, 0.0, 0.2], 2.0),
+        ]
+    )
+    result = run_adaptive_runtime_chunk_loop(
+        integrate_chunk=lambda _show_progress, _remaining_time: next(chunks),
+        t_max=0.8,
+        chunk_steps=4,
+        label="test",
+        diagnostics_stride=2,
+    )
+    assert int(result.diagnostics.rejected_steps) == 3
+    assert len(np.asarray(result.diagnostics.dt_t)) < 7
+
+
 def test_run_adaptive_runtime_chunk_loop_rejects_stalled_time_progress() -> None:
     with pytest.raises(RuntimeError, match="made no time-step progress"):
         run_adaptive_runtime_chunk_loop(
@@ -3707,6 +3733,48 @@ def test_runtime_imex_chunks_share_one_scan_and_end_on_a_short_final_chunk() -> 
     )
     assert short.t[-1] == pytest.approx(2.0)
     assert np.isfinite(short.state).all()
+    # The factor's build residual and the rejected count reach the chunked summary.
+    assert short.summary()["status"] == "ok"
+    assert short.summary()["chain_factor_residual"] < 1.0e-6
+    assert short.summary()["rejected_steps"] == 0
+
+
+def test_chain_imex_accepted_above_the_float64_gate_is_reported_uncertified(
+    monkeypatch,
+) -> None:
+    # The Cyclone adiabatic-electron deck of the numerics report (examples/01, Nx 4,
+    # linked): float64 refuses the chain factor at dt 0.025 (structural residual 4.6e-2
+    # on the full deck, 2.6e-2 on this reduced box); float32 accepts it under its 5e-2
+    # gate. The reduced box is built under the float32 gate, so the run is accepted and
+    # must say the residual is above the float64 gate.
+    from gkx.solvers.nonlinear import imex
+
+    build = imex.build_chain_implicit_linear
+    monkeypatch.setattr(
+        imex,
+        "build_chain_implicit_linear",
+        lambda *a, **k: build(*a, **{**k, "check_tol": 5.0e-2}),
+    )
+    cfg, _ = load_runtime_from_toml(REPO_ROOT / "examples/01_linear_tokamak/case.toml")
+    cfg = replace(
+        cfg,
+        grid=replace(cfg.grid, Nx=4, Nz=8, ntheta=4),
+        terms=replace(cfg.terms, nonlinear=0.0),
+        physics=replace(cfg.physics, nonlinear=True, linear=False),
+        time=replace(
+            cfg.time,
+            method="imex-ark3",
+            dt=0.025,
+            dt_max=0.025,
+            fixed_dt=True,
+            t_max=0.1,
+            run_to="t_max",
+        ),
+    )
+    summary = run_runtime_nonlinear(cfg, steps=4, Nl=2, Nm=4).summary()
+    assert 1.0e-6 < summary["chain_factor_residual"] < 5.0e-2
+    assert summary["status"] == "uncertified"
+    assert summary["rejected_steps"] is None
 
 
 @pytest.mark.parametrize("floor", [0.03, 0.0])

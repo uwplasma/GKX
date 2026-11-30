@@ -39,6 +39,7 @@ from gkx.workflows.runtime.diagnostic_arrays import (
     timestep_cost_payload,
     validate_finite_runtime_diagnostics,
 )
+from gkx.diagnostics_contract import step_status_payload
 from gkx.solvers.linear.implicit import implicit_solve_payload
 from gkx.solvers.linear.krylov import eigen_status_payload
 
@@ -585,6 +586,7 @@ def _nonlinear_summary(result: Any) -> dict[str, Any]:
                 "n_samples": int(np.asarray(diag.t).size),
                 "t_last": _last_or_zero(diag.t),
                 "dt_mean": float(np.asarray(diag.dt_mean)),
+                **step_status_payload(diag),
                 "gamma_last": _last_or_zero(diag.gamma_t),
                 "omega_last": _last_or_zero(diag.omega_t),
                 "Wg_last": _last_or_zero(diag.Wg_t),

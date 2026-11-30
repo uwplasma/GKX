@@ -15,6 +15,7 @@ from dataclasses import dataclass
 from functools import partial
 from solvax import KrylovSolution, gmres, linear_solve
 from typing import Any, Callable, Sequence, cast
+from gkx.diagnostics_contract import CHAIN_RESIDUAL_GATE
 from gkx.solvers.linear.implicit import (
     ImplicitSolveStats,
     _GmresStatus,
@@ -1380,7 +1381,7 @@ def refactor_chain_implicit_linear(
     )
     cfac = None if op.collisions is None else op.collisions.factor(float(dt))
     new = dataclasses.replace(op, groups=groups, dt=float(dt), cfac=cfac)
-    for key in ("_raw", "_rhs"):  # host-side extras, not pytree fields
+    for key in ("_raw", "_rhs", "_resid"):  # host-side extras, not pytree fields
         if key in op.__dict__:
             object.__setattr__(new, key, op.__dict__[key])
     return new
@@ -1686,7 +1687,7 @@ def build_chain_implicit_linear(
     # small k_perp), so a complex64 solve, dense or structured, leaves a
     # ~5e-3 residual; a broken structural assumption leaves O(1).
     if check_tol is None:
-        check_tol = 5.0e-2 if jnp.finfo(dtype).bits <= 32 else 1.0e-6
+        check_tol = 5.0e-2 if jnp.finfo(dtype).bits <= 32 else CHAIN_RESIDUAL_GATE
     if not err < check_tol:
         raise ValueError(
             f"structured implicit factor residual {err:.2e} > {check_tol:.0e}: the "
@@ -1696,6 +1697,7 @@ def build_chain_implicit_linear(
         loc = _LocalCollisions(coll, fld, shape, dtype, moments)
         op = dataclasses.replace(op, collisions=loc, cfac=loc.factor(float(dt)))
     object.__setattr__(op, "_raw", tuple(raw for _g, raw in built))
+    object.__setattr__(op, "_resid", err)
     _FACTORS.update({reuse: op} if reuse else {})
     return op
 

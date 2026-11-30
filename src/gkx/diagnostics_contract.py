@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from typing import Any
 
 import jax.numpy as jnp
 import numpy as np
@@ -10,9 +11,16 @@ import numpy as np
 __all__ = [
     "ArrayLike",
     "CFL_SCALE_LABELS",
+    "CHAIN_RESIDUAL_GATE",
     "ResolvedDiagnostics",
     "SimulationDiagnostics",
+    "step_status_payload",
 ]
+
+# The float64 gate on the chain IMEX factor's structural residual. float32 accepts
+# up to 5e-2 because its round-off is ~5e-3; a residual above this gate that
+# float32 accepted may be structural, so the run reports "uncertified".
+CHAIN_RESIDUAL_GATE = 1.0e-6
 
 ArrayLike = jnp.ndarray | np.ndarray
 
@@ -120,3 +128,24 @@ class SimulationDiagnostics:
     # inverts back to the CFL frequency and its per-term split.
     cfl_scales: ArrayLike | None = None
     resolved: ResolvedDiagnostics | None = None
+    # Steps rk4-pi rejected (state kept, dt_t = 0) and the chain IMEX factor's
+    # residual measured at build; None when the run did not measure them.
+    rejected_steps: ArrayLike | int | None = None
+    chain_residual: ArrayLike | float | None = None
+
+
+def step_status_payload(diag: SimulationDiagnostics | None) -> dict[str, Any]:
+    """Rejected-step count, chain-factor residual and the status they imply."""
+
+    if diag is None:
+        return {}
+    res = (
+        None if diag.chain_residual is None else float(np.asarray(diag.chain_residual))
+    )
+    rej = None if diag.rejected_steps is None else int(np.asarray(diag.rejected_steps))
+    bad = res is not None and not res <= CHAIN_RESIDUAL_GATE
+    return {
+        "rejected_steps": rej,
+        "chain_factor_residual": res,
+        "status": "uncertified" if bad else "ok",
+    }

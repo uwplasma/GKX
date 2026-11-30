@@ -692,6 +692,33 @@ def test_write_runtime_nonlinear_artifacts_preserves_active_resolved_axes(
         np.testing.assert_allclose(np.asarray(variables["Phi2_kxkyt"][:]), phi2_kykx)
 
 
+def test_nonlinear_artifacts_carry_rejected_steps_and_chain_residual(
+    tmp_path: Path,
+) -> None:
+    nc = pytest.importorskip("netCDF4")
+
+    cfg = RuntimeConfig(
+        grid=GridConfig(Nx=6, Ny=4, Nz=4, Lx=6.0, Ly=6.0, boundary="periodic"),
+        time=TimeConfig(dt=0.1, t_max=0.2, diagnostics=True, fixed_dt=True),
+        output=RuntimeOutputConfig(
+            path=str(tmp_path / "status.out.nc"), save_for_restart=False
+        ),
+    )
+    diag = _diag(rejected_steps=3, chain_residual=4.6e-2)
+    result = RuntimeNonlinearResult(t=np.asarray(diag.t), diagnostics=diag)
+    assert result.summary()["rejected_steps"] == 3
+    assert result.summary()["status"] == "uncertified"
+
+    paths = write_runtime_nonlinear_artifacts(tmp_path / "status.out.nc", result, cfg)
+
+    with nc.Dataset(paths["out"], "r") as root:
+        group = root.groups["Diagnostics"]
+        assert group.rejected_steps == 3
+        assert group.chain_factor_residual == pytest.approx(4.6e-2)
+        assert group.status == "uncertified"
+    assert json.loads(Path(paths["summary"]).read_text())["rejected_steps"] == 3
+
+
 def test_runtime_artifact_condense_helpers() -> None:
     assert _condense_resolved_for_output(None) is None
 
