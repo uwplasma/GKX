@@ -503,6 +503,54 @@ noise may not ignite within ``t_max``: the Floquet modes are linearly stable and
 the turbulence is sustained only nonlinearly. Start from a saturated unsheared
 state instead (restart a ``gamma_E = 0`` run).
 
+Imposed zonal flow
+------------------
+
+``[physics] zonal_flow`` adds a static, flux-surface-constant potential
+:math:`\phi_{ext}(x)` (:math:`k_y=0`) to :math:`\phi` in the nonlinear
+:math:`E\times B` bracket and nowhere else: it advects :math:`g` but is not part of
+the field solve, the linear terms or the diagnostics. It works on every
+unsharded nonlinear route; the default (empty) adds nothing. A list gives cosine
+amplitudes :math:`a_n` of :math:`\phi_{ext}=\sum_n a_n\cos(2\pi n x/L_x)`. A text
+file path gives two columns, :math:`x` in :math:`\rho_{ref}` across the box and
+:math:`\phi_{ext}`; it is interpolated linearly, treated as periodic over the
+box the grid has (:math:`2\pi/\Delta k_x`, which the linked boundary may adjust)
+and projected on the grid's :math:`k_x` harmonics. Make the profile periodic
+before passing it. Its mean is dropped, since a uniform flow is a Doppler
+shift. From Python, assign a list or an array (an ``(N, 2)`` array is a
+profile) to ``physics.zonal_flow``, or set ``params.zonal_flow`` to the
+coefficients of :func:`gkx.operators.nonlinear.rhs.zonal_flow_modes`.
+
+Units are those of the bracket: :math:`\phi` is :math:`(e\phi/T_{ref})(a/\rho_{ref})`,
+:math:`x` and :math:`y` are in :math:`\rho_{ref}`, time in :math:`a/v_t`. A mode
+:math:`g\propto e^{ik_y y}` is advected as :math:`\partial_t g=-i k_y V_y(x) g`
+with :math:`V_y=\partial_x\phi_{ext}` (gyroaveraged by :math:`J_0` at each flow
+harmonic; times ``kxfac`` for non-Cyclone normalisations), and the equivalent local
+shearing rate is :math:`\gamma_E(x)=\partial_x V_y=\partial_x^2\phi_{ext}`, with
+the sign of ``exb_shear``: a packet at :math:`x_0` acquires
+:math:`k_x^*=-k_y\gamma_E(x_0)t`. This is a prescribed profile, so it does not
+evolve under the turbulent Reynolds stress; keep :math:`L_x` an integer number of
+flow wavelengths and read the result as the response to a frozen flow.
+
+Choosing the input, and where the flow comes from
+-------------------------------------------------
+
+A uniform radial electric field is a Doppler shift :math:`k_y V_E` in a flux
+tube and changes no flux, so only the shear acts. Use ``exb_shear`` when the flow
+varies slowly across the box: the shearing rate then has one value, and a box of
+a few hundred :math:`\rho_{ref}` sees a linear :math:`V_E(x)`. Use
+``zonal_flow`` when the flow changes over a width comparable to the box (a few
+periods across it, or sign changes), where one shearing rate is a poor model.
+Neither includes the parallel-velocity-gradient drive, ``zonal_flow`` is frozen
+rather than evolved with the turbulence, and a sheared run records the heat flux
+only.
+
+For a neoclassical field from DKX, take :math:`E_r(r)` on a smoothed radial fit
+(ambipolar roots can switch branch, so check the sensitivity to the fit) and
+form :math:`\gamma_E` from its radial derivative in the units above. Whether the
+Hahm-Burrell term :math:`(1-\hat s)E_r/r` belongs in the shearing rate in GKX's
+flux-tube coordinates is not settled here, and no value is claimed for it.
+
 .. _end-damping:
 
 Parallel boundary and end damping
