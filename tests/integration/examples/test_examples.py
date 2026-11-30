@@ -87,7 +87,7 @@ SMOKE_KNOBS: dict[str, dict[str, str]] = {
         "GRID": '{"nperiod": 1, "Nx": 8, "Nz": 16, "ntheta": 16}',
     },
     "11_parallel_scan/run.py": {"KY": "[0.2, 0.3]"},
-    "10_vmex_optimization/run.py": {"WIRING_RUN": "True"},
+    "10_vmex_optimization/run.py": {"MPOL": "3", "NS": "7", "MAX_NFEV": "2"},
     "12_restart_and_analysis/run.py": {"STEPS_PER_LEG": "40"},
 }
 
@@ -186,6 +186,11 @@ def test_gallery_example_runs_and_writes_outputs(relative, tmp_path, monkeypatch
     assert figure.is_file() and figure.stat().st_size > 10_000, (
         f"{relative} wrote no figure"
     )
+    if relative == "10_vmex_optimization/run.py":
+        # The autodiff Jacobian column matches central differences and the
+        # optimizer step lowers the growth rate.
+        assert summary["fd_relative_error"] < 1.0e-5
+        assert summary["growth_rate_sum"][1] < summary["growth_rate_sum"][0]
 
 
 def test_every_gallery_script_is_smoked_or_skipped_with_a_reason():

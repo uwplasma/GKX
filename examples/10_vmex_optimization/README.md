@@ -1,82 +1,29 @@
-# QA nonlinear transport
+# VMEX boundary optimization of a linear growth rate
 
-## Maintained turbulence-optimization examples (VMEX)
-
-The runnable QA turbulence optimizations now live in VMEX, next to
-`QA_optimization.py`, and each adds one GKX objective tuple to its list,
-evaluated on flux tubes chosen by physical radius `s` and field-line label
-`alpha` (mean or softmax over tubes):
-
-| VMEX script | GKX objective | Derivative route |
-| --- | --- | --- |
-| [`QA_optimization_turbulence_linear.py`](https://github.com/uwplasma/vmex/blob/main/examples/optimization/QA_optimization_turbulence_linear.py) | dominant linear growth rate | forward-mode implicit Jacobian, least squares |
-| [`QA_optimization_turbulence_quasilinear.py`](https://github.com/uwplasma/vmex/blob/main/examples/optimization/QA_optimization_turbulence_quasilinear.py) | mixing-length quasilinear heat flux | forward-mode implicit Jacobian (eigenvector derivatives), least squares |
-| [`QA_optimization_turbulence_nonlinear.py`](https://github.com/uwplasma/vmex/blob/main/examples/optimization/QA_optimization_turbulence_nonlinear.py) | post-saturation window heat flux, saturation-gated | one reverse equilibrium adjoint per gradient, L-BFGS-B |
-
-```bash
-pip install "vmex[turbulence]"   # gkx>=2.4.2
-```
-
-VMEX assembles least-squares Jacobians in forward mode. Every dense GKX
-eigen-objective (`solver_growth_rate_from_geometry`, the
-`solver_objective_vector_from_geometry` entries, the nonlinear-window proxy
-built on them) differentiates in both modes through `dominant_eigenpair`: one
-dense `eig` and one bordered LU per Jacobian, plus one operator JVP at the
-eigenvector per column. `eigensolver="sparse-direct"` is forward-capable too;
-`eigensolver="adaptive-propagator"` is reverse-only (use VMEX's scalar
-`from_loss` route with it). The nonlinear window is differentiable in both
-modes; the nonlinear script takes the scalar route because one reverse sweep
-through the window is cheaper than one forward tangent per boundary
-coefficient.
-[run.py](run.py) below stays as the pinned record of the earlier
-single-tube campaign.
-
-## The pinned campaign script
-
-[run.py](run.py) (formerly `QA_optimization.py`) follows VMEX's boundary-mode ladder and
-adds physical GKX heat flux to its objective tuples:
-
-```python
-objective_function_terms = [
-    (qs, 0.0, QA_PRIORITY),
-    (opt.aspect_ratio, ASPECT_TARGET, ASPECT_PRIORITY),
-    (opt.mean_iota, IOTA_TARGET, IOTA_PRIORITY),
-    (turbulent_transport, 0.0, transport_weight),
-]
-```
-
-The equilibrium is vacuum; `A_OVER_LT=3` and `A_OVER_LN=1` supply finite
-gyrokinetic drive. The script uses exact discrete differentiation of a physical
-post-saturation heat-flux window,
-not a state norm. VMEX's equilibrium response and GKX's finite-window
-response are different parts of the derivative.
-SciPy's `least_squares` consumes the residuals and their analytic Jacobian.
+[run.py](run.py) solves the low-resolution QA equilibrium of Landreman and Paul
+(2022) with VMEX, takes the GKX flux tube at s = 0.5, and minimizes the sum of
+the dominant linear ITG growth rates at two binormal wavenumbers
+(a/L_T = 3, a/L_n = 1) over the eight boundary coefficients with |m|, |n| <= 1.
+Aspect ratio and mean iota are held at their seed values by penalty rows. VMEX
+assembles the exact Jacobian in forward mode, through the implicit equilibrium
+response and GKX's implicit eigenvalue derivative; SciPy's `least_squares`
+takes the steps.
 
 ```bash
 pip install vmex
 python examples/10_vmex_optimization/run.py
 ```
 
-This is an expensive research calculation. `WIRING_RUN = True` selects a
-tiny wiring smoke test, not saturation. Controls: `SATURATION_STEPS`,
-`WINDOW_STEPS`, `DT`, `NX,NY,NZ,NL,NM`.
+On an Apple M3 Max CPU it takes about 30 s end to end with the JAX compilation cache off. The autodiff
+Jacobian column of `RBC(1,0)` matches central differences to 2e-8. In 12
+residual and 7 Jacobian evaluations the growth-rate sum goes from 0.735 to
+0.177 v_ti/a (-76%), with aspect ratio 6.00 -> 5.98 and mean iota 0.420 -> 0.421.
+It writes `summary.json` and `vmex_optimization.png` to
+`outputs/10_vmex_optimization`.
 
-## Derivatives
-
-The script refreshes the saturated state cold, once per accepted stage.
-`gkx.workflows.runtime.warm_start.SaturationWarmStart` can reseed a stage from
-the previous saturated state, but a warm-start speedup at the same accuracy has
-not been established, so the script does not use it.
-
-The nonlinear objective detaches the initial distribution and differentiates a
-fixed RK window. It is not the exact derivative of long-time mean transport.
-Keep seed/state and numerical policy fixed during each optimizer stage;
-validate accepted candidates with independent cold runs.
-
-## Qualification
-
-Validate accepted candidates with independent cold starts, replicated seeds,
-and timestep and resolution refinement. Compare matched linear, quasilinear
-and nonlinear objectives, and check finite-window derivatives with centered
-finite differences. See [Stellarator optimization](../../docs/stellarator_optimization.rst)
-for the composed workflow and its numerical limits.
+Resolution: equilibrium `MPOL = NTOR = 4`, 11 radial surfaces; gyrokinetics
+2 Laguerre x 4 Hermite moments, 16 parallel points, one flux tube. These
+numbers show the derivative path works; they are not converged growth rates.
+A linear growth rate is a proxy, not turbulent transport. VMEX's
+`examples/optimization/QA_optimization_turbulence_*.py` run larger linear,
+quasilinear and nonlinear (GPU) versions with quasisymmetry in the objective.

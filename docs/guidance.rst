@@ -393,9 +393,12 @@ Resolution
 - Perpendicular. Nonlinear production runs use 64-96 points in
   :math:`x` and :math:`y`; ``gkx --estimate`` prints the grid the geometry
   asks for, with the reason.
-- Parallel. :math:`N_z` = 24-64 per field-period segment, and
-  ``nperiod >= 2`` for any linear run with linked boundaries.
-- Field-line length. Use ``npol >= 3`` for VMEC and ``nperiod >= 2`` for
+- Parallel. Analytic geometry: ``ntheta`` = 24-64 per :math:`2\pi` segment, and
+  ``nperiod >= 2`` for any linear run with linked boundaries. VMEC: ``ntheta``
+  is the total along the line, so use at least ``max(48, 16 nfp / abs(iota))`` points
+  per poloidal turn: ``ntheta >= npol max(48, 16 nfp / abs(iota))``.
+- Field-line length. Three turns is a reasonable default for low-shear
+  stellarators. Use ``npol >= 3`` for VMEC and ``nperiod >= 2`` for
   analytic geometry. Shorter lines give a wrong growth rate at every end-damping
   rate (errors of 30-80% in the common-deck study), and a stellarator rate still
   moves at ``npol = 4``: repeat at a longer line and compare. GKX warns when a
@@ -1169,8 +1172,7 @@ Decision.
   ``tools/comparison/fixtures/parity``; the fixed-step KBM replays of
   ``benchmarks/cases/kbm_nonlinear*.toml`` (recorded at 0.1, CFL margin gated
   in ``tests/release``); the explicit pins of ``examples/05_kinetic_electrons``
-  (the step comparison); ``examples/10_vmex_optimization`` (recorded campaign);
-  and rate 0 where the case has no field-line ends or no layer (zonal and
+  (the step comparison); and rate 0 where the case has no field-line ends or no layer (zonal and
   periodic decks, the electron-scale ETG and the provisional TEM deck).
 
 Linear time stepping. Resolution as listed, default precision, laptop CPU,
