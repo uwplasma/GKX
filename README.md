@@ -9,9 +9,10 @@
 [![Docs](https://readthedocs.org/projects/gkx/badge/?version=latest)](https://gkx.readthedocs.io)
 
 GKX is a JAX gyrokinetic solver for tokamak and stellarator flux tubes. It
-reads a VMEC or VMEX equilibrium, or builds an analytic Miller or s-alpha
-geometry, and computes linear stability and nonlinear turbulence in a
-Hermite-Laguerre velocity basis. Linear growth rates and fixed-step nonlinear
+reads a VMEC, VMEX, DESC or GVEC equilibrium or a GX-style `*.eik.nc`
+geometry file, or builds an analytic Miller, s-alpha or slab geometry, and
+computes linear stability and nonlinear turbulence in a Hermite-Laguerre
+velocity basis. Linear growth rates and fixed-step nonlinear
 heat-flux windows are differentiable, equilibrium included, and the tests
 compare those gradients with finite differences on CPU. The adaptive-step
 nonlinear run and its saturation stop are not differentiated.
