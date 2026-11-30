@@ -124,7 +124,9 @@ def validate_runtime_growth(
     """Raise if ``Wg`` grows between two samples faster than a stable step allows.
 
     ``gamma_max`` is the analytic CFL frequency of the deck. An unstable fixed
-    step can grow by many decades and still return finite diagnostics.
+    step can grow by many decades and still return finite diagnostics. Only
+    consecutive samples within ``diag`` are compared; a chunked run does not
+    compare the last sample of one chunk with the first of the next.
     """
 
     if gamma_max is None or not gamma_max > 0.0:
