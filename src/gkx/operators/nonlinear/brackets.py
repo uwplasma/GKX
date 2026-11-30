@@ -256,7 +256,10 @@ def _spectral_bracket_real_fft_core(
     """
 
     rows = int(jnp.asarray(kwargs["ky_grid"]).shape[0])
-    half_operands = is_half(rows, kwargs.get("ny_full"))
+    # A kept-block operand (``nx_full`` given) is half by construction.
+    half_operands = kwargs.get("nx_full") is not None or is_half(
+        rows, kwargs.get("ny_full")
+    )
     positive_ky, ny_full, nx = _spectral_bracket_half_core(G_hat, chi_hat, **kwargs)
     real_dtype = jnp.real(jnp.empty((), dtype=positive_ky.dtype)).dtype
     bracket_hat = (
@@ -290,7 +293,7 @@ def _spectral_bracket_full_core(
     silently compute the bracket of a different field.
     """
 
-    if is_half(int(jnp.asarray(ky_grid).shape[0]), ny_full) or nx_full is not None:
+    if nx_full is not None or is_half(int(jnp.asarray(ky_grid).shape[0]), ny_full):
         raise ValueError(
             "the full-complex bracket needs the two-sided ky axis; this grid "
             "stores the ky >= 0 half. Use the compressed real-FFT bracket "

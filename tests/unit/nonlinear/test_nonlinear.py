@@ -4726,3 +4726,21 @@ def test_compact_modes_refuses_what_it_does_not_cover(deck, named):
     cfg = replace(cfg, time=replace(cfg.time, compact_modes=True, t_max=0.01))
     with pytest.raises(ValueError, match=f"compact_modes.*{named}"):
         run_runtime_nonlinear(cfg, Nl=nl, Nm=nm, resolved_diagnostics=False)
+
+
+@pytest.mark.parametrize("ny_full", [16, 13])
+def test_kept_block_layout_is_carried_not_inferred(ny_full):
+    """A row count equal to the kept 2/3 block is not read as the half layout.
+
+    At ``Ny = 16`` the kept block has 6 rows; a full-ky selection grid of 6
+    rows (``ny_full = None``) is full, and an axis of 6 rows that claims
+    ``Ny = 16`` is neither layout and is refused rather than guessed. The
+    compact bracket takes its layout from ``nx_full`` instead.
+    """
+    from gkx.core_ky_layout import FULL, kept_rows, ky_layout_of, nyc_from_ny
+
+    rows = kept_rows(ny_full)
+    assert rows not in (ny_full, nyc_from_ny(ny_full))
+    assert ky_layout_of(rows, None) == FULL
+    with pytest.raises(ValueError, match="neither the full axis"):
+        ky_layout_of(rows, ny_full)

@@ -186,7 +186,7 @@ def ky_layout_of(rows: int, ny_full: int | None) -> KyLayout:
     count = int(rows)
     if count == ny:
         return FULL
-    if count in (nyc_from_ny(ny), kept_rows(ny)):  # or the kept 2/3 block of it
+    if count == nyc_from_ny(ny):
         return HALF
     raise ValueError(
         f"spectral axis has {count} ky rows, which is neither the full axis "

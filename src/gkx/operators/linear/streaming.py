@@ -551,9 +551,10 @@ def _linked_fft_apply(
     out = jax.lax.platform_dependent(
         out, cpu=jax.lax.optimization_barrier, default=lambda x: x
     )
-    out = _restore_linked_real_fft_conjugates(
-        out, covered_rows=covered_rows, ny_full=ny_full
-    )
+    if not linked_full_cover:  # a full cover leaves no row to restore
+        out = _restore_linked_real_fft_conjugates(
+            out, covered_rows=covered_rows, ny_full=ny_full
+        )
     if isinstance(operator, str):
         return _real_fft_nyquist_derivative(out, ny_full) if operator == "grad" else out
     return jnp.stack(

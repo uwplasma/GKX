@@ -188,9 +188,7 @@ class TimeConfig:
     collision_scheme: str = "implicit"
     collision_operator: str = "landau"
     compressed_real_fft: bool = True
-    # Experimental: the explicit nonlinear step carries only the kept 2/3 (ky, kx)
-    # block and zero-pads it for the bracket transforms; same results.
-    compact_modes: bool = False
+    compact_modes: bool = False  # experimental kept-2/3-block explicit step
     nonlinear_dealias: bool = True
     laguerre_nonlinear_mode: str = "grid"
     # Nonlinear stop policy. "saturation" (default) ends a diagnosed run once the
@@ -545,8 +543,14 @@ class RuntimePhysicsConfig:
     adiabatic_ions: bool = False
     tau_e: float = 1.0
     beta: float = 0.0
+    exb_shear: float = 0.0
+    zonal_flow: Any = ()
     collisions: bool = True
     hypercollisions: bool = True
+
+    def __post_init__(self) -> None:
+        if isinstance(self.zonal_flow, list):  # a TOML list round-trips as a tuple
+            object.__setattr__(self, "zonal_flow", tuple(self.zonal_flow))
 
     def to_dict(self) -> Dict[str, Any]:
         return asdict(self)
@@ -1068,6 +1072,9 @@ class RuntimeConfig:
             errors.append("a case needs at least one kinetic species")
         if bool(self.physics.linear) and bool(self.physics.nonlinear):
             errors.append("physics.linear and physics.nonlinear cannot both be true")
+        flow = self.physics.exb_shear != 0.0 or len(self.physics.zonal_flow)
+        if flow and not self.physics.nonlinear:
+            errors.append("exb_shear or zonal_flow needs physics.nonlinear = true")
         laguerre_sink_declared = any(
             float(getattr(self.collisions, name)) != 0.0
             for name in ("nu_hyper_l", "nu_hyper_lm")

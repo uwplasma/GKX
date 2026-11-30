@@ -189,8 +189,11 @@ Keys in ``[time]`` besides ``t_max``, ``dt`` and ``method``:
   ``(ky, kx)`` block and zero-pads it for the bracket transforms. The state,
   restart files and diagnostics are unchanged, and the result equals the
   full-grid step to round-off. Adiabatic electrons, electrostatic, linked
-  boundary, ``ky_layout = "half"`` and ``lenard_bernstein`` or no collisions
-  only; other inputs are refused by name. Measured on one RTX A4000, load
+  boundary, ``ky_layout = "half"`` and ``collision_operator =
+  "lenard_bernstein"`` or ``"none"`` only. The default ``"landau"`` operator
+  (and ``"sugama"``) is refused, so on a default deck the flag has no effect
+  until the collision operator is changed; other unsupported inputs are
+  refused by name. Measured on one RTX A4000, load
   average 3 to 8 (timings are upper bounds), commit 7638098a, Cyclone G1 deck
   192 x 64 x 24 at (4, 8), ``rk4-pi``: float32 28.2 to 22.5 ms per step
   (1.25x); with ``nu_ii = 0.01`` 30.1 to 23.9 ms per step and 392 to 314 s
@@ -646,6 +649,8 @@ rates and departures from the stepper carry a comment (:ref:`common-deck`).
    "``adiabatic_ions``","bool","``false``","Boltzmann ion response; no kinetic ion species."
    "``tau_e``","float","``1.0``","Adiabatic-species temperature ratio ``T_i/T_e``."
    "``beta``","float","``0.0``","Reference plasma beta."
+   "``exb_shear``","float","``0.0``","Equilibrium ExB shearing rate ``gamma_E`` in ``v_ti/a`` (GX ``g_exb`` sign); nonzero selects the shearing-coordinate integrator, see :doc:`numerics`."
+   "``zonal_flow``","list or str","``[]``","Imposed static zonal potential in the nonlinear ExB advection only, as cosine amplitudes ``a_n`` (``phi_ext = sum a_n cos(2 pi n x/Lx)``) or the path of a two-column ``x phi_ext`` text file spanning the built box (a profile of another length is refused and the error reports the built ``Lx``; the linked boundary can change the deck's ``Lx``); see :doc:`numerics`. Needs ``nonlinear = true``."
    "``collisions``","bool","``true``","Enable the collision operator."
    "``hypercollisions``","bool","``true``","Enable the hypercollision damping of high moments."
 
