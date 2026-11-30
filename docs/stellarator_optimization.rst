@@ -6,168 +6,49 @@ GKX composes with VMEX without intermediate geometry files:
 .. math::
 
    x_{boundary}\rightarrow u_{VMEC}(x)\rightarrow
-   \mathcal G(u)\rightarrow \langle Q_{GKX}\rangle.
+   \mathcal G(u)\rightarrow \gamma_{GKX}(\mathcal G).
 
 VMEX differentiates its converged three-dimensional equilibrium
-[HirshmanWhitson83]_ implicitly. GKX then differentiates the nonlinear
-Runge--Kutta window with its checkpointed discrete adjoint. The chain rule is
-handled by JAX.
+[HirshmanWhitson83]_ implicitly; GKX differentiates the dominant eigenvalue of
+its linear operator implicitly (one dense ``eig`` and one bordered LU), in
+forward and reverse mode. The chain rule is handled by JAX.
 
-QA nonlinear transport
-----------------------
+Linear growth-rate example
+--------------------------
 
-The executable example targets quasi-axisymmetry [LandremanPaul22]_ and follows
-the nonlinear-transport optimization pattern of [Kim24]_. It is
-:download:`examples/10_vmex_optimization/run.py <../examples/10_vmex_optimization/run.py>` (formerly ``QA_optimization.py``).
-It follows VMEX's QA mode ladder and adds one objective tuple:
-
-.. code-block:: python
-
-   objective_function_terms = [
-       (qs, 0.0, QA_PRIORITY),
-       (opt.aspect_ratio, ASPECT_TARGET, ASPECT_PRIORITY),
-       (opt.mean_iota, IOTA_TARGET, IOTA_PRIORITY),
-       (turbulent_transport, 0.0, transport_weight),
-   ]
-
-Here ``ASPECT_TARGET = 6.0`` and ``IOTA_TARGET = 0.42``. The VMEC equilibrium
-is vacuum (``AM=0`` and ``PRES_SCALE=0``). GKX retains finite ITG drive with
-:math:`a/L_T=3` and :math:`a/L_n=1`.
-
-Mathematical model
-------------------
-
-The optimized boundary uses VMEC's stellarator-symmetric Fourier map,
+:download:`examples/10_vmex_optimization/run.py <../examples/10_vmex_optimization/run.py>`
+starts from the low-resolution QA equilibrium of [LandremanPaul22]_ and
+minimizes
 
 .. math::
 
-   R(\theta,\zeta)=\sum_{m,n}R_{mn}\cos(m\theta-nN_{fp}\zeta),\qquad
-   Z(\theta,\zeta)=\sum_{m,n}Z_{mn}\sin(m\theta-nN_{fp}\zeta).
+   \tfrac12\|\mathbf r\|^2,\qquad
+   \mathbf r=\left(\frac{\sum_k\gamma_k}{\Gamma_0},\;
+      \sqrt{w}\,\frac{A-A_0}{A_0},\;
+      \sqrt{w}\,\frac{\bar\iota-\bar\iota_0}{\bar\iota_0}\right),
 
-VMEX solves :math:`F(u,x)=0` for the equilibrium state :math:`u` and boundary
-coefficients :math:`x`. Its implicit derivative is
-
-.. math::
-
-   \frac{du}{dx}=-F_u^{-1}F_x.
-
-For QA helicity :math:`(m,n)=(1,0)`, the optimized surface norm is built from
-the pointwise residual
-
-.. math::
-
-   f_{QS}=\frac{(\mathbf B\!\times\!\nabla B\cdot\nabla\psi)
-      (nN_{fp}-\iota m)
-      -(\mathbf B\cdot\nabla B)(mG+nN_{fp}I)}{B^3},
-
-where :math:`G` and :math:`I` are the Boozer covariant field averages.
-:math:`f_{QS}=0` when :math:`|B|` depends only on
-:math:`m\theta-nN_{fp}\zeta`.
-
-GKX expands the nonadiabatic distribution in Laguerre--Hermite moments,
-
-.. math::
-
-   g_s=\sum_{\ell=0}^{N_l-1}\sum_{j=0}^{N_m-1}
-       G_{s\ell j}\,\psi_\ell(\mu B)\,\phi_j(v_\parallel),
-
-and advances the projected nonlinear system
-
-.. math::
-
-   \dot{\mathbf G}=\mathcal L(\mathcal G,p)\mathbf G
-      +\mathcal N\!\left(\mathbf G,\mathcal F(\mathbf G;\mathcal G)\right)
-      +\mathcal C\mathbf G,
-   \qquad \mathbf G\leftarrow\mathcal P\mathbf G.
-
-:math:`\mathcal G` is the VMEX flux-tube geometry, :math:`\mathcal F` is the
-field solve, and :math:`\mathcal P` restores spectral Hermitian symmetry after
-each Runge--Kutta step. The campaign is electrostatic. Its physical diagnostic
-is GKX's spectral ion heat flux,
-
-.. math::
-
-   Q_i=2n_iT_i\sum_{k_x,k_y,z}w_k w_z\,
-       \Re\!\left[\overline{i k_y\phi}\,\bar p_i\right],\qquad
-   \bar p_i=\sum_\ell\left(
-      \mathcal J^{fac}_\ell G_{i\ell0}
-      +\frac{\mathcal J_\ell}{\sqrt2}G_{i\ell2}\right).
-
-The public objective is the discrete post-saturation mean
-
-.. math::
-
-   J(x)=\frac1{N_w}\sum_{k=N-N_w+1}^{N}Q_i(G_k,x),\qquad
-   G_{k+1}=\Phi_{\Delta t}(G_k;x),\qquad
-   G_0=\operatorname{stop\_gradient}(G_{sat}).
-
-The least-squares residual is
-
-.. math::
-
-   \mathbf r=\left(
-      \sqrt{w_{QS}}\,\mathbf f_{QS},\;
-      \sqrt{w_A}(A-6),\;
-      \sqrt{w_\iota}(\bar\iota-0.42),\;
-      \sqrt{w_T}\,J/Q_{seed}\right),
-   \qquad \min_x\tfrac12\|\mathbf r\|_2^2,
-
-with :math:`(w_{QS},w_A,w_\iota,w_T)=(10^3,10^3,10^5,20)`.
-
-Algorithm
----------
-
-For each boundary-mode stage:
-
-#. solve the VMEX equilibrium;
-#. run GKX to a saturated state on the selected flux tube;
-#. minimize QA, aspect, iota, and the physical heat-flux window using analytic
-   VMEX and GKX derivatives; VMEX's ``auto`` policy selects the lower-memory
-   block-factorized Jacobian for this four-residual problem;
-#. refresh the saturated state after accepting the stage.
-
-The transport residual is normalized by the seed flux,
-
-.. math::
-
-   w_Q = \frac{w_{priority}}{Q_{seed}^2},
-
-so its priority is not set accidentally by diagnostic units. The QA, aspect,
-iota, and transport priorities are visible beside
-the physics and resolution constants.
-
-Run
----
+where :math:`\gamma_k` is the dominant ITG growth rate at two binormal
+wavenumbers on the :math:`s=0.5`, :math:`\alpha=0` flux tube
+(:math:`a/L_T=3`, :math:`a/L_n=1`, vacuum equilibrium), :math:`\Gamma_0` the
+seed's sum, and :math:`w=100`. The eight boundary coefficients with
+:math:`|m|,|n|\le1` vary; VMEX assembles the exact Jacobian in forward mode
+and SciPy's ``least_squares`` takes the steps.
 
 .. code-block:: bash
 
-   pip install -e /path/to/VMEX
+   pip install vmex
    python examples/10_vmex_optimization/run.py
 
-Use a GPU for the default saturation and 1024-step differentiated windows. ``WIRING_RUN = True`` in the script runs a short
-CPU case that checks the complete solver/derivative path.
-
-Outputs are the optimized VMEC input and WOUT plus standard VMEX equilibrium
-plots. SciPy prints the objective history during the run.
-
-Controls
---------
-
-``A_OVER_LT``, ``A_OVER_LN``
-   GKX gradient drives. These are :math:`a/L`, not :math:`R/L`.
-
-``SATURATION_STEPS``
-   Spin-up length. Increase until the heat-flux running mean is stationary.
-
-``WINDOW_STEPS``
-   Differentiated window. Use several autocorrelation times but remain below
-   the measured tangent-divergence knee.
-
-``TRANSPORT_PRIORITY``
-   Relative least-squares cost assigned to the seed-normalized heat flux.
-
-``NX, NY, NZ, NL, NM``
-   Perpendicular, parallel, Laguerre, and Hermite resolution.
+On a laptop CPU (Apple M3 Max) it runs in about 30 s with the JAX compilation cache off: the
+autodiff Jacobian column of ``RBC(1,0)`` matches central differences to
+:math:`2\times10^{-8}`, and 12 residual evaluations lower the growth-rate sum
+from 0.735 to 0.177 :math:`v_{ti}/a` (-76%) while the aspect ratio stays at
+6.0 and mean iota at 0.42. The equilibrium has ``MPOL = NTOR = 4`` and 11
+radial surfaces; the gyrokinetic model has 2 Laguerre, 4 Hermite and 16
+parallel points. At these resolutions the numbers are a demonstration of the
+derivative path, not a converged growth rate, and a linear growth rate is not
+transport: see [Kim24]_ for a nonlinear-transport objective and the VMEX
+examples below for larger runs.
 
 Independent transport validation
 --------------------------------
@@ -276,12 +157,6 @@ a certified transport reduction.
 
 Running and assessing the workflow
 ----------------------------------
-
-Run the checked-in optimization example from the repository root:
-
-.. code-block:: bash
-
-   python examples/10_vmex_optimization/run.py
 
 Write generated equilibria, restart states and diagnostics to a separate output
 directory. Record the input configuration and source revision with the result;
