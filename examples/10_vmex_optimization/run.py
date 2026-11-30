@@ -1,247 +1,162 @@
-"""Vacuum QA stellarator optimization with a nonlinear GKX heat-flux objective.
+"""Lower the linear ITG growth rate of a QA stellarator by moving its boundary.
 
-Research path only: this is a campaign, not a quick run. VMEX optimizes the
-boundary of the seed deck ``examples/vmec/input.minimal_seed_nfp2`` in five
-boundary-mode stages for quasisymmetry, aspect ratio and mean iota, and an extra
-objective term adds the ion heat flux of a GKX nonlinear run. The flux is the
-average over a post-saturation window, differentiated step by step with a fixed
-step rk3 integrator; the saturated state itself is detached and refreshed once per
-accepted stage. The equilibrium is vacuum; ``A_OVER_LT`` and ``A_OVER_LN`` supply
-the gyrokinetic drive (GKX uses a/L, not R/L). SciPy's ``least_squares`` consumes
-the residuals and their analytic Jacobian. README.md in this directory states the
-scope of the result and lists the maintained VMEX turbulence examples.
+VMEX solves the equilibrium, VMEX hands GKX the flux-tube geometry at s = 0.5,
+and GKX computes the dominant linear eigenvalue on a few binormal wavenumbers.
+The objective is the sum of those growth rates; aspect ratio and mean iota are
+held at their seed values by least-squares penalty rows. VMEX assembles the
+exact Jacobian of every row in forward mode (implicit equilibrium response,
+implicit eigenvalue derivative), and SciPy's ``least_squares`` takes a few steps
+in the lowest boundary harmonics.
 
-The default ladder (8,000 saturation steps per stage) is meant for a GPU. Set
-``WIRING_RUN = True`` for a tiny CPU run that checks the wiring and does not reach
-saturation. Requires ``pip install vmex``.
+The growth rate is a linear proxy for turbulent transport, not transport.
 
-Prints one line per stage. Writes ``summary.json``, ``vmex_optimization.png``,
-``input.QA_GKX_optimized``, ``wout_QA_GKX_optimized.nc`` and the vmex equilibrium
-plots to ``outputs/10_vmex_optimization``.
+Prints a finite-difference check of one Jacobian column, the objective before
+and after. Writes ``summary.json`` and ``vmex_optimization.png`` to
+``outputs/10_vmex_optimization``. About 30 s on a laptop CPU, compilation
+included. Requires ``pip install vmex``.
 """
 
 import json
+import time
 from dataclasses import replace
 from pathlib import Path
 
-import jax.numpy as jnp
 import matplotlib.pyplot as plt
 import numpy as np
 import vmex as vj
 from scipy.optimize import least_squares
 from vmex import optimize as opt
-from vmex.core import turbulence
+from vmex.core.turbulence import turbulent_growth_rate
 
 import gkx
 
-SEED = Path(__file__).parents[1] / "vmec" / "input.minimal_seed_nfp2"
+SEED = Path(__file__).parents[1] / "vmec" / "input.LandremanPaul2021_QA_lowres"
 OUTPUT = Path("outputs/10_vmex_optimization")
-WIRING_RUN = False
-SURFACES = np.linspace(0.1, 1.0, 10)
-MAX_MODES, MAX_NFEV = [1, 2, 3, 4, 5], [10, 20, 40, 80, 120]
-ASPECT_TARGET, IOTA_TARGET = 6.0, 0.42
-MINIMUM_MPOL = 5
-SEED_PERTURBATION = 0.01
-QA_PRIORITY, ASPECT_PRIORITY, IOTA_PRIORITY = 1.0e3, 1.0e3, 1.0e5
-TRANSPORT_PRIORITY = 20.0
-A_OVER_LT, A_OVER_LN = 3.0, 1.0
-NX, NY, NZ, NL, NM = 8, 8, 16, 4, 8
-DT, SATURATION_STEPS, WINDOW_STEPS = 0.05, 8_000, 1_024
+MPOL = 4  # equilibrium poloidal and toroidal mode count
+NS = 11  # radial surfaces of the equilibrium
+MAX_MODE = 1  # boundary harmonics with |m|, |n| <= MAX_MODE are varied
+S, ALPHA = 0.5, 0.0  # flux tube: normalized toroidal flux and field-line label
+# Binormal wavenumbers ky = 2 pi k / LY whose growth rates are summed:
+KY_INDICES = (1, 2)
+LY = 12.0  # binormal box length in rho_ref
+A_OVER_LT, A_OVER_LN = 3.0, 1.0  # ion temperature and density gradients, a/L
+NL, NM, NTHETA = 2, 4, 16  # Laguerre, Hermite and parallel resolution
+CONSTRAINT_WEIGHT = 1.0e2  # penalty weight of aspect ratio and mean iota (relative)
+MAX_NFEV = 12  # residual evaluations spent by least_squares
+STEP = 0.01  # x_scale of each boundary coefficient, in metres
+FD_INDEX = 0  # boundary coefficient of the finite-difference check
+FD_STEP = 1.0e-5  # its central-difference step
 
-# ---- Setup ----
-inp = vj.VmecInput.from_file(SEED)
-rbc, zbs = inp.rbc.copy(), inp.zbs.copy()
-rbc[inp.ntor + 1, 1] += SEED_PERTURBATION
-zbs[inp.ntor + 1, 1] += SEED_PERTURBATION
-inp = replace(inp, rbc=rbc, zbs=zbs, am=np.zeros_like(inp.am), pres_scale=0.0)
-if WIRING_RUN:
-    MAX_MODES, MAX_NFEV, MINIMUM_MPOL = [1], [2], 3
-    NX, NY, NZ, NM, SATURATION_STEPS, WINDOW_STEPS = 4, 4, 8, 3, 2, 2
-    inp = replace(
-        inp,
-        ns_array=np.asarray([11]),
-        ftol_array=np.asarray([1.0e-7]),
-        niter_array=np.asarray([600]),
-        delt=0.5,
-    ).change_resolution(mpol=3, ntor=3, ntheta=12, nzeta=10)
 
-grid = gkx.build_spectral_grid(
-    gkx.GridConfig(Nx=NX, Ny=NY, Nz=NZ, Lx=62.8, Ly=62.8, ky_layout="full")
+def growth_rate(state, runtime):
+    """Sum of the dominant linear growth rates over KY_INDICES (v_ti / a)."""
+    return sum(
+        turbulent_growth_rate(
+            state,
+            runtime,
+            s=S,
+            alpha=ALPHA,
+            ntheta=NTHETA,
+            selected_ky_index=k,
+            n_laguerre=NL,
+            n_hermite=NM,
+            ly=LY,
+            a_over_lt=A_OVER_LT,
+            a_over_ln=A_OVER_LN,
+        )
+        for k in KY_INDICES
+    )
+
+
+start = time.perf_counter()
+inp = vj.VmecInput.from_file(SEED).change_resolution(
+    mpol=MPOL, ntor=MPOL, ntheta=2 * MPOL + 6, nzeta=2 * MPOL + 4
 )
-terms = gkx.TermConfig(
-    collisions=1.0,
-    hypercollisions=1.0,
-    hyperdiffusion=1.0,
-    end_damping=1.0,
-    nonlinear=1.0,
-    apar=0.0,
-    bpar=0.0,
+inp = replace(
+    inp,
+    ns_array=np.array([NS]),
+    ftol_array=np.array([1e-11]),
+    niter_array=np.array([3000]),
 )
+seed = opt.solve_equilibrium(inp)
+aspect0 = float(opt.aspect_ratio(seed.state, seed.runtime))
+iota0 = float(opt.mean_iota(seed.state, seed.runtime))
+gamma0 = float(growth_rate(seed.state, seed.runtime))
+problem = opt.VmecProblem.from_tuples(
+    inp,
+    [
+        (growth_rate, 0.0, 1.0 / gamma0**2),
+        (opt.aspect_ratio, aspect0, CONSTRAINT_WEIGHT / aspect0**2),
+        (opt.mean_iota, iota0, CONSTRAINT_WEIGHT / iota0**2),
+    ],
+    max_mode=MAX_MODE,
+    restart_from=seed,
+)
+print(f"varied coefficients: {problem.dof_names}")
 
+# ---- Finite-difference check of one Jacobian column ----
+x0 = np.asarray(problem.x0)
+jac = np.asarray(problem.residual_jac(x0))[:, FD_INDEX]
+dx = np.zeros_like(x0)
+dx[FD_INDEX] = FD_STEP
+fd = (np.asarray(problem.residual(x0 + dx)) - np.asarray(problem.residual(x0 - dx))) / (
+    2 * FD_STEP
+)
+fd_error = np.linalg.norm(jac - fd) / np.linalg.norm(fd)
+print(f"d residual / d {problem.dof_names[FD_INDEX]}: autodiff {jac}, central FD {fd}")
+print(f"relative error {fd_error:.2e}")
 
-def initial_state():
-    """Small Hermitian multimode density perturbation."""
-
-    state = jnp.zeros((1, NL, NM, NY, NX, NZ), dtype=jnp.complex64)
-    profile = jnp.asarray(1.0e-3 * (1.0 + 0.2 * jnp.cos(grid.z)), jnp.float32)
-    mode0 = jnp.asarray(profile * (1.0 + 0.2j), state.dtype)
-    mode1 = jnp.asarray(profile * (0.3 - 0.1j), state.dtype)
-    state = state.at[0, 0, 0, 1, 0].set(mode0)
-    state = state.at[0, 0, 0, -1, 0].set(jnp.conj(mode0))
-    state = state.at[0, 0, 0, 1, 1].set(mode1)
-    state = state.at[0, 0, 0, -1, -1].set(jnp.conj(mode1))
-    return state
-
-
-def geometry(state, runtime):
-    return turbulence.flux_tube_geometry(
-        state, runtime, s_index=7, alpha=0.0, ntheta=NZ
-    )
-
-
-def parameters(local_geometry):
-    return gkx.LinearParams(
-        tprim=A_OVER_LT,
-        fprim=A_OVER_LN,
-        nu=0.01,
-        kpar_scale=local_geometry.gradpar_value,
-        nu_hermite=1.0,
-        nu_laguerre=2.0,
-        p_hyper_m=float(min(20, max(NM // 2, 1))),
-        hypercollisions_const=0.0,
-        hypercollisions_kz=1.0,
-        D_hyper=0.05,
-        p_hyper_kperp=2.0,
-        # Pinned: the recorded single-tube campaign (README.md) ran at 0.1; a new objective
-        # leaves it unset for the default rule (docs/guidance.rst, End damping).
-        damp_ends_rate=0.1,
-        damp_ends_widthfrac=0.125,
-    )
-
-
-def saturate(equilibrium):
-    """Saturated nonlinear state on the equilibrium's flux tube, detached from the optimizer."""
-
-    local_geometry = geometry(equilibrium.state, equilibrium.runtime)
-    return gkx.integrate_nonlinear(
-        initial_state(),
-        grid,
-        local_geometry,
-        parameters(local_geometry),
-        DT,
-        SATURATION_STEPS,
-        # Fixed-step rk3, not the CFL-controlled default: the window is differentiated step by
-        # step, so the step count must not depend on the state.
-        method="rk3",
-        terms=terms,
-        checkpoint=False,
-        return_fields=False,
-    )
-
-
-def turbulent_transport(state, runtime):
-    """GKX heat flux, differentiated through the post-saturation window."""
-
-    local_geometry = geometry(state, runtime)
-    return gkx.nonlinear_heat_flux_window(
-        saturated_state,
-        grid,
-        local_geometry,
-        parameters(local_geometry),
-        DT,
-        WINDOW_STEPS,
-        terms=terms,
-        method="rk3",
-    )
-
-
-# ---- Research path: boundary-mode ladder ----
-print("solving the seed equilibrium and its GKX saturation", flush=True)
-equilibrium = opt.solve_equilibrium(inp)
-saturated_state = saturate(equilibrium)
-qs = opt.QuasisymmetryRatioResidual(SURFACES, helicity_m=1, helicity_n=0)
-seed_flux = float(turbulent_transport(equilibrium.state, equilibrium.runtime))
-flux_scale = max(abs(seed_flux), 1.0e-4 if WIRING_RUN else 1.0e-12)
-transport_weight = TRANSPORT_PRIORITY / flux_scale**2
-objective_function_terms = [
-    (qs, 0.0, QA_PRIORITY),
-    (opt.aspect_ratio, ASPECT_TARGET, ASPECT_PRIORITY),
-    (opt.mean_iota, IOTA_TARGET, IOTA_PRIORITY),
-    (turbulent_transport, 0.0, transport_weight),
-]
-
-history = []
-
-
-def report(label, local_equilibrium):
-    values = {
-        "QS total": float(qs.total(local_equilibrium)),
-        "aspect": float(
-            opt.aspect_ratio(local_equilibrium.state, local_equilibrium.runtime)
-        ),
-        "mean iota": float(
-            opt.mean_iota(local_equilibrium.state, local_equilibrium.runtime)
-        ),
-        "GKX Q": float(
-            turbulent_transport(local_equilibrium.state, local_equilibrium.runtime)
-        ),
-    }
-    print(
-        f"[{label}] QS={values['QS total']:.6e}, aspect={values['aspect']:.4f}, "
-        f"iota={values['mean iota']:.4f}, GKX Q={values['GKX Q']:.6e}"
-    )
-    history.append({"stage": label, **values})
-
-
-for max_mode, max_nfev in zip(MAX_MODES, MAX_NFEV):
-    print(f"\n===== QA stage, max_mode = {max_mode} =====")
-    mpol = max(max_mode + 2, MINIMUM_MPOL)
-    inp = replace(inp, delt=0.5).change_resolution(
-        mpol=mpol, ntor=mpol, ntheta=2 * mpol + 6, nzeta=2 * mpol + 4
-    )
-    problem = opt.VmecProblem.from_tuples(
-        inp,
-        objective_function_terms,
-        max_mode=max_mode,
-        use_ess=True,
-        implicit_jacobian_method="auto",
-    )
-    result = least_squares(
-        problem.residual,
-        problem.x0,
-        jac=problem.residual_jac,
-        x_scale=problem.scales,
-        max_nfev=max_nfev,
-        ftol=1.0e-6,
-        xtol=1.0e-10,
-        verbose=2,
-    )
-    inp = problem.input_from_x(result.x)
-    equilibrium = problem.equilibrium_from_x(result.x)
-    saturated_state = saturate(equilibrium)
-    report(f"mode {max_mode}", equilibrium)
-print(f"\nGKX Q {seed_flux:.3e} -> {history[-1]['GKX Q']:.3e}")
+# ---- Optimize ----
+cost = []
+result = least_squares(
+    problem.residual,
+    x0,
+    jac=problem.residual_jac,
+    x_scale=STEP,
+    max_nfev=MAX_NFEV,
+    callback=lambda intermediate_result: cost.append(2 * intermediate_result.cost),
+)
+final = problem.equilibrium_from_x(result.x)
+gamma1 = float(growth_rate(final.state, final.runtime))
+aspect1 = float(opt.aspect_ratio(final.state, final.runtime))
+iota1 = float(opt.mean_iota(final.state, final.runtime))
+print(
+    f"growth rate sum {gamma0:.4f} -> {gamma1:.4f} ({100 * (gamma1 / gamma0 - 1):+.1f}%)"
+)
+print(
+    f"aspect ratio {aspect0:.3f} -> {aspect1:.3f}, mean iota {iota0:.4f} -> {iota1:.4f}"
+)
+print(
+    f"{result.nfev} residual and {result.njev} Jacobian evaluations, "
+    f"{time.perf_counter() - start:.0f} s"
+)
 
 # ---- Outputs ----
 OUTPUT.mkdir(parents=True, exist_ok=True)
-(OUTPUT / "summary.json").write_text(json.dumps(history, indent=2) + "\n")
+summary = {
+    "fd_relative_error": float(fd_error),
+    "growth_rate_sum": [gamma0, gamma1],
+    "aspect_ratio": [aspect0, aspect1],
+    "mean_iota": [iota0, iota1],
+    "objective": cost,
+    "residual_evaluations": int(result.nfev),
+}
+(OUTPUT / "summary.json").write_text(json.dumps(summary, indent=2) + "\n")
 gkx.set_plot_style()
-fig, (ax_qs, ax_q) = plt.subplots(1, 2, figsize=(9.0, 3.6))
-stages = [row["stage"] for row in history]
-ax_qs.semilogy(stages, [row["QS total"] for row in history], "o-")
-ax_qs.set(ylabel="QS total", title="Quasisymmetry error")
-ax_q.plot(stages, [row["GKX Q"] for row in history], "o-")
-ax_q.axhline(seed_flux, color="0.5", linestyle="--", label="seed")
-ax_q.set(ylabel=r"$Q_i/Q_{GB}$", title="Post-saturation heat flux")
-ax_q.legend(frameon=False)
-fig.tight_layout()
-fig.savefig(OUTPUT / "vmex_optimization.png", dpi=150)
-input_path = inp.to_indata(str(OUTPUT / "input.QA_GKX_optimized"))
-wout_path = vj.write_wout(str(OUTPUT / "wout_QA_GKX_optimized.nc"), equilibrium.wout)
-print(
-    f"wrote {OUTPUT}/summary.json, vmex_optimization.png, {input_path} and {wout_path}"
+fig, (ax_cost, ax_shape) = plt.subplots(1, 2, figsize=(8.0, 3.2))
+ax_cost.semilogy(cost, "o-")
+ax_cost.set(xlabel="iteration", ylabel=r"$\sum r_i^2$", title="Objective")
+theta = np.linspace(0, 2 * np.pi, 200)
+for label, x in (("seed", x0), ("optimized", result.x)):
+    boundary = problem.input_from_x(x)
+    m = np.arange(boundary.rbc.shape[1])
+    r = boundary.rbc.sum(axis=0) @ np.cos(np.outer(m, theta))
+    z = boundary.zbs.sum(axis=0) @ np.sin(np.outer(m, theta))
+    ax_shape.plot(r, z, label=label)
+ax_shape.set(
+    xlabel="R (m)", ylabel="Z (m)", title=r"Boundary at $\phi=0$", aspect="equal"
 )
-try:
-    vj.plot_wout(wout_path, OUTPUT)
-except (ImportError, ValueError) as error:
-    print(f"skipped optional equilibrium plots: {error}")
+ax_shape.legend(frameon=False, loc="center")
+fig.tight_layout()
+fig.savefig(OUTPUT / "vmex_optimization.png", dpi=110)
+print(f"wrote {OUTPUT}/summary.json and vmex_optimization.png")

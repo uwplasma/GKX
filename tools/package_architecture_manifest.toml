@@ -153,6 +153,13 @@ public_facades = [
 ]
 
 [[complexity_policy.exceptions]]
+path = "config.py"
+# 1200 -> 1214: [[species]] keys and values checked at load.
+baseline_lines = 1214
+target_lines = 1200
+reason = "Each deck dataclass checks its own values at construction, so the load-time checks sit beside the fields they check."
+
+[[complexity_policy.exceptions]]
 path = "solvers/nonlinear/imex.py"
 baseline_lines = 1966  # unchanged: scan Thomas factor and slim host blocks replace the unrolled loops and the block sets
 target_lines = 1200
@@ -261,8 +268,11 @@ recursive = true
 # 70386 -> 70391: IMEX refusal retried smaller; the stepper that ran is reported.
 # 70391 -> 70499: [physics] exb_shear route.
 # 70499 -> 70561: [physics] zonal_flow.
-# 70561 -> 70586: t_max is the end time of a resumed run.
-baseline = 70586
+# 70561 -> 70576: VMEC ntheta counts the whole line.
+# 70576 -> 70586: a VMEC line with under 16 points per turn warns.
+# 70561 -> 70580: [[species]] keys and values checked at load.
+# 70605 -> 70630: t_max is the end time of a resumed run.
+baseline = 70630
 target = 45000
 
 [[line_budget_policy.counts]]
