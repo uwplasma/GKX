@@ -292,7 +292,8 @@ recursive = true
 # 64843 -> 64846: reason for the kinetic-electron time-route nperiod = 1 pin.
 # 64846 -> 64850: merged with main (#491).
 # Progress reporter regressions fit the main test baseline.
-baseline = 64850
+# 64850 -> 58728: measured; the sharded call-graph tests share one parametrization.
+baseline = 58728
 target = 35000
 
 [[line_budget_policy.counts]]
