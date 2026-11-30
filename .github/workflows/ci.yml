@@ -287,10 +287,10 @@ jobs:
     # measured durations. test_nonlinear.py is split into three contiguous
     # chunks of its selected tests (``--node-chunk``, tests/conftest.py), and
     # group 6 takes everything the other groups do not name, so a new test
-    # file cannot fall outside the matrix. Each group runs pytest-xdist workers
-    # sized from the job's memory limit (three on a 16 GB hosted runner, which
-    # were killed mid-shard at four). Group 4 holds the files that need four
-    # logical CPU devices.
+    # file cannot fall outside the matrix. Each group runs three pytest-xdist
+    # workers on a hosted runner (16 GB; four were killed mid-shard) and, on a
+    # self-hosted runner, workers sized from the job's memory limit. Group 4
+    # holds the files that need four logical CPU devices.
     if: github.event_name != 'pull_request' || !github.event.pull_request.draft
     runs-on: ubuntu-latest
     timeout-minutes: 30
@@ -359,12 +359,16 @@ jobs:
             export XLA_FLAGS="--xla_force_host_platform_device_count=$DEVICES"
             export JAX_PLATFORMS=cpu
           fi
-          # One worker per 5 GB the job may use (cgroup limit, else physical
-          # memory), 1 to 4: the heaviest files peak at 6-8 GB per worker.
-          lim=$(cat "/sys/fs/cgroup$(cut -d: -f3 /proc/self/cgroup 2>/dev/null | head -1)/memory.max" 2>/dev/null || true)
-          case "$lim" in ''|max) lim=$(awk '/MemTotal/{print $2*1024}' /proc/meminfo 2>/dev/null || sysctl -n hw.memsize) ;; esac
-          workers=$(( lim / 5000000000 )); workers=$(( workers < 1 ? 1 : workers > 4 ? 4 : workers ))
-          echo "memory limit $(( lim / 1000000000 )) GB -> $workers workers"
+          # Hosted: three workers. Self-hosted: one worker per 5 GB the job may
+          # use (cgroup limit, else physical memory), 1 to 4.
+          if [ "$RUNNER_ENVIRONMENT" = github-hosted ]; then
+            workers=3
+          else
+            lim=$(cat "/sys/fs/cgroup$(cut -d: -f3 /proc/self/cgroup 2>/dev/null | head -1)/memory.max" 2>/dev/null || true)
+            case "$lim" in ''|max) lim=$(awk '/MemTotal/{print $2*1024}' /proc/meminfo 2>/dev/null || sysctl -n hw.memsize) ;; esac
+            workers=$(( lim / 5000000000 )); workers=$(( workers < 1 ? 1 : workers > 4 ? 4 : workers ))
+            echo "memory limit $(( lim / 1000000000 )) GB -> $workers workers"
+          fi
           # pytest-cov, unlike ``coverage run``, also traces the xdist workers
           # and combines them into the one data file named by COVERAGE_FILE.
           python -m pytest -o addopts= -q --maxfail=1 --disable-warnings \
