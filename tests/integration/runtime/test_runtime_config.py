@@ -1137,6 +1137,30 @@ def test_estimate_resolution_from_an_analytic_flux_tube(monkeypatch) -> None:
     assert all(f"{key:>6} =" in table for key in ("nx", "nz", "nm", "dt", "t_max"))
 
 
+def test_estimate_floor_counts_npol_turns_of_a_vmec_line(monkeypatch, tmp_path) -> None:
+    from gkx.config import CycloneBaseCase
+    from gkx.geometry import SAlphaGeometry
+    from gkx.geometry.core import ensure_flux_tube_geometry_data
+
+    geom = ensure_flux_tube_geometry_data(
+        SAlphaGeometry.from_config(CycloneBaseCase().geometry),
+        np.linspace(-np.pi, np.pi, 32, endpoint=False),
+    )
+    monkeypatch.setattr(runtime_wout, "build_runtime_geometry", lambda cfg: geom)
+    text = runtime_wout.default_wout_deck_path().read_text(encoding="utf-8")
+    deck = tmp_path / "npol5.toml"
+    deck.write_text(
+        text.replace("npol = 1.0", "npol = 5.0").replace("nperiod = 1", ""),
+        encoding="utf-8",
+    )
+    est = runtime_wout.estimate_resolution(
+        "wout_case.nc", deck_path=deck, target_error="cautious"
+    )
+    assert (
+        est["features"].zp == 5.0 and est["nz"] == 80
+    )  # 16 points per turn, not per deck nperiod
+
+
 def test_wout_flag_parsing_and_output_prefix_rules(tmp_path, monkeypatch) -> None:
     args = ["--vmex=a.nc", "run", "--vmec", "b.nc"]
     assert runtime_wout.extract_wout_flag_value(args) == "b.nc"
@@ -1629,6 +1653,21 @@ def test_short_field_line_warns_only_below_threshold():
     with warnings.catch_warnings():
         warnings.simplefilter("error")
         RuntimeConfig(grid=GridConfig(nperiod=2)).validate()
+
+
+def test_vmec_line_with_few_points_per_turn_warns(tmp_path):
+    import warnings
+
+    from gkx.workflows.runtime.toml import load
+
+    deck = _vmec_deck(tmp_path, "ntheta = 32\nnperiod = 2", "npol = 3.0")
+    with pytest.warns(RuntimeWarning, match=r"32 points over 3 turns.*ntheta >= 48"):
+        load(deck).validate()
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        load(
+            _vmec_deck(tmp_path / "ok", "ntheta = 144\nnperiod = 2", "npol = 3.0")
+        ).validate()
 
 
 def _lenard_bernstein_runtime(nus, nu_hermite, nu_laguerre):
