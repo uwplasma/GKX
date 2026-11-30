@@ -133,8 +133,8 @@ _GRADPAR_MIN = 1.0e-8
 
 def _gradpar_value(gradpar: jnp.ndarray, *, validate_finite: bool) -> Any:
     if _is_traced(gradpar):
-        value = jnp.mean(gradpar)
-        return jnp.where(jnp.abs(value) < _GRADPAR_MIN, jnp.nan, value)
+        mean = jnp.mean(gradpar)
+        return jnp.where(jnp.abs(mean) < _GRADPAR_MIN, jnp.nan, mean)
 
     gradpar_values = np.asarray(gradpar)
     value = float(np.mean(gradpar_values))

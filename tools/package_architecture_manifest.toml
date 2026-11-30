@@ -260,7 +260,8 @@ recursive = true
 # 70386 -> 70391: IMEX refusal retried smaller; the stepper that ran is reported.
 # 70391 -> 70499: [physics] exb_shear route.
 # 70499 -> 70561: [physics] zonal_flow.
-baseline = 70561
+# 70561 -> 70572: vanishing parallel gradient refused.
+baseline = 70572
 target = 45000
 
 [[line_budget_policy.counts]]
