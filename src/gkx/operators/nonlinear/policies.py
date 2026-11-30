@@ -256,7 +256,7 @@ def measured_streaming_frequency(
         # skip leaves the explicit step too large and gives NaN.
         gain = 5000.0 if light else 40.0
         absorber = rate > 0.0 and gain * rate >= absorber_vs
-    if not (absorber or light and not absorber_only):
+    if not (absorber or (light and not absorber_only)):
         return 0.0
     terms = TermConfig(
         mirror=0.0,
