@@ -446,23 +446,17 @@ checked-in autodiff examples for parameter sensitivities:
 Differentiable optimization examples
 ------------------------------------
 
-The public optimization example is a VMEX QA stellarator workflow with one
-physical GKX heat-flux tuple appended to the objective list:
+The optimization example lowers the summed linear ITG growth rate of a VMEX QA
+equilibrium at fixed aspect ratio and mean iota, with exact forward-mode
+derivatives through VMEX and GKX:
 
 .. code-block:: bash
 
    python examples/10_vmex_optimization/run.py
 
-``run.py`` mirrors VMEX's boundary-mode ladder, preserves its
-``A=6`` and mean-``iota=0.42`` targets, and adds the checkpointed nonlinear
-heat-flux derivative. The equilibrium is vacuum; finite ``a/L_T`` and ``a/L_n``
-drive GKX. Edit the top-level constants to set resolution and run length, or
-set ``WIRING_RUN = True`` for a tiny CPU check.
-
-The optimizer window starts from a detached saturated state and supplies a
-local design derivative. Evaluate a candidate with independent long runs,
-replicated seeds, per-trace stationarity and resolved spectra. See
-:doc:`stellarator_optimization` for the validation protocol.
+It prints a finite-difference check of one Jacobian column and the objective
+before and after, in about a minute on a laptop CPU. A growth rate is a linear
+proxy, not transport; see :doc:`stellarator_optimization`.
 
 The production bridge exposes the same portfolio layout for real
 ``vmex -> booz_xform_jax -> GKX`` rows:
