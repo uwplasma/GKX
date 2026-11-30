@@ -1234,9 +1234,13 @@ def run_runtime_nonlinear(
     show_progress: bool = False,
     status_callback: Callable[[str], None] | None = None,
     prepare_only: bool = False,
+    initial_state: Any = None,
     _progress: tuple[float, float] | None = None,
 ) -> Any:
     """Run a nonlinear point using the unified runtime config path.
+
+    ``initial_state`` replaces the initial condition with a state held in
+    memory, as the checkpoint loop passes one chunk's end to the next.
 
     ``prepare_only`` returns the compiled prepared simulation instead (the
     :func:`prepare` path). ``ky_target``, ``kx_target``, ``Nl`` and ``Nm`` default to the deck's
@@ -1278,6 +1282,8 @@ def run_runtime_nonlinear(
     if method == "auto":
         method = cfg.time.method
     ctx = replace(ctx, progress=_progress)
+    if initial_state is not None:
+        ctx = replace(ctx, G0=jnp.asarray(initial_state, dtype=ctx.G0.dtype))
     policy = _diagnostic_policy(
         cfg,
         diagnostics=diagnostics,
