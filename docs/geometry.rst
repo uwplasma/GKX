@@ -113,6 +113,45 @@ The slab overrides are:
 
 Unit tests lock this contract.
 
+.. _mirror-geometry:
+
+Mirror Model
+------------
+
+``geometry.model = "mirror"`` is a paraxial, axisymmetric vacuum mirror around
+a straight axis. One cell, throat to throat, spans :math:`z/z_0\in[-\pi,\pi)`
+with on-axis field and flux-conserving tube radius
+
+.. math::
+
+   b = \frac{B}{B_0} = 1 + (R-1)\sin^2\frac{z}{2z_0},\qquad
+   r = r_0\, b^{-1/2},
+
+where :math:`R` is ``mirror_ratio``, :math:`z_0` is ``z0`` (``gradpar = 1/z0``)
+and :math:`r_0` is ``rhoc``, all lengths in :math:`a`. With :math:`x\propto\psi`
+and :math:`y=-r_0\varphi`, :math:`|\nabla x|^2=|\nabla y|^2=b` and
+:math:`\nabla x\cdot\nabla y=0`, so ``gds2 = gds22 = bmag``, ``gds21 = 0`` and
+``s_hat = 0``. The paraxial field :math:`B_r=-rB'/2`, :math:`B_z=B-r^2B''/4`
+gives the curvature of the line, :math:`\kappa_r = r[3(B'/B)^2/4-B''/(2B)]`,
+and, in vacuum, ``cvdrift = gbdrift``
+:math:`=r_0[b''/(2b^2)-3b'^2/(4b^3)]/z_0^2` (primes are :math:`d/d\theta`):
+positive (unfavourable) around the midplane, negative near the throats
+(Post, Nucl. Fusion 27, 1579 (1987); Ryutov et al., Phys. Plasmas 18, 092301
+(2011)). ``bgrad = gradpar d ln b/dz`` and ``cvdrift0 = gbdrift0 = 0``. At
+``mirror_ratio = 1`` the arrays are those of the shear-free slab.
+
+The parallel boundary is periodic: the cell is one of a closed chain of
+identical mirrors. Open mirrors, with end losses, a loss-cone distribution and
+sheath or ambipolar boundaries, are not modelled (see below).
+``tests/unit/geometry/test_mirror.py`` checks the coefficients against the
+field line :math:`r(z)` and the slab, and the growth rate of the ion
+temperature-gradient interchange against
+:math:`\gamma = k_y\sqrt{2(a/L_T)\langle c_v\rangle}`, the strong-gradient
+interchange estimate with the drift averaged over the flux-tube volume
+(:math:`dl/B`): 2-6% above it at :math:`R=2, 4`. Reversing the gradient or
+switching off the drifts leaves 8% of the growth rate; with no gradient the
+truncated velocity basis leaves a floor of 4%.
+
 Geometry Data Contract
 ----------------------
 

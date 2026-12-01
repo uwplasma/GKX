@@ -13,6 +13,7 @@ from gkx.benchmarking_shared import _midplane_index
 from gkx.diagnostics.modes import (
     ModeSelection,
 )
+from gkx.case_paths import resolution_shortfalls, warn_resolution_shortfalls
 from gkx.config import RuntimeConfig
 from gkx.operators.linear.cache_builder import mask_off_chain_rows
 from gkx.core_grid import build_spectral_grid, select_ky_grid
@@ -88,6 +89,7 @@ class _LinearRuntimeContext:
     return_state_effective: bool
     n_laguerre: int
     n_hermite: int
+    resolution_shortfalls: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -225,6 +227,13 @@ def _prepare_linear_runtime_context(
         return_state_effective=return_state_effective,
         n_laguerre=n_laguerre,
         n_hermite=n_hermite,
+        resolution_shortfalls=resolution_shortfalls(
+            Nl=n_laguerre,
+            Nm=n_hermite,
+            Nz=int(grid.z.size),
+            moments=getattr(params, "moments", None),
+            nodal=getattr(params, "mu_vperp_max", None) is not None,
+        ),
     )
 
 
@@ -316,6 +325,10 @@ def _run_krylov_linear(
         status_callback=lambda message: _status(status_callback, message),
         return_status=True,
     )
+    if eigen_status is not None:
+        eigen_status = replace(
+            eigen_status, resolution_below_minimum=bool(ctx.resolution_shortfalls)
+        )
     gamma = float(jnp.real(eig))
     omega = float(-jnp.imag(eig))
     gamma, omega = apply_diagnostic_normalization(
@@ -732,12 +745,14 @@ def run_runtime_linear(
     show_progress: bool = False,
     status_callback: Callable[[str], None] | None = None,
     kx_target: float | None = None,
+    warn_resolution: bool = True,
 ) -> RuntimeLinearResult:
     """Run one linear point from a case-agnostic runtime config.
 
     ``kx_target`` picks the fitted kx (nearest grid value; default kx = 0).
     ``ky_target``, ``kx_target``, ``Nl``, ``Nm`` and ``solver`` default to the deck's ``[run]``
-    block, then to 0.3, the runtime fallback and ``"auto"``.
+    block, then to 0.3, the runtime fallback and ``"auto"``. A resolution below the
+    minimum warns once (``warn_resolution=False`` is for the later points of a scan).
     """
     if show_progress and status_callback is None:
         status_callback = ProgressReporter(heartbeat=True)
@@ -768,6 +783,8 @@ def run_runtime_linear(
         initial_state=initial_state,
         status_callback=status_callback,
     )
+    if warn_resolution:
+        warn_resolution_shortfalls(ctx.resolution_shortfalls)
     fit_policy = _LinearFitPolicy(
         mode_method=mode_method,
         auto_window=auto_window,

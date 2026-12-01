@@ -1367,3 +1367,167 @@ def test_time_state_sharding_matches_serial(
     np.testing.assert_allclose(
         np.asarray(fields.phi), np.asarray(serial_fields.phi), rtol=0.0, atol=1.0e-12
     )
+
+
+# ---- memory check before a two-device run ----
+
+_MEMORY_CHECK_SCRIPT = """
+import os, sys
+os.environ["XLA_FLAGS"] = "--xla_force_host_platform_device_count=2"
+os.environ["JAX_PLATFORMS"] = "cpu"
+from dataclasses import replace
+import gkx.parallel.integrators as integrators
+from gkx.config import (
+    GeometryConfig, GridConfig, InitializationConfig, RuntimeConfig,
+    RuntimeNormalizationConfig, RuntimeParallelConfig, RuntimePhysicsConfig,
+    RuntimeSpeciesConfig, RuntimeTermsConfig, TimeConfig,
+)
+from gkx.runtime import run_runtime_nonlinear
+
+cfg = RuntimeConfig(
+    grid=GridConfig(Nx=1, Ny=8, Nz=16, Lx=6.28, Ly=6.28, boundary="periodic"),
+    time=TimeConfig(
+        t_max=0.2, dt=0.01, method="rk2", sample_stride=1,
+        diagnostics=False, fixed_dt=True, run_to="t_max",
+    ),
+    geometry=GeometryConfig(q=1.4, s_hat=0.8, epsilon=0.18, R0=2.77778),
+    init=InitializationConfig(init_field="density", init_amp=1.0e-8, gaussian_init=False),
+    species=(RuntimeSpeciesConfig(name="ion"),),
+    normalization=RuntimeNormalizationConfig(contract="cyclone"),
+    physics=RuntimePhysicsConfig(linear=False, nonlinear=True),
+    terms=RuntimeTermsConfig(nonlinear=1.0, hypercollisions=0.0, end_damping=0.0),
+    parallel=RuntimeParallelConfig(
+        strategy="shard_map", axis="species_hermite", num_devices=2, strict_identity=False
+    ),
+)
+run = lambda: run_runtime_nonlinear(
+    cfg, ky_target=0.2, Nl=3, Nm=4, dt=0.01, steps=2, sample_stride=1
+)
+run()  # CPU reports no free memory and no budget is set: nothing is refused
+needs = []
+real = integrators.check_device_memory
+integrators.check_device_memory = lambda c, d, budget_bytes=None: needs.append(real(c, d))
+run()
+captured = []
+prepare = integrators._prepare_nonlinear_species_hermite
+integrators._prepare_nonlinear_species_hermite = lambda *a, **k: (
+    captured.append((prepare(*a, **k), a[0])) or captured[-1][0]
+)
+run()
+# The prepared step keeps its executable but is checked again on every call.
+seen = []
+integrators.check_device_memory = lambda c, d, b=None: seen.append((id(c), real(c, d)))
+advance, G0 = captured[-1]
+advance(G0)
+advance(G0)
+assert len(seen) == 2 and seen[0] == seen[1], seen
+integrators.check_device_memory = lambda c, d, b=None: real(c, d, 1000)
+try:
+    run()
+except MemoryError as exc:
+    print("REFUSED", needs[0], exc)
+    sys.exit(0)
+sys.exit("no refusal")
+"""
+
+
+def test_two_device_run_is_refused_when_the_step_exceeds_the_device_budget() -> None:
+    """A budget below the compiled step's need stops the run before the first step.
+
+    This runs in a subprocess with a timeout: a failure that left one device
+    waiting in a collective would hang, and the hang must fail the test.
+    """
+
+    import subprocess
+    import sys
+
+    result = subprocess.run(
+        [sys.executable, "-c", _MEMORY_CHECK_SCRIPT],
+        capture_output=True,
+        text=True,
+        timeout=120,
+        env={**__import__("os").environ, "PYTHONPATH": str(REPO_ROOT / "src")},
+    )
+    assert result.returncode == 0, result.stderr[-2000:]
+    assert "REFUSED" in result.stdout
+    assert "bytes free" in result.stdout
+
+
+def test_check_device_memory_skips_backends_that_report_nothing() -> None:
+    from types import SimpleNamespace as NS
+
+    from gkx.parallel.integrators import check_device_memory
+
+    stats = NS(
+        argument_size_in_bytes=100, output_size_in_bytes=50, temp_size_in_bytes=50
+    )
+    quiet = NS(memory_stats=lambda: None)
+    assert check_device_memory(NS(memory_analysis=lambda: stats), [quiet]) == 100
+    assert check_device_memory(NS(memory_analysis=lambda: None), [quiet], 1) is None
+    reporting = NS(memory_stats=lambda: {"bytes_limit": 1000, "bytes_in_use": 900})
+    with pytest.raises(MemoryError, match="100 bytes.*100 bytes free"):
+        check_device_memory(NS(memory_analysis=lambda: stats), [reporting])
+    assert (
+        check_device_memory(NS(memory_analysis=lambda: stats), [reporting], 112) == 100
+    )
+
+
+def _analysis(argument: int = 100, output: int = 50, temp: int = 50):
+    from types import SimpleNamespace as NS
+
+    return NS(
+        memory_analysis=lambda: NS(
+            argument_size_in_bytes=argument,
+            output_size_in_bytes=output,
+            temp_size_in_bytes=temp,
+        )
+    )
+
+
+@pytest.mark.parametrize(
+    ("stats", "budget", "refused"),
+    [
+        ({"bytes_limit": 1000, "bytes_in_use": 0}, None, False),
+        ({"bytes_limit": 1000}, None, False),  # no bytes_in_use: all of it is free
+        ({"bytes_limit": 112, "bytes_in_use": 0}, None, False),  # 100 <= 0.9 * 112
+        ({"bytes_limit": 111, "bytes_in_use": 0}, None, True),  # 100 > 0.9 * 111
+        ({"bytes_limit": 100, "bytes_in_use": 0}, None, True),  # exactly the need
+        ({"bytes_limit": 100, "bytes_in_use": 400}, None, True),  # over-committed
+        ({"bytes_in_use": 10**12}, None, False),  # no bytes_limit: skipped
+        ({}, None, False),
+        (None, 111, True),  # a budget stands in for the free memory
+        ({"bytes_limit": 10**9}, 111, True),  # and replaces what the device reports
+    ],
+)
+def test_check_device_memory_boundaries(stats, budget, refused) -> None:
+    from types import SimpleNamespace as NS
+
+    from gkx.parallel.integrators import check_device_memory
+
+    device = NS(memory_stats=lambda: stats)
+    if refused:
+        with pytest.raises(MemoryError, match="needs 100 bytes"):
+            check_device_memory(_analysis(), [device], budget)
+    else:
+        assert check_device_memory(_analysis(), [device], budget) == 100
+
+
+def test_check_device_memory_the_smaller_device_decides() -> None:
+    from types import SimpleNamespace as NS
+
+    from gkx.parallel.integrators import check_device_memory
+
+    roomy = NS(memory_stats=lambda: {"bytes_limit": 10**6}, name="roomy")
+    tight = NS(memory_stats=lambda: {"bytes_limit": 105}, name="tight")
+    quiet = NS(memory_stats=lambda: None, name="quiet")
+    assert (
+        check_device_memory(_analysis(), np.array([roomy, quiet], dtype=object)) == 100
+    )
+    for devices in (
+        [roomy, tight],
+        [tight, roomy],
+        np.array([[roomy], [tight]], dtype=object),
+    ):
+        with pytest.raises(MemoryError, match="tight.*105 bytes free"):
+            check_device_memory(_analysis(), devices)
+    assert check_device_memory(_analysis(), []) == 100  # no devices: nothing to refuse
