@@ -236,8 +236,11 @@ def op():
     return get_op("pr")
 
 
-# Every stepper at the pull-request size; the larger size, marked slow, for one stepper of each kind.
-CASES = [pytest.param("pr", m, id=f"pr-{m}") for m in ORDERED] + [
+# Every stepper at the small size; the larger size for one stepper of each kind. All are marked slow:
+# on a hosted runner the small-size cases took 62 to 255 s each (dense eigenvalues of a 576 x 576 matrix).
+CASES = [
+    pytest.param("pr", m, id=f"pr-{m}", marks=pytest.mark.slow) for m in ORDERED
+] + [
     pytest.param("slow", m, id=f"slow-{m}", marks=pytest.mark.slow)
     for m in ("rk2", "rk4", "lawson-rk4")
 ]
@@ -411,6 +414,7 @@ def test_lawson_factor_holds_the_local_drift_only_and_is_exact_on_it():
         assert np.linalg.norm(diff) <= (1e-10 if X64 else 1e-4)
 
 
+@pytest.mark.slow
 @pytest.mark.parametrize(
     "variant",
     [
