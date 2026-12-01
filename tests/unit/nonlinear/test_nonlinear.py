@@ -3983,6 +3983,31 @@ def test_explicit_step_respects_a_large_end_damping_rate(method):
     assert float(np.max(np.asarray(d.dt_t))) * radius <= cap
 
 
+def test_fixed_step_cfl_bound_counts_the_end_absorber():
+    """rk4 at the reported fixed-step bound stays finite on a kinetic-electron box.
+
+    The field solve amplifies the end absorber far past its rate, so the analytic
+    streaming estimate alone reports a step that overflows within a few steps.
+    """
+    import gkx
+    from gkx.workflows.nonlinear import _nonlinear_cfl_margin, _prepare_context
+
+    cfg, *_ = _tiny_kinetic_electron_box()
+    time = replace(cfg.time, method="rk4", fixed_dt=True, damp_ends_rate=600.0)
+    cfg = cfg.replace(time=replace(time, dt=1.0e-6, run_to="t_max"))
+    ctx, _ = _prepare_context(
+        cfg, ky_target=cfg.run.ky, kx_target=None, Nl=KE_NL, Nm=KE_NM,
+        dt=None, steps=1, status=lambda _line: None,
+    )  # fmt: skip
+    bound, _ratio, omega = _nonlinear_cfl_margin(cfg, ctx, Nl=KE_NL, Nm=KE_NM)
+    assert omega[2] > 600.0
+    run = cfg.replace(time=replace(cfg.time, dt=bound, t_max=200 * bound))
+    out = gkx.solve(run, ky_target=cfg.run.ky, Nl=KE_NL, Nm=KE_NM)
+    wg = np.asarray(out.diagnostics.Wg_t)
+    wg = wg.reshape(wg.shape[0], -1).sum(axis=1)
+    assert np.isfinite(wg).all() and wg[-1] < 10.0 * wg[0]
+
+
 def test_chain_solve_inverts_the_stiff_linear_operator():
     cfg, params, cache, shape = _tiny_kinetic_electron_box()
     terms = rt.build_runtime_term_config(cfg)
@@ -4624,3 +4649,291 @@ def test_chunk_runaway_ignores_small_seeds_and_zero_start():
     assert _chunk_runaway(np.asarray([1.0, 1e5]))
     assert _chunk_runaway(np.asarray([1.0, np.nan]))
     assert _chunk_runaway(np.asarray([0.0, np.inf]))
+
+
+def _tutorial_fixed_rk4(dt: float, t_max: float):
+    import gkx
+
+    deck = gkx.load(REPO_ROOT / "examples/03_nonlinear_tokamak/case.toml")
+    time_cfg = replace(
+        deck.time, method="rk4", fixed_dt=True, dt=dt, t_max=t_max, sample_stride=1
+    )
+    case = deck.replace(time=replace(time_cfg, diagnostics_stride=1))
+    return gkx.solve(case, ky_target=case.run.ky).diagnostics
+
+
+@pytest.mark.skipif(not jax.config.jax_enable_x64, reason="float32 overflows first")
+def test_fixed_step_growth_guard_on_the_tutorial_deck():
+    """An unstable fixed step raises before Wg overflows; the default step does not.
+
+    The rk4 stability edge of the tutorial deck is between dt = 0.21 (Wg follows
+    the ITG growth to t = 10) and 0.22, measured by bisection like the expm edge
+    of the numerics report (e1). At 1.5 times the edge, dt = 0.32, Wg grows by
+    e^3.7 per step and reaches 1.5e42 at t = 4.8 while staying finite in float64.
+    """
+
+    with pytest.warns(RuntimeWarning, match="explicit CFL bound"):
+        with pytest.raises(
+            RuntimeError, match=r"Wg grew by a factor .* sample 5 at t=1\.92"
+        ):
+            _tutorial_fixed_rk4(0.32, 4.8)
+    wg = np.asarray(_tutorial_fixed_rk4(0.1, 10.0).Wg_t)
+    assert np.isfinite(wg).all() and wg[-1] < 1e-4
+
+
+# ``[time] compact_modes`` carries only the kept 2/3 (ky, kx) block inside the
+# compiled explicit step and zero-pads it for the bracket transforms. Same
+# operators on the same modes, so the two code paths agree to round-off; the
+# tests below are identities between the two paths, not physics references.
+def _compact_modes_deck(method: str = "rk4-pi", **time):
+    """The G1 Cyclone deck at 12 x 12 x 8: Miller, linked with s_hat 0.8 (chains
+    of up to 7 kx links on the 4 x 7 kept block), hyperdiffusion, hypercollisions,
+    end damping and Lenard-Bernstein collisions at nu_ii = 0.01, amplitude 1 so
+    the bracket is not negligible."""
+
+    cfg = load(REPO_ROOT / "benchmarks/cases/cyclone_nonlinear_miller.toml")
+    return replace(
+        cfg,
+        species=(replace(cfg.species[0], nu=0.01),),
+        grid=replace(cfg.grid, Nx=12, Ny=12, Nz=8, ntheta=8),
+        init=replace(cfg.init, init_amp=1.0),
+        time=replace(
+            cfg.time,
+            run_to="t_max",
+            method=method,
+            chunk_steps=16,
+            sample_stride=1,
+            diagnostics_stride=1,
+            **{"collision_operator": "lenard_bernstein", "t_max": 3.0, **time},
+        ),
+    )
+
+
+def _compact_and_full(cfg, nl=2, nm=4, monkeypatch=None):
+    """Run ``cfg`` with the flag off and on; return both results."""
+    from gkx.runtime import run_runtime_nonlinear
+
+    def run(compact):
+        case = replace(cfg, time=replace(cfg.time, compact_modes=compact))
+        return run_runtime_nonlinear(case, Nl=nl, Nm=nm, return_state=True)
+
+    return run(False), run(True)
+
+
+def _assert_same_run(full, compact, tol=1e-12):
+    """State, heat flux, free energy and the ky spectra agree to ``tol`` of their scale."""
+
+    assert compact.state.shape == full.state.shape
+    pairs = [(full.state, compact.state)]
+    for d_full, d_compact in ((full.diagnostics, compact.diagnostics),):
+        assert np.asarray(d_full.t).size >= 3
+        np.testing.assert_allclose(d_compact.t, d_full.t, rtol=tol, atol=0.0)
+        pairs += [(d_full.heat_flux_t, d_compact.heat_flux_t)]
+        pairs += [(d_full.Wg_t, d_compact.Wg_t)]
+        for name in ("Wg_kyst", "Phi2_kyt", "HeatFlux_kyst"):
+            pairs += [
+                (getattr(d_full.resolved, name), getattr(d_compact.resolved, name))
+            ]
+    for a, b in pairs:
+        a, b = np.asarray(a), np.asarray(b)
+        scale = np.max(np.abs(a))
+        assert scale > 0.0
+        assert np.max(np.abs(b - a)) <= tol * scale
+
+
+@pytest.mark.parametrize(
+    "operator", ["none", "lenard_bernstein", "landau", "sugama", "improved_sugama"]
+)
+def test_compact_modes_step_is_identical_for_every_collision_operator(
+    operator, monkeypatch
+):
+    """Identity between two code paths, flag on and off, over about 30 steps.
+
+    The operators act on whatever (ky, kx) block they are handed: the velocity
+    blocks of Landau and Sugama do not depend on k, Lenard-Bernstein reads the
+    block's own b. Same sums in a different order: float64 round-off.
+    """
+    from gkx.solvers.nonlinear import diagnostics as step_module
+
+    built = []
+    compact_cache = step_module.compact_cache
+
+    def counting(cache):
+        built.append(compact_cache(cache))
+        return built[-1]
+
+    monkeypatch.setattr(step_module, "compact_cache", counting)
+    full, compact = _compact_and_full(_compact_modes_deck(collision_operator=operator))
+    # The flag reached the step: it ran on the 4 x 7 kept block of the 7 x 12 grid.
+    assert built and (built[-1].ky.size, built[-1].kx.size) == (4, 7)
+    _assert_same_run(full, compact)
+
+
+def _ke_deck(**time):
+    """Example 05 at 12 x 12 x 8, Landau at nu_i = 0.01, ions (2, 2) and
+    electrons (2, 3) moments: kinetic electrons with per-species counts."""
+    cfg = load(REPO_ROOT / "examples/05_kinetic_electrons/case.toml")
+    ion, electron = cfg.species
+    return replace(
+        cfg,
+        species=(
+            replace(ion, nu=0.01, Nl=2, Nm=2),
+            replace(electron, nu=0.01 / electron.mass**0.5, Nl=2, Nm=3),
+        ),
+        grid=replace(cfg.grid, Nx=12, Ny=12, Nz=8, ntheta=8),
+        init=replace(cfg.init, init_amp=1e-3),
+        time=replace(
+            cfg.time,
+            run_to="t_max",
+            chunk_steps=16,
+            sample_stride=1,
+            diagnostics_stride=1,
+            **time,
+        ),
+    )
+
+
+# Each case changes one thing of the Cyclone deck (or uses the kinetic-electron or
+# KBM deck); all are float64 round-off identities. ``rk4-pi`` with kinetic
+# electrons is left out on purpose: its controller swings dt by 5x per step there
+# and amplifies round-off (3e-15 -> 4e-7 over 80 steps, the same with the flag off
+# and fixed dt gives 2e-14), so it is not an identity test.
+_COMPACT_CASES = {
+    "rk2": lambda: _compact_modes_deck("rk2"),
+    "rk3": lambda: _compact_modes_deck("rk3"),
+    "rk4": lambda: _compact_modes_deck("rk4"),
+    "sspx3": lambda: _compact_modes_deck("sspx3"),
+    "lawson-rk4-pi": lambda: _compact_modes_deck("lawson-rk4-pi"),
+    "collision_split": lambda: _compact_modes_deck(
+        collision_operator="landau", collision_split=True
+    ),
+    "periodic": lambda: _grid_case(boundary="periodic"),
+    "odd Ny": lambda: _grid_case(Ny=13),
+    "single ky": lambda: _grid_case(Ny=4),
+    "Nx = 1": lambda: _grid_case(Nx=1),
+    "odd Nx": lambda: _grid_case(Nx=13),
+    "kinetic electrons, rk4": lambda: _ke_deck(
+        method="rk4", fixed_dt=True, dt=5e-5, t_max=2e-3
+    ),
+    # fixed dt: the Landau operator becomes the implicit sub-step of the chain
+    "kinetic electrons, imex-ars3": lambda: _ke_deck(
+        method="imex-ars3", fixed_dt=True, dt=0.01, t_max=0.05
+    ),
+}
+
+
+def _grid_case(**grid):
+    cfg = _compact_modes_deck(collision_operator="landau")
+    return replace(cfg, grid=replace(cfg.grid, **grid))
+
+
+@pytest.mark.parametrize("case", list(_COMPACT_CASES))
+def test_compact_modes_step_is_identical_across_steppers_and_grids(case):
+    cfg = _COMPACT_CASES[case]()
+    full, compact = _compact_and_full(cfg, nm=3 if "electrons" in case else 4)
+    # Kinetic electrons: a heat flux 1e-10 of its own terms in the linear phase,
+    # and for imex the chain factor eliminated in a different order.
+    _assert_same_run(full, compact, tol=1e-10 if "electrons" in case else 1e-12)
+
+
+def test_compact_modes_step_is_identical_electromagnetic(monkeypatch):
+    """KBM deck (kinetic electrons, A_parallel, beta 0.015) at 12 x 12 x 8.
+
+    At three Hermite moments the deck's start-up transient grows Wg at a rate
+    above the fixed-step growth guard (the rate is the same at half the step,
+    so it is not a step instability); the guard is lifted for this identity.
+    """
+    from gkx.workflows.runtime import diagnostic_arrays
+
+    monkeypatch.setattr(diagnostic_arrays, "WG_GROWTH_LIMIT", np.inf)
+    cfg = load(REPO_ROOT / "benchmarks/cases/kbm_nonlinear_short.toml")
+    cfg = replace(
+        cfg,
+        species=tuple(replace(s, Nl=None, Nm=None) for s in cfg.species),
+        grid=replace(cfg.grid, Nx=12, Ny=12, Nz=8, ntheta=8),
+        init=replace(cfg.init, init_amp=1e-3),
+        time=replace(cfg.time, t_max=0.01, chunk_steps=16),
+    )
+    _assert_same_run(*_compact_and_full(cfg, nm=3))
+
+
+@pytest.mark.parametrize("first", [False, True])
+def test_compact_modes_restarts_across_the_two_paths(first, tmp_path):
+    """A restart file written by one path continues on the other.
+
+    The file holds the full grid in either case. Half a run with the flag
+    ``first``, the second half from its file with the flag flipped and, for the
+    reference, with the flag kept: same file in, round-off out.
+    """
+    from gkx.runtime import run_runtime_nonlinear
+
+    deck = _compact_modes_deck(collision_operator="landau", t_max=1.5)
+    half = run_runtime_nonlinear(
+        replace(deck, time=replace(deck.time, compact_modes=first)),
+        Nl=2,
+        Nm=4,
+        return_state=True,
+    )
+    path = tmp_path / "half.bin"
+    np.asarray(half.state, dtype=np.complex64).tofile(path)
+    resumed = replace(deck, init=replace(deck.init, init_file=str(path)))
+    same, flipped = (
+        _compact_and_full(resumed) if not first else _compact_and_full(resumed)[::-1]
+    )
+    _assert_same_run(same, flipped)
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        {"grid": {"ky_layout": "full"}},
+        {"grid": {"ky_layout": "full"}, "time": {"compressed_real_fft": False}},
+        {"grid": {"non_twist": True}},
+        {"time": {"nonlinear_dealias": False}},
+        {"grid": {"boundary": "periodic"}, "outside": True},
+    ],
+)
+def test_compact_modes_falls_back_to_the_full_grid(change, monkeypatch, tmp_path):
+    """Runs the kept block cannot carry exactly take the full grid, flag on.
+
+    Each needs modes or a layout outside the block: the two-sided ky axis (and
+    the full-complex bracket on it), the non-twisting tube's kx shift, an
+    undealiased bracket, or a periodic start with power outside the block.
+    """
+    from gkx.runtime import run_runtime_nonlinear
+    from gkx.solvers.nonlinear import diagnostics as step_module
+
+    def refuse(cache):
+        raise AssertionError("the kept block was built")
+
+    monkeypatch.setattr(step_module, "compact_cache", refuse)
+    cfg = _compact_modes_deck(t_max=0.05)
+    cfg = replace(
+        cfg,
+        grid=replace(cfg.grid, **change.get("grid", {})),
+        time=replace(cfg.time, **change.get("time", {})),
+    )
+    if change.get("outside"):  # every stored mode set, the dealiased ones too
+        path = tmp_path / "noise.bin"
+        np.full((1, 2, 4, 7, 12, 8), 1e-3, np.complex64).tofile(path)
+        cfg = replace(cfg, init=replace(cfg.init, init_file=str(path)))
+    out = run_runtime_nonlinear(cfg, ky_target=0.2, Nl=2, Nm=4, return_state=True)
+    assert np.all(np.isfinite(np.asarray(out.state)))
+
+
+@pytest.mark.parametrize("ny_full", [16, 13])
+def test_kept_block_layout_is_carried_not_inferred(ny_full):
+    """A row count equal to the kept 2/3 block is not read as the half layout.
+
+    At ``Ny = 16`` the kept block has 6 rows; a full-ky selection grid of 6
+    rows (``ny_full = None``) is full, and an axis of 6 rows that claims
+    ``Ny = 16`` is neither layout and is refused rather than guessed. The
+    compact bracket takes its layout from ``nx_full`` instead.
+    """
+    from gkx.core_ky_layout import FULL, kept_rows, ky_layout_of, nyc_from_ny
+
+    rows = kept_rows(ny_full)
+    assert rows not in (ny_full, nyc_from_ny(ny_full))
+    assert ky_layout_of(rows, None) == FULL
+    with pytest.raises(ValueError, match="neither the full axis"):
+        ky_layout_of(rows, ny_full)
