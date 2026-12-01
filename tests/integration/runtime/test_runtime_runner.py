@@ -3041,6 +3041,64 @@ def test_run_adaptive_runtime_chunk_loop_counts_rejected_steps_before_striding()
     assert len(np.asarray(result.diagnostics.dt_t)) < 7
 
 
+def _chunk_with_dt(times, dts, value):
+    t, diag, state, fields = _chunk(times, value)
+    return t, replace(diag, dt_t=np.asarray(dts)), state, fields
+
+
+def _count_rejected(chunks, t_max=0.4):
+    chunks = iter(chunks)
+    return run_adaptive_runtime_chunk_loop(
+        integrate_chunk=lambda _show_progress, _remaining_time: next(chunks),
+        t_max=t_max,
+        chunk_steps=4,
+        label="test",
+    ).diagnostics
+
+
+@pytest.mark.parametrize(
+    ("chunks", "expected"),
+    [
+        # No rejection: the field is present and 0.
+        ([_chunk_with_dt([0.2, 0.4], [0.2, 0.2], 1.0)], 0),
+        # A chunk of rejected steps only, then an accepted one: counted, not lost.
+        (
+            [
+                _chunk_with_dt([0.0, 0.0], [0.0, 0.0], 1.0),
+                _chunk_with_dt([0.2, 0.4], [0.2, 0.2], 2.0),
+            ],
+            2,
+        ),
+        # The count accumulates across chunks.
+        (
+            [
+                _chunk_with_dt([0.2, 0.2], [0.2, 0.0], 1.0),
+                _chunk_with_dt([0.2, 0.4], [0.0, 0.2], 2.0),
+            ],
+            2,
+        ),
+    ],
+)
+def test_adaptive_chunk_loop_rejected_count_edge_cases(chunks, expected) -> None:
+    diag = _count_rejected(chunks)
+    assert int(diag.rejected_steps) == expected
+    # A second run (a restart) starts its own count: nothing carries over.
+    again = _count_rejected([_chunk_with_dt([0.2, 0.4], [0.2, 0.2], 3.0)])
+    assert int(again.rejected_steps) == 0
+
+
+def test_adaptive_chunk_loop_gives_up_when_every_step_is_rejected() -> None:
+    # Every step rejected until the step floor: the loop raises instead of spinning,
+    # so no summary (and no count) is written for a run that never advanced.
+    with pytest.raises(RuntimeError, match="no time-step progress"):
+        run_adaptive_runtime_chunk_loop(
+            integrate_chunk=lambda _p, _r: _chunk_with_dt([0.0], [0.0], 1.0),
+            t_max=0.4,
+            chunk_steps=1,
+            label="test",
+        )
+
+
 def test_run_adaptive_runtime_chunk_loop_rejects_nonfinite_diagnostics() -> None:
     bad = replace(_diag([0.5]), Wphi_t=np.asarray([np.nan]))
 
@@ -3843,7 +3901,7 @@ def test_chain_imex_accepted_above_the_float64_gate_is_reported_uncertified(
     summary = run_runtime_nonlinear(cfg, steps=4, Nl=2, Nm=4).summary()
     assert 1.0e-6 < summary["chain_factor_residual"] < 5.0e-2
     assert summary["status"] == "uncertified"
-    assert summary["rejected_steps"] is None
+    assert summary["rejected_steps"] == 0
 
 
 @pytest.mark.parametrize("floor", [0.03, 0.0])

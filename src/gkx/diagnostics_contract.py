@@ -135,17 +135,26 @@ class SimulationDiagnostics:
 
 
 def step_status_payload(diag: SimulationDiagnostics | None) -> dict[str, Any]:
-    """Rejected-step count, chain-factor residual and the status they imply."""
+    """Rejected-step count, chain-factor residual and the status they imply.
+
+    ``rejected_steps`` is an integer for every run: 0 when the stepper cannot reject
+    (fixed step), the count of ``dt_t == 0`` samples when no chunk loop counted them.
+    ``chain_factor_residual`` is null when no chain factor was built; a non-finite
+    residual is written as null too (JSON has no NaN) and the status is "uncertified".
+    """
 
     if diag is None:
         return {}
     res = (
         None if diag.chain_residual is None else float(np.asarray(diag.chain_residual))
     )
-    rej = None if diag.rejected_steps is None else int(np.asarray(diag.rejected_steps))
+    if diag.rejected_steps is not None:
+        rej = int(np.asarray(diag.rejected_steps))
+    else:
+        rej = int(np.sum(np.asarray(diag.dt_t) == 0.0)) if diag.dt_t is not None else 0
     bad = res is not None and not res <= CHAIN_RESIDUAL_GATE
     return {
         "rejected_steps": rej,
-        "chain_factor_residual": res,
+        "chain_factor_residual": res if res is None or np.isfinite(res) else None,
         "status": "uncertified" if bad else "ok",
     }

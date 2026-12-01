@@ -295,7 +295,8 @@ recursive = true
 # 70615 -> 70861: time.compact_modes, the kept-mode step for every operator and stepper, on by default.
 # 70561 -> 70600: the Landau operator as one dense product below 1536 slots.
 # 71059 -> 71110: rejected steps and chain residual in the status.
-baseline = 71110
+# 71110 -> 71119: rejected steps and chain residual in the status.
+baseline = 71119
 target = 45000
 
 [[line_budget_policy.counts]]
@@ -320,7 +321,8 @@ recursive = true
 # 64850 -> 58713: measured; four copy-pasted test pairs become parametrizations.
 # 64850 -> 58728: measured; the sharded call-graph tests share one parametrization.
 # 59330 -> 59425: rejected steps and chain residual in the status.
-baseline = 59425
+# 59425 -> 59549: rejected steps and chain residual in the status.
+baseline = 59549
 target = 35000
 
 [[line_budget_policy.counts]]
