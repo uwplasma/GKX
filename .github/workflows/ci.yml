@@ -15,8 +15,8 @@ on:
         default: false
         type: boolean
 
-# Read-only by default; only the two jobs that upload to Codecov over OIDC
-# request id-token below.
+# Read-only by default; only the job that uploads to Codecov over OIDC
+# requests id-token below.
 permissions:
   contents: read
 
@@ -206,7 +206,6 @@ jobs:
     timeout-minutes: 20
     permissions:
       contents: read
-      id-token: write
 
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
@@ -269,14 +268,6 @@ jobs:
                   print(f"FAIL: {target}={cov:.2f}% < {threshold:.1f}%")
               sys.exit(1)
           PY
-
-      - name: Upload fast coverage report
-        uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5  # v7.1.1
-        with:
-          files: coverage-fast.xml
-          flags: fast-surface
-          fail_ci_if_error: false  # coverage is gated by our own fail-under steps; a Codecov outage must not block CI
-          use_oidc: true
 
   wide-coverage-shards:
     # The test lane, on every non-draft pull request, push to main, nightly and
@@ -423,6 +414,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
           persist-credentials: false
+          fetch-depth: 2  # the pull-request merge commit and its base parent, for the changed-line gate
 
       - uses: ./.github/actions/setup
 
@@ -451,6 +443,14 @@ jobs:
             --coverage-xml coverage-wide.xml \
             --enforce-package-coverage \
             --out-json docs/_static/validation_coverage_manifest_summary.json
+
+      # On a pull request the checkout is the merge commit, so HEAD^1 is the
+      # base the shards' line numbers were measured against.
+      - name: Changed-line coverage (>=95% of added lines)
+        if: github.event_name == 'pull_request'
+        run: |
+          uv pip install --system diff-cover==10.4.1
+          diff-cover coverage-wide.xml --compare-branch=HEAD^1 --fail-under=95
 
       - name: Upload wide coverage shard manifest
         if: always()
