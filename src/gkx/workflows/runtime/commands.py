@@ -190,16 +190,10 @@ def _validate_linear_sampling(solver: str, steps: int, sample_stride: int) -> No
         )
 
 
-def should_show_progress(args: Any, configured: bool) -> bool:
-    """Resolve progress output from executable flags, TOML config, and TTY state."""
+def should_show_progress(args: Any) -> bool:
+    """Progress lines are on, to a terminal or a log alike, unless ``--no-progress``."""
 
-    import sys
-
-    if getattr(args, "progress", False):
-        return True
-    if getattr(args, "no_progress", False):
-        return False
-    return bool(configured or sys.stdout.isatty())
+    return not getattr(args, "no_progress", False)
 
 
 def _resolve_linear_command_options(
@@ -233,7 +227,7 @@ def _resolve_linear_command_options(
         method_for_header=str(method if method is not None else cfg.time.method),
         dt_for_header=dt_for_header,
         steps_for_header=steps_for_header,
-        show_progress=should_show_progress(args, bool(cfg.time.progress_bar)),
+        show_progress=should_show_progress(args),
     )
 
 
@@ -272,7 +266,7 @@ def _resolve_scan_command_options(
         steps=steps,
         sample_stride=sample_stride,
         batch_ky=bool(getattr(args, "batch_ky", False)),
-        show_progress=should_show_progress(args, bool(cfg.time.progress_bar)),
+        show_progress=should_show_progress(args),
         workers=int(getattr(args, "workers", 1)),
         parallel_executor=str(getattr(args, "parallel_executor", "thread")),
         warm_start=resolve_scan_warm_start(args, scan_cfg),
@@ -318,7 +312,7 @@ def _resolve_nonlinear_command_options(
         ),
         diagnostics=diagnostics,
         laguerre_mode=None if laguerre_mode is None else str(laguerre_mode),
-        show_progress=should_show_progress(args, bool(cfg.time.progress_bar)),
+        show_progress=should_show_progress(args),
         run_to=run_to,
     )
 
@@ -591,6 +585,8 @@ def run_runtime_linear_command(args: Any) -> int:
     )
 
     kx = run_cfg.get("kx")
+    status = _status_printer("runtime")
+    reporter = ProgressReporter(status, heartbeat=True) if opts.show_progress else None
     res = run_runtime_linear(
         cfg,
         ky_target=opts.ky,
@@ -604,9 +600,11 @@ def run_runtime_linear_command(args: Any) -> int:
         sample_stride=opts.sample_stride,
         fit_signal=opts.fit_signal,
         show_progress=opts.show_progress,
-        status_callback=_status_printer("runtime"),
+        status_callback=reporter or status,
         **fit_cfg,
     )
+    if reporter is not None:
+        reporter.close()
     gamma_text = _format_fitted_value(res.gamma, getattr(res, "gamma_stderr", None), 6)
     omega_text = _format_fitted_value(res.omega, getattr(res, "omega_stderr", None), 6)
     print(f"ky={res.ky:.4f} gamma={gamma_text} omega={omega_text}")
@@ -632,6 +630,12 @@ def scan_runtime_linear_command(args: Any) -> int:
     scan_cfg = _with_fit_signal(data.get("scan", {}), fit_cfg)
     opts = _resolve_scan_command_options(args, cfg, scan_cfg)
 
+    if opts.show_progress:
+        print(
+            f"starting ky scan: {len(opts.ky_values)} ky, Nl={opts.Nl} Nm={opts.Nm} "
+            f"solver={opts.solver} config={args.config}",
+            flush=True,
+        )
     scan = run_runtime_scan(
         cfg,
         list(opts.ky_values),
@@ -722,7 +726,7 @@ def run_runtime_nonlinear_command(args: Any) -> int:
     if out_path is not None:
         _write_resolved_nonlinear_deck(args, data, opts, out_path)
     status = _status_printer("runtime")
-    reporter = ProgressReporter(status) if opts.show_progress else None
+    reporter = ProgressReporter(status, heartbeat=True) if opts.show_progress else None
     result, paths = run_runtime_nonlinear_with_artifacts(
         cfg,
         out=out_path,

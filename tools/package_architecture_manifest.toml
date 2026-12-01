@@ -299,8 +299,9 @@ recursive = true
 # 70615 -> 70861: time.compact_modes, the kept-mode step for every operator and stepper, on by default.
 # 70561 -> 70600: the Landau operator as one dense product below 1536 slots.
 # 71059 -> 71071: collision_operator = "none" switches collisions off.
-# 71071 -> 71204: run provenance and the resolved deck.
-baseline = 71204
+# 71071 -> 71162: timed progress lines on every run path, a still-running line, per-ky scan lines.
+# 71162 -> 71295: run provenance and the resolved deck.
+baseline = 71295
 target = 45000
 
 [[line_budget_policy.counts]]
@@ -326,8 +327,9 @@ recursive = true
 # 64850 -> 58728: measured; the sharded call-graph tests share one parametrization.
 # 59330 -> 59386: --node-chunk test splitting and the wide-group coverage check.
 # 59330 -> 59416: collision_operator = "none" ignores nu (linear, nonlinear, split, IMEX, kinetic electrons).
-# 59472 -> 59782: run provenance and the resolved deck.
-baseline = 59782
+# 59472 -> 59516: fake-clock test of the timed progress lines and the still-running line.
+# 59516 -> 59829: run provenance and the resolved deck.
+baseline = 59829
 target = 35000
 
 [[line_budget_policy.counts]]
