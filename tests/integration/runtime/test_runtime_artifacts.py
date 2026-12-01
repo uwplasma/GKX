@@ -2746,7 +2746,7 @@ def test_physical_output_cadence_preserves_checkpointed_solver_result(tmp_path):
     # A fixed-step run without an output cadence reports through the same path.
     fixed = []
     run_runtime_nonlinear(
-        cfg,
+        replace(cfg, time=replace(cfg.time, state_sharding="auto")),
         ky_target=0.3,
         Nl=2,
         Nm=4,
@@ -2754,6 +2754,7 @@ def test_physical_output_cadence_preserves_checkpointed_solver_result(tmp_path):
         status_callback=ProgressReporter(fixed.append, interval=0),
     )
     assert any("t=0.008/0.008" in line for line in fixed)
+    assert any("state_sharding unused" in line for line in fixed)
 
     with pytest.raises(ValueError, match="timesteps must match"):
         write_runtime_nonlinear_artifacts(
