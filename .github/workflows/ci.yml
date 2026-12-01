@@ -274,21 +274,21 @@ jobs:
   wide-coverage-shards:
     # The test lane, on every non-draft pull request, push to main, nightly and
     # manual dispatch. Every test not marked ``slow`` runs here exactly once, at
-    # float64, under coverage, in six static groups of test folders balanced on
+    # float64, under coverage, in seven static groups of test folders balanced on
     # measured durations. test_nonlinear.py is split into three contiguous
     # chunks of its selected tests (``--node-chunk``, tests/conftest.py), and
-    # group 6 takes everything the other groups do not name, so a new test
+    # group 7 takes everything the other groups do not name, so a new test
     # file cannot fall outside the matrix. Each group runs three pytest-xdist
     # workers on a hosted runner (16 GB; four were killed mid-shard) and, on a
     # self-hosted runner, workers sized from the job's memory limit. Group 4
     # holds the files that need four logical CPU devices.
     if: github.event_name != 'pull_request' || !github.event.pull_request.draft
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 25
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3, 4, 5, 6]
+        shard: [1, 2, 3, 4, 5, 6, 7]
         include:
           - shard: 1
             tests: >-
@@ -317,7 +317,11 @@ jobs:
               tests/validation/physics_gates
           - shard: 6
             tests: >-
+              tests/unit/operators
+          - shard: 7
+            tests: >-
               tests
+              --ignore=tests/unit/operators
               --ignore=tests/unit/nonlinear/test_nonlinear.py
               --ignore=tests/unit/core --ignore=tests/unit/diagnostics
               --ignore=tests/release --ignore=tests/unit/nonlinear/test_nonlinear_exb.py
@@ -336,9 +340,11 @@ jobs:
 
       - uses: ./.github/actions/setup
         with:
-          jax-cache: wide-${{ matrix.shard }}-of-6
+          jax-cache: wide-${{ matrix.shard }}-of-7
 
-      - name: Wide package coverage shard ${{ matrix.shard }}/6
+      - name: Wide package coverage shard ${{ matrix.shard }}/7
+        # Fails the step, not the job, so the log and the stack dumps survive.
+        timeout-minutes: 20
         env:
           MPLBACKEND: Agg
           JAX_ENABLE_X64: "true"
@@ -362,8 +368,11 @@ jobs:
           fi
           # pytest-cov, unlike ``coverage run``, also traces the xdist workers
           # and combines them into the one data file named by COVERAGE_FILE.
-          python -m pytest -o addopts= -q --maxfail=1 --disable-warnings \
-            -m "not slow" --cov=gkx --cov-report= --durations=25 \
+          # A test still running after 5 minutes dumps every thread's stack,
+          # so a hang names its test before the job limit cancels the group.
+          python -m pytest -o addopts= -o faulthandler_timeout=300 -q \
+            --maxfail=1 --disable-warnings -m "not slow" --cov=gkx \
+            --cov-report= --durations=0 --durations-min=1 \
             -n "$workers" --dist load ${{ matrix.tests }}
 
       - name: Package coverage shard data
@@ -426,7 +435,7 @@ jobs:
         run: |
           find coverage-wide-artifacts -name '*.tgz' -print -exec tar -xzf {} \;
           python scripts/check.py test-gates wide-coverage \
-            --shards 6 \
+            --shards 7 \
             --combine-only \
             --require-shard-data \
             --shard-manifest coverage-wide-shard-manifest.json \
