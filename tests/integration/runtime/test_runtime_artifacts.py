@@ -495,6 +495,18 @@ def test_runtime_artifact_restart_resolution_and_species_helpers(
     assert policy.restart_from == Path("policy_from.restart.nc")
     assert policy.restart_to == Path("policy_to.restart.nc")
 
+    def missing():  # a missing netCDF4 stops the run before it integrates
+        raise ImportError("netCDF4 is required")
+
+    monkeypatch.setattr(runtime_artifacts, "_require_netcdf4", missing)
+    with pytest.raises(ImportError, match="netCDF4 is required"):
+        resolve_nonlinear_artifact_policy(
+            policy_cfg, out="policy.out.nc", diagnostics=None, steps=None, dt=None
+        )
+    resolve_nonlinear_artifact_policy(  # a table target needs no netCDF4
+        policy_cfg, out="policy", diagnostics=None, steps=None, dt=None
+    )
+
     total = np.array([2.0, 4.0], dtype=np.float32)
     per_species = np.array([[3.0, 4.0], [5.0, 6.0]], dtype=np.float32)
     for species, expected in (
@@ -1024,6 +1036,7 @@ def test_run_runtime_nonlinear_with_artifacts_uses_restart_if_exists(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
     calls: list[dict[str, object]] = []
+    states: list[object] = []
     out_path = tmp_path / "resume.out.nc"
     restart_path = tmp_path / "resume.restart.nc"
     restart_path.write_bytes(b"stub")
@@ -1044,6 +1057,7 @@ def test_run_runtime_nonlinear_with_artifacts_uses_restart_if_exists(
     def _fake_run_runtime_nonlinear(run_cfg, **kwargs):
         init = run_cfg.init
         calls.append((init.init_file, init.init_file_mode, init.init_file_scale))
+        states.append(kwargs.get("initial_state"))
         return RuntimeNonlinearResult(
             t=np.asarray([0.1]),
             diagnostics=_diag(1, Wphi_t=[0.0], energy_t=[1.0]),
@@ -1070,10 +1084,13 @@ def test_run_runtime_nonlinear_with_artifacts_uses_restart_if_exists(
         cfg, out=out_path, ky_target=0.2, steps=2, diagnostics=True
     )
 
+    # The second chunk starts from the first chunk's state, not from the file.
     assert calls[:2] == [
         (str(restart_path), "add", 0.25),
-        (str(restart_path), "replace", 1.0),
+        (None, "replace", 1.0),
     ]
+    assert states[0] is None
+    assert states[1] is _STATE6
 
 
 def test_run_runtime_nonlinear_with_artifacts_rejects_nonfinite_chunk(
