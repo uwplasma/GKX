@@ -126,6 +126,9 @@ class EigenSolveStatus:
     tolerance: float
     certified: bool
     inner: dict[str, Any] | None = None
+    #: True when the run's (Nl, Nm) or Nz is below the minimum named by
+    #: ``gkx.case_paths.resolution_shortfalls``; set by the caller that knows them.
+    resolution_below_minimum: bool = False
 
 
 def eigen_status_payload(status: EigenSolveStatus | None) -> dict[str, Any]:
@@ -144,6 +147,9 @@ def eigen_status_payload(status: EigenSolveStatus | None) -> dict[str, Any]:
         "eigen_tolerance": None if status is None else status.tolerance,
         "eigen_certified": None if status is None else status.certified,
         "eigen_inner_converged": None if inner is None else inner["converged"],
+        "resolution_below_minimum": None
+        if status is None
+        else status.resolution_below_minimum,
     }
 
 

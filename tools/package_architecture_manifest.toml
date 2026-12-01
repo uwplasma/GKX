@@ -66,8 +66,9 @@ path = "tests"
 pattern = "*.py"
 recursive = true
 # 30 -> 29: test_reference_comparison_tools.py removed with the portfolio and holdout gate it tested.
-baseline = 29
-target = 29
+# 29 -> 40: one test file per verification step of the plan's packages 1 and 2 (target raised by the owner).
+baseline = 40
+target = 40
 
 [[topology_policy.counts]]
 name = "tool_python_files"
@@ -158,7 +159,8 @@ path = "config.py"
 # 1200 -> 1214: [[species]] keys and values checked at load.
 # 1214 -> 1224: geometry values checked at load.
 # 1224 -> 1225: time.compact_modes.
-baseline_lines = 1225
+# 1225 -> 1229: geometry.mirror_ratio and its load-time check.
+baseline_lines = 1229
 target_lines = 1200
 reason = "Each deck dataclass checks its own values at construction, so the load-time checks sit beside the fields they check."
 
@@ -234,7 +236,8 @@ path = "workflows/nonlinear.py"
 # 1422 -> 1428: Wg growth guard on fixed-step runs.
 # 1422 -> 1437: saturation check on the absolute time axis of a resumed run.
 # 1422 -> 1423: time.compact_modes, the kept-mode explicit step.
-baseline_lines = 1460
+# 1460 -> 1466: minimum resolution.
+baseline_lines = 1466
 target_lines = 1000
 reason = "One nonlinear-runtime dispatcher keeps the solver branches reporting the same result contract; reduce the per-branch duplication rather than splitting the dispatcher."
 
@@ -300,8 +303,11 @@ recursive = true
 # 70561 -> 70600: the Landau operator as one dense product below 1536 slots.
 # 71059 -> 71071: collision_operator = "none" switches collisions off.
 # 71071 -> 71162: timed progress lines on every run path, a still-running line, per-ky scan lines.
-# 71162 -> 71216: device memory check.
-baseline = 71216
+# 71162 -> 71252: geometry.model = "mirror", the paraxial mirror cell.
+# 71252 -> 71269: growth guard startup transient.
+# 71269 -> 71376: minimum resolution.
+# 71376 -> 71433: device memory check.
+baseline = 71433
 target = 45000
 
 [[line_budget_policy.counts]]
@@ -329,8 +335,11 @@ recursive = true
 # 59330 -> 59416: collision_operator = "none" ignores nu (linear, nonlinear, split, IMEX, kinetic electrons).
 # 59472 -> 59516: fake-clock test of the timed progress lines and the still-running line.
 # 59516 -> 59571: VMEX checkout discovery under both directory names.
-# 59571 -> 59735: device memory check.
-baseline = 59735
+# 59571 -> 59712: paraxial mirror geometry, interchange growth and example 15 smoke.
+# 59712 -> 59820: growth guard startup transient.
+# 59820 -> 60113: minimum resolution.
+# 60113 -> 60277: device memory check.
+baseline = 60277
 target = 35000
 
 [[line_budget_policy.counts]]

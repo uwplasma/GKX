@@ -22,6 +22,7 @@ from gkx.diagnostics.modes import (
     extract_mode_time_series,
     select_ky_index,
 )
+from gkx.case_paths import warn_below_minimum_resolution
 from gkx.diagnostics.normalization import apply_diagnostic_normalization
 from gkx.geometry import apply_geometry_grid_defaults
 from gkx.parallel import independent_map
@@ -230,6 +231,7 @@ def run_runtime_scan_ky_task(task: dict[str, Any]) -> RuntimeLinearResult:
         status_callback=lambda _message: None,  # the scan reports per ky point
         initial_state=task.get("initial_state"),
         return_state=bool(task.get("return_state", False)),
+        warn_resolution=bool(task.get("warn_resolution", True)),
     )
     if status:
         status(f"{tag}: gamma={res.gamma:.6f} omega={res.omega:.6f}")
@@ -332,6 +334,7 @@ def _scan_worker_tasks(
             "Nm": Nm,
             "solver": solver,
             "krylov_cfg": krylov_cfg,
+            "warn_resolution": index == 0,  # one warning per scan, not one per ky
             "index": index,
             "count": int(ky_arr.size),
             "status": status,
@@ -491,6 +494,13 @@ def _batch_scan_setup(
     # nonlinear convolution dealiasing and would otherwise suppress high ky.
     grid = select_ky_grid(full_grid, full_ky_indices)
     params = build_runtime_linear_params(cfg, Nm=Nm, geom=geom)
+    warn_below_minimum_resolution(
+        Nl=Nl,
+        Nm=Nm,
+        Nz=int(grid.z.size),
+        moments=getattr(params, "moments", None),
+        nodal=getattr(params, "mu_vperp_max", None) is not None,
+    )
     terms = build_runtime_linear_terms(cfg)
     ky_indices = np.arange(ky_arr.size, dtype=int)
     nspecies = max(len([s for s in cfg.species if s.kinetic]), 1)
@@ -911,7 +921,7 @@ def run_runtime_parameter_scan(
         point_cfg = update_config(cfg, float(value), index)
         if not isinstance(point_cfg, RuntimeConfig):
             raise TypeError("update_config must return RuntimeConfig")
-        options = dict(shared)
+        options = {"warn_resolution": index == 0, **shared}
         if point_options is not None:
             options.update(point_options(float(value), index, previous))
         if continuation or warm_start or candidate_options is not None:
