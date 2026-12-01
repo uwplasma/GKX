@@ -374,11 +374,10 @@ def _resolve_runtime_hl_dims(
         fallback = (
             _RUNTIME_NONLINEAR_HL_FALLBACK if nonlinear else _RUNTIME_LINEAR_HL_FALLBACK
         )
-        return cfg.with_species_fallback(
-            int(Nl or cfg.run.Nl or fallback[0]),  # argument, deck [run], fallback
-            int(Nm or cfg.run.Nm or fallback[1]),
-            _SPECIES_HL_FALLBACK,
-        )
+        nl, nm = Nl or cfg.run.Nl, Nm or cfg.run.Nm  # argument, then deck [run]
+        if not (nl or nm):  # nothing named: per-species fallbacks
+            return cfg.with_species_fallback(*fallback, _SPECIES_HL_FALLBACK)
+        return cfg, int(nl or fallback[0]), int(nm or fallback[1])
     _raise_unsupported_reduced_model(cfg)
 
 

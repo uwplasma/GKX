@@ -101,7 +101,7 @@ frequency for all of them ([operators](docs/operators.rst)).
 <img src="docs/_static/collision_operators.png" width="860" alt="Collisional trapped-electron mode growth rate against collisionality for the GKX landau, sugama, improved_sugama and lenard_bernstein operators, GS2 and stella, and its reduction relative to the collisionless rate">
 
 Collisional trapped-electron mode at k_y rho_i = 0.3 on the
-`benchmarks/cases/tem_collisional.toml` deck. At (Nl, Nm) = (4, 8) the four
+`benchmarks/cases/tem_collisional.toml` deck. At (Nl, Nm) = (4, 16) the four
 operators lie within 4% of one another; GKX is not converged there. Redraw with
 `python docs/figures/collision_operators.py`.
 
