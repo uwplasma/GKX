@@ -4450,7 +4450,7 @@ def test_physical_cadence_keeps_fresh_samples_across_chunk_partitions(partition)
     np.testing.assert_allclose(result.diagnostics.dt_t, 0.1)
     np.testing.assert_allclose(monitoring[-1][0], times)
     np.testing.assert_allclose(monitoring[-1][1], times)
-    assert flags and not any(flags)
+    assert flags and all(flags)  # a chunk reports inside itself too
     assert "from t=3 up to t_max=4" in messages[0]
     assert reports[-1][:2] == (4.0, 4.0) and reports[-1][2].shape == (1,)
 
