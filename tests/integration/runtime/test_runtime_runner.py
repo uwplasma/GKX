@@ -3171,7 +3171,7 @@ def _restart_base_cfg() -> RuntimeConfig:
             model="s-alpha", q=1.4, s_hat=0.8, epsilon=0.18, R0=2.77778
         ),
         init=InitializationConfig(
-            init_field="density", init_amp=1.0e-8, init_single=True, gaussian_init=False
+            init_field="density", init_amp=1e-8, init_single=False, gaussian_init=False
         ),
         species=(ion,),
         physics=RuntimePhysicsConfig(

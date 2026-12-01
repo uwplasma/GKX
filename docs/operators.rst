@@ -105,10 +105,20 @@ streaming ladder (its same-:math:`\ell` coefficients read
 al., J. Plasma Phys. 90, 905900402 (2024). The spectral derivative has no
 discrete product rule, so the plain form leaves a grid-scale, non-conservative
 remainder of the streaming--mirror cancellation (undriven eigenvalues off the
-imaginary axis for :math:`N_\ell\ge2`). In the split form each term is
-anti-symmetric in the :math:`\mathcal{J}`-weighted free-energy norm, as in the
-skew-symmetric discretizations of Morinishi et al., J. Comput. Phys. 143, 90
-(1998).
+imaginary axis for :math:`N_\ell\ge2`). The split form is the mean of the
+advective form and the conservative form :math:`B\nabla_\parallel(X/B)` of the
+free-energy proof of Mandell et al., J. Plasma Phys. 84, 905840108 (2018),
+eq. (4.6); each term is then anti-symmetric in the
+:math:`\mathcal{J}`-weighted free-energy norm, as in the skew-symmetric
+discretizations of Morinishi et al., J. Comput. Phys. 143, 90 (1998) and the
+square-root form of Morinishi, J. Comput. Phys. 229, 276 (2010). The
+continuous operator is unchanged when ``kpar_scale`` is the geometry's
+``gradpar``. The streaming kernel is :math:`B^{1/2}`, not a constant: a
+:math:`z`-constant state (the decoupled :math:`k_x=k_y=0` row) is stationary
+only to the accuracy of the derivative of :math:`B` (spectral on a periodic
+:math:`|B|`, algebraic where :math:`|B|` is not periodic over a VMEC line).
+Switching off only one of ``streaming`` and ``mirror`` at variable
+:math:`|B|` also removes half of the :math:`\tfrac12 b'` ladder.
 
 Controls:
 
