@@ -315,7 +315,8 @@ recursive = true
 # Progress reporter regressions fit the main test baseline.
 # 64850 -> 58713: measured; four copy-pasted test pairs become parametrizations.
 # 64850 -> 58728: measured; the sharded call-graph tests share one parametrization.
-baseline = 59330
+# 59330 -> 60050: term-level moment-equation test.
+baseline = 60050
 target = 35000
 
 [[line_budget_policy.counts]]
