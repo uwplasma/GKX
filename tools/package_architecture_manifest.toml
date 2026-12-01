@@ -315,8 +315,9 @@ recursive = true
 # Progress reporter regressions fit the main test baseline.
 # 64850 -> 58713: measured; four copy-pasted test pairs become parametrizations.
 # 64850 -> 58728: measured; the sharded call-graph tests share one parametrization.
-# 59330 -> 59565: nu meaning flow-rate tests.
-baseline = 59565
+# 59330 -> 59386: --node-chunk test splitting and the wide-group coverage check.
+# 59386 -> 59630: meaning of nu at operator level.
+baseline = 59630
 target = 35000
 
 [[line_budget_policy.counts]]
