@@ -226,8 +226,8 @@ auto = false  # Resolve to shard_map over species_hermite from the visible devic
 
 [run]
 ky = 0.3  # Binormal wavenumber of a single linear run; 0.3 when unset
-Nl = 4  # Laguerre moments; the resolution-guided fallback when unset
-Nm = 8  # Hermite moments; the resolution-guided fallback when unset
+# Nl = (unset)  Laguerre moments; unset gives ions 4 and electrons 4 (nonlinear)
+# Nm = (unset)  Hermite moments; unset gives ions 8 and electrons 48 (nonlinear)
 # mu_vperp_max = (unset)  Nodal magnetic-moment grid with this velocity cutoff instead of Laguerre
 # solver = (unset)  Linear solver: auto, time, krylov, explicit_time
 # method = (unset)  Integrator of the run; overrides [time] method
