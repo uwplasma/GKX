@@ -294,9 +294,7 @@ recursive = true
 # 70643 -> 70645: a named (Nl, Nm) is not replaced by the per-species fallback.
 # 70615 -> 70861: time.compact_modes, the kept-mode step for every operator and stepper, on by default.
 # 70561 -> 70600: the Landau operator as one dense product below 1536 slots.
-# 71059 -> 71110: rejected steps and chain residual in the status.
-# 71110 -> 71119: rejected steps and chain residual in the status.
-# 71119 -> 71144: step status survives slicing, striding and checkpoint chunks.
+# 71059 -> 71144: rejected steps and chain residual in the status.
 baseline = 71144
 target = 45000
 
@@ -321,10 +319,9 @@ recursive = true
 # Progress reporter regressions fit the main test baseline.
 # 64850 -> 58713: measured; four copy-pasted test pairs become parametrizations.
 # 64850 -> 58728: measured; the sharded call-graph tests share one parametrization.
-# 59330 -> 59425: rejected steps and chain residual in the status.
-# 59425 -> 59549: rejected steps and chain residual in the status.
-# 59549 -> 59621: step status survives slicing, striding and checkpoint chunks.
-baseline = 59621
+# 59330 -> 59386: --node-chunk test splitting and the wide-group coverage check.
+# 59386 -> 59674: rejected steps and chain residual in the status.
+baseline = 59674
 target = 35000
 
 [[line_budget_policy.counts]]
