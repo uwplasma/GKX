@@ -21,8 +21,8 @@ from gkx.operators.linear.dissipation import (
     _hypercollision_kz_source,
     _hypercollision_operator_is_static_zero,
     _is_static_zero,
-    collisions_contribution,
     custom_collision_contribution,
+    _collision_contribution_or_zero,
     end_damping_contribution,
     hypercollisions_contribution,
     hyperdiffusion_contribution,
@@ -163,57 +163,6 @@ def _rhs_field_views(
         else fields.bpar
     )
     return apar, bpar, h_apar, h_bpar
-
-
-def _collision_contribution_or_zero(
-    H: jnp.ndarray,
-    *,
-    G: jnp.ndarray,
-    Jl: jnp.ndarray,
-    JlB: jnp.ndarray,
-    b: jnp.ndarray,
-    nu: jnp.ndarray,
-    collision_lam: jnp.ndarray,
-    lb_lam: jnp.ndarray,
-    weight: jnp.ndarray,
-    mu_grid: tuple[jnp.ndarray, jnp.ndarray] | None = None,
-    nu_ei: jnp.ndarray | None = None,
-) -> jnp.ndarray:
-    """Skip the collision operator when the configured operator is exactly zero."""
-
-    real_dtype = jnp.real(G).dtype
-
-    if _is_static_zero(weight, real_dtype):
-        return jnp.zeros_like(H)
-
-    collision_nu = nu if nu_ei is None else nu + nu_ei
-    no_preexpanded_operator = collision_lam.size == 0
-    if no_preexpanded_operator and _is_static_zero(collision_nu, real_dtype):
-        return jnp.zeros_like(H)
-
-    zero_nu_operator = jnp.logical_and(
-        no_preexpanded_operator, jnp.all(collision_nu == 0.0)
-    )
-    skip = jnp.logical_or(jnp.all(weight == 0.0), zero_nu_operator)
-
-    return jax.lax.cond(
-        skip,
-        lambda _: jnp.zeros_like(H),
-        lambda _: collisions_contribution(
-            H,
-            G=G,
-            Jl=Jl,
-            JlB=JlB,
-            b=b,
-            nu=nu,
-            nu_ei=nu_ei,
-            collision_lam=collision_lam,
-            lb_lam=lb_lam,
-            weight=weight,
-            mu_grid=mu_grid,
-        ),
-        operand=None,
-    )
 
 
 def _normalized_rhs_state(G: jnp.ndarray, cache: LinearCache) -> _RHSState:
@@ -619,16 +568,16 @@ def _shared_linked_streaming_hypercollisions(
     return weights.streaming * transformed[0], local + transformed[1]
 
 
-def _dissipation_contributions(
+def _collisions_contribution(
     G: jnp.ndarray,
     H: jnp.ndarray,
     cache: LinearCache,
     species: _SpeciesArrays,
-    scalars: _ScalarParams,
     weights: _TermWeights,
     hermite_window: HermiteWindow | None = None,
-    hypercollisions: jnp.ndarray | None = None,
-) -> tuple[jnp.ndarray, jnp.ndarray, jnp.ndarray, jnp.ndarray]:
+) -> jnp.ndarray:
+    """The collision term of the RHS: Landau pairs, or the Dougherty-type operator."""
+
     pairs = getattr(cache, "landau_pairs", None)
     landau = pairs is not None
     if landau and _is_static_zero(weights.collisions, jnp.real(G).dtype):
@@ -672,6 +621,20 @@ def _dissipation_contributions(
                 else None
             ),
         )
+    return collisions
+
+
+def _dissipation_contributions(
+    G: jnp.ndarray,
+    H: jnp.ndarray,
+    cache: LinearCache,
+    species: _SpeciesArrays,
+    scalars: _ScalarParams,
+    weights: _TermWeights,
+    hermite_window: HermiteWindow | None = None,
+    hypercollisions: jnp.ndarray | None = None,
+) -> tuple[jnp.ndarray, jnp.ndarray, jnp.ndarray, jnp.ndarray]:
+    collisions = _collisions_contribution(G, H, cache, species, weights, hermite_window)
     if hypercollisions is None:
         hypercollisions = hypercollisions_contribution(
             G,
@@ -821,7 +784,13 @@ def _assemble_normalized_rhs(
     *,
     skip_dissipation: bool = False,
     hermite_window: HermiteWindow | None = None,
+    collisions_only: bool = False,
 ) -> jnp.ndarray:
+    if collisions_only:  # the other terms would run with traced zero weights
+        dG = _collisions_contribution(
+            state.G, rhs_fields.H, cache, species, weights, hermite_window
+        )
+        return (dG[0] if state.squeeze_species else dG).astype(state.out_dtype)
     contrib = _rhs_term_contributions(
         state,
         cache,
@@ -847,8 +816,12 @@ def assemble_rhs_cached(
     use_custom_vjp: bool = True,
     external_phi: jnp.ndarray | float | None = None,
     force_electrostatic_fields: bool = False,
+    collisions_only: bool = False,
 ) -> Tuple[jnp.ndarray, FieldState]:
     """Assemble the cached full RHS from named physics stages.
+
+    ``collisions_only`` returns the collision term alone, at the cost of the
+    fields, ``H`` and the operator.
 
     The production path shares the same state normalization, species/scalar
     expansion, field/Hamiltonian construction, term contribution, and fixed-order
@@ -879,6 +852,7 @@ def assemble_rhs_cached(
             fields,
             terms=term_cfg,
             force_electrostatic_fields=force_electrostatic_fields,
+            collisions_only=collisions_only,
         )
         return dG.astype(state.out_dtype), fields
     rhs_fields = _solved_rhs_fields(
@@ -894,7 +868,15 @@ def assemble_rhs_cached(
         build_H_fn=build_H,
     )
     return (
-        _assemble_normalized_rhs(state, cache, species, scalars, weights, rhs_fields),
+        _assemble_normalized_rhs(
+            state,
+            cache,
+            species,
+            scalars,
+            weights,
+            rhs_fields,
+            collisions_only=collisions_only,
+        ),
         rhs_fields.fields,
     )
 
@@ -909,6 +891,7 @@ def assemble_rhs_cached_with_fields(
     force_electrostatic_fields: bool = False,
     skip_dissipation: bool = False,
     hermite_window: HermiteWindow | None = None,
+    collisions_only: bool = False,
 ) -> jnp.ndarray:
     """Assemble local RHS terms from fields reduced outside this state shard.
 
@@ -939,6 +922,7 @@ def assemble_rhs_cached_with_fields(
                 ),
                 force_electrostatic_fields=force_electrostatic_fields,
                 skip_dissipation=skip_dissipation,
+                collisions_only=collisions_only,
             ),
         )
     state = _normalized_rhs_state(G, cache)
@@ -973,6 +957,7 @@ def assemble_rhs_cached_with_fields(
         rhs_fields,
         skip_dissipation=skip_dissipation,
         hermite_window=hermite_window,
+        collisions_only=collisions_only,
     )
 
 

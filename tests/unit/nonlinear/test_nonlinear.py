@@ -899,6 +899,80 @@ def test_collision_split_without_collisions_or_with_mild_ones_is_unchanged():
     np.testing.assert_allclose(np.asarray(G_out), np.asarray(G))
 
 
+def _collision_case(model: str, *, nu=0.2, nl=2, nm=4, n=2, nz=4, **terms):
+    """A small cache, a random state and a collision-only ``TermConfig``."""
+
+    grid = build_spectral_grid(GridConfig(Nx=n, Ny=n, Nz=nz, Lx=6.0, Ly=6.0))
+    geom = SAlphaGeometry.from_config(CycloneBaseCase().geometry)
+    params = LinearParams(nu=nu, collision_model=model)
+    cache = build_linear_cache(grid, geom, params, Nl=nl, Nm=nm)
+    rng = np.random.default_rng(3)
+    shape = (nl, nm, grid.ky.size, grid.kx.size, grid.z.size)
+    G = jnp.asarray(rng.normal(size=shape) + 1j * rng.normal(size=shape))
+    off = dict.fromkeys(TermConfig.__dataclass_fields__, 0.0)
+    return params, cache, G, TermConfig(**{**off, "collisions": 1.0, **terms})
+
+
+@pytest.mark.parametrize("model", ["dougherty", "landau"])
+@pytest.mark.parametrize("fields", [{}, {"apar": 1.0, "bpar": 1.0}])
+def test_collision_only_rhs_equals_the_full_assembly_with_other_terms_off(
+    model, fields
+):
+    """The once-per-step collision update is the collision term of the full RHS."""
+
+    from gkx.terms.assembly import assemble_rhs_cached
+
+    params, cache, G, terms = _collision_case(model, **fields)
+    expected = nonlinear_rhs_cached(G, cache, params, terms)[0]
+    got = assemble_rhs_cached(G, cache, params, terms=terms, collisions_only=True)[0]
+    assert got.shape == G.shape and got.dtype == G.dtype
+    scale = float(jnp.abs(expected).max())
+    assert scale > 0.0
+    tol = 1e-12 if G.dtype == jnp.complex128 else 1e-5
+    assert float(jnp.abs(got - expected).max()) <= tol * scale
+
+
+def test_collision_only_rhs_conserves_density_momentum_and_energy():
+    """At ky = kx = 0 with no field response the update has no density, momentum or energy rate."""
+
+    from gkx.operators.linear.dissipation import collision_invariant_rates
+    from gkx.terms.assembly import assemble_rhs_cached
+
+    params, cache, G, terms = _collision_case("dougherty", nl=3, nm=5)
+    G = G.at[:, 0].set(0.0)  # no density moment: phi = 0 and H = G
+    dC = assemble_rhs_cached(G, cache, params, terms=terms, collisions_only=True)[0]
+    zonal = dC[:, :, :1, :1, :]
+    assert float(jnp.abs(zonal).max()) > 0.0
+    for rate in collision_invariant_rates(zonal):
+        assert float(jnp.abs(rate).max()) <= 1e-6 * float(jnp.abs(zonal).max())
+
+
+def test_collision_update_does_not_evaluate_the_other_terms():
+    """Its compiled memory traffic is a fraction of one RHS, not as much as one RHS.
+
+    The step terms are traced switches inside the compiled RHS, so setting them to
+    zero does not drop them: through ``nonlinear_rhs_cached`` the update moved 1.16
+    times the bytes of a full RHS on this grid (float64), and 0.7 times on a
+    24 x 16 x 8 grid in float32.
+    """
+
+    from gkx.solvers.nonlinear.diagnostics import _explicit_collision_split_fn
+
+    params, cache, G, terms = _collision_case("dougherty", nl=4, nm=8, n=8, nz=8)
+    full = TermConfig(collisions=0.0, hyperdiffusion=1.0, nonlinear=0.0)
+    update = _explicit_collision_split_fn(terms, cache, params, None)
+
+    def traffic(fn):
+        cost = jax.jit(fn).lower(G).compile().cost_analysis()
+        cost = cost[0] if isinstance(cost, list) else cost
+        return cost.get("bytes accessed", 0.0)
+
+    rhs_bytes = traffic(lambda g: nonlinear_rhs_cached(g, cache, params, full)[0])
+    if rhs_bytes == 0.0:
+        pytest.skip("this backend reports no cost analysis")
+    assert traffic(lambda g: update(g, None, 0.01, "implicit")) <= 0.3 * rhs_bytes
+
+
 def test_nonlinear_adaptive_default_dt_max_matches_requested_dt():
     """Adaptive nonlinear runtime diagnostics should clamp dt to dt when dt_max is unset."""
 
@@ -3064,6 +3138,8 @@ def test_explicit_diagnostics_impl_applies_fixed_mode_collision_and_stride(
         turbulent_heating_resolved_species=lambda *a, **k: _ones_tuple(*five),
         _collision_damping=lambda *a, **k: jnp.ones((1, 1, 2, 1, 2), jnp.float32),
         _apply_collision_split=_fake_collision_split,
+        # the once-per-step collision update evaluates this, not the full RHS
+        assemble_rhs_cached=lambda G, *a, **k: (jnp.ones_like(G), fields),
     )
 
     G0 = jnp.zeros((1, 1, 2, 1, 2), dtype=jnp.complex64)

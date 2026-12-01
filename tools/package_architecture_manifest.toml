@@ -188,7 +188,8 @@ path = "solvers/nonlinear/diagnostics.py"
 # 2812 -> 2848: collision rate bound caps the step (adaptive) or keeps collisions in the stages (fixed).
 # 2848 -> 2921: time.compact_modes, the kept-mode explicit step; the Landau refusal names the operator.
 # 2921 -> 2933: the kept block for every operator and stepper; eligibility replaces the refusals.
-baseline_lines = 2933
+# 2933 -> 2941: Collision update without the other terms.
+baseline_lines = 2941
 target_lines = 1200
 reason = "The explicit and IMEX diagnostic drivers, the state integrators and the cached RHS share one set of kernels and options; the split modules only forwarded names to each other."
 
@@ -300,7 +301,8 @@ recursive = true
 # 70561 -> 70600: the Landau operator as one dense product below 1536 slots.
 # 71059 -> 71071: collision_operator = "none" switches collisions off.
 # 71071 -> 71162: timed progress lines on every run path, a still-running line, per-ky scan lines.
-baseline = 71162
+# 71162 -> 71203: Collision update without the other terms.
+baseline = 71203
 target = 45000
 
 [[line_budget_policy.counts]]
@@ -328,7 +330,9 @@ recursive = true
 # 59330 -> 59416: collision_operator = "none" ignores nu (linear, nonlinear, split, IMEX, kinetic electrons).
 # 59472 -> 59516: fake-clock test of the timed progress lines and the still-running line.
 # 59516 -> 59571: VMEX checkout discovery under both directory names.
-baseline = 59571
+# 59571 -> 59645: Collision update without the other terms.
+# 59645 -> 59647: Collision update without the other terms.
+baseline = 59647
 target = 35000
 
 [[line_budget_policy.counts]]
