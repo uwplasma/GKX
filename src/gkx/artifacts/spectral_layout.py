@@ -191,14 +191,29 @@ NETCDF_UNITS: dict[str, str] = {
 
 
 def write_netcdf_units(path: str | Path, dataset_class: Any) -> None:
-    """Set the ``units`` attribute of every variable of an existing file."""
+    """Set the ``units`` attribute of every variable of an existing file.
 
+    A variable the table does not name raises ``ValueError`` after the others
+    are set: a new output must add its unit to ``NETCDF_UNITS`` and to the
+    table of ``docs/outputs.rst``.
+    """
+
+    def walk(group: Any, prefix: str = ""):
+        for name, var in group.variables.items():
+            yield prefix + name, name, var
+        for gname, sub in group.groups.items():
+            yield from walk(sub, f"{prefix}{gname}/")
+
+    missing: list[str] = []
     with dataset_class(path, "a") as root:
-        for group in (root, *root.groups.values()):
-            for name, var in group.variables.items():
-                unit = NETCDF_UNITS.get(name)
-                if unit is not None:
-                    var.setncattr("units", unit)
+        for full, name, var in walk(root):
+            unit = NETCDF_UNITS.get(name)
+            if unit is None:
+                missing.append(full)
+            else:
+                var.setncattr("units", unit)
+    if missing:
+        raise ValueError(f"{path}: no unit in NETCDF_UNITS for {sorted(missing)}")
 
 
 def _validate_netcdf_schema_version(root: Any) -> None:
