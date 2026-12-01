@@ -374,11 +374,10 @@ def _resolve_runtime_hl_dims(
         fallback = (
             _RUNTIME_NONLINEAR_HL_FALLBACK if nonlinear else _RUNTIME_LINEAR_HL_FALLBACK
         )
-        return cfg.with_species_fallback(
-            int(Nl or cfg.run.Nl or fallback[0]),  # argument, deck [run], fallback
-            int(Nm or cfg.run.Nm or fallback[1]),
-            _SPECIES_HL_FALLBACK,
-        )
+        nl, nm = Nl or cfg.run.Nl, Nm or cfg.run.Nm  # argument, then deck [run]
+        if not (nl or nm):  # nothing named: per-species fallbacks
+            return cfg.with_species_fallback(*fallback, _SPECIES_HL_FALLBACK)
+        return cfg, int(nl or fallback[0]), int(nm or fallback[1])
     _raise_unsupported_reduced_model(cfg)
 
 
@@ -771,10 +770,12 @@ def _load_initial_state_from_file(
             nz=nz,
             ky_layout=ky_layout,
         )
-    raw = np.fromfile(path, dtype=np.complex64)
     nyc = nyc_from_ny(ny)
     expected_nyc = nspecies * Nl * Nm * nyc * nx * nz
     expected_full = nspecies * Nl * Nm * ny * nx * nz
+    # No header: a complex128 file is twice the bytes of either complex64 size.
+    wide = path.stat().st_size in (16 * expected_nyc, 16 * expected_full)
+    raw = np.fromfile(path, dtype=np.complex128 if wide else np.complex64)
     if raw.size == expected_nyc:
         arr = _reshape_netcdf_state(
             raw, nspec=nspecies, nl=Nl, nm=Nm, nyc=nyc, nx=nx, nz=nz
@@ -885,9 +886,7 @@ def _scaled_restart_state(
         nz=grid.z.size,
         ky_layout=source_ky_layout(grid),
     )
-    return np.asarray(loaded_state, dtype=np.complex64) * np.complex64(
-        float(cfg.init.init_file_scale)
-    )
+    return np.asarray(loaded_state) * float(cfg.init.init_file_scale)
 
 
 def _species_targets(cfg: RuntimeConfig, nspecies: int) -> tuple[int, ...]:
@@ -1138,7 +1137,7 @@ def _build_initial_condition(
                 geom,
                 build_runtime_linear_params(cfg, Nm=Nm, geom=geom),
             ),
-            dtype=np.complex64,
+            dtype=loaded_state.dtype,
         )
     amp = float(cfg.init.init_amp)
     builder = _InitialConditionBuilder(

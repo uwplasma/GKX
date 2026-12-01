@@ -45,6 +45,17 @@ def compilation_cache_directory(env: Mapping[str, str] | None = None) -> Path:
     return (Path(xdg) if xdg else Path.home() / ".cache") / "gkx" / "jax"
 
 
+def user_cache_directory(name: str, env: Mapping[str, str] | None = None) -> Path:
+    """Return ``$GKX_CACHE_DIR/name``, else ``$XDG_CACHE_HOME/gkx/name`` (``~/.cache``)."""
+
+    environ = os.environ if env is None else env
+    root = str(environ.get("GKX_CACHE_DIR", "")).strip()
+    if root:
+        return Path(root).expanduser() / name
+    xdg = str(environ.get("XDG_CACHE_HOME", "")).strip()
+    return (Path(xdg) if xdg else Path.home() / ".cache") / "gkx" / name
+
+
 def enable_persistent_compilation_cache(
     env: Mapping[str, str] | None = None,
 ) -> Path | None:

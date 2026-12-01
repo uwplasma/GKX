@@ -604,6 +604,36 @@ jobs:
               sys.exit(1)
           PY
 
+  slow-tests:
+    # Every other lane passes ``not slow``, so the tests marked ``slow`` run
+    # here only: nightly and on a dispatch with ``run_nightly``.
+    if: github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.run_nightly)
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: ./.github/actions/setup
+        with:
+          jax-cache: slow
+
+      - name: Tests marked slow
+        env:
+          MPLBACKEND: Agg
+          JAX_ENABLE_X64: "true"
+          GKX_X64: "1"
+        run: |
+          # Both runs report even when the first fails.
+          rc=0
+          pytest -q -n 2 -o addopts= -m slow --durations=0 tests --ignore=tests/unit/parallel || rc=$?
+          # The device tests need four logical CPU devices.
+          XLA_FLAGS=--xla_force_host_platform_device_count=4 \
+            pytest -q -n 2 -o addopts= -m slow --durations=0 tests/unit/parallel || rc=$?
+          exit "$rc"
+
   nightly-full:
     if: github.event_name == 'workflow_dispatch' && inputs.run_nightly
     runs-on: ubuntu-latest
