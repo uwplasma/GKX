@@ -50,14 +50,11 @@ def _candidate_paths(env_names: Sequence[str], defaults: Sequence[Path]) -> list
     paths.extend(defaults)
 
     out: list[Path] = []
-    seen: set[Path] = set()
     for base in paths:
         for candidate in (base, base / "src"):
             resolved = candidate.resolve(strict=False)
-            if resolved in seen or not resolved.exists():
-                continue
-            seen.add(resolved)
-            out.append(resolved)
+            if resolved.exists() and not any(resolved.samefile(path) for path in out):
+                out.append(resolved)
     return out
 
 
@@ -74,14 +71,11 @@ def _find_importable_module(name: str, paths: Sequence[Path]) -> Any | None:
         return Path(str(raw)).resolve(strict=False)
 
     def _inside_candidates(path: Path | None) -> bool:
-        if path is None:
-            return False
-        for root in paths:
-            try:
-                path.relative_to(root.resolve(strict=False))
+        # Compare by file identity, not by string: on a case-insensitive file
+        # system VMEX/ and vmex/ name the same checkout.
+        for parent in () if path is None else path.parents:
+            if parent.exists() and any(parent.samefile(root) for root in paths):
                 return True
-            except ValueError:
-                continue
         return False
 
     for path in reversed(paths):
@@ -125,7 +119,7 @@ def discover_differentiable_geometry_backends() -> dict[str, object]:
     """Discover the optional ``vmex`` and ``booz_xform_jax`` bridge APIs.
 
     ``vmex`` is normally the installed package; the filesystem fallbacks keep
-    working for local checkouts (the historical ``vmex`` repository IS the
+    working for local checkouts (a ``VMEX`` or ``vmex`` clone directory holds the
     vmex source tree).  The report KEY NAMES intentionally keep the legacy
     ``vmex_*`` spelling: they are string-coupled to frozen validation
     artifacts, and the coordinated identifier rename happens in a later phase.
@@ -133,14 +127,17 @@ def discover_differentiable_geometry_backends() -> dict[str, object]:
 
     repo_parent = Path(__file__).resolve().parents[3].parent
     home = Path.home()
-    vmec_paths = _candidate_paths(
-        ("GKX_VMEX_PATH", "VMEX_PATH"),
-        (
-            repo_parent / "vmex",
-            home / "vmex",
-            home / "local" / "vmex",
-        ),
-    )
+    # Keep the spelling on disk: a case-insensitive file system also opens
+    # vmex/ as VMEX/. When both directories exist, vmex comes first, as before
+    # the repository was renamed.
+    vmec_defaults: list[Path] = []
+    for parent in (repo_parent, home, home / "local"):
+        try:
+            entries = os.listdir(parent)
+        except OSError:
+            continue
+        vmec_defaults += [parent / n for n in ("vmex", "VMEX") if n in entries]
+    vmec_paths = _candidate_paths(("GKX_VMEX_PATH", "VMEX_PATH"), vmec_defaults)
     booz_paths = _candidate_paths(
         ("GKX_BOOZ_XFORM_JAX_PATH", "BOOZ_XFORM_JAX_PATH"),
         (
