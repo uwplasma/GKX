@@ -85,6 +85,8 @@ import gkx.workflows.runtime.warm_start as warm_start
 import json
 import numpy as np
 import pytest
+import os
+import subprocess
 import sys
 import tomllib
 import warnings
@@ -528,7 +530,8 @@ def test_cmd_run_runtime_nonlinear_fixed_dt_and_explicit_diagnostics(
     patch_runtime(monkeypatch, "run_runtime_nonlinear_with_artifacts", _runner)
     args = argparse.Namespace(config="case.toml", diagnostics=True)
     assert _cmd_run_runtime_nonlinear(args) == 0
-    assert captured["steps"] == 5
+    # Without --steps the runner counts to t_max, which is absolute on a resume.
+    assert captured["steps"] is None
     assert captured["diagnostics"] is True
 
 
@@ -1069,7 +1072,7 @@ def test_cli_validate_names_the_problem_and_exits_nonzero(
     target.write_text(source.read_text(encoding="utf-8"), encoding="utf-8")
     monkeypatch.setattr(sys, "argv", ["gkx", "validate", str(target)])
     assert main() == 1
-    assert "requires geometry.vmec_file" in capsys.readouterr().err
+    assert "requires geometry.equilibrium_file" in capsys.readouterr().err
 
 
 def test_cli_validate_reports_a_missing_file_rather_than_raising(
@@ -1078,6 +1081,38 @@ def test_cli_validate_reports_a_missing_file_rather_than_raising(
     monkeypatch.setattr(sys, "argv", ["gkx", "validate", str(tmp_path / "absent.toml")])
     assert main() == 1
     assert "not runnable" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize(
+    "line",
+    ['model = "vmec"\nvmec_file = "absent.nc"', 'equilibrium_file = "absent.nc"'],
+)
+def test_cli_validate_rejects_a_missing_equilibrium_file(
+    line, tmp_path, capsys, monkeypatch
+) -> None:
+    source = REPO_ROOT / "examples" / "common_input.toml"
+    deck = tmp_path / "case.toml"
+    deck.write_text(source.read_text().replace('model = "vmec"', line))
+    monkeypatch.setattr(sys, "argv", ["gkx", "validate", str(deck)])
+    assert main() == 1
+    assert "absent.nc does not exist" in capsys.readouterr().err
+
+
+def test_run_takes_the_deck_as_a_positional(tmp_path, capsys, monkeypatch) -> None:
+    deck = str(tmp_path / "absent.toml")
+    monkeypatch.setattr(sys, "argv", ["gkx", "run", deck])
+    assert main() == 1
+    assert f"Error loading {deck}" in capsys.readouterr().out
+
+
+def test_python_dash_m_gkx_runs_the_cli(tmp_path) -> None:
+    done = subprocess.run(
+        [sys.executable, "-m", "gkx", "validate", str(tmp_path / "absent.toml")],
+        capture_output=True,
+        text=True,
+        env={**os.environ, "PYTHONPATH": str(REPO_ROOT / "src")},
+    )
+    assert done.returncode == 1 and "not runnable" in done.stderr
 
 
 def test_cli_inspect_describes_a_case_without_running_it(

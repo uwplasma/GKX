@@ -2773,7 +2773,7 @@ def test_write_wout_of_a_circular_tokamak_gives_the_analytic_flux_tube(
         )
 
 
-def test_conversion_is_cached_by_path_size_and_mtime(
+def test_conversion_is_cached_by_file_content(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     calls = []
@@ -2788,13 +2788,136 @@ def test_conversion_is_cached_by_path_size_and_mtime(
     src = tmp_path / "eq.h5"
     src.write_text("a")
     first = convert_equilibrium("desc", src, tmp_path)
+    os.utime(src, ns=(1, 1))  # a touch alone keeps the entry
     assert convert_equilibrium("desc", src, tmp_path) == first and len(calls) == 1
-    os.utime(src, ns=(1, 1))  # same size, new mtime
+    src.write_text("b")  # same size, new content
     second = convert_equilibrium("desc", src, tmp_path)
     assert second != first and len(calls) == 2
-    src.write_text("bb")  # new size
-    assert convert_equilibrium("desc", src, tmp_path) not in (first, second)
-    assert len(calls) == 3
+
+
+def test_caches_live_in_the_user_cache_not_the_package(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from gkx.compilation_cache import user_cache_directory
+
+    monkeypatch.delenv("GKX_CACHE_DIR", raising=False)
+    monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "xdg"))
+    assert user_cache_directory("vmec_eik") == tmp_path / "xdg" / "gkx" / "vmec_eik"
+    monkeypatch.setenv("GKX_CACHE_DIR", str(tmp_path / "own"))
+    assert user_cache_directory("vmec_eik") == tmp_path / "own" / "vmec_eik"
+    monkeypatch.delenv("XDG_CACHE_HOME")
+    monkeypatch.delenv("GKX_CACHE_DIR")
+    assert user_cache_directory("x") == Path.home() / ".cache" / "gkx" / "x"
+
+
+def test_conversion_restores_the_x64_flag(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Importing DESC turns x64 on; the run after the conversion keeps its precision."""
+
+    def fake(src: Path, out: Path) -> Path:
+        jax.config.update("jax_enable_x64", not before)
+        out.write_text("wout")
+        return out
+
+    before = bool(jax.config.jax_enable_x64)
+    monkeypatch.setattr("gkx.geometry.vmec_eik.desc_to_wout", fake)
+    monkeypatch.setattr("gkx.geometry.vmec_eik.importlib.import_module", lambda m: None)
+    (tmp_path / "eq.h5").write_text("a")
+    convert_equilibrium("desc", tmp_path / "eq.h5", tmp_path)
+    assert bool(jax.config.jax_enable_x64) == before
+
+
+@pytest.mark.parametrize(
+    ("name", "model"),
+    [
+        ("w.nc", "vmec"),
+        ("e.h5", "desc"),
+        ("e.hdf5", "desc"),
+        ("GVEC_State_1.dat", "gvec"),
+    ],
+)
+def test_equilibrium_file_key_detects_the_format(
+    name: str, model: str, tmp_path: Path
+) -> None:
+    deck = tmp_path / "case.toml"
+    deck.write_text(
+        DECK.format(model="x", path="x", torflux=0.5)
+        .replace('model = "x"\n', "")
+        .replace('vmec_file = "x"', f'equilibrium_file = "{name}"')
+    )
+    cfg, _ = load_runtime_from_toml(deck)
+    assert cfg.geometry.model == model
+    assert cfg.geometry.vmec_file == str(tmp_path / name)
+
+
+@pytest.mark.parametrize(
+    ("extra", "match"),
+    [
+        ('equilibrium_file = "eq.txt"', "cannot tell the equilibrium format of eq.txt"),
+        ('equilibrium_file = "e.h5"\nvmec_file = "w.nc"', "not both"),
+    ],
+)
+def test_equilibrium_file_key_errors(extra: str, match: str, tmp_path: Path) -> None:
+    deck = tmp_path / "case.toml"
+    text = DECK.format(model="x", path="x", torflux=0.5)
+    deck.write_text(text.replace('model = "x"\nvmec_file = "x"', extra))
+    with pytest.raises(ValueError, match=match):
+        load_runtime_from_toml(deck)
+
+
+def test_explicit_model_wins_over_the_suffix(tmp_path: Path) -> None:
+    deck = tmp_path / "case.toml"
+    text = DECK.format(model="gvec", path="x", torflux=0.5)
+    deck.write_text(text.replace('vmec_file = "x"', 'equilibrium_file = "state.bin"'))
+    assert load_runtime_from_toml(deck)[0].geometry.model == "gvec"
+
+
+@pytest.mark.parametrize("inis", [[], ["a.ini", "b.ini"]])
+def test_gvec_parameter_file_must_be_unambiguous(
+    inis: list[str], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setitem(sys.modules, "gvec", SimpleNamespace())
+    for name in inis:
+        (tmp_path / name).write_text("")
+    with pytest.raises(ValueError, match="name it parameter.ini"):
+        gvec_to_wout(tmp_path / "GVEC_State_0.dat", tmp_path / "w.nc")
+
+
+def test_gvec_single_parameter_file_is_used(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    seen = []
+
+    def load_state(params, state):
+        seen.append(Path(params).name)
+        raise RuntimeError("stop")
+
+    monkeypatch.setitem(sys.modules, "gvec", SimpleNamespace(load_state=load_state))
+    (tmp_path / "qa.ini").write_text("")
+    with pytest.raises(RuntimeError, match="stop"):
+        gvec_to_wout(tmp_path / "GVEC_State_0.dat", tmp_path / "w.nc")
+    assert seen == ["qa.ini"]
+
+
+# VMEC growth rates of the QA deck (examples/02_linear_stellarator/case_desc.toml with
+# the vmex wout of the same mpol = ntor = 5 equilibrium the DESC and GVEC files fit).
+QA_VMEC_GAMMA = {0.2: 0.067817, 0.4: 0.167024}
+QA_GAMMA_RTOL = {"desc": 3e-3, "gvec": 3e-3}  # measured: both within 0.1%
+
+
+@pytest.mark.parametrize("model", ["desc", "gvec"])
+def test_qa_growth_rates_match_vmec(
+    model: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    pytest.importorskip(model)
+    import gkx
+
+    monkeypatch.setenv("GKX_CACHE_DIR", str(tmp_path))
+    case = gkx.load(REPO_ROOT / f"examples/02_linear_stellarator/case_{model}.toml")
+    scan = gkx.scan(case, list(QA_VMEC_GAMMA))
+    for gamma, ref in zip(np.asarray(scan.gamma), QA_VMEC_GAMMA.values()):
+        assert gamma == pytest.approx(ref, rel=QA_GAMMA_RTOL[model])
 
 
 def test_missing_equilibrium_file_is_an_error(tmp_path: Path) -> None:
