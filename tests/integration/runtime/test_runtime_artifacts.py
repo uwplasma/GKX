@@ -1036,6 +1036,7 @@ def test_run_runtime_nonlinear_with_artifacts_uses_restart_if_exists(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
     calls: list[dict[str, object]] = []
+    states: list[object] = []
     out_path = tmp_path / "resume.out.nc"
     restart_path = tmp_path / "resume.restart.nc"
     restart_path.write_bytes(b"stub")
@@ -1056,6 +1057,7 @@ def test_run_runtime_nonlinear_with_artifacts_uses_restart_if_exists(
     def _fake_run_runtime_nonlinear(run_cfg, **kwargs):
         init = run_cfg.init
         calls.append((init.init_file, init.init_file_mode, init.init_file_scale))
+        states.append(kwargs.get("initial_state"))
         return RuntimeNonlinearResult(
             t=np.asarray([0.1]),
             diagnostics=_diag(1, Wphi_t=[0.0], energy_t=[1.0]),
@@ -1082,10 +1084,13 @@ def test_run_runtime_nonlinear_with_artifacts_uses_restart_if_exists(
         cfg, out=out_path, ky_target=0.2, steps=2, diagnostics=True
     )
 
+    # The second chunk starts from the first chunk's state, not from the file.
     assert calls[:2] == [
         (str(restart_path), "add", 0.25),
-        (str(restart_path), "replace", 1.0),
+        (None, "replace", 1.0),
     ]
+    assert states[0] is None
+    assert states[1] is _STATE6
 
 
 def test_run_runtime_nonlinear_with_artifacts_rejects_nonfinite_chunk(
