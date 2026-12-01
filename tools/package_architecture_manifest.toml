@@ -66,7 +66,8 @@ path = "tests"
 pattern = "*.py"
 recursive = true
 # 30 -> 29: test_reference_comparison_tools.py removed with the portfolio and holdout gate it tested.
-baseline = 29
+# 29 -> 30: test_checkpoint_in_memory.py and test_restart_controller_state.py.
+baseline = 30
 target = 29
 
 [[topology_policy.counts]]
@@ -303,7 +304,8 @@ recursive = true
 # 70561 -> 70600: the Landau operator as one dense product below 1536 slots.
 # 71059 -> 71071: collision_operator = "none" switches collisions off.
 # 71071 -> 71141: dt_next in the restart file.
-baseline = 71141
+# 71141 -> 71162: checkpoint chunks hand state and step over in memory.
+baseline = 71162
 target = 45000
 
 [[line_budget_policy.counts]]
@@ -330,7 +332,8 @@ recursive = true
 # 59330 -> 59386: --node-chunk test splitting and the wide-group coverage check.
 # 59330 -> 59416: collision_operator = "none" ignores nu (linear, nonlinear, split, IMEX, kinetic electrons).
 # 59472 -> 59641: dt_next in the restart file.
-baseline = 59641
+# 59641 -> 59800: checkpoint chunks hand state and step over in memory.
+baseline = 59800
 target = 35000
 
 [[line_budget_policy.counts]]
