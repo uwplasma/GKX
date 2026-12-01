@@ -96,6 +96,25 @@ def test_overrides_are_folded_into_the_resolved_deck(tmp_path: Path):
     )
 
 
+@pytest.mark.parametrize(
+    ("flag", "run_to"),
+    [("until_saturated", "saturation"), ("no_until_saturated", "t_max")],
+)
+def test_run_to_flags_are_folded_into_the_resolved_deck(tmp_path: Path, flag, run_to):
+    deck = tmp_path / "case.toml"
+    deck.write_text(runtime_deck(nonlinear=True), encoding="utf-8")
+    _, opts, resolved = _resolve(deck, tmp_path / "o" / "r.out.nc", **{flag: True})
+    assert opts.run_to == run_to
+    assert load_runtime_from_toml(resolved)[1]["time"]["run_to"] == run_to
+
+
+def test_a_package_that_is_not_installed_is_recorded_as_such():
+    from gkx.artifacts import io
+
+    assert io._package_version("gkx") != "not installed"
+    assert io._package_version("no-such-distribution-xyz") == "not installed"
+
+
 def test_relative_paths_are_absolute_in_the_resolved_deck(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ):
