@@ -264,3 +264,19 @@ the GAM-averaged residual next to it (0.099 at :math:`(N_l,N_m)=(6,16)`, which f
 towards the formula as velocity space is resolved). The research path adds collisions:
 every operator relaxes the residual to about 0.006 at :math:`\nu a/v_{ti}=0.05`
 (:doc:`validation`).
+
+16. Open field line
+-------------------
+
+.. code-block:: bash
+
+   python examples/16_open_field_line/run.py
+
+``grid.boundary = "open"`` (:ref:`open-boundary`): an ion density perturbation
+uniform along a shear-free line between two absorbing walls. At
+:math:`T_i/T_e=100` the ions stream out freely and :math:`N(t)/N_0` follows
+:math:`\mathrm{erf}(s)-(1-e^{-s^2})/(s\sqrt\pi)`, :math:`s=L/(\sqrt2\,v_{ti}t)`,
+as the :math:`N_m`-point Gauss-Hermite rule (to 2e-3 at :math:`N_z=64`; the rule
+is 1.3e-2 from the formula at :math:`N_m=32`). At :math:`T_i/T_e=1` the
+Boltzmann-electron potential pushes the ions out faster. The steps in
+:math:`n(z)` are the :math:`N_m` discrete parallel velocities.

@@ -1148,6 +1148,8 @@ def _grid_frequency_bounds(grid: SpectralGrid) -> _CFLGridBounds:
     kx_max = float(abs(kx[(nx - 1) // 3])) if nx > 1 else 0.0
     ky_max = float(abs(ky[(ny - 1) // 3])) if ky.size > 0 else 0.0
     kz_max = float(abs(kz[nz // 2])) if nz > 0 else 0.0
+    if grid.boundary == "open":  # third-order upwind symbol peaks at 1.5/dz, not pi/dz
+        kz_max *= 1.5 / np.pi
     kx_min = float(abs(kx[1])) if nx > 1 else np.inf
     ky_min = float(abs(ky[1])) if ky.size > 1 else np.inf
     finite_min = min(kx_min, ky_min)

@@ -1,0 +1,59 @@
+schema_version = 1
+
+# Ions leaving an open field line between two absorbing walls (grid.boundary = "open"):
+# a shear-free slab of length L = 2 pi a, an initial ion density perturbation uniform
+# along the line, Boltzmann electrons, no gradients. With hot ions (T_i/T_e = 100) the
+# ions stream freely and the line empties as
+# N(t)/N0 = erf(s) - (1 - exp(-s^2)) / (s sqrt(pi)), s = L / (sqrt(2) v_ti t),
+# which Nm = 32 moments give as the 32-point Gauss-Hermite rule (within 1.3e-2 of the
+# formula, falling as 1/Nm); Nz = 64 reproduces that rule to 2e-3.
+
+[[species]]
+name = "ion"
+tprim = 0.0
+fprim = 0.0
+nu = 0.0
+
+[grid]
+Nx = 1
+Ny = 4  # binormal points; [run] ky picks the row
+Nz = 64  # cell centres between the walls; the walls are half a cell outside
+Ly = 125.66370614359172  # ky spacing 2 pi / Ly = 0.05
+boundary = "open"  # absorbing walls at z = -pi and pi; needs zero shear
+
+[time]
+damp_ends_rate = 0.0  # open ends are walls, not absorbing layers
+t_max = 6.0  # in a / v_ti
+dt = 0.0125  # the CFL step is 0.0147
+method = "rk4"
+sample_stride = 4
+fixed_dt = true
+
+[geometry]
+model = "slab"
+s_hat = 0.0
+zero_shat = true
+
+[init]
+init_field = "density"
+init_amp = 1.0e-6
+gaussian_init = false  # uniform along the line
+init_single = true
+
+[physics]
+linear = true
+nonlinear = false
+adiabatic_electrons = true
+tau_e = 100.0  # T_i / T_e: cold electrons, so the potential barely acts on the ions
+
+[collisions]
+hypercollisions_kz = 0.0  # |k_z| hypercollisions need a Fourier z
+
+[terms]
+hyperdiffusion = 0.0
+
+[run]
+ky = 0.05  # k_y rho_i
+Nl = 1  # Laguerre moments (v_perp)
+Nm = 32  # Hermite moments (v_par)
+solver = "time"

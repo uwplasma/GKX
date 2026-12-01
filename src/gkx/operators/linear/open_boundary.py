@@ -16,9 +16,9 @@ Each ``W_k`` is differentiated with the third-order upwind-biased stencil
 over two ghost cells per end. The ``Nz`` points are cell centres and the walls
 sit half a cell outside the first and last point, so the line is
 ``L = Nz dz`` long. On the inflow side of a node the ghosts hold
-:func:`wall_inflow` (zero: nothing enters); on the outflow side a quadratic
-extrapolation, which turns the last point into the second-order one-sided
-upwind difference. The Laguerre index and the species are spectators.
+:func:`wall_inflow`, zero: incoming ``h = 0``, as GS2's ``nonad_zero``. On the
+outflow side a quadratic extrapolation turns the last point into the
+second-order one-sided upwind difference. The Laguerre index and the species are spectators.
 """
 
 from __future__ import annotations

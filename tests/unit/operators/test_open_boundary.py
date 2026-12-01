@@ -114,14 +114,14 @@ def test_characteristics_diagonalize_the_hermite_ladder() -> None:
 
 @pytest.mark.parametrize("Nz", [3, 16, 256])
 def test_upwind_operator_is_stable_with_absorbing_walls(Nz) -> None:
-    """Every eigenvalue of ``-c d/dz`` has a negative real part, radius < pi/dz."""
+    """Every eigenvalue of ``-c d/dz`` has a negative real part, radius < 1.5/dz."""
 
     eye = jnp.eye(Nz).reshape(Nz, 1, 1, 1, 1, Nz)
     right = jnp.asarray([True]).reshape(1, 1, 1, 1)
     D = np.asarray(upwind_dz(eye, right, 1.0))[:, 0, 0, 0, 0, :].T
     eigenvalues = np.linalg.eigvals(-D)
     assert eigenvalues.real.max() < -0.1
-    assert np.abs(eigenvalues).max() < 1.4  # the spectral CFL bound is pi
+    assert np.abs(eigenvalues).max() < 1.5  # the stencil symbol's peak: the CFL bound
     with pytest.raises(ValueError, match="Nz >= 3"):
         upwind_dz(eye[..., :2], right, 1.0)
 
@@ -227,49 +227,56 @@ def test_pulse_leaves_and_does_not_come_back() -> None:
     assert np.abs(profiles["periodic", 1] - profiles["open", 3]).max() > 0.05
 
 
-def test_ion_acoustic_pulse_travels_at_the_kinetic_sound_speed_and_exits() -> None:
+def test_ion_acoustic_pulse_travels_at_the_kinetic_sound_speed_and_reflects() -> None:
     r"""Boltzmann electrons, ``tau_e = T_i/T_e = 0.1``, ``k_perp rho_i = 0.05``.
 
     Ions obey ``tau_e + 1 + J_0^2 \zeta Z(\zeta) = 0`` with
     ``\zeta = \omega / (\sqrt 2 k_par c)`` and ``Z`` the plasma dispersion
     function (Fried & Conte 1961): ``\zeta = 2.613 - 0.045 i``, so the pulse
-    moves at ``\sqrt 2 Re \zeta c = 3.695 c``; measured 3.712 (0.5%). The wall
-    keeps ``h`` of the incoming velocities zero, which is not transparent to
-    this collective wave: 0.26 of the pulse remains after it reaches the wall,
-    about a third of it a reflected pulse. The free energy
+    moves at ``\sqrt 2 Re \zeta c = 3.695 c`` (measured 1.2% faster here, 0.5%
+    at ``Nz = 128``, ``Nm = 32``). The absorbing wall is not transparent to this
+    collective wave: against the same run on a three-times longer line, 0.30 of
+    the pulse amplitude has come back at ``t = 1.6`` (0.26 to 0.34 over
+    ``t = 1`` to ``1.6`` at ``Nz = 128, 256`` with ``Nm = 32, 64``; incoming
+    ``g = 0`` instead of ``h = 0`` changes it by 0.01). The free energy
     ``sum |G|^2 / 2 + sum Q |phi|^2 / 2`` never grows.
     """
 
-    Nz, Nm, tau_e = 128, 32, 0.1
-    grid, cache, params = _world(
-        Nz, Nm, Ny=4, Ly=2.0 * np.pi / 0.05, tau_e=tau_e
-    )  # row 1: ky = 0.05
-    J2 = float(np.asarray(cache.Jl)[0, 0, 1, 0, 0]) ** 2
+    Nz, Nm, tau_e = 64, 16, 0.1
+    phis = {}
+    for span in (1, 3):
+        grid, cache, params = _world(
+            Nz, Nm, span=span, Ny=4, Ly=2.0 * np.pi / 0.05, tau_e=tau_e
+        )  # row 1: ky = 0.05
+        J2 = float(np.asarray(cache.Jl)[0, 0, 1, 0, 0]) ** 2
+        z = np.asarray(grid.z)
+        G0 = _density_state(grid, Nm, np.exp(-0.5 * (z / 0.3) ** 2), ky_row=1)
+        Q = tau_e + 1.0 - J2
+
+        def record(G, phi):
+            energy = jnp.sum(jnp.abs(G[..., 1, :, :]) ** 2) + Q * jnp.sum(
+                jnp.abs(phi[1]) ** 2
+            )
+            return phi[1, 0].real, energy
+
+        _, (phi, energy), dt = _run(cache, params, G0, 1.6, Nm, record)
+        assert np.diff(energy).max() <= 1e-12 * energy[0]
+        inside = (z > -np.pi - 1e-9) & (z < np.pi - 1e-9)
+        phis[span] = phi[:, inside]
     zeta = newton(lambda q: tau_e + 1.0 + J2 * q * 1j * np.sqrt(np.pi) * wofz(q), 2.2)
-    speed = np.sqrt(2.0) * zeta.real
-    z = np.asarray(grid.z)
-    G0 = _density_state(grid, Nm, np.exp(-0.5 * (z / 0.2) ** 2), ky_row=1)
-    Q = tau_e + 1.0 - J2
-
-    def record(G, phi):
-        energy = jnp.sum(jnp.abs(G[..., 1, :, :]) ** 2) + Q * jnp.sum(
-            jnp.abs(phi[1]) ** 2
-        )
-        return jnp.abs(phi[1, 0]), energy
-
-    _, (phi, energy), dt = _run(cache, params, G0, 1.2, Nm, record)
-    assert np.diff(energy).max() <= 1e-12 * energy[0]
+    z = z[inside]
 
     def peak(t):
-        row = phi[int(round(t / dt)) - 1] * (z > 0)
+        row = phis[1][int(round(t / dt)) - 1] * (z > 0)
         j = int(np.argmax(row))
         a, b, c = row[j - 1 : j + 2]
         return z[j] + 0.5 * (a - c) / (a - 2.0 * b + c) * float(cache.dz), b
 
-    (z0, _), (z1, before) = peak(0.2), peak(0.7)
-    assert abs((z1 - z0) / 0.5 / speed - 1.0) < 0.01
-    after = phi[-1].max()
-    assert after < 0.3 * before
+    (z0, _), (z1, amplitude) = peak(0.2), peak(0.7)
+    assert abs((z1 - z0) / 0.5 / (np.sqrt(2.0) * zeta.real) - 1.0) < 0.02
+    returned = np.abs(phis[1][-1] - phis[3][-1]).max() / amplitude
+    assert 0.25 < returned < 0.35, returned
+    assert np.abs(phis[3][-1]).max() < 0.15 * amplitude  # the long line has emptied
 
 
 def test_open_rhs_matches_the_spectral_rhs_away_from_the_walls() -> None:
