@@ -40,7 +40,10 @@ CASES = {
             "physics.beta=0.01",
         ],
     ),
-    "two_species": (_ELECTRON, []),
+    "two_species": (
+        _ELECTRON,
+        ["physics.adiabatic_electrons=false", "time.method=rk3"],
+    ),
 }
 
 
