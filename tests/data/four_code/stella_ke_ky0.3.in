@@ -1,0 +1,98 @@
+! stella_ke_ky0.300_s2_delt0.005_nperiod3
+&geometry_options
+  geometry_option = "miller"
+/
+&geometry_miller
+  nzed_local = 128
+  rhoc = 0.5
+  shat = 0.8
+  qinp = 1.4
+  rmaj = 2.77778
+  rgeo = 2.77778
+  shift = 0.0
+  kappa = 1.0
+  kapprim = 0.0
+  tri = 0.0
+  triprim = 0.0
+  betaprim = 0.0
+  d2qdr2 = 0.0
+  d2psidr2 = 0.0
+  betadbprim = 0.0
+/
+&gyrokinetic_terms
+  include_parallel_streaming = .true.
+  include_mirror = .true.
+  include_xdrift = .true.
+  include_ydrift = .true.
+  include_drive = .true.
+  include_nonlinear = .false.
+/
+&species_options
+  nspec = 2
+/
+&species_parameters_1
+  dens = 1.0
+  fprim = 0.8
+  mass = 1.000000000000e+00
+  temp = 1.0
+  tprim = 2.49
+  type = "ion"
+  z = 1.0
+/
+&species_parameters_2
+  dens = 1.0
+  fprim = 0.8
+  mass = 2.724795640327e-04
+  temp = 1.0
+  tprim = 2.49
+  type = "electron"
+  z = -1.0
+/
+&kxky_grid_option
+  grid_option = "range"
+/
+&kxky_grid_range
+  naky = 1
+  aky_min = 0.4242640687
+  aky_max = 0.4242640687
+  nakx = 1
+  akx_min = 0.0
+  akx_max = 0.0
+/
+&z_grid
+  nzed = 48
+  nperiod = 3
+/
+&z_boundary_condition
+  boundary_option = "linked"
+/
+&velocity_grids
+  nmu = 12
+  nvgrid = 24
+  vpa_max = 3.0
+/
+&diagnostics
+  nwrite = 20
+  nsave = -1
+/
+&diagnostics_omega
+  write_omega_vs_kxky = .true.
+  write_omega_avg_vs_kxky = .true.
+/
+&initialise_distribution
+  initialise_distribution_option = "default"
+  phiinit = 0.01
+/
+&time_trace_options
+  nstep = 12000
+  autostop = .false.
+/
+&time_step
+  delt = 0.005
+/
+&numerical_algorithms
+  explicit_algorithm = "rk2"
+  stream_implicit = .true.
+  mirror_implicit = .true.
+  drifts_implicit = .false.
+/

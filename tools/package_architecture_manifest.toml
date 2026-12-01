@@ -67,7 +67,8 @@ pattern = "*.py"
 recursive = true
 # 30 -> 29: test_reference_comparison_tools.py removed with the portfolio and holdout gate it tested.
 # 29 -> 30: tests/support/literature.py and tests/unit/reference/test_reference_tables.py.
-baseline = 30
+# 30 -> 31: tests/validation/benchmarks/test_cyclone_linear.py (step 2.9).
+baseline = 31
 target = 29
 
 [[topology_policy.counts]]
@@ -329,7 +330,8 @@ recursive = true
 # 59330 -> 59416: collision_operator = "none" ignores nu (linear, nonlinear, split, IMEX, kinetic electrons).
 # 59472 -> 59516: fake-clock test of the timed progress lines and the still-running line.
 # 59516 -> 59784: reference tables, provenance and the regression marker.
-baseline = 59784
+# 59784 -> 60123: Cyclone linear four-code test.
+baseline = 60123
 target = 35000
 
 [[line_budget_policy.counts]]

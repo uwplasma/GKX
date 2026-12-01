@@ -21,6 +21,26 @@ factor is applied in the test, not in the stored file, so that a unit slip fails
 - Licence: MIT (the licence of this repository); the numbers are the owner's own runs.
 - Date: runs 2026-11-09/10, copied 2026-12-01.
 
+### `four_code/*.in`
+
+Inputs of the runs behind the `cyclone_ad` and `cyclone_ke` rows of `four_code_linear.json`; text only, no equilibrium,
+output or NetCDF file. Copied unchanged on 2026-12-01 from the run folders of the repository owner on the workstation
+(the `runs/gx`, `runs/gs2` and `runs/stella` folders of the four-code comparison, and the folder of its
+kinetic-electron runs); no machine path or user name occurs in them, so nothing was stripped. Licence:
+MIT (own inputs). Units: each code's own input units (GS2 and stella `aky` is sqrt(2) times the GKX k_y).
+
+| File | Run | Row of `four_code_linear.json` |
+|---|---|---|
+| `gx_ad_ky0.3.in` | `gx_ad_L12M48_ky0.300_t150_nt32` (the other k_y differ only in `y0`, `1/y0` = k_y) | `cyclone_ad.GX`, (12, 48), Nz = 96 |
+| `gx_ke.in` | `gx_ke_L12M48_t60.0` (one run, `y0 = 10`, `nky = 9`: k_y = 0.1 to 0.8 in one box; electron mass written as 2.7e-4, not 1/3670) | `cyclone_ke.GX` |
+| `gs2_ad_ky0.3.in` | `gs2_ad_ky0.300_g4_nperiod2` (`ntheta = 64`, `nperiod = 2`, `ngauss = 12`, `negrid = 24`) | `cyclone_ad.GS2`, dof 528048; `meta` says "theta 32 per 2pi", the input says 64 |
+| `gs2_ke_ky0.3.in` | `gs2_ke_ky0.300_k2` (`ntheta = 48`, `nperiod = 3`, `ngauss = 8`, `negrid = 16`) | `cyclone_ke.GS2` |
+| `stella_ad_ky0.3.in` | `stella_ad_ky0.300_s3_nperiod2` (`nzed = 64`, `nvgrid = 32`, `nmu = 16`) | `cyclone_ad.stella` |
+| `stella_ke_ky0.3.in` | `stella_ke_ky0.300_s2_delt0.005_nperiod3` (`nzed = 48`, `nvgrid = 24`, `nmu = 12`) | `cyclone_ke.stella` |
+
+The GS2 and stella inputs are those of k_y = 0.3 (`aky = 0.4243`); the other k_y of each scan differ in that number
+only, checked by `diff` on k_y = 0.1 and 0.6 (the adiabatic GS2 and stella inputs also in `nstep` and `nwrite`).
+
 ## Data requested, not present
 
 ### `gonzalez_jerez_2022.json` (not added)
