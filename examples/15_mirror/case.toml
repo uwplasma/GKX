@@ -27,7 +27,9 @@ nperiod = 1  # one cell, z/z0 from -pi to pi
 [time]
 # Off: a periodic cell has no ends to damp.
 damp_ends_rate = 0.0
-t_max = 200.0  # used only by the time solver
+# No dt or method: the time solver (run.py uses it for phi(z)) takes the CFL
+# controller's step; the deck's solver is the eigensolver.
+t_max = 200.0  # about 11 e-folds at ky 0.1
 
 [geometry]
 model = "mirror"

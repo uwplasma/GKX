@@ -136,9 +136,7 @@ def twist_shift_params(
             gds21_val = -shat * shear
             gds22_val = 1.0 if shat == 0.0 else shat * shat
         else:
-            _gds2, gds21, gds22 = geom.metric_coeffs(
-                np.asarray([theta_min_f], dtype=float)
-            )
+            _gds2, gds21, gds22 = geom.metric_coeffs(jnp.asarray([theta_min_f]))
             gds21_val = float(np.asarray(gds21, dtype=float).reshape(-1)[0])
             gds22_arr = np.asarray(gds22, dtype=float)
             gds22_val = (
