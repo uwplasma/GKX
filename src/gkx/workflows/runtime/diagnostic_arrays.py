@@ -116,17 +116,28 @@ def validate_finite_runtime_diagnostics(
 # Shipped decks at a stable step reach 0.075 at most (stellarator tutorial; 0.12
 # with its temperature gradient doubled); unstable steps measured give 0.42 up.
 WG_GROWTH_LIMIT = 0.25
+# A single sample above the limit is not an unstable step: a deck that starts
+# from a tiny seed in one species (the KBM decks, init_electrons_only) shows
+# Wg doubling per step for a few steps while the fields and the other species
+# respond, at 0.36 gamma_max dt and falling, whatever the step. An unstable step
+# keeps multiplying Wg at every step. The guard sums the growth above the limit
+# over consecutive samples (excess below the limit resets the sum, as in a
+# CUSUM test) and raises when the sum passes ln(WG_GROWTH_EXCESS): Wg then
+# stands that factor above what a stable step allows. The largest start-up
+# measured sums to a factor 1.5 (the two KBM decks, float32 and float64, two steps).
+WG_GROWTH_EXCESS = 100.0
 
 
 def validate_runtime_growth(
     diag: SimulationDiagnostics, gamma_max: float | None, label: str = "fixed-step run"
 ) -> None:
-    """Raise if ``Wg`` grows between two samples faster than a stable step allows.
+    """Raise if ``Wg`` keeps growing between samples faster than a stable step allows.
 
     ``gamma_max`` is the analytic CFL frequency of the deck. An unstable fixed
     step can grow by many decades and still return finite diagnostics. Only
     consecutive samples within ``diag`` are compared; a chunked run does not
-    compare the last sample of one chunk with the first of the next.
+    compare the last sample of one chunk with the first of the next. A sample
+    pair with a non-finite ratio (Wg zero at the start) is not judged.
     """
 
     if gamma_max is None or not gamma_max > 0.0:
@@ -135,16 +146,22 @@ def validate_runtime_growth(
     wg = np.asarray(diag.Wg_t, dtype=float).reshape(t.size, -1).sum(axis=1)
     with np.errstate(divide="ignore", invalid="ignore"):
         growth = np.log(wg[1:] / wg[:-1])
-    limit = WG_GROWTH_LIMIT * gamma_max * np.diff(t)
-    bad = np.flatnonzero(np.isfinite(growth) & (growth > limit))
-    if bad.size:
-        i = int(bad[0]) + 1
-        raise RuntimeError(
-            f"{label}: Wg grew by a factor {np.exp(growth[i - 1]):.3g} from sample "
-            f"{i - 1} to sample {i} at t={t[i]:.6g}, above "
-            f"exp({WG_GROWTH_LIMIT} gamma_max dt) with gamma_max={gamma_max:.4g}; "
-            "the fixed step is unstable, reduce dt"
-        )
+    excess = growth - WG_GROWTH_LIMIT * gamma_max * np.diff(t)
+    if not np.any(excess > 0.0):
+        return
+    total, start = 0.0, 0
+    for i, e in enumerate(np.where(np.isfinite(excess), excess, 0.0)):
+        if total == 0.0:
+            start = i
+        total = max(0.0, total + float(e))
+        if total > np.log(WG_GROWTH_EXCESS):
+            raise RuntimeError(
+                f"{label}: Wg grew by a factor {np.exp(growth[start]):.3g} from sample "
+                f"{start} to sample {start + 1} at t={t[start + 1]:.6g}, above "
+                f"exp({WG_GROWTH_LIMIT} gamma_max dt) with gamma_max={gamma_max:.4g}, "
+                f"and stayed above it to sample {i + 1} (Wg x{wg[i + 1] / wg[start]:.3g}); "
+                "the fixed step is unstable, reduce dt"
+            )
 
 
 def slice_runtime_diagnostics(

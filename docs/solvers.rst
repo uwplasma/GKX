@@ -324,7 +324,14 @@ Runtime results carry the status of the solve that produced them:
   iterations, tolerance and preconditioner) and is ``None`` for other routes.
   ``dominant_eigenpair(..., return_status=True)`` returns it as a third
   element.  Every gate raises, so ``certified`` is ``False`` only for a raw
-  route called with ``certify=False``.
+  route called with ``certify=False``.  ``resolution_below_minimum`` is
+  ``True`` when the run had ``Nl < 2``, ``Nm < 4`` (per species where a species
+  names its own counts) or fewer than 8 points on the field line; the run then
+  also raised one ``gkx.case_paths.ResolutionWarning`` (a ``RuntimeWarning``
+  subclass).  The pair is still certified: the residual says the eigenpair
+  solves the discretized operator, not that the grid resolves the physics.  A
+  mu-grid run (``mu_vperp_max``) skips the ``Nl`` minimum, because its Laguerre
+  axis holds nodes.
 * ``implicit_solve`` (``ImplicitSolveSummary``) on ``RuntimeLinearResult`` for
   ``method="implicit"`` and on ``RuntimeNonlinearResult`` for IMEX runs
   summarizes every GMRES solve of the run: the largest SOLVAX true relative
