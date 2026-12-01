@@ -73,15 +73,9 @@ def _find_importable_module(name: str, paths: Sequence[Path]) -> Any | None:
     def _inside_candidates(path: Path | None) -> bool:
         # Compare by file identity, not by string: on a case-insensitive file
         # system VMEX/ and vmex/ name the same checkout.
-        if path is None:
-            return False
-        for parent in path.parents:
-            for root in paths:
-                try:
-                    if parent.samefile(root):
-                        return True
-                except OSError:
-                    continue
+        for parent in () if path is None else path.parents:
+            if parent.exists() and any(parent.samefile(root) for root in paths):
+                return True
         return False
 
     for path in reversed(paths):
@@ -142,9 +136,7 @@ def discover_differentiable_geometry_backends() -> dict[str, object]:
             entries = os.listdir(parent)
         except OSError:
             continue
-        vmec_defaults.extend(
-            parent / name for name in ("vmex", "VMEX") if name in entries
-        )
+        vmec_defaults += [parent / n for n in ("vmex", "VMEX") if n in entries]
     vmec_paths = _candidate_paths(("GKX_VMEX_PATH", "VMEX_PATH"), vmec_defaults)
     booz_paths = _candidate_paths(
         ("GKX_BOOZ_XFORM_JAX_PATH", "BOOZ_XFORM_JAX_PATH"),

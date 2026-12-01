@@ -316,7 +316,8 @@ recursive = true
 # 64850 -> 58713: measured; four copy-pasted test pairs become parametrizations.
 # 64850 -> 58728: measured; the sharded call-graph tests share one parametrization.
 # 59330 -> 59386: --node-chunk test splitting and the wide-group coverage check.
-baseline = 59386
+# 59386 -> 59441: VMEX checkout discovery under both directory names.
+baseline = 59441
 target = 35000
 
 [[line_budget_policy.counts]]
