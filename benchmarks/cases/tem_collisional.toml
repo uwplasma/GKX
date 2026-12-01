@@ -111,7 +111,7 @@ nonlinear = 0.0
 [run]
 ky = 0.3
 Nl = 4
-Nm = 8
+Nm = 16
 solver = "time"
 
 [fit]

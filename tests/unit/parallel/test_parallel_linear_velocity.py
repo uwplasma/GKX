@@ -2655,16 +2655,28 @@ def test_fused_electrostatic_route_rejects_invalid_decompositions() -> None:
         assert route.next_pairs == ((1, 0),)
 
 
-def test_bounded_mixed_species_hermite_rhs_matches_serial_operator() -> None:
-    """One complete mixed RHS compile must preserve the serial equations."""
+@pytest.mark.parametrize(
+    ("route", "n_devices"), [("species_hermite", 4), ("species", 2)]
+)
+def test_bounded_sharded_rhs_matches_serial_operator(
+    route: str, n_devices: int
+) -> None:
+    """One complete sharded RHS compile must preserve the serial equations."""
 
     from gkx.operators.linear.rhs import linear_rhs_cached
 
     devices = jax.devices()
-    if len(devices) < 4:
-        pytest.skip("requires four logical CPU devices or accelerators")
+    if len(devices) < n_devices:
+        pytest.skip(f"requires {n_devices} logical CPU devices or accelerators")
     state, cache, params, _grid, _geom = _small_kinetic_electron_problem()
-    terms = _streaming_only_terms()
+    if route == "species_hermite":
+        terms = _streaming_only_terms()
+        sharded = (
+            linear_parallel_streaming.linear_rhs_electrostatic_species_hermite_sharded
+        )
+    else:
+        terms = _electrostatic_slice_terms()
+        sharded = linear_parallel_electrostatic.linear_rhs_electrostatic_species_sharded
 
     expected_rhs, expected_phi = linear_rhs_cached(
         state,
@@ -2675,14 +2687,8 @@ def test_bounded_mixed_species_hermite_rhs_matches_serial_operator() -> None:
         use_custom_vjp=False,
         force_electrostatic_fields=True,
     )
-    observed_rhs, observed_phi = (
-        linear_parallel_streaming.linear_rhs_electrostatic_species_hermite_sharded(
-            state,
-            cache,
-            params,
-            terms=terms,
-            devices=devices[:4],
-        )
+    observed_rhs, observed_phi = sharded(
+        state, cache, params, terms=terms, devices=devices[:n_devices]
     )
 
     assert float(jnp.linalg.norm(expected_rhs)) > 0.0
@@ -2701,45 +2707,6 @@ def test_mixed_species_hermite_route_refuses_reflectionless_closure() -> None:
         linear_parallel_streaming.linear_rhs_electrostatic_species_hermite_sharded(
             state, cache, closed, terms=_streaming_only_terms(), devices=None
         )
-
-
-def test_bounded_species_sharded_rhs_matches_serial_operator() -> None:
-    """One complete species-sharded compile must preserve the serial equations."""
-
-    from gkx.operators.linear.rhs import linear_rhs_cached
-
-    devices = jax.devices()
-    if len(devices) < 2:
-        pytest.skip("requires two logical CPU devices or accelerators")
-    state, cache, params, _grid, _geom = _small_kinetic_electron_problem()
-    terms = _electrostatic_slice_terms()
-
-    expected_rhs, expected_phi = linear_rhs_cached(
-        state,
-        cache,
-        params,
-        terms=terms,
-        use_jit=False,
-        use_custom_vjp=False,
-        force_electrostatic_fields=True,
-    )
-    observed_rhs, observed_phi = (
-        linear_parallel_electrostatic.linear_rhs_electrostatic_species_sharded(
-            state,
-            cache,
-            params,
-            terms=terms,
-            devices=devices[:2],
-        )
-    )
-
-    assert float(jnp.linalg.norm(expected_rhs)) > 0.0
-    np.testing.assert_allclose(
-        np.asarray(observed_phi), np.asarray(expected_phi), rtol=3.0e-6, atol=3.0e-6
-    )
-    np.testing.assert_allclose(
-        np.asarray(observed_rhs), np.asarray(expected_rhs), rtol=4.0e-5, atol=4.0e-6
-    )
 
 
 # ---- production species x Hermite mesh (plan item 4.2) ----
