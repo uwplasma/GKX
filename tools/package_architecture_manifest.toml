@@ -174,7 +174,8 @@ reason = "The runtime builds LinearParams and LinearTerms from the deck in one p
 [[complexity_policy.exceptions]]
 path = "solvers/nonlinear/imex.py"
 # 1966 -> 1967: the host dt probe cuts a full-grid state to the kept block.
-baseline_lines = 1967
+# 1967 -> 1971: rejected steps and chain residual.
+baseline_lines = 1971
 target_lines = 1200
 reason = "The chain factor, its probes and its solve share one block layout; splitting the mirror blocks out would leave a helper with one consumer."
 
@@ -190,7 +191,8 @@ path = "solvers/nonlinear/diagnostics.py"
 # 2812 -> 2848: collision rate bound caps the step (adaptive) or keeps collisions in the stages (fixed).
 # 2848 -> 2921: time.compact_modes, the kept-mode explicit step; the Landau refusal names the operator.
 # 2921 -> 2933: the kept block for every operator and stepper; eligibility replaces the refusals.
-baseline_lines = 2933
+# 2933 -> 2937: rejected steps and chain residual.
+baseline_lines = 2937
 target_lines = 1200
 reason = "The explicit and IMEX diagnostic drivers, the state integrators and the cached RHS share one set of kernels and options; the split modules only forwarded names to each other."
 
@@ -203,7 +205,8 @@ reason = "The CFL estimate, the one-step kernels and the linear explicit drivers
 [[complexity_policy.exceptions]]
 path = "artifacts/nonlinear_netcdf.py"
 # 1183 -> 1185: restart files keep the run's precision.
-baseline_lines = 1185
+# 1185 -> 1189: rejected steps and chain residual.
+baseline_lines = 1189
 target_lines = 1000
 reason = "One NetCDF schema owner keeps dimensions, geometry, diagnostics, restart, and final-field variables consistent; reduce helper repetition without splitting the schema again."
 
@@ -309,7 +312,8 @@ recursive = true
 # 71269 -> 71376: minimum resolution.
 # 71376 -> 71382: a process scan and an unused state_sharding say so.
 # 71382 -> 71439: device memory check.
-baseline = 71439
+# 71439 -> 71528: rejected steps and chain residual.
+baseline = 71528
 target = 45000
 
 [[line_budget_policy.counts]]
@@ -342,7 +346,8 @@ recursive = true
 # 59820 -> 60113: minimum resolution.
 # 60113 -> 60134: a process scan names its work before it waits.
 # 60134 -> 60298: device memory check.
-baseline = 60298
+# 60298 -> 60597: rejected steps and chain residual.
+baseline = 60597
 target = 35000
 
 [[line_budget_policy.counts]]
