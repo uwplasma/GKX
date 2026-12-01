@@ -66,7 +66,8 @@ path = "tests"
 pattern = "*.py"
 recursive = true
 # 30 -> 29: test_reference_comparison_tools.py removed with the portfolio and holdout gate it tested.
-baseline = 29
+# 29 -> 30: tests/support/literature.py and tests/unit/reference/test_reference_tables.py.
+baseline = 30
 target = 29
 
 [[topology_policy.counts]]
@@ -325,7 +326,8 @@ recursive = true
 # 64850 -> 58728: measured; the sharded call-graph tests share one parametrization.
 # 59330 -> 59386: --node-chunk test splitting and the wide-group coverage check.
 # 59330 -> 59416: collision_operator = "none" ignores nu (linear, nonlinear, split, IMEX, kinetic electrons).
-baseline = 59472
+# 59472 -> 59737: reference tables, provenance and the regression marker.
+baseline = 59737
 target = 35000
 
 [[line_budget_policy.counts]]
