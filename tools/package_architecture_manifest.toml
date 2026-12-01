@@ -300,8 +300,8 @@ recursive = true
 # 70561 -> 70600: the Landau operator as one dense product below 1536 slots.
 # 71059 -> 71071: collision_operator = "none" switches collisions off.
 # 71071 -> 71162: timed progress lines on every run path, a still-running line, per-ky scan lines.
-# 71162 -> 71219: species-Hermite device memory check.
-baseline = 71219
+# 71162 -> 71216: device memory check.
+baseline = 71216
 target = 45000
 
 [[line_budget_policy.counts]]
@@ -328,8 +328,9 @@ recursive = true
 # 59330 -> 59386: --node-chunk test splitting and the wide-group coverage check.
 # 59330 -> 59416: collision_operator = "none" ignores nu (linear, nonlinear, split, IMEX, kinetic electrons).
 # 59472 -> 59516: fake-clock test of the timed progress lines and the still-running line.
-# 59516 -> 59680: species-Hermite device memory check.
-baseline = 59680
+# 59516 -> 59571: VMEX checkout discovery under both directory names.
+# 59571 -> 59735: device memory check.
+baseline = 59735
 target = 35000
 
 [[line_budget_policy.counts]]
