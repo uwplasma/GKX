@@ -306,6 +306,8 @@ complete physical array contract. ``booz_xform_jax`` owns Boozer transforms and
 spectra; GKX exposes a bounded spectral derivative check and a field-line
 ``|B|`` evaluator, and neither invents metric or drift coefficients.
 
+.. _closed-mirror-geometry:
+
 Closed VMEX mirror geometry
 ---------------------------
 
@@ -355,6 +357,20 @@ VMEX's ``mirror-gyrokinetics`` explanation page.
          magnetic-field profile centred on the field-strength minimum, and the
          GKX perpendicular metric
    :width: 100%
+
+``examples/15_closed_mirror`` runs this route on a solved VMEX racetrack. It
+is Python only: a mirror equilibrium is a VMEX state, not a ``wout`` file, so
+``equilibrium_file`` has nothing to read. ``tests/unit/geometry/test_closed_mirror.py``
+checks a stored VMEX line (8 KB JSON) against the analytic field: mirror ratio
+:math:`(a/b)^2` of the seeded elliptical section, ``bgrad`` against
+``gradpar`` times a spectral :math:`\partial_z\ln|B|`, the Jacobian, and ratio
+1 for a circular section. With no gradients and no dissipation, the spectrum
+lies on the imaginary axis (free-energy conservation) for uniform :math:`|B|`
+and for one Laguerre moment. With :math:`|B|` modulated and :math:`N_l\ge2` it
+does not: on the stored line (mirror ratio 1.78) the largest real part is
+:math:`10^{-3}` to :math:`4\times10^{-2}\,v_{ti}/a`, growing with
+:math:`N_l` and unchanged with ``ntheta``. Read growth rates on a modulated
+line against that drive-free floor; the example prints it.
 
 Closed-line interpretation
 --------------------------

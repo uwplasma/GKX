@@ -32,6 +32,7 @@ python examples/01_linear_tokamak/run.py
 | [`12_restart_and_analysis/`](12_restart_and_analysis) | restart a nonlinear run, classify and average the joined trace |
 | [`13_advanced_time_stepping/`](13_advanced_time_stepping) | advanced: pin the nonlinear stepper (`rk4-pi`, `lawson-rk4-pi`, fixed step) against the default; `gkx.prepare` to compile once and solve repeatedly |
 | [`14_zonal_flows/`](14_zonal_flows) | Rosenbluth-Hinton residual and GAM against the formula; collisional zonal damping |
+| [`15_closed_mirror/`](15_closed_mirror) | linear ITG spectrum on a closed stellarator-mirror hybrid solved by VMEX (`gkx.geometry.from_vmex_mirror`) |
 
 Steps 02, 04 and 05 (stellarator) need a VMEC `wout` from [`vmec/`](vmec). If
 it is missing, the script solves it once with `vmex` (`pip install vmex`) or stops with a message. `vmec/generate_wouts.sh` builds all

@@ -264,3 +264,17 @@ the GAM-averaged residual next to it (0.099 at :math:`(N_l,N_m)=(6,16)`, which f
 towards the formula as velocity space is resolved). The research path adds collisions:
 every operator relaxes the residual to about 0.006 at :math:`\nu a/v_{ti}=0.05`
 (:doc:`validation`).
+
+15. Closed mirror
+-----------------
+
+.. code-block:: bash
+
+   pip install vmex
+   python examples/15_closed_mirror/run.py
+
+VMEX solves a zero-current racetrack with two straight mirror legs; GKX takes
+one closed field line through ``gkx.geometry.from_vmex_mirror`` and prints the
+linear ITG growth rate and frequency per :math:`k_y`, next to the drive-free
+floor of the same operator. :ref:`closed-mirror-geometry` states what the
+geometry assumes.
