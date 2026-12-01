@@ -320,7 +320,8 @@ recursive = true
 # 64850 -> 58728: measured; the sharded call-graph tests share one parametrization.
 # 59330 -> 59384: units on every NetCDF variable.
 # 59384 -> 59492: units writer checks every variable.
-baseline = 59492
+# 59492 -> 59495: units test.
+baseline = 59495
 target = 35000
 
 [[line_budget_policy.counts]]
