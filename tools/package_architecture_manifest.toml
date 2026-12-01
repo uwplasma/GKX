@@ -296,7 +296,8 @@ recursive = true
 # 70615 -> 70861: time.compact_modes, the kept-mode step for every operator and stepper, on by default.
 # 70561 -> 70600: the Landau operator as one dense product below 1536 slots.
 # 71059 -> 71129: dt_next in the restart file.
-baseline = 71129
+# 71129 -> 71150: checkpoint chunks hand state and step over in memory.
+baseline = 71150
 target = 45000
 
 [[line_budget_policy.counts]]
@@ -322,7 +323,8 @@ recursive = true
 # 64850 -> 58728: measured; the sharded call-graph tests share one parametrization.
 # 59330 -> 59386: --node-chunk test splitting and the wide-group coverage check.
 # 59386 -> 59555: dt_next in the restart file.
-baseline = 59555
+# 59555 -> 59714: checkpoint chunks hand state and step over in memory.
+baseline = 59714
 target = 35000
 
 [[line_budget_policy.counts]]
