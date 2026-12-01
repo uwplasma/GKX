@@ -62,6 +62,7 @@ collision_interval = 1  # Explicit steppers apply the split collision operator e
 collision_scheme = "implicit"  # Split update: implicit, exp, sts or rkc
 collision_operator = "landau"  # Collision model: landau, none, lenard_bernstein, sugama, improved_sugama, coulomb, coulomb_finite_kperp
 compressed_real_fft = true  # Evaluate the nonlinear bracket on the half spectrum with paired real FFTs
+compact_modes = true  # explicit nonlinear step on the kept 2/3 modes only; false forces the full grid
 nonlinear_dealias = true  # Apply the 2/3 dealiasing mask to the nonlinear term
 laguerre_nonlinear_mode = "grid"  # Laguerre treatment of the bracket: grid or spectral
 run_to = "saturation"  # Nonlinear stop: saturation ends the run at a stationary heat flux, t_max runs the full horizon
@@ -71,10 +72,11 @@ saturation_drift_rel = 0.1  # Tolerated relative drift of the window mean
 # damp_ends_rate = (unset)  Field-line end-absorber rate in v_ti/a; the 30-transit rule when unset, 0 turns it off
 
 [geometry]
-model = "s-alpha"  # Geometry: s-alpha, miller, slab, vmec, imported-netcdf
+model = "s-alpha"  # Geometry: s-alpha, slab, miller, vmec, desc, gvec, imported-netcdf (imported-eik)
 geometry_backend = "auto"  # Backend that builds the Miller or VMEC field-line geometry; auto picks one
 # geometry_file = (unset)  Imported *.eik.nc file, or the output path of a generated one
-# vmec_file = (unset)  VMEC or VMEX wout file for model = "vmec"
+# vmec_file = (unset)  Equilibrium file for model = "vmec", "desc" or "gvec"
+# equilibrium_file: the same key; the model follows from the suffix (.nc VMEC, .h5 DESC, .dat GVEC)
 rhoc = 0.5  # Miller flux-surface minor radius over a
 # R_geo = (unset)  Miller reference major radius; R0 when unset
 shift = 0.0  # Miller Shafranov shift derivative
