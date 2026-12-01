@@ -113,6 +113,7 @@ markers = [
   "gpu: tests that require or exercise GPU/device-specific execution paths",
   "integration: broader end-to-end or workflow tests",
   "slow: long-running literature or artifact validation tests kept out of bounded release coverage shards",
+  "regression: pins an earlier GKX output, no independent reference; not counted as validation",
 ]
 
 [tool.coverage.run]
