@@ -111,7 +111,7 @@ def run_provenance(wall_seconds: float | None = None) -> dict[str, Any]:
         "jax_version": jax.__version__,
         "jaxlib_version": _package_version("jaxlib"),
         "solvax_version": _package_version("solvax"),
-        "jax_enable_x64": bool(jax.config.jax_enable_x64),
+        "jax_enable_x64": bool(jax.config.read("jax_enable_x64")),
         "device_kind": str(devices[0].device_kind),
         "device_count": len(devices),
         "command": shlex.join(argv),
