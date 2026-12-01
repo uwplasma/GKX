@@ -2582,18 +2582,19 @@ def test_collisions_relax_the_zonal_flow_to_the_same_residual(operator) -> None:
     ("operator", "gamma"),
     [
         ("landau", 0.2388),
-        ("sugama", 0.2371),
-        ("improved_sugama", 0.2371),
+        ("sugama", 0.2371),  # improved_sugama equals it to four digits
         ("lenard_bernstein", 0.2389),
     ],
 )
 def test_collisional_tem_growth_rate_by_operator(operator, gamma) -> None:
     """Kinetic-electron TEM (``benchmarks/cases/tem_collisional.toml``), ``k_y = 0.3``,
-    ``nu_e = 0.05``, ``(Nl, Nm) = (4, 8)``: every operator lowers the collisionless
+    ``nu_e = 0.05``, ``(Nl, Nm) = (4, 16)``: every operator lowers the collisionless
     0.2739 by 13% (14% for the Sugama models). The velocity space is far from
     converged for kinetic electrons -- the collisionless rate is 0.288, 0.306,
     0.321 at ``(6, 16)``, ``(8, 24)``, ``(12, 32)`` -- but the reduction is stable:
-    0.843 of the collisionless value at ``(6, 16)``, 0.872 at ``(4, 8)``."""
+    0.843 of the collisionless value at ``(6, 16)``, 0.872 at ``(4, 16)``.
+    The references were made at (4, 16): until the requested resolution was
+    honoured, an explicit (4, 8) ran kinetic electrons at (4, 16), later (4, 48)."""
 
     import gkx
 
@@ -2609,7 +2610,9 @@ def test_collisional_tem_growth_rate_by_operator(operator, gamma) -> None:
         ),
         time=dataclasses.replace(case.time, collision_operator=operator),
     )
-    run = gkx.solve(case, ky_target=0.3, Nl=4, Nm=8, solver="time", show_progress=False)
+    run = gkx.solve(
+        case, ky_target=0.3, Nl=4, Nm=16, solver="time", show_progress=False
+    )
     assert run.gamma == pytest.approx(gamma, rel=0.01)
     assert run.omega < 0.0  # electron diamagnetic direction
 

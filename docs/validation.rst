@@ -251,7 +251,7 @@ nonzero ``nu`` and no positive damping, that is when ``nu_hermite`` and
 
 The slow tests ``test_collisions_relax_the_zonal_flow_to_the_same_residual`` and
 ``test_collisional_tem_growth_rate_by_operator`` are regression pins of GKX's own
-values (the 0.0063 level and the :math:`\nu_e=0.05` rates at :math:`(4,8)`), not
+values (the 0.0063 level and the :math:`\nu_e=0.05` rates at :math:`(4,16)`), not
 comparisons with another code or a published number.
 
 Collisional trapped-electron mode
@@ -301,7 +301,7 @@ GS2 is converged in its grids (``ntheta = 64``, ``nperiod = 4``, ``negrid = 24``
      - 0.3625
    * - stella, ``nzed`` 32 / 48 / 64 (``nperiod`` 2 / 3 / 4), ``nvgrid`` 16 / 24 / 32, ``nmu`` 8 / 12 / 16
      - 0.2997 / 0.3290 / 0.3405
-   * - GKX :math:`(N_l,N_m)=(4,8),(6,16),(8,24),(12,32),(16,48),(24,64)`
+   * - GKX :math:`(N_l,N_m)=(4,16),(6,16),(8,24),(12,32),(16,48),(24,64)`
      - 0.2739, 0.2875, 0.3059, 0.3208, 0.3344, 0.3404
 
 Growth rate with collisions, :math:`k_y\rho_i=0.3`, in parentheses the ratio to
@@ -313,11 +313,11 @@ the collisionless rate of the same code and resolution:
    * - :math:`\nu`
      - GS2
      - stella
-     - GKX landau (4,8)
+     - GKX landau (4,16)
      - (6,16)
      - (8,24)
      - (12,32)
-     - GKX lenard_bernstein (4,8)
+     - GKX lenard_bernstein (4,16)
    * - 0.01
      - 0.3217 (0.888)
      - 0.2879 (0.961)
@@ -343,12 +343,12 @@ the collisionless rate of the same code and resolution:
      -
      - 0.2056 (0.751)
 
-At :math:`(4,8)` the Sugama and improved Sugama models give 0.2651, 0.2371 and
+At :math:`(4,16)` the Sugama and improved Sugama models give 0.2651, 0.2371 and
 0.2098 at :math:`\nu=0.01, 0.05, 0.1` (improved Sugama identical to four
 digits), the Landau operator 0.2656, 0.2388, 0.2130. At :math:`k_y\rho_i=0.5`
-(collisionless 0.5208 GS2, 0.4605 stella, 0.4269 GKX at :math:`(4,8)`) the ratios at
+(collisionless 0.5208 GS2, 0.4605 stella, 0.4269 GKX at :math:`(4,16)`) the ratios at
 :math:`\nu=0.01, 0.05, 0.1` are 0.927, 0.811, 0.730 (GS2), 0.975, 0.888, 0.803 (stella) and 0.975, 0.897, 0.825
-(GKX landau, :math:`(4,8)`; lenard_bernstein 0.980, 0.908, 0.828).
+(GKX landau, :math:`(4,16)`; lenard_bernstein 0.980, 0.908, 0.828).
 
 Convergence of the GKX ``landau`` rates, :math:`k_y\rho_i=0.3`. Beyond
 :math:`(12,32)` the shift-invert Krylov solve does not fit in memory (it reached

@@ -18,6 +18,7 @@ import importlib
 import importlib.util
 import json
 import math
+from pathlib import Path
 
 import pytest
 
@@ -28,15 +29,15 @@ GROUPS = sorted(
     p.name for p in EXAMPLES.iterdir() if p.is_dir() and p.name[:2].isdigit()
 )
 QHS_WOUT = EXAMPLES / "vmec" / "wout_NuhrenbergZille_1988_QHS.nc"
+QA_WOUT = EXAMPLES / "vmec" / "wout_LandremanPaul2021_QA_lowres.nc"
 
 
-def _needs_vmex_or_wout() -> str | None:
-    if QHS_WOUT.exists() or importlib.util.find_spec("vmex") is not None:
+def _needs_vmex_or_wout(*wouts: Path) -> str | None:
+    if all(w.exists() for w in wouts or (QHS_WOUT,)):
         return None
-    return (
-        "needs examples/vmec/wout_NuhrenbergZille_1988_QHS.nc or vmex to solve it "
-        "(pip install vmex); CI installs neither"
-    )
+    if importlib.util.find_spec("vmex") is not None:
+        return None
+    return "needs the examples/vmec wouts or vmex to solve them (pip install vmex); CI installs neither"
 
 
 def _needs_vmex() -> str | None:
@@ -86,14 +87,14 @@ SMOKE_KNOBS: dict[str, dict[str, str]] = {
         "GRID": '{"nperiod": 1, "Nx": 8, "Nz": 16, "ntheta": 16}',
     },
     "11_parallel_scan/run.py": {"KY": "[0.2, 0.3]"},
-    "10_vmex_optimization/run.py": {"WIRING_RUN": "True"},
+    "10_vmex_optimization/run.py": {"MPOL": "3", "NS": "7", "MAX_NFEV": "2"},
     "12_restart_and_analysis/run.py": {"STEPS_PER_LEG": "40"},
 }
 
 # Scripts that cannot run in a bounded CPU lane (reason, or a callable that
 # returns a reason when the requirement is missing and None when it is met).
 SMOKE_SKIPS: dict[str, object] = {
-    "02_linear_stellarator/run.py": _needs_vmex_or_wout,
+    "02_linear_stellarator/run.py": lambda: _needs_vmex_or_wout(QHS_WOUT, QA_WOUT),
     "04_nonlinear_stellarator/run.py": _needs_vmex_or_wout,
     "10_vmex_optimization/run.py": _needs_vmex,
 }
@@ -185,6 +186,11 @@ def test_gallery_example_runs_and_writes_outputs(relative, tmp_path, monkeypatch
     assert figure.is_file() and figure.stat().st_size > 10_000, (
         f"{relative} wrote no figure"
     )
+    if relative == "10_vmex_optimization/run.py":
+        # The autodiff Jacobian column matches central differences and the
+        # optimizer step lowers the growth rate.
+        assert summary["fd_relative_error"] < 1.0e-5
+        assert summary["growth_rate_sum"][1] < summary["growth_rate_sum"][0]
 
 
 def test_every_gallery_script_is_smoked_or_skipped_with_a_reason():

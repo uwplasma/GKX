@@ -67,9 +67,10 @@ For direct comparison with published Cyclone base case benchmarks,
 
 - ``y0`` sets the minimum binormal wave number via :math:`k_y \rho = 1/y_0`.
   Internally this maps to ``Ly = 2\pi y0`` so that the FFT grid spacing matches.
-- ``ntheta`` and ``nperiod`` (or ``zp``) control the parallel grid. We set
-  :math:`Z_p = 2\,nperiod-1` and choose ``Nz = ntheta * Zp``, which spans
-  :math:`[-\pi Z_p, \pi Z_p)`.
+- ``ntheta`` and ``nperiod`` (or ``zp``) control the parallel grid. For analytic
+  geometry we set :math:`Z_p = 2\,nperiod-1` and choose ``Nz = ntheta * Zp``,
+  which spans :math:`[-\pi Z_p, \pi Z_p)`. For ``model = "vmec"``, ``ntheta`` is
+  the total number of points over :math:`[-\pi n_{pol}, \pi n_{pol}]`.
 
 Curvature and grad-B drift
 --------------------------
@@ -169,8 +170,8 @@ VMEC runtime bridge
 
 With ``geometry.model = "vmec"``, the runtime generates a ``*.eik.nc`` file
 from a VMEC WOUT (``gkx.geometry.vmec_eik``) and then re-enters the imported
-contract above. When GKX chooses the output path, the file is cached by input
-content and VMEC file timestamp. An explicit ``geometry_file`` is treated as an
+contract above. When GKX chooses the output path, the file is cached in the
+user cache directory (below) by input content and VMEC file timestamp. An explicit ``geometry_file`` is treated as an
 output target and regenerated, never reused. For ``fix aspect`` cases the
 bridge leaves ``x0`` unset, so the flux-tube cut is chosen from ``y0`` and the
 geometry. ``geometry.vmec_file`` expands environment variables and ``~``.
@@ -183,15 +184,33 @@ The shipped runtime decks point to relative ``wout_*.nc`` paths under
 DESC and GVEC equilibria
 ~~~~~~~~~~~~~~~~~~~~~~~~
 
-``geometry.model = "desc"`` takes a DESC equilibrium (``.h5``) and
-``geometry.model = "gvec"`` a GVEC state file (``GVEC_State_*.dat``, with its
-``parameter.ini`` beside it). The path goes in ``geometry.vmec_file``; the other
-``[geometry]`` keys (``torflux``, ``alpha``, ``npol``) mean what they mean for
-VMEC. GKX samples the equilibrium on 16 flux surfaces in the code's own
+One key takes all three equilibrium formats; the model follows from the suffix
+(``.nc`` VMEC wout, ``.h5`` DESC output, ``.dat`` GVEC state with its
+``parameter.ini`` beside it) unless ``geometry.model`` is set:
+
+.. code-block:: toml
+
+   [geometry]
+   equilibrium_file = "qa.desc.h5"  # or wout_qa.nc, or GVEC_State_0000_00000000.dat
+   torflux = 0.5
+
+.. code-block:: python
+
+   import gkx
+
+   case = gkx.load("examples/02_linear_stellarator/case_desc.toml")
+   scan = gkx.scan(case, [0.2, 0.4])
+
+``geometry.vmec_file`` with ``model = "desc"`` or ``"gvec"`` still works. A GVEC
+directory with no ``parameter.ini`` and several ``.ini`` files is an error. The
+other ``[geometry]`` keys (``torflux``, ``alpha``, ``npol``) mean what they mean
+for VMEC. ``examples/02_linear_stellarator`` runs one QA equilibrium from all three
+files; at ``ky = 0.4`` the growth rates are 0.16762 (VMEC), 0.16712 (DESC, -0.3%)
+and 0.16710 (GVEC, -0.3%). GKX samples the equilibrium on 16 flux surfaces in the code's own
 straight-field-line angles, Fourier analyses ``R``, ``Z``, ``lambda``, ``|B|`` and
 the covariant ``B`` components in the VMEC convention, and writes a
-stellarator-symmetric WOUT in the ``*.eik.nc`` cache directory
-(``gkx.geometry.vmec_eik``). From there the VMEC bridge above produces
+stellarator-symmetric WOUT in the user cache (``$GKX_CACHE_DIR``, else
+``$XDG_CACHE_HOME/gkx`` or ``~/.cache/gkx``), keyed on the file content. From there the VMEC bridge above produces
 every coefficient, so DESC and GVEC runs use the same Boozer transform, the
 same flux-tube cut and the same equal-arc remapping as VMEC runs. GVEC runs
 with ``zeta = -phi``; the converter flips the signs of iota, the toroidal flux
