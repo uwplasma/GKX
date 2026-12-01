@@ -300,7 +300,7 @@ def test_vmex_discovery_finds_a_checkout_named_after_the_repository(
     # `git clone https://github.com/uwplasma/VMEX` creates VMEX/; a lowercase
     # vmex/ from an older clone must keep working, and on a case-insensitive
     # file system the two names must not list the same checkout twice. Where
-    # both directories can exist, VMEX comes first.
+    # both directories can exist, vmex comes first, as before the rename.
     import gkx.geometry.backend_discovery as discovery
 
     checkout = tmp_path / "local" / "VMEX"
@@ -308,7 +308,7 @@ def test_vmex_discovery_finds_a_checkout_named_after_the_repository(
     expected = [checkout]
     if not (tmp_path / "local" / "vmex").exists():
         (tmp_path / "local" / "vmex").mkdir()
-        expected.append(tmp_path / "local" / "vmex")
+        expected.insert(0, tmp_path / "local" / "vmex")
     monkeypatch.setattr(discovery.Path, "home", lambda: tmp_path)
     monkeypatch.setattr(discovery, "_find_importable_module", lambda name, paths: None)
     monkeypatch.delenv("GKX_VMEX_PATH", raising=False)

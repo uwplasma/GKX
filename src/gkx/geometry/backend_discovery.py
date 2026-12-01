@@ -134,7 +134,8 @@ def discover_differentiable_geometry_backends() -> dict[str, object]:
     repo_parent = Path(__file__).resolve().parents[3].parent
     home = Path.home()
     # Keep the spelling on disk: a case-insensitive file system also opens
-    # vmex/ as VMEX/. When both directories exist, VMEX comes first.
+    # vmex/ as VMEX/. When both directories exist, vmex comes first, as before
+    # the repository was renamed.
     vmec_defaults: list[Path] = []
     for parent in (repo_parent, home, home / "local"):
         try:
@@ -142,7 +143,7 @@ def discover_differentiable_geometry_backends() -> dict[str, object]:
         except OSError:
             continue
         vmec_defaults.extend(
-            parent / name for name in ("VMEX", "vmex") if name in entries
+            parent / name for name in ("vmex", "VMEX") if name in entries
         )
     vmec_paths = _candidate_paths(("GKX_VMEX_PATH", "VMEX_PATH"), vmec_defaults)
     booz_paths = _candidate_paths(
