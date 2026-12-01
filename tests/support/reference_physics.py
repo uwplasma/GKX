@@ -2710,6 +2710,7 @@ def zonal_run(
     t_max_R0: float = 22.0,
     dt: float = 2.5e-3,
     hyper: bool = False,
+    Nl: int = 4,
 ) -> dict:
     """ky = 0, Boltzmann electrons with the zonal correction, rhoc = 0.5 a.
 
@@ -2741,7 +2742,7 @@ def zonal_run(
         cfg,
         ky_target=0.0,
         kx_target=kx,
-        Nl=4,
+        Nl=Nl,
         Nm=Nm,
         solver="time",
         dt=dt,

@@ -82,8 +82,8 @@ Oracle of each test. The s-alpha tests (:math:`q=1`, :math:`\epsilon=0.18`,
 :math:`k\rho_\theta=0.28`; :math:`q=1.4`, :math:`k\rho_\theta=0.39`) assert the
 residual of Xiao and Catto, Phys. Plasmas 13, 102311 (2006), Eqs. (13)-(16),
 which keeps the finite-:math:`\epsilon` and finite-:math:`k\rho_\theta` terms
-and is 0.1871 and 0.1068; the slow one runs :math:`N_m=32, 64, 128` and asserts
-the last step under 1% before the 3%. The Miller test asserts the GAM frequency
+and is 0.1871 and 0.1068; the slow one runs :math:`N_m=32, 64, 128` at :math:`N_l=8`, 66 :math:`R_0/v_t`
+and asserts the last step under 1% before the 3%. The Miller test asserts the GAM frequency
 against the Sugama-Watanabe root (1.0218 :math:`v_t/a`) at 3% and keeps the
 Rosenbluth-Hinton residual at 12% as a smoke bound: at :math:`k\rho_\theta=0.7`
 the formula gives 0.0879, and the finite-:math:`\epsilon` (-9.9%) and

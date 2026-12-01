@@ -331,7 +331,8 @@ recursive = true
 # 59516 -> 59571: VMEX checkout discovery under both directory names.
 # 59571 -> 59839: reference tables.
 # 59839 -> 59940: zonal oracle test.
-baseline = 59940
+# 59940 -> 59954: Zonal slow test scan.
+baseline = 59954
 target = 35000
 
 [[line_budget_policy.counts]]
