@@ -66,8 +66,9 @@ path = "tests"
 pattern = "*.py"
 recursive = true
 # 30 -> 29: test_reference_comparison_tools.py removed with the portfolio and holdout gate it tested.
-baseline = 29
-target = 29
+# 29 -> 40: one test file per verification step of the plan's packages 1 and 2 (target raised by the owner).
+baseline = 40
+target = 40
 
 [[topology_policy.counts]]
 name = "tool_python_files"
