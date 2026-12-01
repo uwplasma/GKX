@@ -531,6 +531,7 @@ def _run_runtime_nonlinear_chunk(
     chunk_steps: int | None,
     progress: tuple[float, float] | None = None,
     initial_state: Any = None,
+    initial_dt: float | None = None,
 ) -> RuntimeNonlinearResult:
     """Run one chunk and include compilation in its measured wall time."""
 
@@ -551,6 +552,7 @@ def _run_runtime_nonlinear_chunk(
         resolved_diagnostics=bool(cfg_run.output.resolved_diagnostics),
         return_state=policy.netcdf_output_target,
         initial_state=initial_state,
+        initial_dt=initial_dt,
         show_progress=options.show_progress,
         status_callback=options.status_callback,
         _progress=progress,
@@ -622,6 +624,7 @@ def _run_artifact_checkpoint_loop(
         else float(cfg_run.time.t_max)
     )
     carried_state = None
+    carried_dt = None
     while True:
         chunk_steps = _next_runtime_chunk_steps(
             remaining_steps=remaining_steps,
@@ -633,6 +636,7 @@ def _run_artifact_checkpoint_loop(
             options=options,
             chunk_steps=chunk_steps,
             initial_state=carried_state,
+            initial_dt=carried_dt,
             progress=(time_offset, progress_t_max)
             if policy.diagnostics_on
             and (options.show_progress or cfg.time.diagnostics_interval is not None)
@@ -674,6 +678,7 @@ def _run_artifact_checkpoint_loop(
             time_offset=time_offset,
         )
         carried_state = result_chunk.state
+        carried_dt = result_chunk.dt_next
         saturation = getattr(result_chunk, "saturation", None)
         if stop or bool(saturation and saturation.get("saturated")):
             break

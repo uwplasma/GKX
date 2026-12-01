@@ -127,3 +127,28 @@ def test_failed_checkpoint_write_stops_the_run(monkeypatch, tmp_path):
     with pytest.raises(OSError, match="no space left"):
         _run(tmp_path, "chunked", nstep_restart=2)
     assert len(calls) == 2
+
+
+def test_adaptive_checkpointed_run_equals_the_run_without_checkpoints(tmp_path):
+    """The controller's step crosses a chunk boundary in memory, as the state does."""
+
+    from gkx.artifacts.io import load_netcdf_restart_dt
+
+    def run(name, **time_options):
+        case = gkx.load("examples/03_nonlinear_tokamak/case.toml")
+        case = replace(case, time=replace(case.time, **time_options))
+        result, paths = run_runtime_nonlinear_with_artifacts(
+            case,
+            out=tmp_path / f"{name}.out.nc",
+            ky_target=0.3,
+            steps=12,
+            method="rk4-pi",
+            dt=0.5,
+        )
+        return np.asarray(result.state), load_netcdf_restart_dt(paths["restart"])
+
+    whole = run("whole")
+    chunked = run("chunked", nstep_restart=4)
+    assert whole[1] is not None
+    np.testing.assert_array_equal(chunked[0], whole[0])
+    assert chunked[1] == whole[1]
