@@ -12,15 +12,18 @@ __all__ = [
     "ArrayLike",
     "CFL_SCALE_LABELS",
     "CHAIN_RESIDUAL_GATE",
+    "CHAIN_RESIDUAL_GATE_FLOAT32",
     "ResolvedDiagnostics",
     "SimulationDiagnostics",
     "step_status_payload",
 ]
 
-# The float64 gate on the chain IMEX factor's structural residual. float32 accepts
-# up to 5e-2 because its round-off is ~5e-3; a residual above this gate that
-# float32 accepted may be structural, so the run reports "uncertified".
+# Gates on the chain IMEX factor's structural residual, above which a run that
+# was accepted reports "uncertified". float64: 1e-6, the build gate. float32: the
+# build accepts up to 5e-2; round-off alone leaves 3e-4 to 5.5e-3 on the shipped
+# decks and a structural error 2.6e-2 or more, so 1e-2 separates the two.
 CHAIN_RESIDUAL_GATE = 1.0e-6
+CHAIN_RESIDUAL_GATE_FLOAT32 = 1.0e-2
 
 ArrayLike = jnp.ndarray | np.ndarray
 
@@ -145,14 +148,15 @@ def step_status_payload(diag: SimulationDiagnostics | None) -> dict[str, Any]:
 
     if diag is None:
         return {}
-    res = (
-        None if diag.chain_residual is None else float(np.asarray(diag.chain_residual))
-    )
+    raw = None if diag.chain_residual is None else np.asarray(diag.chain_residual)
+    res = None if raw is None else float(raw)
+    single = raw is not None and raw.dtype == np.float32
+    gate = CHAIN_RESIDUAL_GATE_FLOAT32 if single else CHAIN_RESIDUAL_GATE
     if diag.rejected_steps is not None:
         rej = int(np.asarray(diag.rejected_steps))
     else:
         rej = int(np.sum(np.asarray(diag.dt_t) == 0.0)) if diag.dt_t is not None else 0
-    bad = res is not None and not res <= CHAIN_RESIDUAL_GATE
+    bad = res is not None and not res <= gate
     return {
         "rejected_steps": rej,
         "chain_factor_residual": res if res is None or np.isfinite(res) else None,

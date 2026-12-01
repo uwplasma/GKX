@@ -733,6 +733,14 @@ def test_nonlinear_artifacts_carry_rejected_steps_and_chain_residual(
             (0, float(np.float32(4.6e-2)), "uncertified"),
         ),
         ({"chain_residual": np.asarray(0.0)}, (0, 0.0, "ok")),
+        # float32: round-off (up to 5.5e-3) passes, the 1e-2 gate itself passes
+        ({"chain_residual": np.float32(5.5e-3)}, (0, float(np.float32(5.5e-3)), "ok")),
+        ({"chain_residual": np.float32(1.0e-2)}, (0, float(np.float32(1.0e-2)), "ok")),
+        (
+            {"chain_residual": np.float32(2.6e-2)},
+            (0, float(np.float32(2.6e-2)), "uncertified"),
+        ),
+        ({"chain_residual": 5.5e-3}, (0, 5.5e-3, "uncertified")),  # float64 gate
         ({"chain_residual": float("nan")}, (0, None, "uncertified")),
         ({"chain_residual": float("inf")}, (0, None, "uncertified")),
     ],

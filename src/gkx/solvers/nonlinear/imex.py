@@ -1698,7 +1698,9 @@ def build_chain_implicit_linear(
         loc = _LocalCollisions(coll, fld, shape, dtype, moments)
         op = dataclasses.replace(op, collisions=loc, cfac=loc.factor(float(dt)))
     object.__setattr__(op, "_raw", tuple(raw for _g, raw in built))
-    object.__setattr__(op, "_resid", err)
+    # Kept in the precision of the run: the status gate depends on it.
+    single = jnp.finfo(dtype).bits <= 32
+    object.__setattr__(op, "_resid", np.float32(err) if single else float(err))
     _FACTORS.update({reuse: op} if reuse else {})
     return op
 

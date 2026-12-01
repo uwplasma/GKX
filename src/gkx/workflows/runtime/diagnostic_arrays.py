@@ -355,15 +355,13 @@ def _total_rejected(diags: Sequence[SimulationDiagnostics]) -> int | None:
     return sum(counts) if counts else None
 
 
-def _worst_residual(diags: Sequence[SimulationDiagnostics]) -> float | None:
-    """Largest chain-factor residual of the chunks (NaN stays NaN)."""
+def _worst_residual(diags: Sequence[SimulationDiagnostics]) -> np.ndarray | None:
+    """Largest chain-factor residual of the chunks, in their precision (NaN stays NaN)."""
 
     values = [
-        float(np.asarray(d.chain_residual))
-        for d in diags
-        if d.chain_residual is not None
+        np.asarray(d.chain_residual) for d in diags if d.chain_residual is not None
     ]
-    return float(np.max(values)) if values else None
+    return np.max(np.stack(values)) if values else None
 
 
 def concat_runtime_diagnostics(
