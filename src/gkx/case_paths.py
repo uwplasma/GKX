@@ -71,7 +71,7 @@ def warn_short_field_line(case: Any) -> None:
                 RuntimeWarning,
                 stacklevel=3,
             )
-    elif model != "imported-netcdf":
+    elif model not in {"imported-netcdf", "mirror"}:  # a mirror cell is periodic
         detail = (
             None if nperiod is None or nperiod >= 2 else f"grid.nperiod = {nperiod}"
         )
