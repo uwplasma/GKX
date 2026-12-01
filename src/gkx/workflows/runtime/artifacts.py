@@ -14,6 +14,7 @@ from gkx.artifacts.io import (
     _is_netcdf_output_target,
     _netcdf_bundle_base,
     _nonlinear_summary,
+    _require_netcdf4,
     _resolve_restart_path,
     _write_json,
     load_nonlinear_netcdf_diagnostics,
@@ -298,6 +299,7 @@ def resolve_nonlinear_artifact_policy(
     restart_to = None
     if netcdf_output_target:
         assert out_path is not None
+        _require_netcdf4()  # before the run, not when it ends
         restart_from = _resolve_restart_path(out_path, cfg, for_write=False)
         restart_to = _resolve_restart_path(out_path, cfg, for_write=True)
     resume_requested = (
