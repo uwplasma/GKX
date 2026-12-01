@@ -543,8 +543,10 @@ def _apply_hermite_line_preconditioner(
     state: _ImplicitState,
     data: _ImplicitPreconditionerData,
 ) -> jnp.ndarray:
-    x = x_flat.reshape(state.shape)
-    hermite = (
+    # Streaming is B^{1/2} d/dz B^{-1/2} (gkx.terms.linear_terms): conjugate the solve.
+    root_b = jnp.sqrt(cache.bmag)
+    x = x_flat.reshape(state.shape) / root_b
+    hermite = root_b * (
         _solve_hermite_lines_linked(
             x, cache=cache, params=params, state=state, data=data
         )

@@ -90,6 +90,26 @@ The Hermite ladder streaming term is
 where :math:`X` is either :math:`H` or the benchmark-compatible streamed
 variable, depending on the solver path.
 
+On the grid, :math:`k_\parallel` is applied in skew-symmetric form,
+
+.. math::
+
+   \nabla_\parallel X \;\to\; \nabla_\parallel z\,
+   \mathcal{J}^{-1/2}\,\partial_z\!\left(\mathcal{J}^{1/2} X\right)
+   = \nabla_\parallel X - \tfrac{1}{2}\,b'(z)\,X,
+   \qquad \mathcal{J}\propto 1/B,
+
+and the mirror term below carries the compensating :math:`+\tfrac12 b'(z)`
+streaming ladder (its same-:math:`\ell` coefficients read
+:math:`\ell+\tfrac12`), so the continuous equations are those of Mandell et
+al., J. Plasma Phys. 90, 905900402 (2024). The spectral derivative has no
+discrete product rule, so the plain form leaves a grid-scale, non-conservative
+remainder of the streaming--mirror cancellation (undriven eigenvalues off the
+imaginary axis for :math:`N_\ell\ge2`). In the split form each term is
+anti-symmetric in the :math:`\mathcal{J}`-weighted free-energy norm, as in the
+skew-symmetric discretizations of Morinishi et al., J. Comput. Phys. 143, 90
+(1998).
+
 Controls:
 
 - ``LinearParams.kpar_scale``
@@ -127,9 +147,9 @@ indices:
    =
    -w_{mirror}\,v_{th,s}\,b'(z)\,
    \Big[
-   -\sqrt{m+1}(\ell+1)H_{\ell,m+1}
+   -\sqrt{m+1}(\ell+\tfrac12)H_{\ell,m+1}
    -\sqrt{m+1}\ell H_{\ell-1,m+1}
-   +\sqrt{m}\ell H_{\ell,m-1}
+   +\sqrt{m}(\ell+\tfrac12)H_{\ell,m-1}
    +\sqrt{m}(\ell+1)H_{\ell+1,m-1}
    \Big].
 

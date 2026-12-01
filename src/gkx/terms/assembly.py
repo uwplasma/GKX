@@ -448,6 +448,7 @@ def _streaming_contribution(
         ntft_m0=getattr(cache, "ntft_m0", None),
         use_twist_shift=cache.use_twist_shift,
         hermite_window=hermite_window,
+        bmag=cache.bmag,
     )
 
 
@@ -556,6 +557,7 @@ def _shared_linked_streaming_hypercollisions(
         or _is_static_zero(weights.streaming, real_dtype)
     ):
         return None
+    root_b = jnp.sqrt(cache.bmag)  # skew-symmetric streaming (linear_terms)
     operand = linked_streaming_operand(
         G,
         phi=rhs_fields.fields.phi,
@@ -567,7 +569,7 @@ def _shared_linked_streaming_hypercollisions(
         vth=species.vth,
         sqrt_p=cache.sqrt_p,
         sqrt_m=cache.sqrt_m_ladder,
-        kpar_scale=scalars.kpar_scale,
+        kpar_scale=scalars.kpar_scale / root_b,
         hermite_window=hermite_window,
     )
     kz_source = _hypercollision_kz_source(
@@ -616,7 +618,7 @@ def _shared_linked_streaming_hypercollisions(
         hermite_window=hermite_window,
         nu_hyper_m_const=scalars.nu_hyper_m_const,
     )
-    return weights.streaming * transformed[0], local + transformed[1]
+    return weights.streaming * root_b * transformed[0], local + transformed[1]
 
 
 def _dissipation_contributions(
