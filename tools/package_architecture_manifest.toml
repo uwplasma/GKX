@@ -217,7 +217,8 @@ path = "workflows/nonlinear.py"
 # 1314 -> 1316: IMEX refusal retried at a smaller first step; the stepper that ran is reported.
 # 1316 -> 1417: [physics] exb_shear route.
 # 1417 -> 1422: [physics] zonal_flow.
-baseline_lines = 1422
+# 1422 -> 1438: fixed-step CFL report measures the end absorber.
+baseline_lines = 1438
 target_lines = 1000
 reason = "One nonlinear-runtime dispatcher keeps the solver branches reporting the same result contract; reduce the per-branch duplication rather than splitting the dispatcher."
 
@@ -272,8 +273,10 @@ recursive = true
 # 70576 -> 70586: a VMEC line with under 16 points per turn warns.
 # 70561 -> 70580: [[species]] keys and values checked at load.
 # 70561 -> 70571: geometry values checked at load.
-# 70615 -> 70617: a named (Nl, Nm) is not replaced by the per-species fallback.
-baseline = 70617
+# 70605 -> 70616: vanishing parallel gradient refused.
+# 70615 -> 70632: fixed-step CFL report measures the end absorber.
+# 70643 -> 70645: a named (Nl, Nm) is not replaced by the per-species fallback.
+baseline = 70645
 target = 45000
 
 [[line_budget_policy.counts]]
