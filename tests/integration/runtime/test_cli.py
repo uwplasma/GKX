@@ -85,6 +85,8 @@ import gkx.workflows.runtime.warm_start as warm_start
 import json
 import numpy as np
 import pytest
+import os
+import subprocess
 import sys
 import tomllib
 import warnings
@@ -1070,7 +1072,7 @@ def test_cli_validate_names_the_problem_and_exits_nonzero(
     target.write_text(source.read_text(encoding="utf-8"), encoding="utf-8")
     monkeypatch.setattr(sys, "argv", ["gkx", "validate", str(target)])
     assert main() == 1
-    assert "requires geometry.vmec_file" in capsys.readouterr().err
+    assert "requires geometry.equilibrium_file" in capsys.readouterr().err
 
 
 def test_cli_validate_reports_a_missing_file_rather_than_raising(
@@ -1079,6 +1081,38 @@ def test_cli_validate_reports_a_missing_file_rather_than_raising(
     monkeypatch.setattr(sys, "argv", ["gkx", "validate", str(tmp_path / "absent.toml")])
     assert main() == 1
     assert "not runnable" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize(
+    "line",
+    ['model = "vmec"\nvmec_file = "absent.nc"', 'equilibrium_file = "absent.nc"'],
+)
+def test_cli_validate_rejects_a_missing_equilibrium_file(
+    line, tmp_path, capsys, monkeypatch
+) -> None:
+    source = REPO_ROOT / "examples" / "common_input.toml"
+    deck = tmp_path / "case.toml"
+    deck.write_text(source.read_text().replace('model = "vmec"', line))
+    monkeypatch.setattr(sys, "argv", ["gkx", "validate", str(deck)])
+    assert main() == 1
+    assert "absent.nc does not exist" in capsys.readouterr().err
+
+
+def test_run_takes_the_deck_as_a_positional(tmp_path, capsys, monkeypatch) -> None:
+    deck = str(tmp_path / "absent.toml")
+    monkeypatch.setattr(sys, "argv", ["gkx", "run", deck])
+    assert main() == 1
+    assert f"Error loading {deck}" in capsys.readouterr().out
+
+
+def test_python_dash_m_gkx_runs_the_cli(tmp_path) -> None:
+    done = subprocess.run(
+        [sys.executable, "-m", "gkx", "validate", str(tmp_path / "absent.toml")],
+        capture_output=True,
+        text=True,
+        env={**os.environ, "PYTHONPATH": str(REPO_ROOT / "src")},
+    )
+    assert done.returncode == 1 and "not runnable" in done.stderr
 
 
 def test_cli_inspect_describes_a_case_without_running_it(
@@ -2165,3 +2199,44 @@ def test_set_overrides_replace_deck_values(tmp_path):
     finally:
         extract_set_overrides([])
     assert load_toml(deck)["run"]["Nl"] == 4
+
+
+def _restart_cli(deck: Path, out: Path, steps: int, *, x64: bool) -> None:
+    import os
+    import subprocess
+
+    env = {
+        k: v for k, v in os.environ.items() if k not in {"JAX_ENABLE_X64", "GKX_X64"}
+    }
+    if x64:
+        env.update(JAX_ENABLE_X64="true", GKX_X64="1")
+    env["PYTHONPATH"] = str(Path(__import__("gkx").__file__).parents[1])
+    cmd = [sys.executable, "-m", "gkx.cli", "run", "--config", str(deck)]
+    cmd += ["--method", "rk3", "--dt", "0.05", "--steps", str(steps)]
+    cmd += ["--out", str(out), "--no-plots", "--no-progress"]
+    subprocess.run(cmd, env=env, check=True, capture_output=True, timeout=600)
+
+
+@pytest.mark.parametrize("x64", [True, False], ids=["float64", "float32"])
+def test_cli_split_restart_equals_uninterrupted_run(tmp_path: Path, x64: bool) -> None:
+    """A fixed-step run split 100 + 100 through the restart file is the 200-step run.
+
+    Exact identity: rk3 at fixed dt is the same sequence of floating-point
+    operations whether or not the state passes through the file, provided the
+    file keeps the run's precision. Before the file stored f8, a float64 run lost
+    its low bits at the join (relative 5.1e-8 on this deck).
+    """
+
+    from netCDF4 import Dataset
+
+    deck = tmp_path / "case.toml"
+    deck.write_text(
+        (REPO_ROOT / "examples/03_nonlinear_tokamak/case.toml").read_text()
+        + "save_for_restart = true\nrestart_if_exists = true\n"
+    )
+    _restart_cli(deck, tmp_path / "one" / "run.out.nc", 200, x64=x64)
+    for _ in range(2):
+        _restart_cli(deck, tmp_path / "two" / "run.out.nc", 100, x64=x64)
+    g = [Dataset(tmp_path / leg / "run.restart.nc")["G"][:] for leg in ("one", "two")]
+    np.testing.assert_array_equal(g[1], g[0])
+    assert g[0].dtype == (np.float64 if x64 else np.float32)

@@ -54,6 +54,7 @@ from gkx.workflows.runtime.chunks import (
 )
 from gkx.workflows.runtime.diagnostic_arrays import (
     validate_finite_runtime_diagnostics,
+    validate_runtime_growth,
 )
 from gkx.workflows.runtime.parallel_nonlinear import (
     NonlinearParallelPlan,
@@ -113,6 +114,7 @@ def build_runtime_nonlinear_diagnostics_kwargs(
         terms=term_config,
         checkpoint=bool(cfg.time.checkpoint),
         compressed_real_fft=bool(cfg.time.compressed_real_fft),
+        compact_modes=bool(cfg.time.compact_modes),
         sample_stride=int(sample_stride),
         diagnostics_stride=int(diagnostics_stride),
         use_dealias_mask=bool(cfg.time.nonlinear_dealias),
@@ -271,6 +273,7 @@ class _RunContext:
     steps: int
     adaptive_chunked: bool
     progress: tuple[float, float] | None = None
+    gamma_max: float | None = None  # analytic CFL frequency of a fixed-step run
 
 
 @dataclass(frozen=True)
@@ -371,7 +374,8 @@ def _prepare_context(
             status=status,
         )
     # Report an unsafe fixed step before integration.
-    _report_nonlinear_cfl_margin(cfg, ctx, Nl=Nl, Nm=Nm, status=status)
+    gamma_max = _report_nonlinear_cfl_margin(cfg, ctx, Nl=Nl, Nm=Nm, status=status)
+    ctx = replace(ctx, gamma_max=gamma_max if cfg.time.fixed_dt else None)
     return ctx, cfg
 
 
@@ -553,9 +557,15 @@ def _resolve_auto_stepper(
 def _nonlinear_cfl_margin(
     cfg: RuntimeConfig, ctx: _RunContext, *, Nl: int, Nm: int
 ) -> tuple[float, float, np.ndarray] | None:
-    """Estimate the adaptive no-diamagnetic-drive CFL bound when available."""
+    """Estimate the adaptive no-diamagnetic-drive CFL bound when available.
+
+    A fixed explicit step also carries the end absorber, measured as the
+    adaptive controller does (``_build_nonlinear_cfl_bounds``).
+    """
 
     from gkx.geometry import ensure_flux_tube_geometry_data
+    from gkx.operators.linear.cache_builder import build_linear_cache
+    from gkx.operators.nonlinear.policies import measured_streaming_frequency
     from gkx.solvers.time_explicit import _linear_frequency_bound
 
     try:
@@ -566,6 +576,16 @@ def _nonlinear_cfl_margin(
             ),
             dtype=float,
         )
+        explicit = not str(cfg.time.method).startswith("imex")
+        if cfg.time.fixed_dt and explicit and float(ctx.terms.end_damping) != 0.0:
+            cache = build_linear_cache(ctx.grid, geom, ctx.params, Nl=Nl, Nm=Nm)
+            omega[2] = max(
+                omega[2],
+                measured_streaming_frequency(
+                    ctx.params, cache, nl=Nl, nm=Nm,
+                    absorber_vs=float(omega[2]), absorber_only=True,
+                ),
+            )  # fmt: skip
     except Exception:
         return None
     if str(cfg.time.method) in LAWSON_METHODS:  # the drift is advanced exactly
@@ -585,15 +605,15 @@ def _report_nonlinear_cfl_margin(
     Nl: int,
     Nm: int,
     status: Callable[[str], None],
-) -> None:
+) -> float | None:
     """Report the CFL margin because fixed steps bypass adaptive enforcement.
 
-    Keep unsafe deck choices visible in logs and artifact metadata.
+    Keep unsafe deck choices visible in logs; return the analytic CFL frequency.
     """
 
     margin = _nonlinear_cfl_margin(cfg, ctx, Nl=Nl, Nm=Nm)
     if margin is None:
-        return
+        return None
     bound, ratio, omega = margin
     total = float(np.sum(omega))
     status(
@@ -601,17 +621,18 @@ def _report_nonlinear_cfl_margin(
         f"(streaming {100.0 * float(omega[2]) / total:.0f}% of the bound)"
     )
     if not bool(cfg.time.fixed_dt) or ratio <= FIXED_DT_CFL_WARN_RATIO:
-        return
+        return total
     warnings.warn(
         f"fixed dt={ctx.dt:.4g} is {ratio:.2f}x the explicit CFL bound "
         f"{bound:.4g} for this case (max linear frequency {total:.4g}, of which "
         f"parallel streaming is {float(omega[2]):.4g}). fixed_dt = true means "
-        "nothing reduces the step, so the trajectory is expected to overflow "
-        f"and the run to fail on non-finite diagnostics. Reduce dt below "
+        "nothing reduces the step; the run raises when the free energy grows "
+        "faster than a stable step allows or turns non-finite. Reduce dt below "
         f"{bound:.3g}, or lower Nm: the streaming bound scales as sqrt(Nm)",
         RuntimeWarning,
         stacklevel=2,
     )
+    return total
 
 
 def _run_chunked_diagnostics(
@@ -717,6 +738,7 @@ def _run_chunked_diagnostics(
             ok = bool(jnp.isfinite(G_next).all())
             if not imex:
                 ok = ok and not _chunk_runaway(np.asarray(diag_chunk.Wg_t))
+                validate_runtime_growth(diag_chunk, ctx.gamma_max)
                 if ok or cfg.time.fixed_dt:
                     break
                 if control["cfl_scale"] <= CFL_RETRY_FLOOR:
@@ -877,6 +899,7 @@ def _run_diagnostics(
             raise RuntimeError("named diagnosed integration requires diagnostics")
         diag = named_diag
     validate_finite_runtime_diagnostics(diag, label="fixed-step nonlinear run")
+    validate_runtime_growth(diag, ctx.gamma_max)
     return t, diag, G_final, fields_final, None
 
 
