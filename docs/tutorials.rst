@@ -280,12 +280,12 @@ temperature gradient. The growth rate follows the interchange estimate
 reversed it is at most 0.006. The mode peaks at the midplane, where the curvature
 is unfavourable.
 
-16. Open field line
+17. Open field line
 -------------------
 
 .. code-block:: bash
 
-   python examples/16_open_field_line/run.py
+   python examples/17_open_field_line/run.py
 
 ``grid.boundary = "open"`` (:ref:`open-boundary`): an ion density perturbation
 uniform along a shear-free line between two absorbing walls. At

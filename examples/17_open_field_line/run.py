@@ -15,7 +15,7 @@ Boltzmann-electron potential now pushes the ions out, and the line empties faste
 The steps in the density profile are the ``Nm`` discrete parallel velocities.
 
 Prints the largest departures from the rule and the formula. Writes
-``summary.json`` and ``open_field_line.png`` to ``outputs/16_open_field_line``.
+``summary.json`` and ``open_field_line.png`` to ``outputs/17_open_field_line``.
 About 10 s on a laptop CPU.
 """
 
@@ -31,7 +31,7 @@ from scipy.special import erf
 import gkx
 
 CASE = Path(__file__).with_name("case.toml")
-OUTPUT = Path("outputs/16_open_field_line")
+OUTPUT = Path("outputs/17_open_field_line")
 TAU_E = 1.0  # T_i / T_e of the research path
 
 
