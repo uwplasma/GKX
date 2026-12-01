@@ -159,7 +159,8 @@ path = "config.py"
 # 1200 -> 1214: [[species]] keys and values checked at load.
 # 1214 -> 1224: geometry values checked at load.
 # 1224 -> 1225: time.compact_modes.
-baseline_lines = 1225
+# 1225 -> 1229: geometry.mirror_ratio and its load-time check.
+baseline_lines = 1229
 target_lines = 1200
 reason = "Each deck dataclass checks its own values at construction, so the load-time checks sit beside the fields they check."
 
@@ -173,7 +174,8 @@ reason = "The runtime builds LinearParams and LinearTerms from the deck in one p
 [[complexity_policy.exceptions]]
 path = "solvers/nonlinear/imex.py"
 # 1966 -> 1967: the host dt probe cuts a full-grid state to the kept block.
-baseline_lines = 1967
+# 1967 -> 1971: rejected steps and chain residual.
+baseline_lines = 1971
 target_lines = 1200
 reason = "The chain factor, its probes and its solve share one block layout; splitting the mirror blocks out would leave a helper with one consumer."
 
@@ -189,7 +191,8 @@ path = "solvers/nonlinear/diagnostics.py"
 # 2812 -> 2848: collision rate bound caps the step (adaptive) or keeps collisions in the stages (fixed).
 # 2848 -> 2921: time.compact_modes, the kept-mode explicit step; the Landau refusal names the operator.
 # 2921 -> 2933: the kept block for every operator and stepper; eligibility replaces the refusals.
-baseline_lines = 2933
+# 2933 -> 2937: rejected steps and chain residual.
+baseline_lines = 2937
 target_lines = 1200
 reason = "The explicit and IMEX diagnostic drivers, the state integrators and the cached RHS share one set of kernels and options; the split modules only forwarded names to each other."
 
@@ -202,8 +205,9 @@ reason = "The CFL estimate, the one-step kernels and the linear explicit drivers
 [[complexity_policy.exceptions]]
 path = "artifacts/nonlinear_netcdf.py"
 # 1183 -> 1185: restart files keep the run's precision.
-# 1185 -> 1192: restart controller state.
-baseline_lines = 1192
+# 1185 -> 1189: rejected steps and chain residual.
+# 1189 -> 1196: restart controller state.
+baseline_lines = 1196
 target_lines = 1000
 reason = "One NetCDF schema owner keeps dimensions, geometry, diagnostics, restart, and final-field variables consistent; reduce helper repetition without splitting the schema again."
 
@@ -236,9 +240,11 @@ path = "workflows/nonlinear.py"
 # 1422 -> 1428: Wg growth guard on fixed-step runs.
 # 1422 -> 1437: saturation check on the absolute time axis of a resumed run.
 # 1422 -> 1423: time.compact_modes, the kept-mode explicit step.
-# 1460 -> 1496: restart controller state.
-# 1496 -> 1505: checkpoints in memory.
-baseline_lines = 1505
+# 1460 -> 1466: minimum resolution.
+# 1466 -> 1468: an unused state_sharding says so.
+# 1468 -> 1507: restart controller state.
+# 1507 -> 1516: checkpoints in memory.
+baseline_lines = 1516
 target_lines = 1000
 reason = "One nonlinear-runtime dispatcher keeps the solver branches reporting the same result contract; reduce the per-branch duplication rather than splitting the dispatcher."
 
@@ -304,9 +310,15 @@ recursive = true
 # 70561 -> 70600: the Landau operator as one dense product below 1536 slots.
 # 71059 -> 71071: collision_operator = "none" switches collisions off.
 # 71071 -> 71162: timed progress lines on every run path, a still-running line, per-ky scan lines.
-# 71162 -> 71229: restart controller state.
-# 71229 -> 71250: checkpoints in memory.
-baseline = 71250
+# 71162 -> 71252: geometry.model = "mirror", the paraxial mirror cell.
+# 71252 -> 71269: growth guard startup transient.
+# 71269 -> 71376: minimum resolution.
+# 71376 -> 71382: a process scan and an unused state_sharding say so.
+# 71382 -> 71439: device memory check.
+# 71439 -> 71528: rejected steps and chain residual.
+# 71528 -> 71598: restart controller state.
+# 71598 -> 71619: checkpoints in memory.
+baseline = 71619
 target = 45000
 
 [[line_budget_policy.counts]]
@@ -334,9 +346,15 @@ recursive = true
 # 59330 -> 59416: collision_operator = "none" ignores nu (linear, nonlinear, split, IMEX, kinetic electrons).
 # 59472 -> 59516: fake-clock test of the timed progress lines and the still-running line.
 # 59516 -> 59571: VMEX checkout discovery under both directory names.
-# 59571 -> 59743: restart controller state.
-# 59743 -> 59902: checkpoints in memory.
-baseline = 59902
+# 59571 -> 59712: paraxial mirror geometry, interchange growth and example 15 smoke.
+# 59712 -> 59820: growth guard startup transient.
+# 59820 -> 60113: minimum resolution.
+# 60113 -> 60134: a process scan names its work before it waits.
+# 60134 -> 60298: device memory check.
+# 60298 -> 60597: rejected steps and chain residual.
+# 60597 -> 60769: restart controller state.
+# 60769 -> 60928: checkpoints in memory.
+baseline = 60928
 target = 35000
 
 [[line_budget_policy.counts]]

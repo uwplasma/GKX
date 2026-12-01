@@ -32,6 +32,7 @@ from gkx.solvers.time_explicit import (
     FIXED_DT_CFL_WARN_RATIO,
     _laguerre_velocity_max,
 )
+from gkx.case_paths import warn_below_minimum_resolution
 from gkx.config import (
     LAWSON_CAP_OVER_BOUND,
     LAWSON_DRIFT_SHARE,
@@ -1139,6 +1140,8 @@ def _run_once(
         result, G_final = _run_final_state(cfg, ctx, policy, status=status)
         return replace(result, integrator=cfg.time.method), G_final
 
+    if cfg.time.state_sharding:
+        status("state_sharding unused: it needs a fixed step and diagnostics off")
     used, first = method or cfg.time.method, ctx
     controller: dict[str, Any] = {}
     while True:
@@ -1296,6 +1299,7 @@ def run_runtime_nonlinear(
     initial_state: Any = None,
     initial_dt: float | None = None,
     _progress: tuple[float, float] | None = None,
+    warn_resolution: bool = True,
 ) -> Any:
     """Run a nonlinear point using the unified runtime config path.
 
@@ -1339,6 +1343,13 @@ def run_runtime_nonlinear(
         status=status,
         sharded=plan is not None or cfg.time.state_sharding is not None,
     )
+    if warn_resolution:
+        warn_below_minimum_resolution(
+            Nl=Nl,
+            Nm=Nm,
+            Nz=int(ctx.grid.z.size),
+            moments=getattr(ctx.params, "moments", None),
+        )
     if method == "auto":
         method = cfg.time.method
     ctx = replace(ctx, progress=_progress)

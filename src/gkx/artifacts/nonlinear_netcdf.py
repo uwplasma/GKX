@@ -8,6 +8,7 @@ from typing import Any, Mapping
 
 import numpy as np
 
+from gkx.diagnostics_contract import step_status_payload
 from gkx.artifacts.io import _ensure_parent, _netcdf_bundle_base
 from gkx.artifacts.io import (
     _resolve_restart_path,
@@ -852,6 +853,9 @@ def _write_diagnostics_group(
 ) -> None:
     """Write scalar, species, resolved, and split nonlinear diagnostics."""
     diag_group = root.createGroup("Diagnostics")
+    diag_group.setncatts(
+        {k: v for k, v in step_status_payload(diag).items() if v is not None}
+    )
     native_dt = getattr(diag, "dt_t", None)
     if native_dt is not None:
         native_dt = np.asarray(native_dt, dtype=np.float64)

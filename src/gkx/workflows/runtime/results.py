@@ -11,6 +11,7 @@ from collections.abc import Sequence
 
 from gkx.diagnostics.modes import ModeSelection
 from gkx.diagnostics import SimulationDiagnostics
+from gkx.diagnostics_contract import step_status_payload
 from gkx.terms.config import FieldState
 from gkx.solvers.linear.implicit import (
     implicit_solve_payload,
@@ -311,6 +312,7 @@ class RuntimeNonlinearResult(_ResultArtifacts):
             "window_tmin": saturation.get("window_tmin"),
             "window_tmax": saturation.get("window_tmax"),
             **implicit_solve_payload(self.implicit_solve),
+            **step_status_payload(self.diagnostics),
         }
 
     def to_dataset(self) -> dict[str, Any]:
