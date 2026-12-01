@@ -300,7 +300,8 @@ recursive = true
 # 70561 -> 70600: the Landau operator as one dense product below 1536 slots.
 # 71059 -> 71071: collision_operator = "none" switches collisions off.
 # 71071 -> 71162: timed progress lines on every run path, a still-running line, per-ky scan lines.
-baseline = 71162
+# 71162 -> 71179: growth guard sums excess over samples.
+baseline = 71179
 target = 45000
 
 [[line_budget_policy.counts]]
@@ -327,7 +328,8 @@ recursive = true
 # 59330 -> 59386: --node-chunk test splitting and the wide-group coverage check.
 # 59330 -> 59416: collision_operator = "none" ignores nu (linear, nonlinear, split, IMEX, kinetic electrons).
 # 59472 -> 59516: fake-clock test of the timed progress lines and the still-running line.
-baseline = 59516
+# 59516 -> 59624: growth guard sums excess over samples.
+baseline = 59624
 target = 35000
 
 [[line_budget_policy.counts]]
