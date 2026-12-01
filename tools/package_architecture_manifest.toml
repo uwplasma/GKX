@@ -56,7 +56,8 @@ recursive = true
 # replace sixteen flat solvers_* modules; 128 -> 129: the saturated-window heat flux and sheared
 # transport drivers leave solvers/nonlinear/diagnostics.py for solvers/nonlinear/transport_window.py;
 # 129 -> 130: gkx.case_paths (deck-relative overrides, field-line length checks).
-baseline = 130
+# 130 -> 131: gkx/__main__.py so that python -m gkx runs the CLI.
+baseline = 131
 target = 45
 
 [[topology_policy.counts]]
@@ -281,7 +282,8 @@ recursive = true
 # 70615 -> 70657: Wg growth guard on fixed-step runs.
 # 70615 -> 70624: restart files keep the run's precision.
 # 70615 -> 70640: t_max is the end time of a resumed run.
-baseline = 70719
+# 70605 -> 70658: geometry.equilibrium_file, user cache directory, validate checks the equilibrium file.
+baseline = 70772
 target = 45000
 
 [[line_budget_policy.counts]]

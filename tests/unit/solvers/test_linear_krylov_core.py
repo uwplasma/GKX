@@ -11,6 +11,7 @@ origin marker below.
 from __future__ import annotations
 
 from dataclasses import replace
+from gkx.compilation_cache import user_cache_directory
 from gkx.config import CycloneBaseCase, GridConfig
 from gkx.core_grid import build_spectral_grid
 from gkx.geometry import SAlphaGeometry
@@ -2609,7 +2610,7 @@ def _use_cached_vmec_eik(runtime, *, finest: bool = False):
     if runtime.geometry.vmec_file is None:
         pytest.skip("VMEC integration requires a source equilibrium")
     stem = Path(runtime.geometry.vmec_file).stem.removeprefix("wout_")
-    matches = tuple((_ROOT / ".cache/gkx/vmec_eik").glob(f"{stem}_*.eik.nc"))
+    matches = tuple(user_cache_directory("vmec_eik").glob(f"{stem}_*.eik.nc"))
     if not matches:
         pytest.skip("VMEC integration needs its backend or a generated eik cache")
     fixture = (max if finest else min)(matches, key=lambda path: path.stat().st_size)
@@ -2626,7 +2627,7 @@ def _use_cached_vmec_eik(runtime, *, finest: bool = False):
 def _generated_vmec_eik(runtime, tmp_path):
     """Generate this runtime's own geometry from its wout, never reuse a cache entry.
 
-    ``.cache/gkx/vmec_eik`` holds whatever earlier runs generated, keyed on the wout's
+    The user cache ``vmec_eik`` holds whatever earlier runs generated, keyed on the wout's
     mtime and the whole request, so a cached fixture is some other deck's geometry
     and the dominant eigenpair of some of them does not certify.
     """
