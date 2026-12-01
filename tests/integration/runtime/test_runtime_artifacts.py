@@ -2878,3 +2878,17 @@ def test_write_json_accepts_numpy_scalars_and_rejects_other_objects(tmp_path) ->
     assert json.loads(path.read_text()) == {"saturated": False, "mean": 7.2}
     with pytest.raises(TypeError, match="object is not JSON serializable"):
         _write_json(path, {"bad": object()})
+
+
+def test_restart_controller_step_is_optional(tmp_path: Path) -> None:
+    """The restart file carries the controller's next step; files without it load as before."""
+
+    from gkx.artifacts.io import load_netcdf_restart_dt
+
+    path = tmp_path / "old.restart.nc"
+    _write_restart_G(path, np.zeros((1, 2, 2, 3, 4, 4, 2)))
+    assert load_netcdf_restart_dt(path) is None
+    assert load_netcdf_restart_dt(tmp_path / "state.bin") is None
+    with Dataset(path, "a") as root:
+        root.createVariable("dt_next", "f8", ())[:] = 0.1234567890123
+    assert load_netcdf_restart_dt(path) == 0.1234567890123
