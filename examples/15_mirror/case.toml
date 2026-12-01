@@ -1,0 +1,52 @@
+schema_version = 1
+
+# Ion-temperature-gradient interchange in a paraxial axisymmetric mirror: a straight
+# axis, B = B0 [1 + (R - 1) sin^2(z / 2 z0)] with mirror ratio R = 4, one cell of
+# length 2 pi z0 = 2 pi a from throat to throat, periodic in z (a closed chain of
+# identical cells; no end losses). Kinetic ions, adiabatic electrons, a/L_T = 6, no
+# density gradient. At ky rho_i = 0.1, (Nl, Nm) = (4, 12) is within 2% of (6, 16)
+# and 16 points along z agree with 32 to 1e-5.
+# Starts from examples/common_input.toml: the species, geometry, grid, resolution and horizon
+# below are the case; a departure from its stepper or end-damping choice has its own comment.
+
+[[species]]
+name = "ion"
+tprim = 6.0  # a/L_Ti
+fprim = 0.0  # a/L_n
+nu = 0.0
+
+[grid]
+Nx = 1  # radial points = kx modes; 1 = the single kx = 0 mode, right for a linear run
+Ny = 16  # binormal points: ky rows 0 to 0.25 in steps of 0.05; [run] ky picks one
+Nz = 16  # unused while ntheta is set
+boundary = "periodic"  # one mirror cell, periodic in z; s_hat = 0, so nothing is linked
+y0 = 20.0  # ky spacing 1/y0 = 0.05
+ntheta = 16  # points along the cell
+nperiod = 1  # one cell, z/z0 from -pi to pi
+
+[time]
+# Off: a periodic cell has no ends to damp.
+damp_ends_rate = 0.0
+# No dt or method: the time solver (run.py uses it for phi(z)) takes the CFL
+# controller's step; the deck's solver is the eigensolver.
+t_max = 200.0  # about 11 e-folds at ky 0.1
+
+[geometry]
+model = "mirror"
+mirror_ratio = 4.0  # B_max / B_min = B(throat) / B(midplane)
+z0 = 1.0  # cell length / 2 pi, in a; gradpar = 1 / z0
+rhoc = 0.2  # radius of the flux tube at the midplane, in a
+
+[physics]
+linear = true
+nonlinear = false
+adiabatic_electrons = true
+
+[terms]
+hyperdiffusion = 0.0
+
+[run]
+ky = 0.1  # k_y rho_i
+Nl = 4  # Laguerre moments (v_perp)
+Nm = 12  # Hermite moments (v_par)
+solver = "krylov"  # eigensolver
