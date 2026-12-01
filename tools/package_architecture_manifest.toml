@@ -316,7 +316,8 @@ recursive = true
 # 64850 -> 58713: measured; four copy-pasted test pairs become parametrizations.
 # 64850 -> 58728: measured; the sharded call-graph tests share one parametrization.
 # 59330 -> 59348: recorded CFL margins are the runtime's.
-baseline = 59348
+# 59348 -> 59480: CFL margin audit recomputes wout-free decks.
+baseline = 59480
 target = 35000
 
 [[line_budget_policy.counts]]
