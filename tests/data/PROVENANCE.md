@@ -58,4 +58,4 @@ KBM `69844003...`.
 ## Literature constants
 
 `tests/support/literature.py` holds published scalars. Each carries its citation (paper, table or equation, page) and
-was read from the page image of the paper in `gkx_handoff/papers/`. Nothing in it comes from a figure.
+was read from the page image of the paper's PDF. Nothing in it comes from a figure.
