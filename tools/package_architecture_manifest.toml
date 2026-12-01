@@ -57,7 +57,8 @@ recursive = true
 # transport drivers leave solvers/nonlinear/diagnostics.py for solvers/nonlinear/transport_window.py;
 # 129 -> 130: gkx.case_paths (deck-relative overrides, field-line length checks).
 # 130 -> 131: gkx/__main__.py so that python -m gkx runs the CLI.
-baseline = 131
+# 131 -> 132: gkx/solvers/scaled_resolvent.py, the resolvent of a scaled fixed matrix.
+baseline = 132
 target = 45
 
 [[topology_policy.counts]]
@@ -300,7 +301,8 @@ recursive = true
 # 70561 -> 70600: the Landau operator as one dense product below 1536 slots.
 # 71059 -> 71071: collision_operator = "none" switches collisions off.
 # 71071 -> 71162: timed progress lines on every run path, a still-running line, per-ky scan lines.
-baseline = 71162
+# 71162 -> 71247: the resolvent of a scaled fixed matrix.
+baseline = 71247
 target = 45000
 
 [[line_budget_policy.counts]]
@@ -328,7 +330,8 @@ recursive = true
 # 59330 -> 59416: collision_operator = "none" ignores nu (linear, nonlinear, split, IMEX, kinetic electrons).
 # 59472 -> 59516: fake-clock test of the timed progress lines and the still-running line.
 # 59516 -> 59571: VMEX checkout discovery under both directory names.
-baseline = 59571
+# 59571 -> 59750: tests of the resolvent of a scaled fixed matrix.
+baseline = 59750
 target = 35000
 
 [[line_budget_policy.counts]]
