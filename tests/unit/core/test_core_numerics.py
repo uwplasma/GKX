@@ -3,6 +3,7 @@ from __future__ import annotations
 from support.helpers import patch_runtime, uniform_moments
 
 import io
+import math
 import dataclasses
 import subprocess
 import sys
@@ -43,6 +44,7 @@ from gkx.core_grid import (
 )
 from gkx.core_ky_layout import rows_for_layout
 from gkx.callbacks import (
+    _PROGRESS_LAST,
     _PROGRESS_START,
     _emit_progress,
     _format_duration,
@@ -571,6 +573,7 @@ def test_gkx3_workflow_contracts_delegate_to_existing_owners(
 
 # Progress callback contracts.
 def test_emit_progress_reports_one_based_step_once(monkeypatch) -> None:
+    monkeypatch.setitem(_PROGRESS_LAST, "wall", float("-inf"))
     buf = io.StringIO()
     monkeypatch.setattr(buf, "flush", lambda: buf.write("<flushed>"))
     with redirect_stdout(buf):
@@ -683,6 +686,7 @@ def test_emit_progress_handles_time_variants_and_metric_labels(monkeypatch) -> N
     ticks = iter([10.0, 12.0])
     monkeypatch.setattr("gkx.callbacks.time.perf_counter", lambda: next(ticks))
     _PROGRESS_START.clear()
+    monkeypatch.setitem(_PROGRESS_LAST, "wall", float("-inf"))
 
     first = io.StringIO()
     with redirect_stdout(first):
@@ -703,6 +707,49 @@ def test_emit_progress_handles_time_variants_and_metric_labels(monkeypatch) -> N
     assert "t=2" in second_out
     assert "/0" not in second_out
     assert "eta=00:01" in second_out
+
+
+def test_progress_lines_are_timed_by_the_wall_clock_not_the_step(monkeypatch) -> None:
+    """A linear run prints about once per interval, with a growth rate, and a quiet
+    reporter beats with its last message instead of staying silent."""
+    from gkx.workflows.runtime.chunks import ProgressReporter
+
+    now = [100.0]
+    monkeypatch.setattr("gkx.callbacks.time.perf_counter", lambda: now[0])
+    monkeypatch.setitem(_PROGRESS_LAST, "wall", float("-inf"))
+    _PROGRESS_START.clear()
+    out = io.StringIO()
+    with redirect_stdout(out):
+        for k in range(9):  # one callback per 0.5 s, amplitude growing as exp(0.1 t)
+            now[0] = 100.0 + 0.5 * k
+            t = 5.0 * k
+            _emit_progress(
+                k,
+                9,
+                0.0,
+                0.0,
+                math.exp(0.1 * t),
+                1.0,
+                t,
+                45.0,
+                ("|phi|_max", "|n|_max"),
+            )
+    lines = out.getvalue().strip().splitlines()
+    assert [line.split()[1] for line in lines] == ["step=1/9", "step=5/9", "step=9/9"]
+    assert "gamma~--" in lines[0] and "gamma~0.1" in lines[1]
+
+    seen: list[str] = []
+    rep = ProgressReporter(seen.append, interval=2.0, clock=lambda: now[0])
+    rep("assembling blocks")
+    now[0] += 4.0
+    rep.beat()
+    assert seen == ["assembling blocks"]  # the callbacks printed 4 s ago: not idle
+    now[0] += 3.0
+    rep.beat()
+    assert seen[-1].endswith("still running: assembling blocks")
+    rep.close()
+    rep.beat()
+    assert len(seen) == 2
 
 
 # Configuration contracts.
