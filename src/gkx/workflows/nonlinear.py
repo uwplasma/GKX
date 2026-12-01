@@ -326,7 +326,7 @@ def _prepare_context(
     if getattr(params, "mu_vperp_max", None) is not None:
         raise NotImplementedError("[run] mu_vperp_max is linear only")
     terms = build_runtime_term_config(cfg)
-    status(end_damping_status(params, grid, cfg.grid.boundary))
+    status(end_damping_status(params, grid, grid.boundary))
     ky_index, kx_index = _select_nonlinear_mode_indices(
         grid,
         ky_target=ky_target,

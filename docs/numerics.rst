@@ -609,6 +609,61 @@ separated from collisional and collisionless damping.
 .. [BPL19] M. Barnes, F. I. Parra, M. Landreman, J. Comput. Phys. 391, 365 (2019).
 .. [PDJ10] M. J. Pueschel, T. Dannert, F. Jenko, Comput. Phys. Commun. 181, 1428 (2010).
 
+.. _open-boundary:
+
+Open field-line ends
+--------------------
+
+``boundary = "open"`` ends a zero-shear field line at two absorbing walls. A
+Fourier :math:`z` cannot represent an end, and an absorbing layer is not one: its
+loss time is set by the layer, not by the transit. GKX instead streams along
+characteristics. With :math:`H` the non-adiabatic moments (:math:`G` plus the
+gyroaveraged field terms on :math:`m = 0, 1`), streaming is
+:math:`\partial_t G = -k_\parallel v_t A\,\partial_z H` with :math:`A` the
+truncated Hermite ladder, :math:`A_{m,m+1} = \sqrt{m+1}`. :math:`A` is the
+Jacobi matrix of the Hermite polynomials, so :math:`A = V\,\mathrm{diag}(x_k)\,V^T`
+with :math:`x_k` the :math:`N_m` Gauss-Hermite nodes [GW69]_, and
+:math:`W = V^T H` is :math:`h` at the discrete velocities :math:`x_k`, each moving
+at :math:`k_\parallel v_t x_k`. Each :math:`W_k` gets the third-order
+upwind-biased difference; ghost cells on its inflow side hold zero (nothing
+enters), on its outflow side a quadratic extrapolation (second-order one-sided
+upwind at the last point). The :math:`N_z` points are cell centres; the walls are
+half a cell outside, :math:`L = N_z\,\Delta z`. Laguerre index and species are
+spectators. No end damping is applied.
+
+What it is. For free streaming the result is exact outflow up to the
+discretization: a uniform Maxwellian keeps
+:math:`N(t)/N_0 = \mathrm{erf}(a) - (1 - e^{-a^2})/(a\sqrt\pi)`,
+:math:`a = L/(\sqrt 2\,k_\parallel v_t t)`, which :math:`N_m` moments reproduce
+as the :math:`N_m`-point Gauss-Hermite rule (error :math:`\propto 1/N_m`, from the
+kink of :math:`|v|`); smooth profiles converge at second order in
+:math:`\Delta z`; nothing returns. The free energy
+:math:`\sum|G|^2/2 + \sum Q|\phi|^2/2` can only decrease: the wall flux is
+:math:`-\tfrac12 k_\parallel v_t \sum_k x_k |W_k|^2` over the outgoing nodes.
+
+What it is not. The wall keeps :math:`h` of the incoming velocities zero; there
+is no sheath potential yet, and the background is a Maxwellian (:math:`\delta f`).
+That is the linear response of an open flux tube in the collisional,
+gas-dynamic regime: no Pastukhov potential, no loss-cone modes. The condition is
+not transparent to collective waves: an ion-acoustic pulse with Boltzmann
+electrons (:math:`T_i/T_e = 0.1`) leaves about a quarter of its amplitude
+behind, mostly reflected. The flux-surface average :math:`\langle\phi\rangle` of
+Boltzmann electrons is not applied (an open line has no flux surface).
+Refused on ``open``: nonzero shear and non-twisting tubes, :math:`|k_z|`
+hypercollisions and the reflectionless Hermite closure, implicit and IMEX
+streaming and their preconditioners, sharded and parallel routes; a deck is
+also refused electromagnetic fields. Conducting-sheath walls follow the
+logical-sheath idea [PPBC93]_ as used in gyrokinetic open-field-line codes
+[SHSH17]_, gyromoment sheath conditions [FMR23]_ and moment-basis kinetic
+boundary conditions [ODHU15]_; the wall closure
+(:func:`gkx.operators.linear.open_boundary.wall_inflow`) is where they plug in.
+
+.. [GW69] G. H. Golub, J. H. Welsch, Math. Comp. 23, 221 (1969).
+.. [PPBC93] S. E. Parker, R. J. Procassini, C. K. Birdsall, B. I. Cohen, J. Comput. Phys. 104, 41 (1993).
+.. [SHSH17] E. L. Shi, G. W. Hammett, T. Stoltzfus-Dueck, A. Hakim, J. Plasma Phys., doi:10.1017/S002237781700037X (2017); arXiv:1702.03052.
+.. [FMR23] B. J. Frei, J. Mencke, P. Ricci, Phys. Plasmas, doi:10.1063/5.0167997 (2023); arXiv:2307.04562.
+.. [ODHU15] J. T. Omotani, B. D. Dudson, E. Havlickova, M. Umansky, J. Nucl. Mater., doi:10.1016/j.jnucmat.2014.10.040 (2015); arXiv:1405.6236.
+
 De-aliasing and hyperdiffusion
 ------------------------------
 

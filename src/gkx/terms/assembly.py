@@ -30,6 +30,7 @@ from gkx.operators.linear.dissipation import (
 )
 from gkx.operators.linear.params import _check_positive
 from gkx.operators.linear.streaming import _linked_fft_apply
+from gkx.operators.linear.open_boundary import open_streaming
 from gkx.terms.linear_terms import (
     diamagnetic_contribution,
     drift_contributions,
@@ -422,6 +423,10 @@ def _streaming_contribution(
     rhs_fields: _RHSFields,
     hermite_window: HermiteWindow | None = None,
 ) -> jnp.ndarray:
+    if getattr(cache, "open_ends", False):
+        return open_streaming(
+            rhs_fields.H, cache, species, scalars, weights, hermite_window
+        )
     return linked_streaming_contribution(
         G,
         phi=rhs_fields.fields.phi,

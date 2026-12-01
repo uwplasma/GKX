@@ -36,8 +36,15 @@ def effective_boundary(
     zero_shat: bool = False,
     threshold: float = ZERO_SHAT_THRESHOLD,
 ) -> str:
-    """Return the effective boundary after zero-shear promotion."""
+    """Return the effective boundary after zero-shear promotion.
 
+    ``"open"`` is never promoted; it needs zero shear.
+    """
+
+    if boundary == "open":
+        if not zero_shear_enabled(s_hat, zero_shat=zero_shat, threshold=threshold):
+            raise ValueError("boundary = 'open' needs zero magnetic shear")
+        return boundary
     if zero_shear_enabled(s_hat, zero_shat=zero_shat, threshold=threshold):
         return "periodic"
     return str(boundary)
