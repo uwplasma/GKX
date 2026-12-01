@@ -391,8 +391,9 @@ Resolution
 - Per species. A kinetic-electron deck that names no resolution gives the
   ions and the electrons their own counts; see `Velocity space per species`_.
   A resolution named in ``[run]`` or on the call applies to both species as
-  given. Electrons need about 48 Hermite moments: at (4, 8) the collisional
-  TEM rate is 0.183, against 0.239 at (4, 16) and 0.2587 converged. Leave
+  given. Electrons need about 48 Hermite moments: with ``lenard_bernstein``
+  collisions the collisional TEM rate is 0.183 at (4, 8) and 0.239 at (4, 16),
+  and the converged ``landau`` rate is 0.2587. Leave
   ``Nl`` and ``Nm`` unset, or give the electrons their own ``[[species]]
   Nl``/``Nm``.
 - Perpendicular. Nonlinear production runs use 64-96 points in
