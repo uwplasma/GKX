@@ -265,16 +265,17 @@ towards the formula as velocity space is resolved). The research path adds colli
 every operator relaxes the residual to about 0.006 at :math:`\nu a/v_{ti}=0.05`
 (:doc:`validation`).
 
-15. Closed mirror
------------------
+15. Mirror
+----------
 
 .. code-block:: bash
 
-   pip install vmex
-   python examples/15_closed_mirror/run.py
+   gkx examples/15_mirror/case.toml
+   python examples/15_mirror/run.py
 
-VMEX solves a zero-current racetrack with two straight mirror legs; GKX takes
-one closed field line through ``gkx.geometry.from_vmex_mirror`` and prints the
-linear ITG growth rate and frequency per :math:`k_y`, next to the drive-free
-floor of the same operator. :ref:`closed-mirror-geometry` states what the
-geometry assumes.
+A paraxial mirror cell with mirror ratio 4 (:ref:`mirror-geometry`) and an ion
+temperature gradient. The growth rate follows the interchange estimate
+:math:`k_y\sqrt{2(a/L_T)\langle c_v\rangle}` to 3% for
+:math:`k_y\rho_i\le0.15` (0.057 at 0.1); with a uniform field or the gradient
+reversed it is at most 0.006. The mode peaks at the midplane, where the curvature
+is unfavourable.

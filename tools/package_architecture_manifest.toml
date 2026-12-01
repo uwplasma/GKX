@@ -158,7 +158,8 @@ path = "config.py"
 # 1200 -> 1214: [[species]] keys and values checked at load.
 # 1214 -> 1224: geometry values checked at load.
 # 1224 -> 1225: time.compact_modes.
-baseline_lines = 1225
+# 1225 -> 1229: geometry.mirror_ratio and its load-time check.
+baseline_lines = 1229
 target_lines = 1200
 reason = "Each deck dataclass checks its own values at construction, so the load-time checks sit beside the fields they check."
 

@@ -10,6 +10,7 @@ import numpy as np
 
 from gkx.config import GeometryConfig, GridConfig
 from gkx.geometry.analytic import (
+    MirrorGeometry,
     SAlphaGeometry,
     SlabGeometry,
     ZERO_SHAT_THRESHOLD,
@@ -29,6 +30,7 @@ __all__ = [
     "FluxTubeGeometryLike",
     "GeometryConfig",
     "GridConfig",
+    "MirrorGeometry",
     "SAlphaGeometry",
     "SlabGeometry",
     "ZERO_SHAT_THRESHOLD",
@@ -45,7 +47,9 @@ __all__ = [
     "zero_shear_enabled",
 ]
 
-FluxTubeGeometryLike = SAlphaGeometry | SlabGeometry | FluxTubeGeometryData
+FluxTubeGeometryLike = (
+    SAlphaGeometry | SlabGeometry | MirrorGeometry | FluxTubeGeometryData
+)
 
 
 def build_flux_tube_geometry(cfg: GeometryConfig) -> FluxTubeGeometryLike:
@@ -56,6 +60,8 @@ def build_flux_tube_geometry(cfg: GeometryConfig) -> FluxTubeGeometryLike:
         return SAlphaGeometry.from_config(cfg)
     if model in {"slab"}:
         return SlabGeometry.from_config(cfg)
+    if model == "mirror":
+        return MirrorGeometry.from_config(cfg)
     if model in {
         "imported-netcdf",
         "imported-nc",
@@ -73,7 +79,7 @@ def build_flux_tube_geometry(cfg: GeometryConfig) -> FluxTubeGeometryLike:
         return load_imported_geometry_netcdf(cfg.geometry_file)
     raise ValueError(
         "geometry.model must be one of "
-        "{'s-alpha', 'slab', 'imported-netcdf', 'imported-eik', 'vmec-eik', 'desc-eik'}"
+        "{'s-alpha', 'slab', 'mirror', 'imported-netcdf', 'imported-eik', 'vmec-eik', 'desc-eik'}"
     )
 
 

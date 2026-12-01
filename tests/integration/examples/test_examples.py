@@ -62,7 +62,7 @@ SMOKE_OUTPUTS: dict[str, tuple[str, str]] = {
     "12_restart_and_analysis/run.py": ("summary.json", "restart_and_analysis.png"),
     "13_advanced_time_stepping/run.py": ("summary.json", "advanced_steppers.png"),
     "14_zonal_flows/run.py": ("summary.json", "zonal_flows.png"),
-    "15_closed_mirror/run.py": ("summary.json", "closed_mirror.png"),
+    "15_mirror/run.py": ("summary.json", "mirror.png"),
 }
 
 # Editable constants turned down for the smoke run (name -> Python expression).
@@ -90,7 +90,7 @@ SMOKE_KNOBS: dict[str, dict[str, str]] = {
     "11_parallel_scan/run.py": {"KY": "[0.2, 0.3]"},
     "10_vmex_optimization/run.py": {"MPOL": "3", "NS": "7", "MAX_NFEV": "2"},
     "12_restart_and_analysis/run.py": {"STEPS_PER_LEG": "40"},
-    "15_closed_mirror/run.py": {"KY_INDICES": "(1,)"},
+    "15_mirror/run.py": {"KY": "[0.1]"},
 }
 
 # Scripts that cannot run in a bounded CPU lane (reason, or a callable that
@@ -99,7 +99,6 @@ SMOKE_SKIPS: dict[str, object] = {
     "02_linear_stellarator/run.py": lambda: _needs_vmex_or_wout(QHS_WOUT, QA_WOUT),
     "04_nonlinear_stellarator/run.py": _needs_vmex_or_wout,
     "10_vmex_optimization/run.py": _needs_vmex,
-    "15_closed_mirror/run.py": _needs_vmex,
 }
 
 
@@ -234,7 +233,7 @@ def test_gallery_layout_matches_the_numbered_groups():
         "12_restart_and_analysis",
         "13_advanced_time_stepping",
         "14_zonal_flows",
-        "15_closed_mirror",
+        "15_mirror",
     ]
     extra = {p.name for p in EXAMPLES.iterdir() if p.is_dir()} - set(GROUPS)
     # vmec/ holds the shared VMEC input decks, reference_inputs/ the every-key decks;

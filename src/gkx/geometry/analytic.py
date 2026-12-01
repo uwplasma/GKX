@@ -7,6 +7,7 @@ Boozer, and imported field-line data live in :mod:`gkx.geometry.flux_tube`.
 from __future__ import annotations
 
 from dataclasses import dataclass
+from functools import partial
 from typing import Protocol, cast
 
 import jax
@@ -433,3 +434,79 @@ class SlabGeometry:
         return jnp.zeros(
             (ky0.shape[0], kx0.shape[0], theta0.shape[0]), dtype=theta0.dtype
         )
+
+
+@partial(
+    jax.tree_util.register_dataclass,
+    data_fields=["mirror_ratio", "z0", "rhoc"],
+    meta_fields=["kperp2_bmag", "bessel_bmag_power"],
+)
+@dataclass(frozen=True)
+class MirrorGeometry(_SpectralGeometryMixin):
+    r"""Paraxial axisymmetric vacuum mirror around a straight axis.
+
+    One cell, throat to throat, spans :math:`\theta\in[-\pi,\pi)`, i.e.
+    :math:`z = z_0\theta`, with on-axis field
+    :math:`b = B/B_0 = 1 + (R-1)\sin^2(\theta/2)` (midplane minimum
+    :math:`B_0`, throat :math:`RB_0`). Lengths are in :math:`L_{ref}=a`,
+    :math:`B_{ref}=B_0`. Flux conservation :math:`\psi = Br^2/2` gives the line
+    :math:`r = r_0 b^{-1/2}`, :math:`r_0` = ``rhoc``. With :math:`x\propto\psi`,
+    :math:`y=-r_0\varphi`, :math:`B = B_0\nabla x\times\nabla y` and
+    :math:`|\nabla x|^2=|\nabla y|^2=b`, :math:`\nabla x\cdot\nabla y=0`
+    (no shear). The paraxial vacuum field
+    :math:`B_r=-rB'/2,\ B_z=B-r^2B''/4` has
+    :math:`\kappa_r = \partial_\perp\ln B = r[3(B'/B)^2/4 - B''/(2B)]`,
+    so ``cv = gb`` :math:`= (b\times\kappa)\cdot\nabla y/b
+    = r_0 g^2[b''/(2b^2) - 3b'^2/(4b^3)]` with :math:`g = 1/z_0` and
+    :math:`'=d/d\theta`: positive (unfavourable) at the midplane, negative
+    near the throats (Post, Nucl. Fusion 27, 1579 (1987); Ryutov et al.,
+    Phys. Plasmas 18, 092301 (2011)). The periodic cell is one cell of a
+    closed chain of identical mirrors; end losses are not modelled.
+    """
+
+    mirror_ratio: float = 1.0
+    z0: float = 1.0
+    rhoc: float = 0.5
+    kperp2_bmag: bool = True
+    bessel_bmag_power: float = 0.0
+    s_hat = alpha = epsilon = 0.0
+    q = R0 = B0 = drift_scale = 1.0
+    source_model = "mirror"
+
+    @staticmethod
+    def from_config(cfg: GeometryConfig) -> "MirrorGeometry":
+        return MirrorGeometry(
+            mirror_ratio=cfg.mirror_ratio,
+            z0=1.0 if cfg.z0 is None else cfg.z0,
+            rhoc=cfg.rhoc,
+            kperp2_bmag=cfg.kperp2_bmag,
+            bessel_bmag_power=cfg.bessel_bmag_power,
+        )
+
+    def _b(self, theta: jnp.ndarray) -> tuple[jnp.ndarray, jnp.ndarray, jnp.ndarray]:
+        half = 0.5 * (self.mirror_ratio - 1.0)
+        b = 1.0 + half * (1.0 - jnp.cos(theta))
+        return b, half * jnp.sin(theta), half * jnp.cos(theta)
+
+    def bmag(self, theta: jnp.ndarray) -> jnp.ndarray:
+        return self._b(theta)[0]
+
+    def gradpar(self) -> float:
+        return 1.0 / self.z0
+
+    def bgrad(self, theta: jnp.ndarray) -> jnp.ndarray:
+        b, db, _ = self._b(theta)
+        return db / (self.z0 * b)
+
+    def metric_coeffs(
+        self, theta: jnp.ndarray
+    ) -> tuple[jnp.ndarray, jnp.ndarray, jnp.ndarray]:
+        b = self._b(theta)[0]
+        return b, jnp.zeros_like(b), b
+
+    def drift_coeffs(
+        self, theta: jnp.ndarray
+    ) -> tuple[jnp.ndarray, jnp.ndarray, jnp.ndarray, jnp.ndarray]:
+        b, db, d2b = self._b(theta)
+        cv = self.rhoc / self.z0**2 * (d2b / (2 * b**2) - 0.75 * db**2 / b**3)
+        return cv, cv, jnp.zeros_like(cv), jnp.zeros_like(cv)
