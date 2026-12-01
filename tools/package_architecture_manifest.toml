@@ -270,8 +270,8 @@ recursive = true
 # 70561 -> 70576: VMEC ntheta counts the whole line.
 # 70576 -> 70586: a VMEC line with under 16 points per turn warns.
 # 70561 -> 70580: [[species]] keys and values checked at load.
-# 70605 -> 70695: timed progress lines on every run path, a still-running line, per-ky scan lines.
-baseline = 70695
+# 70605 -> 70696: timed progress lines on every run path, a still-running line, per-ky scan lines.
+baseline = 70696
 target = 45000
 
 [[line_budget_policy.counts]]

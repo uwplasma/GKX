@@ -14,6 +14,7 @@ _PROGRESS_START: dict[str, float] = {}
 _PROGRESS_LAST: dict[str, float] = {"wall": -math.inf, "t": 0.0, "amp": 0.0}
 _PROGRESS_INTERVAL = 2.0  # seconds between printed lines; the host drops the rest
 _TARGET_PROGRESS_UPDATES = 1000
+_MIN_PROGRESS_STRIDE = 8  # a host callback on every step costs 50% on a GPU
 
 
 def _format_duration(seconds: float) -> str:
@@ -32,7 +33,7 @@ def progress_update_stride(
 
     steps_i = max(int(steps), 1)
     target_i = max(int(target_updates), 1)
-    return max((steps_i + target_i - 1) // target_i, 1)
+    return max((steps_i + target_i - 1) // target_i, _MIN_PROGRESS_STRIDE)
 
 
 def should_emit_progress(
@@ -44,7 +45,7 @@ def should_emit_progress(
     steps_i = jnp.maximum(jnp.asarray(steps, dtype=jnp.int32), 1)
     step_i = idx_i + 1
     target_i = jnp.asarray(max(int(target_updates), 1), dtype=jnp.int32)
-    stride = jnp.maximum((steps_i + target_i - 1) // target_i, 1)
+    stride = jnp.maximum((steps_i + target_i - 1) // target_i, _MIN_PROGRESS_STRIDE)
     return (step_i == 1) | (step_i == steps_i) | ((step_i % stride) == 0)
 
 
