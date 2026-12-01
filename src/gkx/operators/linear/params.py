@@ -548,7 +548,7 @@ BLOCK_COLLISION_MODELS: tuple[str, ...] = ("landau", "sugama", "improved_sugama"
 def collisions_off(operator: str | None) -> bool:
     """Return whether ``collision_operator`` names no collision operator at all."""
 
-    return str(operator).strip().lower() == "none"
+    return operator is not None and str(operator).strip().lower() == "none"
 
 
 def collision_model_for(operator: str) -> str:
