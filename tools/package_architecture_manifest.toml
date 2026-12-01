@@ -283,7 +283,8 @@ recursive = true
 # 70615 -> 70624: restart files keep the run's precision.
 # 70615 -> 70640: t_max is the end time of a resumed run.
 # 70605 -> 70658: geometry.equilibrium_file, user cache directory, validate checks the equilibrium file.
-baseline = 70772
+# 70643 -> 70645: a named (Nl, Nm) is not replaced by the per-species fallback.
+baseline = 70774
 target = 45000
 
 [[line_budget_policy.counts]]
