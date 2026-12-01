@@ -66,8 +66,9 @@ path = "tests"
 pattern = "*.py"
 recursive = true
 # 30 -> 29: test_reference_comparison_tools.py removed with the portfolio and holdout gate it tested.
-baseline = 29
-target = 29
+# 29 -> 40: one test file per verification step of the plan's packages 1 and 2 (target raised by the owner).
+baseline = 40
+target = 40
 
 [[topology_policy.counts]]
 name = "tool_python_files"
@@ -235,7 +236,8 @@ path = "workflows/nonlinear.py"
 # 1422 -> 1428: Wg growth guard on fixed-step runs.
 # 1422 -> 1437: saturation check on the absolute time axis of a resumed run.
 # 1422 -> 1423: time.compact_modes, the kept-mode explicit step.
-baseline_lines = 1460
+# 1460 -> 1466: minimum resolution.
+baseline_lines = 1466
 target_lines = 1000
 reason = "One nonlinear-runtime dispatcher keeps the solver branches reporting the same result contract; reduce the per-branch duplication rather than splitting the dispatcher."
 
@@ -303,7 +305,8 @@ recursive = true
 # 71071 -> 71162: timed progress lines on every run path, a still-running line, per-ky scan lines.
 # 71162 -> 71252: geometry.model = "mirror", the paraxial mirror cell.
 # 71252 -> 71269: growth guard startup transient.
-baseline = 71269
+# 71269 -> 71376: minimum resolution.
+baseline = 71376
 target = 45000
 
 [[line_budget_policy.counts]]
@@ -333,7 +336,8 @@ recursive = true
 # 59516 -> 59571: VMEX checkout discovery under both directory names.
 # 59571 -> 59712: paraxial mirror geometry, interchange growth and example 15 smoke.
 # 59712 -> 59820: growth guard startup transient.
-baseline = 59820
+# 59820 -> 60113: minimum resolution.
+baseline = 60113
 target = 35000
 
 [[line_budget_policy.counts]]
