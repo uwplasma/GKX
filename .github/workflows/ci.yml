@@ -293,7 +293,7 @@ jobs:
     # holds the files that need four logical CPU devices.
     if: github.event_name != 'pull_request' || !github.event.pull_request.draft
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 25
     strategy:
       fail-fast: false
       matrix:
@@ -371,8 +371,11 @@ jobs:
           fi
           # pytest-cov, unlike ``coverage run``, also traces the xdist workers
           # and combines them into the one data file named by COVERAGE_FILE.
-          python -m pytest -o addopts= -q --maxfail=1 --disable-warnings \
-            -m "not slow" --cov=gkx --cov-report= --durations=25 \
+          # A test still running after 10 minutes dumps every thread's stack,
+          # so a hang names its test before the job limit cancels the group.
+          python -m pytest -o addopts= -o faulthandler_timeout=600 -q \
+            --maxfail=1 --disable-warnings -m "not slow" --cov=gkx \
+            --cov-report= --durations=0 --durations-min=1 \
             -n "$workers" --dist load ${{ matrix.tests }}
 
       - name: Package coverage shard data
