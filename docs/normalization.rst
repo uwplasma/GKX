@@ -68,7 +68,7 @@ gyrokinetic scaling:
 .. math::
 
    \tilde{\phi} = \frac{e \phi}{T_i}, \qquad
-   \tilde{\omega} = \frac{\omega}{v_{th}/L_r}.
+   \tilde{\omega} = \frac{\omega}{v_{th}/L_{ref}}.
 
 Here :math:`v_{th} = \sqrt{T/m}`, not :math:`\sqrt{2T/m}`, and correspondingly
 :math:`\rho = \sqrt{T m}/|q|` (``gkx.operators.linear.params``). GX uses the
