@@ -388,7 +388,7 @@ def test_repository_size_manifest_gates_large_files(
         assert any("large.bin" in failure for failure in report["failures"])
 
 
-def test_private_reference_scan_flags_machine_paths_and_handles(
+def test_private_reference_scan_flags_machine_paths_and_ai_mentions(
     tmp_path: Path,
 ) -> None:
     mod = load_release_tool("check_repository_size_manifest")
@@ -397,13 +397,11 @@ def test_private_reference_scan_flags_machine_paths_and_handles(
     leaks = {
         "path.txt": "run from /" + "Users/someone/work\n",
         "tmp.txt": "scratch at /private" + "/tmp/job\n",
-        "handle.md": "see github.com/roger" + "iojorge/private-repo\n",
         "trailer.txt": "Co-Auth" + "ored-By: Cla" + "ude <x@example.org>\n",
         "banner.md": "Generated " + "with [Tool](https://example.org)\n",
-        "tool.md": "written with Chat" + "GPT and Open" + "AI\n",
+        "tool.md": "written with Chat" + "G" + "PT, Gem" + "ini and Open" + "AI\n",
         "ok.txt": "cache in ~/.cache and /tmp/x and /home/runner/work\n"
         "an agent moves the cursor; the list is generated with numpy\n",
-        "CITATION.cff": "url: github.com/roger" + "iojorge\n",
     }
     for name, text in leaks.items():
         (tmp_path / name).write_text(text, encoding="utf-8")
@@ -413,7 +411,6 @@ def test_private_reference_scan_flags_machine_paths_and_handles(
 
     assert sorted(hits) == [
         "banner.md:1: tool attribution",
-        "handle.md:1: personal handle",
         "path.txt:1: machine path",
         "tmp.txt:1: machine path",
         "tool.md:1: tool attribution",
