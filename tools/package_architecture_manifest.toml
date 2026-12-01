@@ -317,7 +317,8 @@ recursive = true
 # 64850 -> 58713: measured; four copy-pasted test pairs become parametrizations.
 # 64850 -> 58728: measured; the sharded call-graph tests share one parametrization.
 # 59330 -> 59380: run provenance and the resolved deck.
-baseline = 59380
+# 59380 -> 59382: run provenance and the resolved deck.
+baseline = 59382
 target = 35000
 
 [[line_budget_policy.counts]]
