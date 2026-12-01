@@ -6,6 +6,7 @@ from dataclasses import dataclass, replace
 from importlib import metadata
 import json
 import os
+import shlex
 import sys
 from pathlib import Path
 from typing import Any
@@ -82,6 +83,13 @@ def _package_version(name: str) -> str:
         return "not installed"
 
 
+def _loadavg() -> list[float] | None:
+    try:
+        return [float(v) for v in os.getloadavg()]
+    except (AttributeError, OSError):  # Windows has no load average
+        return None
+
+
 def run_provenance(wall_seconds: float | None = None) -> dict[str, Any]:
     """Software, device and call record of one run.
 
@@ -92,7 +100,11 @@ def run_provenance(wall_seconds: float | None = None) -> dict[str, Any]:
     import jax
 
     home = str(Path.home())
-    argv = [Path(sys.argv[0]).name, *(a.replace(home, "~") for a in sys.argv[1:])]
+    mask = home not in ("", "/")  # HOME=/ would turn every slash into "~"
+    argv = [
+        Path(sys.argv[0]).name,
+        *(a.replace(home, "~") if mask else a for a in sys.argv[1:]),
+    ]
     devices = jax.devices()
     return {
         "gkx_version": __version__,
@@ -102,9 +114,9 @@ def run_provenance(wall_seconds: float | None = None) -> dict[str, Any]:
         "jax_enable_x64": bool(jax.config.jax_enable_x64),
         "device_kind": str(devices[0].device_kind),
         "device_count": len(devices),
-        "command": " ".join(argv),
+        "command": shlex.join(argv),
         "wall_seconds": None if wall_seconds is None else float(wall_seconds),
-        "loadavg": [float(v) for v in os.getloadavg()],
+        "loadavg": _loadavg(),
     }
 
 

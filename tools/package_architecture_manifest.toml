@@ -292,7 +292,8 @@ recursive = true
 # 70615 -> 70861: time.compact_modes, the kept-mode step for every operator and stepper, on by default.
 # 70561 -> 70600: the Landau operator as one dense product below 1536 slots.
 # 71059 -> 71179: run provenance and the resolved deck.
-baseline = 71179
+# 71179 -> 71192: provenance edge cases.
+baseline = 71192
 target = 45000
 
 [[line_budget_policy.counts]]
@@ -318,7 +319,8 @@ recursive = true
 # 64850 -> 58728: measured; the sharded call-graph tests share one parametrization.
 # 59330 -> 59380: run provenance and the resolved deck.
 # 59380 -> 59382: run provenance and the resolved deck.
-baseline = 59382
+# 59382 -> 59643: provenance edge cases.
+baseline = 59643
 target = 35000
 
 [[line_budget_policy.counts]]

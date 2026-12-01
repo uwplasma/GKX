@@ -269,9 +269,13 @@ the trace.
 same physics values bit for bit on CPU. The summary's ``provenance`` block, and
 the root attributes of ``<base>.out.nc``, record the GKX, JAX, jaxlib and
 SOLVAX versions, ``jax_enable_x64``, the device kind and count, the command
-line (home directory written ``~``), the wall time and ``os.getloadavg()``.
-Neither the user name nor the host name is recorded. The command, wall time and
-load differ between two runs of the same deck.
+line (shell-quoted, home directory written ``~``, ``--set`` values as typed, so
+do not pass a secret there), the wall time of this call (all checkpoint chunks
+of it) and ``os.getloadavg()`` (absent where the platform has none). Neither
+the user name nor the host name is recorded, but the resolved deck holds
+absolute paths. A rerun into the same folder, or a restart, overwrites the
+resolved deck and the attributes with those of the latest call. The command,
+wall time and load differ between two runs of the same deck.
 
 To re-render a saved bundle later, or to look at a GX run with the same
 command:
