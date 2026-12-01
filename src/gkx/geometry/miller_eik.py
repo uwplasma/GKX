@@ -11,11 +11,10 @@ from pathlib import Path
 from gkx.geometry.imported_miller import (
     generate_miller_eik_internal,
 )
+from gkx.compilation_cache import user_cache_directory
 from gkx.config import RuntimeConfig
 
 
-_REPO_ROOT = Path(__file__).resolve().parents[3]
-_DEFAULT_CACHE_DIR = _REPO_ROOT / ".cache" / "gkx" / "miller_eik"
 _MILLER_EIK_CACHE_VERSION = 2
 
 
@@ -102,7 +101,7 @@ def default_miller_eik_output_path(
     digest = hashlib.sha256(
         json.dumps(payload, sort_keys=True).encode("utf-8")
     ).hexdigest()[:16]
-    return _DEFAULT_CACHE_DIR / f"miller_{digest}.eiknc.nc"
+    return user_cache_directory("miller_eik") / f"miller_{digest}.eiknc.nc"
 
 
 def generate_runtime_miller_eik(
