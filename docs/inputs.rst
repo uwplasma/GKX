@@ -20,7 +20,9 @@ Resolution and time-step defaults
   ``Nl`` (Laguerre) and ``Nm`` (Hermite), the fallback is
   ``(Nl, Nm) = (12, 24)`` for linear runs and ``(4, 8)`` for nonlinear runs;
   a deck with kinetic electrons gets per-species counts instead (see
-  :ref:`per-species-moments`). Set both explicitly for any result you report.
+  :ref:`per-species-moments`). Set both explicitly for any result you report;
+  with kinetic electrons a named pair applies to the electrons too, so set
+  their counts in ``[[species]]``.
 - ky layout. ``[grid] ky_layout = "half"`` (default) stores the ``1 + Ny // 2``
   non-negative rows; ``"full"`` stores the two-sided ``ky`` axis of length
   ``Ny`` (``gkx.core_ky_layout``). Results do not depend on the choice: they
@@ -1098,9 +1100,9 @@ prints ``species moments: ion 12 x 32, electron 6 x 48`` beside ``moments``.
 *Fallback.* A deck with two kinetic species whose thermal speeds differ by
 a factor of 4 or more (kinetic electrons) that names no ``Nl`` or ``Nm``, in
 ``[run]``, on the call or in a species table, takes per-species counts: linear
-ions (12, 32) and electrons (6, 48); nonlinear ions (4, 8) and electrons (4, 48). The rule keys on the resolved pair being the generic fallback, so
-naming exactly (12, 24) (linear) or (4, 8) (nonlinear) is read as naming none;
-name any other pair, or any species count, to turn it off. The evidence is in
+ions (12, 32) and electrons (6, 48); nonlinear ions (4, 8) and electrons (4, 48). A pair named in
+``[run]`` or on the call, (4, 8) included, is used as given for every species
+and turns the rule off, as does any species count. The evidence is in
 :doc:`guidance`.
 
 *What a count changes.* A species keeps its moments below its counts; the ones

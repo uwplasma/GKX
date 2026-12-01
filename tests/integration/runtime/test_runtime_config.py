@@ -1111,7 +1111,7 @@ def test_case_validation_collects_every_disagreement() -> None:
         "nonzero terms.hypercollisions",
         "time.dt must be positive",
         "time.t_max must be positive",
-        "vmec_file",
+        "geometry.equilibrium_file",
     ):
         assert fragment in str(err.value)
 
