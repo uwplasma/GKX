@@ -2244,7 +2244,7 @@ _CFL_MARGIN_MEASURED: dict[str, float] = {
     # seed stage's (0.65x the linear bound) and is not what this audit is about.
     "benchmarks/cases/secondary_slab.toml": 0.13,
     "benchmarks/cases/cyclone_nonlinear_short.toml": 2.29,
-    "benchmarks/cases/kbm_nonlinear.toml": 0.60,
+    "benchmarks/cases/kbm_nonlinear.toml": 0.60,  # electrons (4, 48); 0.19 at (4, 8)
     "benchmarks/cases/kbm_nonlinear_seed.toml": 0.60,
     "benchmarks/cases/kbm_nonlinear_short.toml": 0.60,
     "benchmarks/cases/kbm_nonlinear_short_lockin.toml": 0.60,
