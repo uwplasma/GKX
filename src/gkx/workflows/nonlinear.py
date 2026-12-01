@@ -490,24 +490,37 @@ def _saturation_stop_condition(
     # The chunked route records one diagnostic sample per step.
     if not ctx.adaptive_chunked and int(ctx.steps) < _MIN_SATURATION_STEPS:
         return None
-    t_max, t_min = float(cfg.time.t_max), cfg.time.saturation_t_min
+    t_max = float(cfg.time.t_max) if ctx.progress is None else ctx.progress[1]
+    t_min = cfg.time.saturation_t_min
     if t_min is not None and t_min > t_max:
         warnings.warn(
             f"[time] saturation_t_min={t_min:g} exceeds t_max={t_max:g}; "
             "the saturated verdict is only possible within the last 5% of t_max",
             stacklevel=2,
         )
-    return _saturation_check(cfg)
+    return _saturation_check(cfg, ctx.progress)
 
 
-def _saturation_check(cfg: RuntimeConfig) -> Callable[[Any, Any, bool], dict[str, Any]]:
+def _saturation_check(
+    cfg: RuntimeConfig, progress: tuple[float, float] | None = None
+) -> Callable[[Any, Any, bool], dict[str, Any]]:
+    """Saturation check on the run's absolute time axis.
+
+    A resumed segment passes ``progress = (t_start, t_end)``: its samples are
+    shifted by ``t_start`` and the floor and shortest window follow ``t_end``,
+    as in an uninterrupted run. Only the segment's own samples are assessed.
+    """
+
     sat = SaturationStopConfig(
         rel_sem=float(cfg.time.saturation_rel_sem),
         drift_rel=float(cfg.time.saturation_drift_rel),
     )
     if cfg.time.saturation_t_min is not None:
         sat = replace(sat, t_min=float(cfg.time.saturation_t_min))
-    return make_saturation_check(sat, float(cfg.time.t_max))
+    if progress is None:
+        return make_saturation_check(sat, float(cfg.time.t_max))
+    check = make_saturation_check(sat, progress[1])
+    return lambda t, q, final: check(np.asarray(t) + progress[0], q, final)
 
 
 def _resolve_auto_stepper(
@@ -792,7 +805,9 @@ def _run_chunked_diagnostics(
         progress=progress,
         # Progress lines report the detector's verdict even when the run is
         # not set to stop at saturation.
-        monitor=_saturation_check(cfg) if progress and stop_condition is None else None,
+        monitor=_saturation_check(cfg, ctx.progress)
+        if progress and stop_condition is None
+        else None,
         # Opt-in disk spill for runs whose strided diagnostics still outgrow host
         # RAM. Off by default because it trades wall time for peak memory; set
         # GKX_CHUNK_SPILL_DIR to a path to turn it on.
