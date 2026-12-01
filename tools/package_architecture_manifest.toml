@@ -323,8 +323,8 @@ recursive = true
 # Progress reporter regressions fit the main test baseline.
 # 64850 -> 58713: measured; four copy-pasted test pairs become parametrizations.
 # 64850 -> 58728: measured; the sharded call-graph tests share one parametrization.
-# 59330 -> 59413: collision_operator = "none" ignores nu (linear, nonlinear, split, IMEX, kinetic electrons).
-baseline = 59413
+# 59330 -> 59416: collision_operator = "none" ignores nu (linear, nonlinear, split, IMEX, kinetic electrons).
+baseline = 59416
 target = 35000
 
 [[line_budget_policy.counts]]
