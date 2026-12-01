@@ -2512,19 +2512,24 @@ def test_collisionless_free_energy_is_conserved_without_drive(mode, vperp_max):
     geom = SAlphaGeometry(q=1.4, s_hat=0.8, epsilon=0.18, R0=2.77778)
     em = mode == "apar"
     bp = mode == "bpar"
-    params = LinearParams(
-        rho=1.0,
-        kpar_scale=float(geom.gradpar()),
-        hypercollisions_const=0.0,
-        hypercollisions_kz=0.0,
-        damp_ends_rate=0.0,
-        beta=beta if (em or bp) else 0.0,
-        fapar=1.0 if em else 0.0,
-        mu_vperp_max=vperp_max,
+    # ``collision_operator = "none"`` with nu > 0 and the collision term on:
+    # it zeroes the rates, so the run is collisionless.
+    params = params_for_collision_operator(
+        LinearParams(
+            rho=1.0,
+            kpar_scale=float(geom.gradpar()),
+            nu=0.3,
+            hypercollisions_const=0.0,
+            hypercollisions_kz=0.0,
+            damp_ends_rate=0.0,
+            beta=beta if (em or bp) else 0.0,
+            fapar=1.0 if em else 0.0,
+            mu_vperp_max=vperp_max,
+        ),
+        "none",
     )
     terms = LinearTerms(
         diamagnetic=0.0,
-        collisions=0.0,
         hypercollisions=0.0,
         end_damping=0.0,
         apar=1.0 if em else 0.0,
@@ -2866,6 +2871,8 @@ def test_operator_names_select_models_exactly() -> None:
     )
     for name in ("landau", "lenard_bernstein", "not_a_sugama_variant", None):
         assert params_for_collision_operator(base, name) is base
+    off = params_for_collision_operator(replace(base, _nu_ei=(0.0, 0.2)), " None ")
+    assert float(off.nu) == 0.0 and off._nu_ei is None
     assert collision_model_for("coulomb") == "landau"
 
 

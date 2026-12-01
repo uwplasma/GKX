@@ -66,8 +66,7 @@ path = "tests"
 pattern = "*.py"
 recursive = true
 # 30 -> 29: test_reference_comparison_tools.py removed with the portfolio and holdout gate it tested.
-# 29 -> 30: test_checkpoint_in_memory.py beside test_restart_controller_state.py.
-baseline = 30
+baseline = 29
 target = 29
 
 [[topology_policy.counts]]
@@ -162,6 +161,13 @@ path = "config.py"
 baseline_lines = 1225
 target_lines = 1200
 reason = "Each deck dataclass checks its own values at construction, so the load-time checks sit beside the fields they check."
+
+[[complexity_policy.exceptions]]
+path = "workflows/runtime/startup.py"
+# 1200 -> 1203: collision_operator = "none" zeroes the species rates and the collision term.
+baseline_lines = 1203
+target_lines = 1200
+reason = "The runtime builds LinearParams and LinearTerms from the deck in one place, so every solver path sees the same collision switch."
 
 [[complexity_policy.exceptions]]
 path = "solvers/nonlinear/imex.py"
@@ -295,9 +301,9 @@ recursive = true
 # 70643 -> 70645: a named (Nl, Nm) is not replaced by the per-species fallback.
 # 70615 -> 70861: time.compact_modes, the kept-mode step for every operator and stepper, on by default.
 # 70561 -> 70600: the Landau operator as one dense product below 1536 slots.
-# 71059 -> 71129: dt_next in the restart file.
-# 71129 -> 71150: checkpoint chunks hand state and step over in memory.
-baseline = 71150
+# 71059 -> 71071: collision_operator = "none" switches collisions off.
+# 71071 -> 71141: dt_next in the restart file.
+baseline = 71141
 target = 45000
 
 [[line_budget_policy.counts]]
@@ -322,9 +328,9 @@ recursive = true
 # 64850 -> 58713: measured; four copy-pasted test pairs become parametrizations.
 # 64850 -> 58728: measured; the sharded call-graph tests share one parametrization.
 # 59330 -> 59386: --node-chunk test splitting and the wide-group coverage check.
-# 59386 -> 59555: dt_next in the restart file.
-# 59555 -> 59714: checkpoint chunks hand state and step over in memory.
-baseline = 59714
+# 59330 -> 59416: collision_operator = "none" ignores nu (linear, nonlinear, split, IMEX, kinetic electrons).
+# 59472 -> 59641: dt_next in the restart file.
+baseline = 59641
 target = 35000
 
 [[line_budget_policy.counts]]
