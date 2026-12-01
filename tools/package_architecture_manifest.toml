@@ -272,7 +272,8 @@ recursive = true
 # 70576 -> 70586: a VMEC line with under 16 points per turn warns.
 # 70561 -> 70580: [[species]] keys and values checked at load.
 # 70561 -> 70571: geometry values checked at load.
-baseline = 70615
+# 70605 -> 70616: vanishing parallel gradient refused.
+baseline = 70626
 target = 45000
 
 [[line_budget_policy.counts]]
