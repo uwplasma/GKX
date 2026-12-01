@@ -70,6 +70,11 @@ from gkx.workflows.runtime.chunks import (
     run_adaptive_runtime_chunk_loop,
 )
 from gkx.workflows.runtime.commands import run_linear_case, run_nonlinear_case
+from gkx.workflows.runtime.diagnostic_arrays import (
+    concat_runtime_diagnostics,
+    slice_runtime_diagnostics,
+    stride_runtime_diagnostics,
+)
 from gkx.config import (
     PARALLEL_STRATEGIES,
     RuntimeCollisionConfig,
@@ -3085,6 +3090,73 @@ def test_adaptive_chunk_loop_rejected_count_edge_cases(chunks, expected) -> None
     # A second run (a restart) starts its own count: nothing carries over.
     again = _count_rejected([_chunk_with_dt([0.2, 0.4], [0.2, 0.2], 3.0)])
     assert int(again.rejected_steps) == 0
+
+
+def _with_status(times, rejected, residual):
+    return replace(_diag(times), rejected_steps=rejected, chain_residual=residual)
+
+
+@pytest.mark.parametrize(
+    "transform",
+    [
+        lambda d: slice_runtime_diagnostics(d, 2),
+        lambda d: stride_runtime_diagnostics(d, stride=2),
+        lambda d: concat_runtime_diagnostics([d]),
+    ],
+    ids=["slice", "stride", "concat"],
+)
+def test_runtime_diagnostics_transforms_keep_the_step_status(transform) -> None:
+    out = transform(_with_status([0.1, 0.2, 0.3, 0.4], 3, 2.0e-3))
+    assert (int(out.rejected_steps), float(out.chain_residual)) == (3, 2.0e-3)
+
+
+@pytest.mark.parametrize(
+    ("chunks", "expected"),
+    [
+        # Checkpoint chunks of one run: counts add, the worst residual stands.
+        ([(2, 1.0e-9), (3, 2.0e-3)], (5, 2.0e-3)),
+        ([(2, 2.0e-3), (3, 1.0e-9)], (5, 2.0e-3)),
+        # A history loaded from a file carries neither: only this leg is reported.
+        ([(None, None), (3, 2.0e-3)], (3, 2.0e-3)),
+        ([(None, None), (None, None)], (None, None)),
+        # A residual that is NaN in any chunk is NaN for the run.
+        ([(1, float("nan")), (1, 1.0e-9)], (2, float("nan"))),
+    ],
+)
+def test_concatenated_chunks_add_rejected_steps_and_keep_the_worst_residual(
+    chunks, expected
+) -> None:
+    out = concat_runtime_diagnostics(
+        [_with_status([0.1 * (i + 1)], *pair) for i, pair in enumerate(chunks)]
+    )
+    rejected, residual = expected
+    assert out.rejected_steps == rejected
+    if residual is None:
+        assert out.chain_residual is None
+    elif np.isnan(residual):
+        assert np.isnan(out.chain_residual)
+    else:
+        assert out.chain_residual == pytest.approx(residual)
+
+
+def test_a_single_chunk_run_keeps_the_chain_residual_through_the_terminal_slice() -> (
+    None
+):
+    # The only chunk reaches t_max, so it is sliced at the terminal sample; the
+    # residual measured when the factor was built must survive the slice.
+    result = run_adaptive_runtime_chunk_loop(
+        integrate_chunk=lambda _p, _r: (
+            np.asarray([0.2, 0.4]),
+            _with_status([0.2, 0.4, 0.6], None, 2.0e-3),
+            np.asarray([1.0]),
+            FieldState(phi=np.asarray([1.0 + 0.0j])),
+        ),
+        t_max=0.4,
+        chunk_steps=4,
+        label="test",
+    )
+    assert float(result.diagnostics.chain_residual) == pytest.approx(2.0e-3)
+    assert int(result.diagnostics.rejected_steps) == 0
 
 
 def test_adaptive_chunk_loop_gives_up_when_every_step_is_rejected() -> None:

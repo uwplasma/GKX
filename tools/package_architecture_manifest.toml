@@ -296,7 +296,8 @@ recursive = true
 # 70561 -> 70600: the Landau operator as one dense product below 1536 slots.
 # 71059 -> 71110: rejected steps and chain residual in the status.
 # 71110 -> 71119: rejected steps and chain residual in the status.
-baseline = 71119
+# 71119 -> 71144: step status survives slicing, striding and checkpoint chunks.
+baseline = 71144
 target = 45000
 
 [[line_budget_policy.counts]]
@@ -322,7 +323,8 @@ recursive = true
 # 64850 -> 58728: measured; the sharded call-graph tests share one parametrization.
 # 59330 -> 59425: rejected steps and chain residual in the status.
 # 59425 -> 59549: rejected steps and chain residual in the status.
-baseline = 59549
+# 59549 -> 59621: step status survives slicing, striding and checkpoint chunks.
+baseline = 59621
 target = 35000
 
 [[line_budget_policy.counts]]
