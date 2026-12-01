@@ -280,12 +280,14 @@ def test_ion_acoustic_pulse_travels_at_the_kinetic_sound_speed_and_reflects() ->
 
 
 def test_open_rhs_matches_the_spectral_rhs_away_from_the_walls() -> None:
-    """Every term, electromagnetic fields on (beta = 0.05): the open RHS of a
-    pulse far from the walls is the periodic one to third order in ``dz``.
+    """Every term, electromagnetic fields on (beta = 0.05), at variable
+    ``|B| = exp(0.3 sin z)``: the open RHS of a pulse far from the walls is the
+    periodic one to third order in ``dz``.
 
     Both routes stream the same ``H`` (``G`` plus the field terms on
-    ``m = 0, 1``); only the derivative differs. Measured relative differences
-    at ``Nz = 64, 128, 256``: 5.0e-3, 6.4e-4, 8.1e-5.
+    ``m = 0, 1``) and share the mirror term, so any ``b'(z) H`` part of streaming
+    that one route drops shows here as a difference that does not converge.
+    Measured relative differences at ``Nz = 64, 128, 256``: 4.8e-3, 6.2e-4, 7.9e-5.
     """
 
     params = replace(_params(), fprim=jnp.asarray([1.0]), tprim=jnp.asarray([3.0]))
@@ -301,6 +303,10 @@ def test_open_rhs_matches_the_spectral_rhs_away_from_the_walls() -> None:
             )
             cache = build_linear_cache(grid, SlabGeometry(), params, Nl=2, Nm=6)
             z = np.asarray(grid.z)
+            # kpar_scale = 1, so bgrad = d ln|B|/dz
+            cache = replace(
+                cache, bmag=jnp.exp(0.3 * jnp.sin(z)), bgrad=0.3 * jnp.cos(z)
+            )
             G = np.zeros((1, 2, 6, grid.ky.size, 1, Nz), complex)
             G[..., 1, 0, :] = coefficients[..., None] * np.exp(-0.5 * (z / 0.4) ** 2)
             rhs[boundary] = np.asarray(

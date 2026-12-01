@@ -354,8 +354,8 @@ recursive = true
 # 59820 -> 60113: minimum resolution.
 # 60113 -> 60134: a process scan names its work before it waits.
 # 60134 -> 60298: device memory check.
-# 60298 -> 60673: test_open_boundary.py, exact outflow, convergence, ion-acoustic exit, refusals; ion-acoustic reflection measured against a three-times longer line; example 17 smoke entry.
-baseline = 60673
+# 60298 -> 60679: test_open_boundary.py, exact outflow, convergence, ion-acoustic exit, refusals, interior RHS at variable |B|; ion-acoustic reflection measured against a three-times longer line; example 17 smoke entry.
+baseline = 60679
 target = 35000
 
 [[line_budget_policy.counts]]
