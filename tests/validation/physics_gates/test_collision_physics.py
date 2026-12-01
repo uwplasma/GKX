@@ -1095,6 +1095,7 @@ def test_collisionless_hermite_spectrum_is_purely_real() -> None:
     assert collisional.real.min() < -1.0e-3
 
 
+@pytest.mark.slow
 @_LANDAU_NEEDS_FLOAT64
 @pytest.mark.parametrize(
     ("te_over_ti", "guess", "gamma_tolerance", "omega_tolerance"),
@@ -1937,6 +1938,7 @@ def _demo_case(tmp_path):
     return deck
 
 
+@pytest.mark.slow
 @pytest.mark.parametrize("ky", [0.3, 0.4])
 def test_the_demo_reports_the_eigenvalue_of_the_case_it_builds(tmp_path, ky) -> None:
     from gkx.cli import DEFAULT_DEMO_SETTINGS
@@ -2294,8 +2296,13 @@ def test_landau_spitzer_harm_conductivity() -> None:
         assert abs(ratio - published) / published < 0.005, (charge, ratio)
 
 
-def test_landau_block_apply_equals_dense_and_is_differentiable_in_nu() -> None:
-    """The block-sparse runtime product equals the dense operator, e-i included."""
+@pytest.mark.parametrize("points", [(2, 1, 3), (4, 5, 6)])
+def test_landau_block_apply_equals_dense_and_is_differentiable_in_nu(points) -> None:
+    """The runtime product equals the dense operator, e-i included.
+
+    Six points are fewer than the 64 velocity slots, so the batched blocks
+    apply; 120 points take the assembled dense matrix.
+    """
 
     masses, temps = [1.0, 1.0 / 1836.0], [1.0, 3.0]
     blocks = linearized_landau_blocks(4, 8, masses, temps)
@@ -2306,7 +2313,7 @@ def test_landau_block_apply_equals_dense_and_is_differentiable_in_nu() -> None:
         pair * dense[1]
         + np.eye(2)[:, :, None, None] * np.sum(pair * dense[0], axis=1)[:, None]
     )
-    draws = np.random.default_rng(3).normal(size=(2, 2, 4, 8, 2, 1, 3))
+    draws = np.random.default_rng(3).normal(size=(2, 2, 4, 8, *points))
     state = jnp.asarray(draws[0] + 1j * draws[1])
     applied = apply_linearized_landau(
         state, blocks, nu=nu, density=jnp.ones(2), charge=charge
@@ -2577,18 +2584,19 @@ def test_collisions_relax_the_zonal_flow_to_the_same_residual(operator) -> None:
     ("operator", "gamma"),
     [
         ("landau", 0.2388),
-        ("sugama", 0.2371),
-        ("improved_sugama", 0.2371),
+        ("sugama", 0.2371),  # improved_sugama equals it to four digits
         ("lenard_bernstein", 0.2389),
     ],
 )
 def test_collisional_tem_growth_rate_by_operator(operator, gamma) -> None:
     """Kinetic-electron TEM (``benchmarks/cases/tem_collisional.toml``), ``k_y = 0.3``,
-    ``nu_e = 0.05``, ``(Nl, Nm) = (4, 8)``: every operator lowers the collisionless
+    ``nu_e = 0.05``, ``(Nl, Nm) = (4, 16)``: every operator lowers the collisionless
     0.2739 by 13% (14% for the Sugama models). The velocity space is far from
     converged for kinetic electrons -- the collisionless rate is 0.288, 0.306,
     0.321 at ``(6, 16)``, ``(8, 24)``, ``(12, 32)`` -- but the reduction is stable:
-    0.843 of the collisionless value at ``(6, 16)``, 0.872 at ``(4, 8)``."""
+    0.843 of the collisionless value at ``(6, 16)``, 0.872 at ``(4, 16)``.
+    The references were made at (4, 16): until the requested resolution was
+    honoured, an explicit (4, 8) ran kinetic electrons at (4, 16), later (4, 48)."""
 
     import gkx
 
@@ -2604,7 +2612,9 @@ def test_collisional_tem_growth_rate_by_operator(operator, gamma) -> None:
         ),
         time=dataclasses.replace(case.time, collision_operator=operator),
     )
-    run = gkx.solve(case, ky_target=0.3, Nl=4, Nm=8, solver="time", show_progress=False)
+    run = gkx.solve(
+        case, ky_target=0.3, Nl=4, Nm=16, solver="time", show_progress=False
+    )
     assert run.gamma == pytest.approx(gamma, rel=0.01)
     assert run.omega < 0.0  # electron diamagnetic direction
 
