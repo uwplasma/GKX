@@ -2005,6 +2005,8 @@ from gkx.operators.linear.collisions import (  # noqa: E402
     apply_linearized_landau,
     apply_multispecies_collision_moment_matrix,
 )
+from scipy.integrate import quad  # noqa: E402
+from scipy.special import erf  # noqa: E402
 from support.reference_physics import (  # noqa: E402
     drift_kinetic_improved_sugama_pair_matrices,
     drift_kinetic_sugama_pair_matrices,
@@ -2188,9 +2190,254 @@ def test_improved_sugama_keeps_the_h_theorem_at_equal_temperature() -> None:
     assert np.linalg.eigvalsh(weighted).max() < 1e-12 * scale
 
 
+_FACTORIAL = np.array([math.factorial(i) for i in range(16)], dtype=float)
+
+
+def _chandrasekhar(x: np.ndarray) -> np.ndarray:
+    """``G(x) = [erf(x) - x erf'(x)] / (2 x^2)``; a series below 0.5 avoids cancellation."""
+
+    x = np.maximum(np.asarray(x, dtype=float), 1e-30)
+    k = np.arange(16)
+    terms = (-1.0) ** k * x[..., None] ** (2 * k + 3) / (_FACTORIAL[k] * (2 * k + 3))
+    series = 2.0 / np.sqrt(np.pi) * terms.sum(-1) / x**2
+    direct = (erf(x) - 2.0 * x * np.exp(-(x**2)) / np.sqrt(np.pi)) / (2.0 * x**2)
+    return np.where(x < 0.5, series, direct)
+
+
+def _flow_rate_integrals(ratio: float, method: str) -> tuple[float, float, float]:
+    """Maxwellian averages ``<nu_D x^2>``, ``<nu_par x^2>``, ``<nu_par x^4>`` at ``nu = 1``.
+
+    ``x = v/v_ta``; the field species enters through ``y = ratio * x`` with
+    ``ratio = v_ta/v_tb``; ``nu_D = [erf(y) - G(y)]/x^3``, ``nu_par = 2 G(y)/x^3``;
+    the weight is ``(4/sqrt(pi)) x^2 e^{-x^2}``. ``method`` is ``"quad"`` (QUADPACK
+    on the half line) or ``"panels"`` (48-point Gauss-Legendre on geometric panels).
+    """
+
+    def integrand(x, power, kind):
+        y = ratio * x
+        rate = erf(y) - _chandrasekhar(y) if kind == "D" else 2 * _chandrasekhar(y)
+        return 4 / np.sqrt(np.pi) * x**2 * np.exp(-(x**2)) * x**power * rate / x**3
+
+    cases = (("D", 2), ("par", 2), ("par", 4))
+    if method == "quad":
+        return tuple(
+            quad(
+                lambda x, k=kind, p=power: float(integrand(np.asarray(x), p, k)),
+                0.0,
+                np.inf,
+                epsabs=1e-15,
+                epsrel=1e-13,
+                limit=400,
+            )[0]
+            for kind, power in cases
+        )
+    nodes, weights = np.polynomial.legendre.leggauss(48)
+    edges = np.concatenate([[0.0], np.geomspace(1e-5, 12.0, 160)])
+    lo, hi = edges[:-1, None], edges[1:, None]
+    x = (hi - lo) / 2 * nodes + (hi + lo) / 2
+    w = (hi - lo) / 2 * weights
+    return tuple(float(np.sum(w * integrand(x, power, kind))) for kind, power in cases)
+
+
+def _p1_test_rate(mass_ratio: float, temperature_ratio: float, method="quad") -> float:
+    """Momentum-relaxation matrix element of the test part on the P1 vector, ``nu_ab = 1``.
+
+    The Landau test operator is ``div_v [D . (grad f + (m_a/T_b) v f)]`` with
+    ``D_par = nu_par v^2/2`` along ``v`` and ``D_perp = nu_D v^2/2`` across it
+    (Helander & Sigmar, ch. 3). For ``f = F_a h`` and the P1 function ``h = x xi``
+    (``xi`` the pitch cosine) the quadratic form over ``<h^2> = <x^2>/3`` is the
+    pitch-angle part ``(2/3)<nu_D x^2>`` (``l(l+1)/2 = 1``), the energy-diffusion
+    part ``(1/3)<nu_par x^2>`` (``(dh/dx)^2 = xi^2``) and the friction mismatch
+    ``-(1 - T_a/T_b)(2/3)<nu_par x^4>``, which vanishes at equal temperatures.
+    """
+
+    ratio = math.sqrt(temperature_ratio / mass_ratio)
+    pitch, energy, drift = _flow_rate_integrals(ratio, method)
+    return -(2 / 3) * pitch - energy / 3 + (1 - temperature_ratio) * (2 / 3) * drift
+
+
+def test_flow_rate_quadrature_converges_and_matches_the_closed_forms() -> None:
+    """The reference integrals agree between two quadratures to 1e-12 and with closed forms.
+
+    Like species: ``nu_D + nu_par/2 = nu erf(x)/x^3``, so the rate is
+    ``(2/3)(4/sqrt(pi)) int x e^{-x^2} erf(x) dx = 2 sqrt(2) nu / (3 sqrt(pi))``.
+    Lorentz limit (``v_tb -> 0``): ``4 nu/(3 sqrt(pi))``.
+    """
+
+    for mass_ratio, temperature_ratio in ((1.0, 1.0), (1836.0, 0.3), (2.0, 0.5)):
+        first = _p1_test_rate(mass_ratio, temperature_ratio, "quad")
+        second = _p1_test_rate(mass_ratio, temperature_ratio, "panels")
+        assert first == pytest.approx(second, rel=1e-12)
+    assert _p1_test_rate(1.0, 1.0) == pytest.approx(
+        -2.0 * np.sqrt(2.0) / (3.0 * np.sqrt(np.pi)), rel=1e-12
+    )
+    assert _p1_test_rate(1e-9, 1.0) == pytest.approx(
+        -4.0 / (3.0 * np.sqrt(np.pi)), rel=1e-7
+    )
+
+
+@pytest.mark.parametrize(
+    "layout, model",
+    [((1, 2), "landau")]  # the Sugama blocks need (Nm - 1) + 2 (Nl - 1) >= 2
+    + [(layout, model) for layout in ((2, 4), (4, 8)) for model in BLOCK_MODELS],
+)
+def test_test_particle_flow_rate_is_the_deflection_plus_slowing_frequency(
+    layout, model
+) -> None:
+    """The like-species test part damps the P1 flow at ``2 sqrt(2) nu / (3 sqrt(pi))``.
+
+    With ``x = v/sqrt(2T/m)``, ``<g> = int g (4/sqrt(pi)) x^2 e^{-x^2} dx``, ``nu_D =
+    nu [erf(x) - G(x)]/x^3`` and ``nu_par = 2 nu G(x)/x^3`` (``G`` Chandrasekhar's),
+    the P1 vector ``h = x xi`` has ``<h^2> = <x^2>/3``, so the rate is the pitch-angle
+    part ``(2/3)<nu_D x^2>`` plus the energy-diffusion part ``(1/3)<nu_par x^2>``,
+    and the sum is ``(2/3)<nu erf(x)/x> = 2 sqrt(2) nu/(3 sqrt(pi)) = 0.5319 nu``.
+    The plan's ``<nu_D x^2>`` is the first part alone, 0.4008 nu: the code's element
+    is 1.3271 times it, which is not a convention constant; the second part closes
+    it to 1e-15 and is the test operator's own energy scattering.
+
+    ``nu`` is Xiao, Catto & Molvig (PoP 14, 032302 (2007), Eq. 23), ``4 pi n e^4 ln L
+    / (m^{1/2} (2T)^{3/2})``. The test part is the first member of
+    ``linearized_landau_pair_matrices``; the field part is the second, and
+    ``test + field`` annihilates the flow. The element is exact from
+    ``(N_l, N_m) = (1, 2)`` and is the same for all three block models.
+    """
+
+    nl, nm = layout
+    test, field = linearized_landau_pair_matrices(nl, nm, model=model)
+    flow = np.zeros(nl * nm)
+    flow[nl] = 1.0  # (p, j) = (1, 0)
+    assert flow @ test @ flow == pytest.approx(_p1_test_rate(1.0, 1.0), rel=1e-9)
+    assert np.abs((test + field) @ flow).max() < 1e-13
+
+
+@pytest.mark.parametrize("model", BLOCK_MODELS)
+@pytest.mark.parametrize(
+    "mass_ratio, temperature_ratio",
+    [m for m in MASS_TEMPERATURE_RATIOS if m[0] > 1e-3],
+)
+def test_test_particle_flow_rate_of_unlike_pairs(
+    model, mass_ratio, temperature_ratio
+) -> None:
+    """The same element for ``m_a/m_b`` and ``T_a/T_b`` away from one, ``nu_ab = 1``.
+
+    The field species enters through ``y = x v_ta/v_tb`` in ``erf`` and ``G`` while
+    the ``1/x^3`` stays that of species a (swapping them is a silent error); at
+    unequal temperatures the friction-mismatch term of ``_p1_test_rate`` appears.
+    """
+
+    test = linearized_landau_pair_matrices(
+        2, 4, mass_ratio, temperature_ratio, model=model
+    )[0]
+    flow = np.zeros(8)
+    flow[2] = 1.0
+    assert flow @ test @ flow == pytest.approx(
+        _p1_test_rate(mass_ratio, temperature_ratio), rel=1e-9
+    )
+
+
+@pytest.mark.parametrize(
+    "dtype, tolerance",
+    [
+        pytest.param(
+            np.float64,
+            1e-9,
+            marks=pytest.mark.skipif(
+                not jax.config.jax_enable_x64, reason="needs JAX_ENABLE_X64"
+            ),
+        ),
+        (np.float32, 1e-6),
+    ],
+)
+def test_runtime_flow_rate_of_two_species_follows_each_species_nu(
+    dtype, tolerance
+) -> None:
+    """Ions (m, T, n, Z) = (1, 1, 0.5, 2) and electrons (1/1836, 3, 1, -1) through the runtime.
+
+    Each species' ``nu_a = 4 pi n_a Z_a^4 e^4 ln L/(m_a^{1/2}(2T_a)^{3/2})`` is set
+    from the physical formula, and the rate of species a is ``sum_b nu_ab r(m_a/m_b,
+    T_a/T_b)`` with ``nu_ab = 4 pi n_b Z_a^2 Z_b^2 e^4 ln L/(m_a^{1/2}(2T_a)^{3/2})``
+    and ``r`` the quadrature element of the test part, whose field part is zeroed
+    here. ``nu = 0`` gives exactly zero. Float32 is held at 1e-6 (measured 2.5e-8, CPU).
+    """
+
+    mass, temp = np.array([1.0, 1.0 / 1836.0]), np.array([1.0, 3.0])
+    dens, charge = np.array([0.5, 1.0]), np.array([2.0, -1.0])
+    unit = 4 * np.pi * 15.0 / (np.sqrt(mass) * (2 * temp) ** 1.5)  # 4 pi e^4 lnL/...
+    pair = unit[:, None] * dens[None, :] * (charge[:, None] * charge[None, :]) ** 2
+    nu = unit * dens * charge**4
+    expected = np.array(
+        [
+            sum(
+                pair[a, b] * _p1_test_rate(mass[a] / mass[b], temp[a] / temp[b])
+                for b in range(2)
+            )
+            for a in range(2)
+        ]
+    )
+    blocks = linearized_landau_blocks(1, 2, mass, temp)
+    blocks = dataclasses.replace(
+        blocks, block_field=tuple(np.zeros_like(a) for a in blocks.block_field)
+    )
+    blocks = jax.tree_util.tree_map(
+        lambda a: a.astype(dtype) if np.issubdtype(a.dtype, np.floating) else a, blocks
+    )
+    state = np.zeros((2, 1, 2, 1, 1, 1), dtype=dtype)
+    state[:, 0, 1] = 1.0  # P1 in both species
+
+    def apply(frequency):
+        return apply_linearized_landau(
+            jnp.asarray(state),
+            blocks,
+            nu=jnp.asarray(frequency, dtype=dtype),
+            density=jnp.asarray(dens, dtype=dtype),
+            charge=jnp.asarray(charge, dtype=dtype),
+        )
+
+    assert np.asarray(apply(nu))[:, 0, 1, 0, 0, 0] == pytest.approx(
+        expected, rel=tolerance
+    )
+    assert np.all(np.asarray(apply(np.zeros(2))) == 0.0)
+
+
+def test_published_tables_carry_twice_the_flow_rate_of_gkx() -> None:
+    """Frei, Ernst & Ricci (2022) App. C is written in a unit half of GKX's ``nu``.
+
+    The published like-species P1 entry (C4) is ``-8 (sigma + 1)/(3 sqrt(pi))
+    (tau/(sigma + tau))^{3/2}`` = ``-4 sqrt(2)/(3 sqrt(pi))`` at ``sigma = tau = 1``;
+    the quadrature rate above is ``-2 sqrt(2)/(3 sqrt(pi))`` in GKX's ``nu`` (the
+    Lorentz and unlike-pair entries show the same ratio). The tables' frequency
+    unit is therefore ``nu_GKX/2 = 2 pi n e^4 ln L/(m^{1/2}(2T)^{3/2})``, that is
+    ``C = pi/sqrt(2) = 2.2214`` in the warning of the operator page. The
+    ``C = 2.3633`` quoted for Frei et al. differs from it by ``4 sqrt(2)/(3
+    sqrt(pi)) = 1.0639``, a normalization (time unit) that this test does not fix.
+    """
+
+    for mass_ratio, temperature_ratio in ((1.0, 1.0), (2.0, 0.5), (1e-12, 1.0)):
+        with jax.enable_x64(True):
+            table = np.asarray(
+                drift_kinetic_sugama_pair_matrices(
+                    jnp.asarray(mass_ratio, dtype=jnp.float64),
+                    jnp.asarray(temperature_ratio, dtype=jnp.float64),
+                )[0]
+            )
+        analytic = _p1_test_rate(mass_ratio, temperature_ratio)
+        assert table[2, 2] == pytest.approx(2.0 * analytic, rel=1e-9)
+
+
 @pytest.mark.parametrize("model", BLOCK_MODELS)
 def test_lorentz_electron_ion_momentum_relaxation_is_analytic(model) -> None:
-    """Electrons on infinitely heavy ions lose momentum at 4 nu / (3 sqrt(pi))."""
+    """Electrons on infinitely heavy ions lose momentum at 4 nu / (3 sqrt(pi)).
+
+    This is Braginskii's 1/tau_e with the same ``nu``. With ``nu_D(x) = nu/x^3``
+    in the Lorentz limit (``erf -> 1``, ``G -> 0``) the rate is
+    ``(2/3) <nu_D x^2>`` over the Maxwellian, ``= (2/3)(4/sqrt(pi)) nu
+    int_0^inf x e^{-x^2} dx = 4 nu / (3 sqrt(pi))``. For ``nu = 4 pi n e^4 ln L
+    / (m^{1/2} (2T)^{3/2})`` this is ``4 sqrt(2 pi) n e^4 ln L / (3 m^{1/2}
+    T^{3/2})``, which is Braginskii's ``1/tau_e`` for Z = 1 (Z enters as
+    ``n Z`` through ``nu_ei = Z nu_ee``). The like-species counterpart, and the
+    reason ``nu`` is Xiao, Catto & Molvig's, is
+    ``test_test_particle_flow_rate_is_the_deflection_plus_slowing_frequency``.
+    """
 
     test, _ = linearized_landau_pair_matrices(4, 8, 1.0e-12, 1.0, model=model)
     momentum = _invariant_vectors(4, 8)[1]

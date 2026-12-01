@@ -471,6 +471,14 @@ collisionality axis as the built-in Lenard-Bernstein term.
    use :math:`C = 2.3633`, and Frei, Hoffmann & Ricci (2022) use
    :math:`C = 0.7523`. Any comparison against a published figure must fix the
    convention first; it is the most common source of apparent agreement.
+   GKX's ``nu`` is the first one, :math:`4\pi n e^4\ln\Lambda/(m^{1/2}(2T)^{3/2})`
+   of Xiao, Catto & Molvig (2007): at operator level the like-species test part
+   damps the parallel flow at :math:`2\sqrt2\,\nu/(3\sqrt\pi)` and the
+   Lorentz electron-ion limit gives :math:`4\nu/(3\sqrt\pi)`, Braginskii's
+   :math:`1/\tau_e` (``test_test_particle_flow_rate_is_the_deflection_plus_slowing_frequency``,
+   ``test_lorentz_electron_ion_momentum_relaxation_is_analytic``). The tables of
+   Frei, Ernst & Ricci (2022) carry exactly twice GKX's matrix elements
+   (``test_published_tables_carry_twice_the_flow_rate_of_gkx``).
 
 Baseline Lenard-Bernstein model
 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
