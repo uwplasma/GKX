@@ -209,9 +209,13 @@ resolves the same name from Python:
      - ``sugama`` with the exact Landau matrix elements in the ``l = 1``
        heat-flux plane, any ``(Nl, Nm)``
      - Sugama et al. (2019); Frei, Ernst & Ricci (2022)
-   * - ``none``, ``lenard_bernstein``
+   * - ``lenard_bernstein``
      - Conserving diagonal Lenard-Bernstein/Dougherty relaxation
      - built in, described below
+   * - ``none``
+     - No collision operator: every species ``nu`` is ignored (hypercollisions
+       stay as configured)
+     - --
    * - ``coulomb``
      - Alias of ``landau``. The eight-moment table of Frei, Ernst & Ricci
        (2022), Eqs. (C9a)--(C9f), it replaced is the same operator with twice
@@ -221,14 +225,14 @@ resolves the same name from Python:
      - Gyrokinetic Coulomb retaining finite :math:`k_\perp`, one species
      - Frei, Ball, Hoffmann, Jorge, Ricci & Stenger (2021), Eqs. (3.47)--(3.50)
 
-``landau``, ``sugama``, ``improved_sugama``, ``none`` and ``lenard_bernstein``
+``landau``, ``sugama``, ``improved_sugama`` and ``lenard_bernstein``
 are applied inside the linear RHS from the cache, so every solver path
 (fixed-step, CFL-controlled, Krylov, IMEX, nonlinear) uses them at any
 ``(Nl, Nm)``; Hermite-sharded runs refuse the first three, which couple all
 Hermite moments. Python callers that pass ``LinearParams`` and a ``TimeConfig``
 to an ``integrate_*_from_config`` function get the model the
-``collision_operator`` names. ``none`` and ``lenard_bernstein`` keep the
-built-in diagonal term described in this section.
+``collision_operator`` names. ``lenard_bernstein`` keeps the built-in diagonal
+term described in this section; ``none`` applies no collision term on any path.
 
 ``coulomb_finite_kperp`` is the one tabulated operator and *replaces* that
 term with a dense Hermite-Laguerre matrix; the solver switches the diagonal

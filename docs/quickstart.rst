@@ -77,13 +77,21 @@ commands below run that deck:
 Progress and output files
 -------------------------
 
-When progress output is enabled (on a TTY, or with ``--progress``), the
-executable prints step/time progress, wall elapsed time, and an estimated
-wall-clock time remaining. A nonlinear run prints one line about every two
-seconds with the elapsed time, ``t / t_max`` in ``a/v_ti``, the percentage, the
+The executable prints progress by default, to a terminal and to a log alike;
+``--no-progress`` silences it. Every run path prints a line about every two
+seconds of wall time, however many steps that is: a linear time run gives the
+step, ``t / t_max``, the elapsed and remaining time and a growth-rate estimate
+``gamma~`` from the last two lines, a ky scan names the point (``ky=0.3000
+(2/3)``) and reports its ``gamma`` and ``omega`` when it finishes, and while
+nothing else prints (compilation, a Krylov factorization) a ``still running``
+line repeats the last stage every few seconds. A nonlinear run prints one line
+about every two seconds with the elapsed time, ``t / t_max`` in ``a/v_ti``, the
+percentage, the
 remaining time, the current heat flux of each species and the saturation
 detector's verdict (``transient``, ``saturating: Q=7.1+-0.4`` or
-``saturated``), then a summary line. From Python, pass the same reporter to
+``saturated``), then a summary line. Inside a long chunk, ``[gkx:segment]``
+lines count steps of that chunk. From Python, ``gkx.solve`` and ``gkx.scan`` are
+silent unless ``show_progress=True``; pass the same reporter to
 ``gkx.solve`` and finish with one call that also writes the flux figure:
 
 .. code-block:: python
