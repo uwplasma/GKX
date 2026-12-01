@@ -201,7 +201,7 @@ reason = "The CFL estimate, the one-step kernels and the linear explicit drivers
 [[complexity_policy.exceptions]]
 path = "artifacts/nonlinear_netcdf.py"
 # 1183 -> 1185: restart files keep the run's precision.
-# 1185 -> 1189: units on every NetCDF variable.
+# 1185 -> 1189: NetCDF units.
 baseline_lines = 1189
 target_lines = 1000
 reason = "One NetCDF schema owner keeps dimensions, geometry, diagnostics, restart, and final-field variables consistent; reduce helper repetition without splitting the schema again."
@@ -301,8 +301,8 @@ recursive = true
 # 70561 -> 70600: the Landau operator as one dense product below 1536 slots.
 # 71059 -> 71071: collision_operator = "none" switches collisions off.
 # 71071 -> 71162: timed progress lines on every run path, a still-running line, per-ky scan lines.
-# 71162 -> 71353: units on every NetCDF variable.
-baseline = 71353
+# 71162 -> 71350: NetCDF units.
+baseline = 71350
 target = 45000
 
 [[line_budget_policy.counts]]
@@ -329,8 +329,9 @@ recursive = true
 # 59330 -> 59386: --node-chunk test splitting and the wide-group coverage check.
 # 59330 -> 59416: collision_operator = "none" ignores nu (linear, nonlinear, split, IMEX, kinetic electrons).
 # 59472 -> 59516: fake-clock test of the timed progress lines and the still-running line.
-# 59516 -> 59681: units on every NetCDF variable.
-baseline = 59681
+# 59516 -> 59571: VMEX checkout discovery under both directory names.
+# 59571 -> 59736: NetCDF units.
+baseline = 59736
 target = 35000
 
 [[line_budget_policy.counts]]
