@@ -1673,7 +1673,7 @@ def test_shift_invert_nearest_pair_passes_physical_outer_residual(
         shift_maxiter=120,
         shift_restart=60,
         shift_solve_method="batched",
-        # The streaming line solve converges the inner FGMRES (31 iterations);
+        # The streaming line solve converges the inner FGMRES (44 iterations);
         # the damping diagonal leaves it at 0.19 after 480 on this undamped case.
         shift_preconditioner="hermite-line",
         shift_selection="nearest",

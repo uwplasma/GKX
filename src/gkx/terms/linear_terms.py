@@ -167,9 +167,10 @@ def _streaming_parallel_derivative(
     linked_use_gather: bool,
     ny_full: int | None = None,
     ntft_m0: jnp.ndarray | None = None,
+    post: jnp.ndarray | float = 1.0,
 ) -> jnp.ndarray:
     if not use_twist_shift:
-        return grad_z_periodic(rhs, kz=kz, ny_full=ny_full)
+        return post * grad_z_periodic(rhs, kz=kz, ny_full=ny_full)
     if linked_indices is None or linked_kz is None:
         raise ValueError(
             "linked_indices and linked_kz must be provided for linked streaming"
@@ -186,6 +187,7 @@ def _streaming_parallel_derivative(
         linked_use_gather=linked_use_gather,
         ny_full=ny_full,
         ntft_m0=ntft_m0,
+        post=post,
     )
 
 
@@ -268,7 +270,6 @@ def linked_streaming_contribution(
         return _zeros_like_result(G, weight)
 
     root_b = 1.0 if bmag is None else jnp.sqrt(bmag)
-    weight_b = weight * root_b
     rhs = linked_streaming_operand(
         G,
         phi=phi,
@@ -283,7 +284,7 @@ def linked_streaming_contribution(
         kpar_scale=kpar_scale / root_b,
         hermite_window=hermite_window,
     )
-    streamed = weight_b * _streaming_parallel_derivative(
+    streamed = weight * _streaming_parallel_derivative(
         rhs,
         kz=kz,
         dz=dz,
@@ -297,6 +298,7 @@ def linked_streaming_contribution(
         linked_use_gather=linked_use_gather,
         ny_full=ny_full,
         ntft_m0=ntft_m0,
+        post=root_b,
     )
     if str(hermite_closure).strip().lower() != "reflectionless":
         return streamed

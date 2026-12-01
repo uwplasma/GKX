@@ -300,8 +300,8 @@ recursive = true
 # 70561 -> 70600: the Landau operator as one dense product below 1536 slots.
 # 71059 -> 71071: collision_operator = "none" switches collisions off.
 # 71071 -> 71162: timed progress lines on every run path, a still-running line, per-ky scan lines.
-# 71162 -> 71177: skew-symmetric streaming derivative in every streaming path and line preconditioner.
-baseline = 71177
+# 71162 -> 71192: skew-symmetric streaming derivative in every streaming path; chain-layout post factor.
+baseline = 71192
 target = 45000
 
 [[line_budget_policy.counts]]

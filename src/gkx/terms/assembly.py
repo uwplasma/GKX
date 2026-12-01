@@ -600,6 +600,9 @@ def _shared_linked_streaming_hypercollisions(
         linked_use_gather=cache.linked_use_gather,
         ny_full=getattr(cache, "ny_full", None),
         ntft_m0=getattr(cache, "ntft_m0", None),
+        post=jnp.stack([root_b, jnp.ones_like(root_b)]).reshape(
+            2, *[1] * (G.ndim - 2), -1
+        ),
     )
     local = _constant_hypercollision_contribution(
         G,
@@ -618,7 +621,7 @@ def _shared_linked_streaming_hypercollisions(
         hermite_window=hermite_window,
         nu_hyper_m_const=scalars.nu_hyper_m_const,
     )
-    return weights.streaming * root_b * transformed[0], local + transformed[1]
+    return weights.streaming * transformed[0], local + transformed[1]
 
 
 def _dissipation_contributions(

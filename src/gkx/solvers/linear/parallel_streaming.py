@@ -245,15 +245,15 @@ def linear_rhs_electrostatic_species_hermite_sharded(
                 linked_use_gather=cache.linked_use_gather,
                 ny_full=getattr(cache, "ny_full", None),
                 ntft_m0=getattr(cache, "ntft_m0", None),
+                post=root_b,
             )
         else:
-            parallel_derivative = grad_z_periodic(
+            parallel_derivative = root_b * grad_z_periodic(
                 pre_derivative, kz=cache.kz, ny_full=getattr(cache, "ny_full", None)
             )
         streaming = (
             jnp.asarray(term_cfg.streaming, dtype=real_dtype)
             * jnp.asarray(params.kpar_scale, dtype=real_dtype)
-            * root_b
             * parallel_derivative
         )
 

@@ -303,6 +303,7 @@ def _linked_fft_chain_update(
     Nx: int,
     Nz: int,
     operator: str | tuple[str, ...],
+    post: jnp.ndarray | None = None,
 ) -> tuple[jnp.ndarray, jnp.ndarray]:
     """Apply one linked-chain FFT derivative or absolute-``k_z`` operator.
 
@@ -328,6 +329,7 @@ def _linked_fft_chain_update(
     df_hat = multiplier * f_hat
     df_link = _ifft_last(df_hat)
     df_link = df_link.reshape(*lead_shape, nChains * nLinks, Nz)
+    df_link = df_link if post is None else df_link * post
     return idx_flat, jnp.asarray(df_link, dtype=dtype)
 
 
@@ -341,6 +343,7 @@ def _linked_fft_chain_outputs(
     Nx: int,
     Nz: int,
     operator: str | tuple[str, ...],
+    post: jnp.ndarray | None = None,
 ) -> tuple[list[jnp.ndarray], list[jnp.ndarray]]:
     chain_updates: list[jnp.ndarray] = []
     chain_indices: list[jnp.ndarray] = []
@@ -354,6 +357,7 @@ def _linked_fft_chain_outputs(
             Nx=Nx,
             Nz=Nz,
             operator=operator,
+            post=post,
         )
         chain_indices.append(idx_flat)
         chain_updates.append(df_link)
@@ -463,8 +467,12 @@ def _linked_fft_apply(
     linked_use_gather: bool = False,
     ny_full: int | None = None,
     ntft_m0: jnp.ndarray | None = None,
+    post: jnp.ndarray | None = None,
 ) -> jnp.ndarray:
     """Apply linked-chain spectral operators; a tuple ``f`` returns them stacked.
+
+    ``post`` (broadcast to ``(..., rows, Nz)``) scales the result in chain layout:
+    after the output gather, XLA:CPU fuses it in and runs 4x slower.
 
     On a non-twisting flux tube the state row ``kx`` at ``z`` holds the
     ballooning mode ``kx + m0(ky, z)``, so a parallel chain keeps
@@ -492,6 +500,7 @@ def _linked_fft_apply(
             linked_gather_mask=linked_gather_mask,
             linked_use_gather=linked_use_gather,
             ny_full=ny_full,
+            post=post,
         )
         return _shift_kx_modes(shifted, ntft_m0)
     if isinstance(f, tuple):
@@ -514,6 +523,7 @@ def _linked_fft_apply(
         Nx=Nx,
         Nz=Nz,
         operator=operator,
+        post=post,
     )
     covered_rows = _linked_fft_covered_rows(chain_indices, Ny=Ny)
 
@@ -600,8 +610,9 @@ def grad_z_linked_fft(
     linked_use_gather: bool = False,
     ny_full: int | None = None,
     ntft_m0: jnp.ndarray | None = None,
+    post: jnp.ndarray | None = None,
 ) -> jnp.ndarray:
-    """Spectral z-derivative using linked-chain FFT modes."""
+    """Spectral z-derivative using linked-chain FFT modes, times ``post``."""
 
     _check_positive(dz, "dz")
     return _linked_fft_apply(
@@ -616,6 +627,7 @@ def grad_z_linked_fft(
         linked_use_gather=linked_use_gather,
         ny_full=ny_full,
         ntft_m0=ntft_m0,
+        post=post,
     )
 
 
