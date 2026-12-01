@@ -529,6 +529,12 @@ def _cmd_validate(args: argparse.Namespace) -> int:
     try:
         case = load(Path(args.config))
         case.validate()
+        eq = case.geometry.vmec_file
+        if (
+            case.geometry.model in {"vmec", "desc", "gvec"}
+            and not Path(str(eq)).exists()
+        ):
+            raise FileNotFoundError(f"equilibrium file {eq} does not exist")
     except (ValueError, OSError) as exc:
         print(f"gkx: {args.config} is not runnable: {exc}", file=sys.stderr)
         return 1
@@ -696,6 +702,8 @@ def main() -> int:
 
         return plot_saved_output_command(argv, plot_saved_output=plot_saved_output)
 
+    if argv[0] == "run" and argv[1:2] and argv[1].endswith(".toml"):
+        argv = ["run", "--config", *argv[1:]]  # gkx run case.toml
     shorthand_args = _direct_config_shorthand_args(argv)
     if shorthand_args is not None:
         parser = build_parser()

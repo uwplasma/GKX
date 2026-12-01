@@ -39,10 +39,10 @@ def figure(d: dict) -> plt.Figure:
         for key, label, color, marker in LINES:
             ax.plot(
                 nu,
-                scale(d["gkx_4_8"][key]),
+                scale(d["gkx_4_16"][key]),
                 marker=marker,
                 color=color,
-                label=label + " (4,8)",
+                label=label + " (4,16)",
             )
         for key, label, color, marker in (
             ("gs2", "GS2", GKX_COLORS["green"], "^"),

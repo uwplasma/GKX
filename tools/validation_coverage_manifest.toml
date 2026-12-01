@@ -67,6 +67,7 @@ module = "gkx.runtime"
 path = "src/gkx/runtime.py"
 owned_modules = [
   "gkx.cli",
+  "gkx.__main__",
   "gkx.config",
   "gkx.solvers.time_explicit",
   "gkx.workflows.runtime.toml",

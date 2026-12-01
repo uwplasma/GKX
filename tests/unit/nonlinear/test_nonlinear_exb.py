@@ -356,14 +356,17 @@ def test_em_weights_are_toggles():
     assert np.max(np.abs(np.asarray(dG_on))) > 0.0
 
 
-def test_compressed_real_fft_bracket_match():
+@pytest.mark.parametrize(("ny_config", "seed"), [(8, 42), (7, 321)])
+def test_compressed_real_fft_bracket_match(ny_config: int, seed: int) -> None:
+    """Even and odd Ny: the half-spectrum bracket equals the full-FFT reference."""
+
     grid = build_spectral_grid(
-        GridConfig(Nx=6, Ny=8, Nz=1, Lx=2.0 * np.pi, Ly=2.0 * np.pi)
+        GridConfig(Nx=6, Ny=ny_config, Nz=1, Lx=2.0 * np.pi, Ly=2.0 * np.pi)
     )
     ny = grid.ky.size
     nx = grid.kx.size
     nyc = ny // 2 + 1
-    rng = np.random.default_rng(42)
+    rng = np.random.default_rng(seed)
     G_nyc = rng.normal(size=(1, 1, 1, nyc, nx, grid.z.size)) + 1j * rng.normal(
         size=(1, 1, 1, nyc, nx, grid.z.size)
     )
@@ -666,58 +669,6 @@ def test_compressed_real_fft_bracket_preserves_full_hermitian_symmetry():
     neg_ref = np.conj(bracket_hat[..., 1:neg_hi, :, :])[..., ::-1, :, :]
     neg_ref = neg_ref[..., kx_neg, :]
     assert np.allclose(bracket_hat[..., nyc:, :, :], neg_ref, rtol=1.0e-6, atol=1.0e-6)
-
-
-def test_compressed_real_fft_bracket_match_odd_ny():
-    grid = build_spectral_grid(
-        GridConfig(Nx=6, Ny=7, Nz=1, Lx=2.0 * np.pi, Ly=2.0 * np.pi)
-    )
-    ny = grid.ky.size
-    nx = grid.kx.size
-    nyc = ny // 2 + 1
-    rng = np.random.default_rng(321)
-    G_nyc = rng.normal(size=(1, 1, 1, nyc, nx, grid.z.size)) + 1j * rng.normal(
-        size=(1, 1, 1, nyc, nx, grid.z.size)
-    )
-    phi_nyc = rng.normal(size=(nyc, nx, grid.z.size)) + 1j * rng.normal(
-        size=(nyc, nx, grid.z.size)
-    )
-    G_full = _expand_hermitian(G_nyc, ny)
-    phi_full = _expand_hermitian(phi_nyc[None, ...], ny)[0]
-
-    bracket_hat = _spectral_bracket(
-        jnp.asarray(G_full),
-        jnp.asarray(phi_full),
-        kx_grid=grid.kx_grid,
-        ky_grid=grid.ky_grid,
-        dealias_mask=grid.dealias_mask,
-        kxfac=jnp.asarray(1.0),
-        compressed_real_fft=True,
-    )
-
-    Nxy = nx * ny
-    _, _, kx_nyc, ky_nyc = real_fft_mesh(grid.kx_grid, grid.ky_grid)
-    kx_b = kx_nyc[None, None, None, :, :, None]
-    ky_b = ky_nyc[None, None, None, :, :, None]
-    kx_c = kx_nyc[None, None, :, :, None]
-    ky_c = ky_nyc[None, None, :, :, None]
-
-    dG_dx = np.fft.irfft2(1j * kx_b * G_nyc, s=(nx, ny), axes=(-2, -3)) * Nxy
-    dG_dy = np.fft.irfft2(1j * ky_b * G_nyc, s=(nx, ny), axes=(-2, -3)) * Nxy
-    dphi_dx = np.fft.irfft2(1j * kx_c * phi_nyc, s=(nx, ny), axes=(-2, -3)) * Nxy
-    dphi_dy = np.fft.irfft2(1j * ky_c * phi_nyc, s=(nx, ny), axes=(-2, -3)) * Nxy
-    bracket = dG_dx * dphi_dy[:, :, None, ...] - dG_dy * dphi_dx[:, :, None, ...]
-    bracket_hat_nyc = np.fft.rfft2(bracket, axes=(-2, -3)) / Nxy
-    mask_nyc = np.asarray(grid.dealias_mask)[:nyc, :]
-    bracket_hat_nyc = bracket_hat_nyc * mask_nyc[None, None, None, :, :, None]
-    bracket_hat_ref = _expand_hermitian(bracket_hat_nyc, ny)
-
-    assert np.allclose(
-        np.asarray(bracket_hat),
-        bracket_hat_ref,
-        rtol=1.0e-4,
-        atol=2.0e-5,
-    )
 
 
 @pytest.mark.parametrize("ny", (8, 9))
