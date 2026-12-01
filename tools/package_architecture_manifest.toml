@@ -308,7 +308,8 @@ recursive = true
 # 71252 -> 71269: growth guard startup transient.
 # 71269 -> 71376: minimum resolution.
 # 71376 -> 71382: a process scan and an unused state_sharding say so.
-baseline = 71382
+# 71382 -> 71439: device memory check.
+baseline = 71439
 target = 45000
 
 [[line_budget_policy.counts]]
@@ -340,7 +341,8 @@ recursive = true
 # 59712 -> 59820: growth guard startup transient.
 # 59820 -> 60113: minimum resolution.
 # 60113 -> 60134: a process scan names its work before it waits.
-baseline = 60134
+# 60134 -> 60298: device memory check.
+baseline = 60298
 target = 35000
 
 [[line_budget_policy.counts]]
