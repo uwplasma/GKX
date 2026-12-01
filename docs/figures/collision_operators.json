@@ -7,7 +7,7 @@
 "stella": "master, collision_model = dougherty, nzed 32, nvgrid 16, nmu 8"
 },
 "nu": [0.0, 0.01, 0.05, 0.1],
-"gkx_4_8": {
+"gkx_4_16": {
 "landau": [0.2739, 0.2656, 0.2388, 0.2130],
 "lenard_bernstein": [0.2739, 0.2673, 0.2389, 0.2056],
 "sugama": [0.2739, 0.2651, 0.2371, 0.2098]
