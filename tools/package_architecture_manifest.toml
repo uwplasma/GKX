@@ -291,8 +291,8 @@ recursive = true
 # 70643 -> 70645: a named (Nl, Nm) is not replaced by the per-species fallback.
 # 70615 -> 70861: time.compact_modes, the kept-mode step for every operator and stepper, on by default.
 # 70561 -> 70600: the Landau operator as one dense product below 1536 slots.
-# 71059 -> 71118: species-Hermite device memory check.
-baseline = 71118
+# 71059 -> 71116: species-Hermite device memory check.
+baseline = 71116
 target = 45000
 
 [[line_budget_policy.counts]]
@@ -316,9 +316,9 @@ recursive = true
 # Progress reporter regressions fit the main test baseline.
 # 64850 -> 58713: measured; four copy-pasted test pairs become parametrizations.
 # 64850 -> 58728: measured; the sharded call-graph tests share one parametrization.
-# 59330 -> 59420: species-Hermite device memory check.
-# 59420 -> 59494: memory-check edge cases.
-baseline = 59494
+# 59330 -> 59386: --node-chunk test splitting and the wide-group coverage check.
+# 59386 -> 59550: species-Hermite device memory check.
+baseline = 59550
 target = 35000
 
 [[line_budget_policy.counts]]
