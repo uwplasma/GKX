@@ -3711,7 +3711,10 @@ def test_zero_species_nu_admits_declared_custom_collisions() -> None:
 
     def cfg(on):
         physics = NS(electromagnetic=False, collisions=on, hypercollisions=False)
-        return NS(physics=physics, species=(NS(nu=0.0),), terms=LinearTerms())
+        time = NS(collision_operator="landau")
+        return NS(
+            physics=physics, species=(NS(nu=0.0),), terms=LinearTerms(), time=time
+        )
 
     builtin = build_runtime_linear_terms(cfg(True))
     custom = build_runtime_linear_terms(cfg(True), custom_collisions=True)
