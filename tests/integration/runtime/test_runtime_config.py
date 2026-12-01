@@ -945,7 +945,7 @@ def _electron_ion_case(**changes) -> RuntimeConfig:
         physics=RuntimePhysicsConfig(adiabatic_electrons=False),
         collisions=RuntimeCollisionConfig(electron_ion=True),
         terms=RuntimeTermsConfig(),
-        time=TimeConfig(collision_operator="none"),
+        time=TimeConfig(collision_operator="lenard_bernstein"),
     )
     return RuntimeConfig(**{**base, **changes})
 

@@ -545,6 +545,12 @@ BUILTIN_COLLISION_OPERATORS: tuple[str, ...] = (
 BLOCK_COLLISION_MODELS: tuple[str, ...] = ("landau", "sugama", "improved_sugama")
 
 
+def collisions_off(operator: str | None) -> bool:
+    """Return whether ``collision_operator`` names no collision operator at all."""
+
+    return str(operator).strip().lower() == "none"
+
+
 def collision_model_for(operator: str) -> str:
     """Map a ``collision_operator`` name to the cache-level ``collision_model``."""
 
@@ -561,8 +567,11 @@ def params_for_collision_operator(
     The Landau/Dougherty choice rides on ``LinearParams.collision_model`` (set
     from the deck by the runtime); the Sugama models are selected by name here
     so the ``*_from_config`` entry points cannot run Landau under a Sugama label.
+    ``"none"`` zeroes every collision rate, whatever the species ``nu``.
     """
 
+    if collisions_off(operator):
+        return replace(params, nu=jnp.zeros_like(jnp.asarray(params.nu)), _nu_ei=None)
     model = collision_model_for(str(operator))
     if model in ("sugama", "improved_sugama"):
         return replace(params, collision_model=model)
