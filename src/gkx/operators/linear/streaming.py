@@ -303,7 +303,7 @@ def _linked_fft_chain_update(
     Nx: int,
     Nz: int,
     operator: str | tuple[str, ...],
-    post: jnp.ndarray | None = None,
+    post: jnp.ndarray | float | None = None,
 ) -> tuple[jnp.ndarray, jnp.ndarray]:
     """Apply one linked-chain FFT derivative or absolute-``k_z`` operator.
 
@@ -343,7 +343,7 @@ def _linked_fft_chain_outputs(
     Nx: int,
     Nz: int,
     operator: str | tuple[str, ...],
-    post: jnp.ndarray | None = None,
+    post: jnp.ndarray | float | None = None,
 ) -> tuple[list[jnp.ndarray], list[jnp.ndarray]]:
     chain_updates: list[jnp.ndarray] = []
     chain_indices: list[jnp.ndarray] = []
@@ -467,7 +467,7 @@ def _linked_fft_apply(
     linked_use_gather: bool = False,
     ny_full: int | None = None,
     ntft_m0: jnp.ndarray | None = None,
-    post: jnp.ndarray | None = None,
+    post: jnp.ndarray | float | None = None,
 ) -> jnp.ndarray:
     """Apply linked-chain spectral operators; a tuple ``f`` returns them stacked.
 
@@ -610,7 +610,7 @@ def grad_z_linked_fft(
     linked_use_gather: bool = False,
     ny_full: int | None = None,
     ntft_m0: jnp.ndarray | None = None,
-    post: jnp.ndarray | None = None,
+    post: jnp.ndarray | float | None = None,
 ) -> jnp.ndarray:
     """Spectral z-derivative using linked-chain FFT modes, times ``post``."""
 
