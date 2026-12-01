@@ -10,7 +10,7 @@
 
 GKX is a JAX gyrokinetic solver for tokamak and stellarator flux tubes. It
 reads a VMEC, VMEX, DESC or GVEC equilibrium or a GX-style `*.eik.nc`
-geometry file, or builds an analytic Miller, s-alpha or slab geometry, and
+geometry file, or builds an analytic Miller, s-alpha, slab or mirror geometry, and
 computes linear stability and nonlinear turbulence in a Hermite-Laguerre
 velocity basis. Linear growth rates and fixed-step nonlinear
 heat-flux windows are differentiable, equilibrium included, and the tests
@@ -150,6 +150,20 @@ Restart a sheared run from a saturated unsheared one (`[output] restart`): from
 noise it may not ignite. It also needs a wide kx range, Nx >= 128 for Cyclone.
 Both keys need `nonlinear = true` and refuse `[parallel]` sharding. There is no
 parallel-velocity-gradient drive, and an imposed flow is static.
+
+## Mirror geometry
+
+`geometry.model = "mirror"` builds a paraxial, axisymmetric mirror cell around a
+straight axis from `mirror_ratio`, `z0` (cell length over 2 pi) and `rhoc` (tube
+radius). The cell is periodic along the field, one of a closed chain of identical
+mirrors; end losses are not modelled ([geometry](docs/geometry.rst)).
+
+<img src="docs/_static/mirror_interchange.webp" width="860" alt="Mirror cell of ratio 4 with field strength, flux-tube radius and the unfavourable-curvature region; ion-temperature-gradient growth rate against k_y with the interchange estimate; mode amplitude along the cell">
+
+Mirror ratio 4, a/L_T = 6, adiabatic electrons. The growth rate follows the
+interchange estimate k_y sqrt(2 (a/L_T) <c_v>), with the curvature drift averaged
+over the flux-tube volume, to 4% for k_y rho_i = 0.05-0.2, and the mode peaks
+where the curvature is unfavourable. Redraw with `python examples/15_mirror/run.py`.
 
 ## Derivatives and optimization
 
