@@ -1,6 +1,17 @@
-"""Smooth reductions over tubes: bounds, limits, symmetry, derivatives."""
+"""Multi-tube objective: smooth reductions over tubes and the batched table."""
 
 from __future__ import annotations
+
+import dataclasses
+
+from gkx.geometry.flux_tube_contract import flux_tube_geometry_from_mapping
+from gkx.objectives.core import (
+    _default_gradient_linear_params,
+    solver_objective_table_from_geometries,
+    solver_objective_vector_from_geometry,
+    solver_scalar_objective_from_vector,
+    stack_flux_tube_geometries,
+)
 
 import jax
 import jax.numpy as jnp
@@ -8,6 +19,7 @@ import numpy as np
 import pytest
 
 from gkx.objectives import vmec_transport as tr
+from gkx.objectives.vmec_transport import mean_smooth_max
 
 jax.config.update("jax_enable_x64", True)
 
@@ -124,3 +136,136 @@ def test_normalization_and_surface_sum():
     assert jnp.allclose(
         tr.surface_sum(jnp.asarray([1.0, 2.0, 3.0]), [2.0, 2.0, 2.0]), 2.0
     )
+
+
+NT = 16
+KY = (1, 2)
+SOLVER = dict(n_laguerre=2, n_hermite=3, nx=1, ny=8, ly=12.0)
+OBJECTIVE_TUBES = np.array([[1.4, 0.8, 0.18], [1.7, 0.9, 0.20], [2.0, 1.0, 0.22]])
+HELD_OUT_TUBES = np.array([[1.55, 0.85, 0.19], [1.85, 0.95, 0.21]])
+# a strong drive: every (tube, k_y) is unstable, so the dominant branch is isolated
+PARAMS = dataclasses.replace(
+    _default_gradient_linear_params(), tprim=8.0, kpar_scale=0.6
+)
+BUILDS: list[int] = []
+
+
+def tube(params):
+    """Analytic s-alpha tube from traced (q, s_hat, epsilon)."""
+
+    BUILDS.append(1)
+    q, shat, eps = params
+    th = jnp.linspace(-jnp.pi, jnp.pi, NT, endpoint=False)
+    shear = shat * th
+    base = jnp.cos(th) + shear * jnp.sin(th)
+    one = jnp.ones_like(th)
+    mapping = dict(
+        theta=th,
+        gradpar=one / q,
+        bmag=1 / (1 + eps * jnp.cos(th)),
+        bgrad=eps * jnp.sin(th) / (q * (1 + eps * jnp.cos(th))),
+        gds2=1 + shear**2,
+        gds21=-shat * shear,
+        gds22=shat**2 * one,
+        cvdrift=base,
+        gbdrift=base,
+        cvdrift0=-shat * jnp.sin(th),
+        gbdrift0=-shat * jnp.sin(th),
+        q=q,
+        s_hat=shat,
+        epsilon=eps,
+        nfp=1,
+    )
+    return flux_tube_geometry_from_mapping(
+        mapping, source_model="test", validate_finite=False
+    )
+
+
+def table(tubes, ky=KY):
+    geoms = stack_flux_tube_geometries([tube(p) for p in jnp.asarray(tubes)])
+    return solver_objective_table_from_geometries(
+        geoms, jnp.asarray(ky), params_linear=PARAMS, **SOLVER
+    )
+
+
+def loop_table(tubes, ky=KY):
+    """The loop of main: one tube and one k_y per call."""
+
+    rows = []
+    for p in jnp.asarray(tubes):
+        one = jax.jit(
+            lambda p, k: solver_objective_vector_from_geometry(
+                tube(p), selected_ky_index=k, params_linear=PARAMS, **SOLVER
+            ),
+            static_argnums=1,
+        )
+        rows.append([one(p, k) for k in ky])
+    return jnp.asarray(rows)
+
+
+def flux_per_tube(tubes, ky=KY):
+    """Sum over k_y of the quasilinear flux of each tube."""
+
+    t = table(tubes, ky)
+    flux = jax.vmap(
+        jax.vmap(lambda v: solver_scalar_objective_from_vector(v, "quasilinear_flux"))
+    )(t)
+    return jnp.sum(flux, axis=-1)
+
+
+def objective(tubes):
+    q = flux_per_tube(tubes)
+    return mean_smooth_max(q, smooth_weight=0.3, temperature=0.2)
+
+
+def test_batched_table_equals_python_loop_to_round_off():
+    tubes = OBJECTIVE_TUBES[:2]
+    batched = jax.jit(table)(tubes)
+    assert batched.shape == (2, 2, 6)
+    reference = loop_table(tubes)
+    # absolute: some entries (the particle-flux weight) are zero to round-off
+    assert float(jnp.max(jnp.abs(batched - reference))) < 1e-11
+
+
+def test_one_compilation_for_the_whole_table_and_traced_ky():
+    BUILDS.clear()
+    f = jax.jit(table)
+    f(OBJECTIVE_TUBES)
+    f(OBJECTIVE_TUBES * 1.01)
+    assert (
+        len(BUILDS) == 3
+    )  # one trace builds each tube once; a second call retraces nothing
+    # a k_y index that is a traced value is accepted (static lists are the default use)
+    g = jax.jit(
+        lambda k: solver_objective_table_from_geometries(
+            stack_flux_tube_geometries([tube(p) for p in jnp.asarray(OBJECTIVE_TUBES)]),
+            k,
+            **SOLVER,
+        )
+    )
+    assert g(jnp.asarray([1])).shape == (3, 1, 6)
+
+
+def test_tube_order_permutes_rows():
+    perm = np.array([2, 0, 1])
+    a = jax.jit(table)(OBJECTIVE_TUBES)
+    b = jax.jit(table)(OBJECTIVE_TUBES[perm])
+    assert float(jnp.max(jnp.abs(a[perm] - b))) < 1e-12
+
+
+@pytest.mark.parametrize(
+    "tubes", [OBJECTIVE_TUBES, HELD_OUT_TUBES], ids=["objective", "held_out"]
+)
+def test_table_gradient_matches_central_differences(tubes):
+    tubes = jnp.asarray(tubes)
+    grad_rev = jax.jit(jax.grad(objective))(tubes)
+    if tubes.shape[0] == 3:  # forward mode on the objective set only (compile time)
+        grad_fwd = jax.jit(jax.jacfwd(objective))(tubes)
+        assert float(jnp.max(jnp.abs(grad_rev - grad_fwd))) < 1e-10
+    f = jax.jit(objective)
+    h, fd = 1e-5, np.zeros(tubes.shape)
+    for idx in np.ndindex(*tubes.shape):
+        e = jnp.zeros(tubes.shape).at[idx].set(h)
+        fd[idx] = (float(f(tubes + e)) - float(f(tubes - e))) / (2 * h)
+    err = np.max(np.abs(np.asarray(grad_rev) - fd)) / np.max(np.abs(fd))
+    assert err < 1e-6
