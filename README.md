@@ -170,7 +170,7 @@ stellarator-mirror hybrid, and `gkx.geometry.write_geometry_netcdf` stores it
 for a deck's `geometry_file` ([example 16](examples/16_mirror_hybrid/run.py),
 needs `vmex`).
 
-<img src="docs/_static/mirror_hybrid.webp" width="860" alt="Field strength and curvature drift along a closed line of a VMEX stellarator-mirror hybrid; ITG growth rate, frequency and drive-free floor against k_y">
+<img src="docs/_static/mirror_hybrid.webp" width="860" alt="Field strength and curvature drift along a closed line of a VMEX stellarator-mirror hybrid; ITG growth rate and frequency against k_y">
 
 On the zero-current racetrack (mirror ratio 1.038 along the line, favourable
 curvature everywhere) the ITG growth rate at a/L_T = 6 is 0.10-0.21 v_ti/a for

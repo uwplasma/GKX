@@ -7,19 +7,18 @@ stores the line where ``case.toml`` reads it (``geometry.geometry_file``), so th
 deck runs the same line: ``gkx examples/16_mirror_hybrid/case.toml`` from the
 repository root, after this script.
 
-Fast path: the deck's Krylov eigensolver over a few ``k_y``. Research path: the
-drive-free floor, the largest growth rate of the same operator (same resolution
-and hypercollisions) with no density or temperature gradient, from its full
-spectrum; the growth rates are read against it.
+The deck's Krylov eigensolver runs over a few ``k_y``. With no density or
+temperature gradient the full spectrum of the same operator has no growing mode:
+its largest real part is -1.4e-5, -2.9e-4, -1.2e-3 and -2.1e-3 v_ti/a at these
+``k_y``, below 1% of gamma (``tests/integration/examples/test_examples.py``).
 
 The line closes after one circuit, so the domain is one periodic circuit with
 ``s_hat = 0``: no ends, loss cone or sheath. Its curvature drift is favourable all
 along the line; the drive is the temperature gradient through parallel streaming.
 
-Prints gamma, omega and the floor per ``k_y``. Writes ``hybrid_line.nc``,
-``summary.json`` and ``mirror_hybrid.png`` to ``outputs/16_mirror_hybrid``. About
-2 min on a laptop CPU, most of it the full spectra of the floor. Requires
-``pip install vmex``.
+Prints gamma and omega per ``k_y``. Writes ``hybrid_line.nc``, ``summary.json``
+and ``mirror_hybrid.png`` to ``outputs/16_mirror_hybrid``. Under a minute on a
+laptop CPU. Requires ``pip install vmex``.
 """
 
 import json
@@ -40,8 +39,6 @@ from vmex.mirror import (  # noqa: E402
 
 import gkx  # noqa: E402
 from gkx.geometry import from_vmex_mirror, write_geometry_netcdf  # noqa: E402
-from gkx.objectives.core import solver_linear_operator_matrix_from_geometry  # noqa: E402
-from gkx.runtime import build_runtime_linear_params, build_runtime_linear_terms  # noqa: E402
 
 CASE = Path(__file__).with_name("case.toml")
 OUTPUT = Path("outputs/16_mirror_hybrid")
@@ -88,33 +85,13 @@ path = write_geometry_netcdf(line, OUTPUT / "hybrid_line.nc")
 bmag = np.asarray(line.bmag_profile)
 print(f"equilibrium solved; field-line mirror ratio {bmag.max() / bmag.min():.4f}")
 
-# ---- Fast path ----
+# ---- k_y scan ----
 case = gkx.load(CASE)
 case = case.replace(geometry=replace(case.geometry, geometry_file=str(path.resolve())))
 scan = gkx.scan(case, KY, show_progress=True)
-
-# ---- Research path: drive-free floor ----
-# A Krylov solve cannot certify a spectrum with nothing unstable in it, so the
-# floor is the largest real part of the full spectrum of the deck's operator.
-ion = case.species[0]
-free = case.replace(species=[replace(ion, tprim=0.0, fprim=0.0)])
-params = build_runtime_linear_params(free, Nm=case.run.Nm, geom=line)
-floor = []
-for ky in KY:
-    matrix = solver_linear_operator_matrix_from_geometry(
-        line,
-        selected_ky_index=round(ky * case.grid.y0),
-        n_laguerre=case.run.Nl,
-        n_hermite=case.run.Nm,
-        ny=case.grid.Ny,
-        ly=2 * np.pi * case.grid.y0,
-        params_linear=params,
-        terms=build_runtime_linear_terms(free),
-    )
-    floor.append(float(np.linalg.eigvals(np.asarray(matrix)).real.max()))
-print("  ky     gamma   omega   drive-free floor  (v_ti/a)")
-for row in zip(scan.ky, scan.gamma, scan.omega, floor):
-    print("  {:.3f} {:7.4f} {:7.4f} {:9.1e}".format(*row))
+print("  ky     gamma   omega  (v_ti/a)")
+for row in zip(scan.ky, scan.gamma, scan.omega):
+    print("  {:.3f} {:7.4f} {:7.4f}".format(*row))
 
 # ---- Outputs ----
 summary = {
@@ -122,7 +99,6 @@ summary = {
     "ky": np.asarray(scan.ky).tolist(),
     "gamma": np.asarray(scan.gamma).tolist(),
     "omega": np.asarray(scan.omega).tolist(),
-    "drive_free_floor": floor,
 }
 (OUTPUT / "summary.json").write_text(json.dumps(summary, indent=2) + "\n")
 gkx.set_plot_style()
@@ -137,8 +113,8 @@ ax_b.set(xlabel=r"$z$ (one circuit)", ylabel=r"$|B|/B_{min}$")
 ax_b.set_title(f"Closed line, mirror ratio {bmag.max() / bmag.min():.3f}")
 ax_g.plot(scan.ky, scan.gamma, "o-", label=r"$\gamma$")
 ax_g.plot(scan.ky, scan.omega, "s-", label=r"$\omega$")
-ax_g.plot(scan.ky, floor, "k:", label="drive-free floor")
 ax_g.set(xlabel=r"$k_y\rho_i$", ylabel=r"$v_{ti}/a$")
+ion = case.species[0]
 ax_g.set_title(f"ITG, $a/L_T$ = {ion.tprim:g}, $a/L_n$ = {ion.fprim:g}")
 ax_g.legend(frameon=False, fontsize="small")
 fig.tight_layout()
