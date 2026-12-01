@@ -290,7 +290,8 @@ recursive = true
 # 70605 -> 70658: geometry.equilibrium_file, user cache directory, validate checks the equilibrium file.
 # 70643 -> 70645: a named (Nl, Nm) is not replaced by the per-species fallback.
 # 70615 -> 70861: time.compact_modes, the kept-mode step for every operator and stepper, on by default.
-baseline = 71020
+# 70561 -> 70600: the Landau operator as one dense product below 1536 slots.
+baseline = 71059
 target = 45000
 
 [[line_budget_policy.counts]]
