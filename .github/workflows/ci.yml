@@ -15,8 +15,8 @@ on:
         default: false
         type: boolean
 
-# Read-only by default; only the two jobs that upload to Codecov over OIDC
-# request id-token below.
+# Read-only by default; only the job that uploads to Codecov over OIDC
+# requests id-token below.
 permissions:
   contents: read
 
