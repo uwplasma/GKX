@@ -2983,11 +2983,20 @@ def test_run_adaptive_runtime_chunk_loop_keeps_exact_terminal_sample_with_stride
     np.testing.assert_allclose(np.asarray(result.fields.phi), [2.0 + 0.0j])
 
 
-def test_run_adaptive_runtime_chunk_loop_rejects_horizon_overshoot() -> None:
-    with pytest.raises(RuntimeError, match="must honor remaining_time"):
+@pytest.mark.parametrize(
+    ("t_end", "t_max", "match"),
+    [(0.8, 1.2, "must honor remaining_time"), (0.0, 1.0, "made no time-step progress")],
+    ids=["horizon_overshoot", "stalled_time_progress"],
+)
+def test_run_adaptive_runtime_chunk_loop_rejects_bad_chunk_time(
+    t_end: float, t_max: float, match: str
+) -> None:
+    with pytest.raises(RuntimeError, match=match):
         run_adaptive_runtime_chunk_loop(
-            integrate_chunk=lambda _show_progress, _remaining_time: _chunk([0.8], 1.0),
-            t_max=1.2,
+            integrate_chunk=lambda _show_progress, _remaining_time: _chunk(
+                [t_end], 1.0 if t_end else 0.0
+            ),
+            t_max=t_max,
             chunk_steps=8,
             label="test",
         )
@@ -3030,16 +3039,6 @@ def test_run_adaptive_runtime_chunk_loop_counts_rejected_steps_before_striding()
     )
     assert int(result.diagnostics.rejected_steps) == 3
     assert len(np.asarray(result.diagnostics.dt_t)) < 7
-
-
-def test_run_adaptive_runtime_chunk_loop_rejects_stalled_time_progress() -> None:
-    with pytest.raises(RuntimeError, match="made no time-step progress"):
-        run_adaptive_runtime_chunk_loop(
-            integrate_chunk=lambda _show_progress, _remaining_time: _chunk([0.0], 0.0),
-            t_max=1.0,
-            chunk_steps=8,
-            label="test",
-        )
 
 
 def test_run_adaptive_runtime_chunk_loop_rejects_nonfinite_diagnostics() -> None:
@@ -3390,6 +3389,76 @@ def test_restart_gate_append_on_restart_preserves_full_history(tmp_path: Path) -
         rtol=1.0e-6,
         atol=1.0e-8,
     )
+
+
+@pytest.mark.parametrize(("method", "fixed_dt"), [("rk3", True), ("rk4-pi", False)])
+def test_resume_with_same_deck_stops_at_absolute_t_max(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], method: str, fixed_dt: bool
+) -> None:
+    """``t_max`` is the end time of a resumed run, not a further interval.
+
+    A run to t = 5 resumed with the same deck and t_max = 10 ends at t = 10;
+    a further call has nothing left to run. Tolerance: half a step, so that
+    the round-off of a split fixed-step end time (9.99999999999998 against
+    10.000000000000007 uninterrupted) neither adds nor drops a step.
+    """
+
+    pytest.importorskip("netCDF4")
+    out_path = tmp_path / "resume.out.nc"
+    dt = 0.1
+    cfg = _restart_base_cfg()
+    cfg = replace(
+        cfg,
+        time=replace(
+            cfg.time,
+            t_max=5.0,
+            dt=dt,
+            dt_max=dt,
+            method=method,
+            fixed_dt=fixed_dt,
+            run_to="t_max",
+        ),
+        output=RuntimeOutputConfig(
+            path=str(out_path), restart_if_exists=True, append_on_restart=True
+        ),
+    )
+    run = dict(ky_target=0.2, kx_target=0.0, Nl=4, Nm=6, diagnostics=True)
+
+    first, _ = run_runtime_nonlinear_with_artifacts(cfg, out=out_path, **run)
+    assert abs(float(np.asarray(first.t)[-1]) - 5.0) <= 0.5 * dt
+
+    cfg = replace(cfg, time=replace(cfg.time, t_max=10.0))
+    second, _ = run_runtime_nonlinear_with_artifacts(cfg, out=out_path, **run)
+    t_end = float(np.asarray(second.t)[-1])
+    assert abs(t_end - 10.0) <= 0.5 * dt, f"resumed run ended at t = {t_end!r}"
+    saved = np.asarray(load_nonlinear_netcdf_diagnostics(out_path).t)
+    assert abs(float(saved[-1]) - 10.0) <= 0.5 * dt
+
+    capsys.readouterr()
+    third, paths = run_runtime_nonlinear_with_artifacts(cfg, out=out_path, **run)
+    assert paths == {} and third.diagnostics is None
+    assert "nothing to run" in capsys.readouterr().out
+    assert np.asarray(load_nonlinear_netcdf_diagnostics(out_path).t).size == saved.size
+
+
+def test_resumed_saturation_check_keeps_the_absolute_horizon() -> None:
+    """A run resumed at t = 900 with t_max = 1000 keeps the floor and window of
+    the uninterrupted run (shortest window 250), so a flat 100-long tail is not
+    called saturated; checked against the remaining interval it would be."""
+
+    from gkx.workflows.nonlinear import _saturation_check
+
+    base = _base_runtime_cfg()
+    full = replace(base, time=replace(base.time, t_max=1000.0, run_to="saturation"))
+    left = replace(full, time=replace(full.time, t_max=100.0))  # as the runner resumes
+    t = np.linspace(0.0, 100.0, 401)
+    q = np.random.default_rng(0).lognormal(0.0, 0.1, t.size)
+
+    resumed = _saturation_check(left, (900.0, 1000.0))(t, q, True)
+    uninterrupted = _saturation_check(full)(t + 900.0, q, True)
+    assert not resumed["saturated"]
+    assert resumed["status"] == uninterrupted["status"]
+    assert _saturation_check(left)(t, q, True)["saturated"]
 
 
 def _linked_intake_cfg(boundary: str) -> RuntimeConfig:
