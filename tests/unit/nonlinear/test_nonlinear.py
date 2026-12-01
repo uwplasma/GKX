@@ -4937,3 +4937,79 @@ def test_kept_block_layout_is_carried_not_inferred(ny_full):
     assert ky_layout_of(rows, None) == FULL
     with pytest.raises(ValueError, match="neither the full axis"):
         ky_layout_of(rows, ny_full)
+
+
+def _collision_runs(deck, runner, **kwargs):
+    """Results with ``none`` at nu, ``none`` at nu = 0 and ``lenard_bernstein`` at nu."""
+
+    def run(operator, scale):
+        species = tuple(replace(s, nu=s.nu * scale) for s in deck.species)
+        time = replace(deck.time, collision_operator=operator)
+        return runner(replace(deck, species=species, time=time), **kwargs)
+
+    return run("none", 1.0), run("none", 0.0), run("lenard_bernstein", 1.0)
+
+
+@pytest.mark.parametrize(
+    "deck",
+    [
+        pytest.param(lambda: _compact_modes_deck(t_max=0.5), id="cyclone-rk3"),
+        pytest.param(
+            lambda: _compact_modes_deck(t_max=0.5, collision_split=True), id="split"
+        ),
+        pytest.param(lambda: _ke_deck(t_max=0.1), id="kinetic-electrons"),
+        pytest.param(
+            lambda: _ke_deck(method="imex-ars3", fixed_dt=True, dt=0.01, t_max=0.05),
+            id="kinetic-electrons-imex",
+        ),
+    ],
+)
+def test_collision_operator_none_ignores_species_nu(deck):
+    """``none`` with nu > 0 is the nu = 0 run to the last bit; Lenard-Bernstein
+    at the same nu is not (it damps the moments, Dougherty 1964)."""
+    from gkx.runtime import run_runtime_nonlinear
+
+    cfg = deck()
+    assert any(s.nu > 0.0 for s in cfg.species)
+    off, zero, lb = _collision_runs(
+        cfg, run_runtime_nonlinear, Nl=2, Nm=4, return_state=True
+    )
+    np.testing.assert_array_equal(np.asarray(off.state), np.asarray(zero.state))
+    np.testing.assert_array_equal(
+        off.diagnostics.heat_flux_t, zero.diagnostics.heat_flux_t
+    )
+    assert not np.array_equal(np.asarray(off.state), np.asarray(lb.state))
+    # Nothing is built for it: no collision term, no rates.
+    off_cfg = replace(cfg, time=replace(cfg.time, collision_operator="none"))
+    assert rt.build_runtime_term_config(off_cfg).collisions == 0.0
+    params = rt.build_runtime_linear_params(off_cfg, Nm=4)
+    assert not np.any(np.asarray(params.nu)) and params._nu_ei is None
+
+
+def test_collision_operator_none_linear_growth_rate_ignores_nu():
+    """Linear Cyclone growth rate: ``none`` at nu_i = 0.05 equals nu = 0 exactly."""
+    from gkx.runtime import run_runtime_linear
+
+    cfg = load(REPO_ROOT / "examples/01_linear_tokamak/case.toml")
+    cfg = replace(
+        cfg,
+        species=tuple(replace(s, nu=0.05) for s in cfg.species),
+        grid=replace(cfg.grid, Nz=16, ntheta=16),
+    )
+    kw = dict(Nl=2, Nm=4, solver="time", dt=0.05, steps=200, auto_window=False)
+    off, zero, lb = _collision_runs(cfg, run_runtime_linear, ky_target=0.3, **kw)
+    assert off.gamma == zero.gamma and off.omega == zero.omega
+    assert off.gamma != lb.gamma
+
+
+def test_collision_operator_none_with_electron_ion_is_refused():
+    """The e-i model needs the Dougherty term; ``none`` switches it off."""
+
+    cfg = _ke_deck()
+    cfg = replace(
+        cfg,
+        collisions=replace(cfg.collisions, electron_ion=True),
+        time=replace(cfg.time, collision_operator="none"),
+    )
+    with pytest.raises(ValueError, match="electron_ion"):
+        cfg._electron_ion_rates()
