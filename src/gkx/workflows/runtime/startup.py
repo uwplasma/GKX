@@ -28,6 +28,7 @@ from gkx.operators.linear.params import (
     LinearTerms,
     _x64_enabled,
     collision_model_for,
+    collisions_off,
     linear_terms_to_term_config,
     Species,
     build_linear_params,
@@ -455,6 +456,8 @@ def build_runtime_linear_params(
     )
 
     species, nu_ei = _species_to_linear(cfg.species), cfg._electron_ion_rates()
+    if collisions_off(cfg.time.collision_operator):
+        species, nu_ei = [replace(s, nu=0.0) for s in species], None
     has_kinetic_electron = any(float(s.charge) < 0.0 for s in species)
     has_kinetic_ion = any(float(s.charge) > 0.0 for s in species)
     if cfg.physics.adiabatic_electrons and cfg.physics.adiabatic_ions:
@@ -509,7 +512,7 @@ def build_runtime_linear_params(
     damping = (float(cfg.collisions.nu_hermite), float(cfg.collisions.nu_laguerre))
     damped = np.isfinite(damping).all() and min(damping) >= 0.0 < max(damping)
     if model == "dougherty" and not damped and cfg.physics.collisions:
-        if cfg.terms.collisions and any(s.nu > 0.0 for s in cfg.species):
+        if cfg.terms.collisions and any(s.nu > 0.0 for s in species):
             raise ValueError(
                 "Lenard-Bernstein grows at about nu without damping; set nu_hermite "
                 f"and nu_laguerre finite, non-negative, one positive (got {damping})"
@@ -585,8 +588,9 @@ def build_runtime_linear_terms(
     em_on = bool(cfg.physics.electromagnetic)
     use_apar = em_on and bool(cfg.physics.use_apar)
     use_bpar = em_on and bool(cfg.physics.use_bpar)
+    rated = not collisions_off(cfg.time.collision_operator)
     collisions_on = bool(cfg.physics.collisions) and (
-        custom_collisions or any(float(sp.nu) != 0.0 for sp in cfg.species)
+        custom_collisions or any(float(sp.nu) != 0.0 for sp in cfg.species) and rated
     )
     hyper_on = bool(cfg.physics.hypercollisions)
     return LinearTerms(
