@@ -332,8 +332,8 @@ recursive = true
 # 59472 -> 59516: fake-clock test of the timed progress lines and the still-running line.
 # 59516 -> 59571: VMEX checkout discovery under both directory names.
 # 59571 -> 59712: paraxial mirror geometry, interchange growth and example 15 smoke.
-# 59712 -> 59753: a written mirror line run from geometry_file; example 16 smoke; deck hypercollision exponent in the mirror tests.
-baseline = 59753
+# 59712 -> 59754: a written mirror line run from geometry_file; example 16 smoke and deck list; deck hypercollision exponent in the mirror tests.
+baseline = 59754
 target = 35000
 
 [[line_budget_policy.counts]]
