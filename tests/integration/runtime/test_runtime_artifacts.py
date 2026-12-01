@@ -495,6 +495,18 @@ def test_runtime_artifact_restart_resolution_and_species_helpers(
     assert policy.restart_from == Path("policy_from.restart.nc")
     assert policy.restart_to == Path("policy_to.restart.nc")
 
+    def missing():  # a missing netCDF4 stops the run before it integrates
+        raise ImportError("netCDF4 is required")
+
+    monkeypatch.setattr(runtime_artifacts, "_require_netcdf4", missing)
+    with pytest.raises(ImportError, match="netCDF4 is required"):
+        resolve_nonlinear_artifact_policy(
+            policy_cfg, out="policy.out.nc", diagnostics=None, steps=None, dt=None
+        )
+    resolve_nonlinear_artifact_policy(  # a table target needs no netCDF4
+        policy_cfg, out="policy", diagnostics=None, steps=None, dt=None
+    )
+
     total = np.array([2.0, 4.0], dtype=np.float32)
     per_species = np.array([[3.0, 4.0], [5.0, 6.0]], dtype=np.float32)
     for species, expected in (
@@ -690,6 +702,107 @@ def test_write_runtime_nonlinear_artifacts_preserves_active_resolved_axes(
         np.testing.assert_allclose(stored_line, line)
         np.testing.assert_allclose(np.asarray(variables["Wg_kxst"][:]), wg_kxst)
         np.testing.assert_allclose(np.asarray(variables["Phi2_kxkyt"][:]), phi2_kykx)
+
+
+def test_nonlinear_artifacts_carry_rejected_steps_and_chain_residual(
+    tmp_path: Path,
+) -> None:
+    nc = pytest.importorskip("netCDF4")
+
+    cfg = RuntimeConfig(
+        grid=GridConfig(Nx=6, Ny=4, Nz=4, Lx=6.0, Ly=6.0, boundary="periodic"),
+        time=TimeConfig(dt=0.1, t_max=0.2, diagnostics=True, fixed_dt=True),
+        output=RuntimeOutputConfig(
+            path=str(tmp_path / "status.out.nc"), save_for_restart=False
+        ),
+    )
+    diag = _diag(rejected_steps=3, chain_residual=4.6e-2)
+    result = RuntimeNonlinearResult(t=np.asarray(diag.t), diagnostics=diag)
+    assert result.summary()["rejected_steps"] == 3
+    assert result.summary()["status"] == "uncertified"
+
+    paths = write_runtime_nonlinear_artifacts(tmp_path / "status.out.nc", result, cfg)
+
+    with nc.Dataset(paths["out"], "r") as root:
+        group = root.groups["Diagnostics"]
+        assert group.rejected_steps == 3
+        assert group.chain_factor_residual == pytest.approx(4.6e-2)
+        assert group.status == "uncertified"
+    assert json.loads(Path(paths["summary"]).read_text())["rejected_steps"] == 3
+
+
+@pytest.mark.parametrize(
+    ("overrides", "expected"),
+    [
+        ({}, (0, None, "ok")),  # fixed step, no chain factor: 0 present, residual null
+        ({"rejected_steps": 0}, (0, None, "ok")),
+        ({"rejected_steps": np.asarray(4)}, (4, None, "ok")),
+        ({"dt_t": [0.1, 0.0, 0.0]}, (2, None, "ok")),  # no chunk loop: from the trace
+        ({"chain_residual": 1.0e-6}, (0, 1.0e-6, "ok")),  # the gate itself passes
+        ({"chain_residual": 1.0000001e-6}, (0, 1.0000001e-6, "uncertified")),
+        (
+            {"chain_residual": np.float32(4.6e-2)},
+            (0, float(np.float32(4.6e-2)), "uncertified"),
+        ),
+        ({"chain_residual": np.asarray(0.0)}, (0, 0.0, "ok")),
+        # float32: round-off (up to 5.5e-3) passes, the 1e-2 gate itself passes
+        ({"chain_residual": np.float32(5.5e-3)}, (0, float(np.float32(5.5e-3)), "ok")),
+        ({"chain_residual": np.float32(1.0e-2)}, (0, float(np.float32(1.0e-2)), "ok")),
+        (
+            {"chain_residual": np.float32(2.6e-2)},
+            (0, float(np.float32(2.6e-2)), "uncertified"),
+        ),
+        ({"chain_residual": 5.5e-3}, (0, 5.5e-3, "uncertified")),  # float64 gate
+        ({"chain_residual": float("nan")}, (0, None, "uncertified")),
+        ({"chain_residual": float("inf")}, (0, None, "uncertified")),
+    ],
+)
+def test_step_status_payload_edge_cases(overrides, expected) -> None:
+    from gkx.diagnostics_contract import step_status_payload
+
+    got = step_status_payload(_diag(3, **overrides))
+    assert (
+        got["rejected_steps"],
+        got["chain_factor_residual"],
+        got["status"],
+    ) == expected
+    assert isinstance(got["rejected_steps"], int)
+    json.dumps(got, allow_nan=False)
+    assert step_status_payload(None) == {}
+
+
+@pytest.mark.parametrize("residual", [None, float("nan"), float("inf"), 2.0e-3])
+def test_nonlinear_artifacts_stay_valid_json_and_typed_for_any_residual(
+    tmp_path: Path, residual
+) -> None:
+    nc = pytest.importorskip("netCDF4")
+    cfg = RuntimeConfig(
+        grid=GridConfig(Nx=6, Ny=4, Nz=4, Lx=6.0, Ly=6.0, boundary="periodic"),
+        time=TimeConfig(dt=0.1, t_max=0.2, diagnostics=True, fixed_dt=True),
+        output=RuntimeOutputConfig(
+            path=str(tmp_path / "s.out.nc"), save_for_restart=False
+        ),
+    )
+    diag = _diag(chain_residual=residual)
+    result = RuntimeNonlinearResult(t=np.asarray(diag.t), diagnostics=diag)
+    paths = write_runtime_nonlinear_artifacts(tmp_path / "s.out.nc", result, cfg)
+
+    def refuse(token: str) -> None:
+        raise AssertionError(f"summary JSON holds the non-JSON token {token}")
+
+    text = Path(paths["summary"]).read_text()
+    summary = json.loads(text, parse_constant=refuse)
+    bad = residual is not None and not residual <= 1.0e-6
+    assert summary["status"] == ("uncertified" if bad else "ok")
+    assert summary["rejected_steps"] == 0
+    with nc.Dataset(paths["out"], "r") as root:
+        group = root.groups["Diagnostics"]
+        assert group.getncattr("rejected_steps").dtype.kind == "i"
+        assert group.getncattr("status") == summary["status"]
+        finite = residual is not None and bool(np.isfinite(residual))
+        assert ("chain_factor_residual" in group.ncattrs()) is finite
+        if finite:
+            assert group.getncattr("chain_factor_residual").dtype == np.float64
 
 
 def test_runtime_artifact_condense_helpers() -> None:
@@ -2777,3 +2890,17 @@ def test_write_json_accepts_numpy_scalars_and_rejects_other_objects(tmp_path) ->
     assert json.loads(path.read_text()) == {"saturated": False, "mean": 7.2}
     with pytest.raises(TypeError, match="object is not JSON serializable"):
         _write_json(path, {"bad": object()})
+
+
+def test_restart_controller_step_is_optional(tmp_path: Path) -> None:
+    """The restart file carries the controller's next step; files without it load as before."""
+
+    from gkx.artifacts.io import load_netcdf_restart_dt
+
+    path = tmp_path / "old.restart.nc"
+    _write_restart_G(path, np.zeros((1, 2, 2, 3, 4, 4, 2)))
+    assert load_netcdf_restart_dt(path) is None
+    assert load_netcdf_restart_dt(tmp_path / "state.bin") is None
+    with Dataset(path, "a") as root:
+        root.createVariable("dt_next", "f8", ())[:] = 0.1234567890123
+    assert load_netcdf_restart_dt(path) == 0.1234567890123
