@@ -495,6 +495,18 @@ def test_runtime_artifact_restart_resolution_and_species_helpers(
     assert policy.restart_from == Path("policy_from.restart.nc")
     assert policy.restart_to == Path("policy_to.restart.nc")
 
+    def missing():  # a missing netCDF4 stops the run before it integrates
+        raise ImportError("netCDF4 is required")
+
+    monkeypatch.setattr(runtime_artifacts, "_require_netcdf4", missing)
+    with pytest.raises(ImportError, match="netCDF4 is required"):
+        resolve_nonlinear_artifact_policy(
+            policy_cfg, out="policy.out.nc", diagnostics=None, steps=None, dt=None
+        )
+    resolve_nonlinear_artifact_policy(  # a table target needs no netCDF4
+        policy_cfg, out="policy", diagnostics=None, steps=None, dt=None
+    )
+
     total = np.array([2.0, 4.0], dtype=np.float32)
     per_species = np.array([[3.0, 4.0], [5.0, 6.0]], dtype=np.float32)
     for species, expected in (

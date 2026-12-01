@@ -316,7 +316,8 @@ recursive = true
 # 71382 -> 71439: device memory check.
 # 71439 -> 71528: rejected steps and chain residual.
 # 71528 -> 71598: restart controller state.
-baseline = 71598
+# 71598 -> 71600: a NetCDF target checks for netCDF4 before the run.
+baseline = 71600
 target = 45000
 
 [[line_budget_policy.counts]]
@@ -351,7 +352,8 @@ recursive = true
 # 60134 -> 60298: device memory check.
 # 60298 -> 60597: rejected steps and chain residual.
 # 60597 -> 60769: restart controller state.
-baseline = 60769
+# 60769 -> 60781: a NetCDF target checks for netCDF4 before the run.
+baseline = 60781
 target = 35000
 
 [[line_budget_policy.counts]]
