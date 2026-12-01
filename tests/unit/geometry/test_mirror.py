@@ -24,7 +24,9 @@ from gkx.geometry import (
     SlabGeometry,
     apply_geometry_grid_defaults,
     build_flux_tube_geometry,
+    load_imported_geometry_netcdf,
     sample_flux_tube_geometry,
+    write_geometry_netcdf,
 )
 from gkx.objectives.core import (
     LinearTerms,
@@ -135,3 +137,30 @@ def test_mirror_growth_needs_curvature_and_an_outward_gradient() -> None:
     assert _growth(tprim=-6.0) < 0.15 * base  # gradient reversed
     assert _growth(terms=LinearTerms(curvature=0.0, gradb=0.0)) < 0.15 * base
     assert _growth(tprim=0.0) < 0.06 * base  # drive-free floor of the truncated basis
+
+
+def test_a_written_mirror_line_runs_as_the_analytic_deck(tmp_path) -> None:
+    """``geometry_file`` route of examples/16: write, load, same eigenvalue."""
+
+    import gkx
+    from support.paths import REPO_ROOT
+
+    case = gkx.load(REPO_ROOT / "examples" / "15_mirror" / "case.toml")
+    sampled = sample_flux_tube_geometry(
+        MirrorGeometry.from_config(case.geometry), THETA[::4]
+    )
+    path = write_geometry_netcdf(sampled, tmp_path / "line.nc")
+    loaded = load_imported_geometry_netcdf(path)
+    for name in ("bmag", "bgrad", "gds2", "gds22", "cv", "gb", "jacobian", "grho"):
+        np.testing.assert_array_equal(
+            getattr(loaded, f"{name}_profile"), getattr(sampled, f"{name}_profile")
+        )
+    assert float(loaded.gradpar()) == float(sampled.gradpar()) == 1.0 / Z0
+    imported = case.replace(
+        geometry=replace(
+            case.geometry, model="imported-netcdf", geometry_file=str(path)
+        )
+    )
+    analytic, line = gkx.solve(case), gkx.solve(imported)
+    assert line.gamma == pytest.approx(analytic.gamma, rel=1e-6)
+    assert line.omega == pytest.approx(analytic.omega, abs=1e-6)

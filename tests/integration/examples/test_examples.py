@@ -63,6 +63,7 @@ SMOKE_OUTPUTS: dict[str, tuple[str, str]] = {
     "13_advanced_time_stepping/run.py": ("summary.json", "advanced_steppers.png"),
     "14_zonal_flows/run.py": ("summary.json", "zonal_flows.png"),
     "15_mirror/run.py": ("summary.json", "mirror.png"),
+    "16_mirror_hybrid/run.py": ("summary.json", "mirror_hybrid.png"),
 }
 
 # Editable constants turned down for the smoke run (name -> Python expression).
@@ -91,6 +92,7 @@ SMOKE_KNOBS: dict[str, dict[str, str]] = {
     "10_vmex_optimization/run.py": {"MPOL": "3", "NS": "7", "MAX_NFEV": "2"},
     "12_restart_and_analysis/run.py": {"STEPS_PER_LEG": "40"},
     "15_mirror/run.py": {"KY": "[0.1]"},
+    "16_mirror_hybrid/run.py": {"KY": "[0.524]"},
 }
 
 # Scripts that cannot run in a bounded CPU lane (reason, or a callable that
@@ -99,6 +101,7 @@ SMOKE_SKIPS: dict[str, object] = {
     "02_linear_stellarator/run.py": lambda: _needs_vmex_or_wout(QHS_WOUT, QA_WOUT),
     "04_nonlinear_stellarator/run.py": _needs_vmex_or_wout,
     "10_vmex_optimization/run.py": _needs_vmex,
+    "16_mirror_hybrid/run.py": _needs_vmex,
 }
 
 
@@ -205,6 +208,9 @@ def test_gallery_example_runs_and_writes_outputs(relative, tmp_path, monkeypatch
         # optimizer step lowers the growth rate.
         assert summary["fd_relative_error"] < 1.0e-5
         assert summary["growth_rate_sum"][1] < summary["growth_rate_sum"][0]
+    if relative == "16_mirror_hybrid/run.py":
+        # The drive-free floor is far below the growth rate it is read against.
+        assert max(summary["drive_free_floor"]) < 0.01 * min(summary["gamma"])
 
 
 def test_every_gallery_script_is_smoked_or_skipped_with_a_reason():
@@ -234,6 +240,7 @@ def test_gallery_layout_matches_the_numbered_groups():
         "13_advanced_time_stepping",
         "14_zonal_flows",
         "15_mirror",
+        "16_mirror_hybrid",
     ]
     extra = {p.name for p in EXAMPLES.iterdir() if p.is_dir()} - set(GROUPS)
     # vmec/ holds the shared VMEC input decks, reference_inputs/ the every-key decks;

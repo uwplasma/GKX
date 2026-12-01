@@ -158,12 +158,24 @@ straight axis from `mirror_ratio`, `z0` (cell length over 2 pi) and `rhoc` (tube
 radius). The cell is periodic along the field, one of a closed chain of identical
 mirrors; end losses are not modelled ([geometry](docs/geometry.rst)).
 
-<img src="docs/_static/mirror_interchange.webp" width="860" alt="Mirror cell of ratio 4 with field strength, flux-tube radius and the unfavourable-curvature region; ion-temperature-gradient growth rate against k_y with the interchange estimate; mode amplitude along the cell">
+<img src="docs/_static/mirror_interchange.webp" width="860" alt="Animated: a mirror flux tube of ratio 4 coloured by field strength with the throats, midplane and unfavourable-curvature region marked; the potential of the k_y rho_i = 0.1 mode in the (z, y) plane localising at the midplane; its amplitude growing exponentially in time">
 
-Mirror ratio 4, a/L_T = 6, adiabatic electrons. The growth rate follows the
-interchange estimate k_y sqrt(2 (a/L_T) <c_v>), with the curvature drift averaged
-over the flux-tube volume, to 4% for k_y rho_i = 0.05-0.2, and the mode peaks
-where the curvature is unfavourable. Redraw with `python examples/15_mirror/run.py`.
+At mirror ratio 4 and a/L_T = 6 the mode grows from a uniform start into one
+peaked where the curvature is unfavourable, at the rate the interchange estimate
+k_y sqrt(2 (a/L_T) <c_v>) gives to 4% for k_y rho_i = 0.05-0.2
+(`python examples/15_mirror/run.py`).
+
+`gkx.geometry.from_vmex_mirror` takes one closed field line of a VMEX
+stellarator-mirror hybrid, and `gkx.geometry.write_geometry_netcdf` stores it
+for a deck's `geometry_file` ([example 16](examples/16_mirror_hybrid/run.py),
+needs `vmex`).
+
+<img src="docs/_static/mirror_hybrid.webp" width="860" alt="Field strength and curvature drift along a closed line of a VMEX stellarator-mirror hybrid; ITG growth rate, frequency and drive-free floor against k_y">
+
+On the zero-current racetrack (mirror ratio 1.038 along the line, favourable
+curvature everywhere) the ITG growth rate at a/L_T = 6 is 0.10-0.21 v_ti/a for
+k_y rho_i = 0.26-1.05, within 0.1% of twice the Laguerre and 1.5 times the
+Hermite moments; with no gradients the same operator has no growing mode.
 
 ## Derivatives and optimization
 

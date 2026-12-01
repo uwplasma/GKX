@@ -389,6 +389,36 @@ background ordering those calculations require. The full derivation,
 normalizations, validation ladder, and open-lane literature are maintained in
 VMEX's ``mirror-gyrokinetics`` explanation page.
 
+A deck runs such a line through ``geometry_file``:
+``gkx.geometry.write_geometry_netcdf(geometry, path)`` writes the sampled
+profiles in the grouped layout ``load_imported_geometry_netcdf`` reads back
+unchanged, and ``model = "imported-netcdf"`` with ``boundary = "periodic"``
+runs them (``examples/16_mirror_hybrid``). ``test_mirror.py`` writes the
+analytic mirror this way and recovers the eigenvalue of the
+``model = "mirror"`` deck to 1e-6.
+
+On the zero-current racetrack of example 16 (mirror ratio 1.038 along the
+line, curvature drift negative everywhere) the ITG growth rate at
+:math:`a/L_T=6`, :math:`a/L_n=0.8` is 0.104, 0.195, 0.212 and 0.184
+:math:`v_{ti}/a` at :math:`k_y\rho_i` = 0.26, 0.52, 0.79, 1.05. At
+:math:`(N_l,N_m)=(8,16)` it is within 0.1% of :math:`(16,24)`, and 64 points
+along the line change it by at most :math:`10^{-4}`. With no gradient the
+largest real part of the full spectrum is below :math:`-10^{-5}`, and below
+:math:`2\times10^{-11}` with hypercollisions off as well. At
+:math:`a/L_T=2.49` the mode is weak (:math:`\gamma\lesssim0.04`) and is not
+converged at :math:`(24,24)`.
+
+The racetrack before the equilibrium solve (mirror ratio 1.78, sharp
+leg-to-return transitions) has a drive-free floor of 0.015-0.065 with
+hypercollisions off at :math:`(N_l,N_m)=(4,8)` to :math:`(4,12)`. It is the
+streaming-mirror discretization artifact of a modulated :math:`|B|`: it
+vanishes with the mirror term off, with a uniform :math:`|B|` or at
+:math:`N_l=1`, grows with :math:`N_l` and :math:`N_m`, and does not shrink
+with more points along the line; on the analytic mirror of the same ratio the
+growing mode sits at the grid's highest :math:`k_z`. The default
+:math:`|k_z|` hypercollisions damp it (floor :math:`-7\times10^{-4}` to
+:math:`-4\times10^{-3}`).
+
 .. image:: _static/vmex_mirror_gkx_showcase.webp
    :alt: Closed VMEX mirror field line on a solved equilibrium, its
          magnetic-field profile centred on the field-strength minimum, and the
