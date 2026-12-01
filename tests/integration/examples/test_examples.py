@@ -232,9 +232,7 @@ def _assert_drive_free_floor(namespace, summary):
     from gkx.runtime import build_runtime_linear_params, build_runtime_linear_terms
 
     case, line = namespace["case"], namespace["line"]
-    free = case.replace(
-        species=[replace(case.species[0], tprim=0.0, fprim=0.0)]
-    )
+    free = case.replace(species=[replace(case.species[0], tprim=0.0, fprim=0.0)])
     for ky, gamma in zip(summary["ky"], summary["gamma"]):
         matrix = solver_linear_operator_matrix_from_geometry(
             line,

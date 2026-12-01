@@ -528,6 +528,7 @@ def _run_runtime_nonlinear_chunk(
     options: _NonlinearArtifactRunOptions,
     chunk_steps: int | None,
     progress: tuple[float, float] | None = None,
+    warn_resolution: bool = True,
 ) -> RuntimeNonlinearResult:
     """Run one chunk and include compilation in its measured wall time."""
 
@@ -550,6 +551,7 @@ def _run_runtime_nonlinear_chunk(
         show_progress=options.show_progress,
         status_callback=options.status_callback,
         _progress=progress,
+        warn_resolution=warn_resolution,
     )
     wall_seconds = max(time.perf_counter() - wall_start, 0.0)
     validate_finite_runtime_result(result_chunk, label="nonlinear runtime chunk")
@@ -627,6 +629,7 @@ def _run_artifact_checkpoint_loop(
             policy=policy,
             options=options,
             chunk_steps=chunk_steps,
+            warn_resolution=result_final is None,
             progress=(time_offset, progress_t_max)
             if policy.diagnostics_on
             and (options.show_progress or cfg.time.diagnostics_interval is not None)
