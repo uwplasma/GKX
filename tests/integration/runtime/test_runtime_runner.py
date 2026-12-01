@@ -70,6 +70,11 @@ from gkx.workflows.runtime.chunks import (
     run_adaptive_runtime_chunk_loop,
 )
 from gkx.workflows.runtime.commands import run_linear_case, run_nonlinear_case
+from gkx.workflows.runtime.diagnostic_arrays import (
+    concat_runtime_diagnostics,
+    slice_runtime_diagnostics,
+    stride_runtime_diagnostics,
+)
 from gkx.config import (
     PARALLEL_STRATEGIES,
     RuntimeCollisionConfig,
@@ -3035,6 +3040,157 @@ def test_run_adaptive_runtime_chunk_loop_retries_a_rejected_only_chunk() -> None
     np.testing.assert_allclose(np.asarray(result.state), [2.0])
 
 
+def test_run_adaptive_runtime_chunk_loop_counts_rejected_steps_before_striding() -> (
+    None
+):
+    # A rejected rk4-pi step records dt = 0; striding keeps every other sample, so
+    # the count has to come from the unstrided chunk.
+    def chunk(times, dts, value):
+        t, diag, state, fields = _chunk(times, value)
+        return t, replace(diag, dt_t=np.asarray(dts)), state, fields
+
+    chunks = iter(
+        [
+            chunk([0.2, 0.2, 0.4, 0.4], [0.2, 0.0, 0.2, 0.0], 1.0),
+            chunk([0.2, 0.2, 0.4], [0.2, 0.0, 0.2], 2.0),
+        ]
+    )
+    result = run_adaptive_runtime_chunk_loop(
+        integrate_chunk=lambda _show_progress, _remaining_time: next(chunks),
+        t_max=0.8,
+        chunk_steps=4,
+        label="test",
+        diagnostics_stride=2,
+    )
+    assert int(result.diagnostics.rejected_steps) == 3
+    assert len(np.asarray(result.diagnostics.dt_t)) < 7
+
+
+def _chunk_with_dt(times, dts, value):
+    t, diag, state, fields = _chunk(times, value)
+    return t, replace(diag, dt_t=np.asarray(dts)), state, fields
+
+
+def _count_rejected(chunks, t_max=0.4):
+    chunks = iter(chunks)
+    return run_adaptive_runtime_chunk_loop(
+        integrate_chunk=lambda _show_progress, _remaining_time: next(chunks),
+        t_max=t_max,
+        chunk_steps=4,
+        label="test",
+    ).diagnostics
+
+
+@pytest.mark.parametrize(
+    ("chunks", "expected"),
+    [
+        # No rejection: the field is present and 0.
+        ([_chunk_with_dt([0.2, 0.4], [0.2, 0.2], 1.0)], 0),
+        # A chunk of rejected steps only, then an accepted one: counted, not lost.
+        (
+            [
+                _chunk_with_dt([0.0, 0.0], [0.0, 0.0], 1.0),
+                _chunk_with_dt([0.2, 0.4], [0.2, 0.2], 2.0),
+            ],
+            2,
+        ),
+        # The count accumulates across chunks.
+        (
+            [
+                _chunk_with_dt([0.2, 0.2], [0.2, 0.0], 1.0),
+                _chunk_with_dt([0.2, 0.4], [0.0, 0.2], 2.0),
+            ],
+            2,
+        ),
+    ],
+)
+def test_adaptive_chunk_loop_rejected_count_edge_cases(chunks, expected) -> None:
+    diag = _count_rejected(chunks)
+    assert int(diag.rejected_steps) == expected
+    # A second run (a restart) starts its own count: nothing carries over.
+    again = _count_rejected([_chunk_with_dt([0.2, 0.4], [0.2, 0.2], 3.0)])
+    assert int(again.rejected_steps) == 0
+
+
+def _with_status(times, rejected, residual):
+    return replace(_diag(times), rejected_steps=rejected, chain_residual=residual)
+
+
+@pytest.mark.parametrize(
+    "transform",
+    [
+        lambda d: slice_runtime_diagnostics(d, 2),
+        lambda d: stride_runtime_diagnostics(d, stride=2),
+        lambda d: concat_runtime_diagnostics([d]),
+    ],
+    ids=["slice", "stride", "concat"],
+)
+def test_runtime_diagnostics_transforms_keep_the_step_status(transform) -> None:
+    out = transform(_with_status([0.1, 0.2, 0.3, 0.4], 3, 2.0e-3))
+    assert (int(out.rejected_steps), float(out.chain_residual)) == (3, 2.0e-3)
+
+
+@pytest.mark.parametrize(
+    ("chunks", "expected"),
+    [
+        # Checkpoint chunks of one run: counts add, the worst residual stands.
+        ([(2, 1.0e-9), (3, 2.0e-3)], (5, 2.0e-3)),
+        ([(2, 2.0e-3), (3, 1.0e-9)], (5, 2.0e-3)),
+        # A history loaded from a file carries neither: only this leg is reported.
+        ([(None, None), (3, 2.0e-3)], (3, 2.0e-3)),
+        ([(None, None), (None, None)], (None, None)),
+        # A residual that is NaN in any chunk is NaN for the run.
+        ([(1, float("nan")), (1, 1.0e-9)], (2, float("nan"))),
+    ],
+)
+def test_concatenated_chunks_add_rejected_steps_and_keep_the_worst_residual(
+    chunks, expected
+) -> None:
+    out = concat_runtime_diagnostics(
+        [_with_status([0.1 * (i + 1)], *pair) for i, pair in enumerate(chunks)]
+    )
+    rejected, residual = expected
+    assert out.rejected_steps == rejected
+    if residual is None:
+        assert out.chain_residual is None
+    elif np.isnan(residual):
+        assert np.isnan(out.chain_residual)
+    else:
+        assert out.chain_residual == pytest.approx(residual)
+
+
+def test_a_single_chunk_run_keeps_the_chain_residual_through_the_terminal_slice() -> (
+    None
+):
+    # The only chunk reaches t_max, so it is sliced at the terminal sample; the
+    # residual measured when the factor was built must survive the slice.
+    result = run_adaptive_runtime_chunk_loop(
+        integrate_chunk=lambda _p, _r: (
+            np.asarray([0.2, 0.4]),
+            _with_status([0.2, 0.4, 0.6], None, 2.0e-3),
+            np.asarray([1.0]),
+            FieldState(phi=np.asarray([1.0 + 0.0j])),
+        ),
+        t_max=0.4,
+        chunk_steps=4,
+        label="test",
+    )
+    assert float(result.diagnostics.chain_residual) == pytest.approx(2.0e-3)
+    assert int(result.diagnostics.rejected_steps) == 0
+
+
+def test_adaptive_chunk_loop_gives_up_when_every_step_is_rejected() -> None:
+    # Every step rejected until the step floor: the loop raises instead of spinning,
+    # so no summary (and no count) is written for a run that never advanced.
+    with pytest.raises(RuntimeError, match="no time-step progress"):
+        run_adaptive_runtime_chunk_loop(
+            integrate_chunk=lambda _p, _r: _chunk_with_dt([0.0], [0.0], 1.0),
+            t_max=0.4,
+            chunk_steps=1,
+            label="test",
+        )
+
+
 def test_run_adaptive_runtime_chunk_loop_rejects_nonfinite_diagnostics() -> None:
     bad = replace(_diag([0.5]), Wphi_t=np.asarray([np.nan]))
 
@@ -3799,6 +3955,48 @@ def test_runtime_imex_chunks_share_one_scan_and_end_on_a_short_final_chunk() -> 
     )
     assert short.t[-1] == pytest.approx(2.0)
     assert np.isfinite(short.state).all()
+    # The factor's build residual and the rejected count reach the chunked summary.
+    assert short.summary()["status"] == "ok"
+    assert short.summary()["chain_factor_residual"] < 1.0e-6
+    assert short.summary()["rejected_steps"] == 0
+
+
+def test_chain_imex_accepted_above_the_float64_gate_is_reported_uncertified(
+    monkeypatch,
+) -> None:
+    # The Cyclone adiabatic-electron deck of the numerics report (examples/01, Nx 4,
+    # linked): float64 refuses the chain factor at dt 0.025 (structural residual 4.6e-2
+    # on the full deck, 2.6e-2 on this reduced box); float32 accepts it under its 5e-2
+    # gate. The reduced box is built under the float32 gate, so the run is accepted and
+    # must say the residual is above the float64 gate.
+    from gkx.solvers.nonlinear import imex
+
+    build = imex.build_chain_implicit_linear
+    monkeypatch.setattr(
+        imex,
+        "build_chain_implicit_linear",
+        lambda *a, **k: build(*a, **{**k, "check_tol": 5.0e-2}),
+    )
+    cfg, _ = load_runtime_from_toml(REPO_ROOT / "examples/01_linear_tokamak/case.toml")
+    cfg = replace(
+        cfg,
+        grid=replace(cfg.grid, Nx=4, Nz=8, ntheta=4),
+        terms=replace(cfg.terms, nonlinear=0.0),
+        physics=replace(cfg.physics, nonlinear=True, linear=False),
+        time=replace(
+            cfg.time,
+            method="imex-ark3",
+            dt=0.025,
+            dt_max=0.025,
+            fixed_dt=True,
+            t_max=0.1,
+            run_to="t_max",
+        ),
+    )
+    summary = run_runtime_nonlinear(cfg, steps=4, Nl=2, Nm=4).summary()
+    assert 1.0e-6 < summary["chain_factor_residual"] < 5.0e-2
+    assert summary["status"] == "uncertified"
+    assert summary["rejected_steps"] == 0
 
 
 @pytest.mark.parametrize("floor", [0.03, 0.0])

@@ -344,6 +344,20 @@ Runtime results carry the status of the solve that produced them:
   :func:`~gkx.solvers.linear.implicit.implicit_solve_payload` and
   ``gkx.solvers.linear.krylov.eigen_status_payload``, so they cannot drift
   apart.
+* ``summary()`` of a nonlinear run with diagnostics adds ``rejected_steps``,
+  ``chain_factor_residual`` and ``status`` (``step_status_payload``).
+  ``rejected_steps`` is an integer: the ``rk4-pi`` steps rejected during this
+  call (state kept, ``dt_t = 0``), counted before output striding, added over
+  the chunks of the run and 0 for a stepper that cannot reject. A resumed run
+  counts only its own leg.  ``chain_factor_residual`` is the largest residual
+  measured when the IMEX chain factor was built, ``None`` where no factor was
+  built or the residual is not finite.  ``status`` is ``"uncertified"`` when
+  that residual is not finite or above its gate, ``"ok"`` otherwise.  The gate
+  is ``CHAIN_RESIDUAL_GATE`` (1e-6) in float64 and
+  ``CHAIN_RESIDUAL_GATE_FLOAT32`` (1e-2) in float32: a float32 run accepts the
+  factor up to 5e-2, its round-off alone leaves 3e-4 to 5.5e-3 on the shipped
+  decks, and a structural error leaves 2.6e-2 or more.  The three also appear as attributes of the NetCDF
+  ``Diagnostics`` group and in ``*.summary.json``.
 
 The time scans carry ``ImplicitSolveStats``, four scalars, through
 ``lax.scan`` and ``fori_loop``; no host callback runs inside a traced scan.
