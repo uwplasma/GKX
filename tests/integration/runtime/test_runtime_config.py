@@ -392,6 +392,7 @@ _DEFAULT_STEPPER_DECKS = {
     "examples/04_nonlinear_stellarator/case_full.toml",
     "examples/05_kinetic_electrons/case.toml",
     "examples/05_kinetic_electrons/case_stellarator.toml",
+    "examples/15_mirror/case.toml",
     "examples/common_input.toml",
 }
 
