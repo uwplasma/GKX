@@ -242,6 +242,19 @@ zero when ``kperp_eff2`` is non-positive or non-finite. These rules are
 baselines for software validation and sensitivity studies; none is a
 predictive absolute-flux model.
 
+There is one quasilinear flux: :math:`Q = \widehat{Q}\,A_k^2` with the amplitude
+of :func:`gkx.diagnostics.quasilinear_transport.mixing_length_amplitude2_jax`.
+The runtime payload, the feature objective, ``solver_objective_vector_from_geometry``
+(``mixing_length_heat_flux_proxy``, alias ``quasilinear_flux``, signed growth rate)
+and the ``quasilinear_flux`` kind of the VMEC transport objective all call it.
+``growth_softplus_beta`` replaces :math:`\max(\gamma-\gamma_{\rm floor},0)` by
+:math:`\log(1+e^{\beta x})/\beta`, which is never negative and at most
+:math:`\log 2/\beta` for a stable mode. The VMEC transport kind
+``nonlinear_window_heat_flux`` (a hand-set saturation formula, no nonlinear run)
+and the geometric heat-flux weight were removed. The calibration of this rule
+against nonlinear fluxes is not done: see the open points of the change that
+introduced it.
+
 ``gkx.diagnostics.quasilinear_transport.quasilinear_feature_objective`` exposes
 the same rules on feature vectors ``[gamma, kperp_eff2, flux_weight]``; the unit
 tests check its Jacobians against central finite differences.

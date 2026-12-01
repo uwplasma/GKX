@@ -9,7 +9,6 @@ import os
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, Literal, cast
-import jax
 import jax.numpy as jnp
 import numpy as np
 from dataclasses import asdict
@@ -17,9 +16,11 @@ from dataclasses import asdict
 from gkx.geometry.vmec_boozer_core import (
     flux_tube_geometry_from_vmec_boozer_state,
 )
+from gkx.diagnostics.quasilinear_transport import saturated_flux_from_linear_weight
 from gkx.objectives.core import (
     SOLVER_OBJECTIVE_NAMES,
     solver_growth_rate_from_geometry,
+    solver_objective_vector_from_geometry,
 )
 
 
@@ -334,20 +335,8 @@ def aggregate_objective_portfolio(
     raise ValueError("reduction must be one of 'weighted_mean', 'mean', or 'max'")
 
 
-VMEXTransportObjectiveKind = Literal[
-    "growth",
-    "quasilinear_flux",
-    "nonlinear_window_heat_flux",
-]
+VMEXTransportObjectiveKind = Literal["growth", "quasilinear_flux"]
 VMEXTransportObjectiveTransform = Literal["raw", "scaled", "log1p"]
-
-
-def _smooth_positive(x: jnp.ndarray | float, *, beta: float = 18.0) -> jnp.ndarray:
-    """Smooth positive part used to keep objectives differentiable near marginality."""
-
-    arr = jnp.asarray(x)
-    beta_arr = jnp.asarray(beta, dtype=arr.dtype)
-    return jax.nn.softplus(beta_arr * arr) / beta_arr
 
 
 @dataclass(frozen=True)
@@ -463,7 +452,7 @@ def _pin_current_optional_backend_paths() -> None:
 class VMEXTransportObjectiveConfig:
     """Configuration for VMEC-JAX to GKX objective evaluation."""
 
-    kind: VMEXTransportObjectiveKind = "nonlinear_window_heat_flux"
+    kind: VMEXTransportObjectiveKind = "quasilinear_flux"
     sample_set: StellaratorITGSampleSet = field(default_factory=StellaratorITGSampleSet)
     objective_weights: tuple[float, ...] | None = None
     ntheta: int = 24
@@ -473,8 +462,7 @@ class VMEXTransportObjectiveConfig:
     n_hermite: int = 3
     nx: int = 1
     ny: int = 4
-    nonlinear_csat: float = 0.85
-    nonlinear_saturation_floor: float = 1.0e-10
+    growth_softplus_beta: float | None = None
     reference_length: float | None = None
     reference_b: float | None = None
     objective_transform: VMEXTransportObjectiveTransform = "raw"
@@ -483,11 +471,12 @@ class VMEXTransportObjectiveConfig:
     validate_finite: bool = True
 
     def __post_init__(self) -> None:
-        if self.kind not in (
-            "growth",
-            "quasilinear_flux",
-            "nonlinear_window_heat_flux",
-        ):
+        if self.kind == "nonlinear_window_heat_flux":
+            raise ValueError(
+                "the objective kind 'nonlinear_window_heat_flux' ran no nonlinear "
+                "simulation and was removed; use kind='quasilinear_flux'"
+            )
+        if self.kind not in ("growth", "quasilinear_flux"):
             raise ValueError(f"unknown VMEC-JAX transport objective kind {self.kind!r}")
         if int(self.ntheta) < 4:
             raise ValueError("ntheta must be >= 4")
@@ -499,8 +488,8 @@ class VMEXTransportObjectiveConfig:
             raise ValueError("n_laguerre and n_hermite must be positive")
         if int(self.nx) < 1 or int(self.ny) < 3:
             raise ValueError("nx must be positive and ny must be at least 3")
-        if float(self.nonlinear_csat) <= 0.0:
-            raise ValueError("nonlinear_csat must be positive")
+        if self.growth_softplus_beta is not None and self.growth_softplus_beta <= 0.0:
+            raise ValueError("growth_softplus_beta must be positive")
         if self.objective_transform not in ("raw", "scaled", "log1p"):
             raise ValueError(
                 f"unknown VMEC-JAX transport objective transform {self.objective_transform!r}"
@@ -549,29 +538,6 @@ def _reference_wout_from_context(ctx: Any) -> Any:
 
 
 _SOLVER_OBJECTIVE_INDEX = {name: i for i, name in enumerate(SOLVER_OBJECTIVE_NAMES)}
-
-
-def _solver_table_to_nonlinear_window_proxy(
-    table: jnp.ndarray,
-    config: VMEXTransportObjectiveConfig,
-) -> jnp.ndarray:
-    """Map linear solver rows to a smooth reduced nonlinear heat-flux proxy."""
-
-    idx = {name: i for i, name in enumerate(SOLVER_OBJECTIVE_NAMES)}
-    gamma = jnp.asarray(table[..., idx["gamma"]])
-    kperp_eff2 = jnp.asarray(table[..., idx["kperp_eff2"]])
-    heat_weight = jnp.asarray(table[..., idx["linear_heat_flux_weight"]])
-    gamma_plus = _smooth_positive(gamma, beta=18.0)
-    saturation = 1.0 + 2.2 * jnp.maximum(kperp_eff2, 0.0) + 0.15 * gamma_plus
-    mean_energy = (
-        2.0
-        * gamma_plus
-        / jnp.maximum(
-            saturation,
-            jnp.asarray(config.nonlinear_saturation_floor, dtype=gamma_plus.dtype),
-        )
-    )
-    return float(config.nonlinear_csat) * jnp.maximum(heat_weight, 0.0) * mean_energy
 
 
 def _normalized_axis_weights(values: Sequence[float] | None, size: int) -> np.ndarray:
@@ -672,89 +638,46 @@ def _static_grid_options_from_ky_values(
     }
 
 
-def _geometry_transport_weights(
-    geom: Any,
-    *,
-    selected_ky_index: int,
-    ly: float,
-) -> tuple[jnp.ndarray, jnp.ndarray, jnp.ndarray]:
-    """Return trace-safe geometry weights for VMEC-JAX transport residuals."""
-
-    theta = jnp.asarray(getattr(geom, "theta"))
-    dtype = theta.dtype
-    bmag = jnp.asarray(getattr(geom, "bmag_profile", jnp.ones_like(theta)), dtype=dtype)
-    jac = jnp.abs(
-        jnp.asarray(
-            getattr(geom, "jacobian_profile", jnp.ones_like(theta)), dtype=dtype
-        )
-    )
-    norm = jnp.maximum(jnp.sum(jac), jnp.asarray(1.0e-30, dtype=dtype))
-    weights = jac / norm
-    gds2 = jnp.asarray(getattr(geom, "gds2_profile", jnp.ones_like(theta)), dtype=dtype)
-    gds21 = jnp.asarray(
-        getattr(geom, "gds21_profile", jnp.zeros_like(theta)), dtype=dtype
-    )
-    gds22 = jnp.asarray(
-        getattr(geom, "gds22_profile", jnp.ones_like(theta)), dtype=dtype
-    )
-    cv = jnp.asarray(getattr(geom, "cv_profile", jnp.zeros_like(theta)), dtype=dtype)
-    gb = jnp.asarray(getattr(geom, "gb_profile", jnp.zeros_like(theta)), dtype=dtype)
-    cv0 = jnp.asarray(getattr(geom, "cv0_profile", jnp.zeros_like(theta)), dtype=dtype)
-    gb0 = jnp.asarray(getattr(geom, "gb0_profile", jnp.zeros_like(theta)), dtype=dtype)
-    mean_b = jnp.sum(weights * bmag)
-    ripple = jnp.sqrt(
-        jnp.sum(
-            weights
-            * (
-                bmag / jnp.maximum(jnp.abs(mean_b), jnp.asarray(1.0e-30, dtype=dtype))
-                - 1.0
-            )
-            ** 2
-        )
-    )
-    metric = jnp.sqrt(jnp.sum(weights * (gds2**2 + 2.0 * gds21**2 + gds22**2)))
-    drift = jnp.sqrt(jnp.sum(weights * (cv**2 + gb**2 + cv0**2 + gb0**2)))
-    ky = jnp.asarray(2.0 * np.pi * float(selected_ky_index) / float(ly), dtype=dtype)
-    kperp_eff2 = jnp.maximum(
-        ky**2 * jnp.sum(weights * jnp.maximum(gds2, jnp.asarray(1.0e-8, dtype=dtype))),
-        jnp.asarray(1.0e-8, dtype=dtype),
-    )
-    heat_weight = 0.08 + 0.35 * ripple + 0.08 * metric + 0.22 * drift
-    particle_weight = 0.25 * heat_weight
-    return kperp_eff2, heat_weight, particle_weight
-
-
 def _solver_objective_row(gamma: jnp.ndarray) -> jnp.ndarray:
     row = jnp.zeros((len(SOLVER_OBJECTIVE_NAMES),), dtype=jnp.asarray(gamma).dtype)
     return row.at[_SOLVER_OBJECTIVE_INDEX["gamma"]].set(gamma)
 
 
-def _transport_weighted_solver_row(
+def _transport_row_from_geometry(
     geom: Any,
-    gamma: jnp.ndarray,
+    kind: str,
     *,
     selected_ky_index: int,
-    ly: float,
+    config: VMEXTransportObjectiveConfig,
+    grid_options: dict[str, Any],
 ) -> jnp.ndarray:
-    kperp, heat_weight, particle_weight = _geometry_transport_weights(
-        geom,
-        selected_ky_index=int(selected_ky_index),
-        ly=float(ly),
+    """Objective row of one (tube, k_y): growth only, or the eigenvector observables.
+
+    The quasilinear row is ``solver_objective_vector_from_geometry``: heat-flux
+    weight and ``k_perp`` from the eigenvector, flux ``gamma W_Q / kperp_eff2``;
+    with ``growth_softplus_beta`` gamma is replaced by its softplus.
+    """
+
+    options: dict[str, Any] = {
+        "selected_ky_index": int(selected_ky_index),
+        "n_laguerre": int(config.n_laguerre),
+        "n_hermite": int(config.n_hermite),
+        "nx": int(config.nx),
+        "ny": int(grid_options["ny"]),
+        "ly": float(grid_options["ly"]),
+    }
+    if kind == "growth":
+        return _solver_objective_row(solver_growth_rate_from_geometry(geom, **options))
+    row = solver_objective_vector_from_geometry(geom, **options)
+    if config.growth_softplus_beta is None:
+        return row
+    flux = saturated_flux_from_linear_weight(
+        row[_SOLVER_OBJECTIVE_INDEX["linear_heat_flux_weight"]],
+        row[_SOLVER_OBJECTIVE_INDEX["gamma"]],
+        row[_SOLVER_OBJECTIVE_INDEX["kperp_eff2"]],
+        growth_softplus_beta=float(config.growth_softplus_beta),
     )
-    ql_proxy = (
-        gamma
-        * heat_weight
-        / jnp.maximum(kperp, jnp.asarray(1.0e-12, dtype=jnp.asarray(gamma).dtype))
-    )
-    row = _solver_objective_row(gamma)
-    row = row.at[_SOLVER_OBJECTIVE_INDEX["kperp_eff2"]].set(kperp)
-    row = row.at[_SOLVER_OBJECTIVE_INDEX["linear_heat_flux_weight"]].set(heat_weight)
-    row = row.at[_SOLVER_OBJECTIVE_INDEX["linear_particle_flux_weight"]].set(
-        particle_weight
-    )
-    return row.at[_SOLVER_OBJECTIVE_INDEX["mixing_length_heat_flux_proxy"]].set(
-        ql_proxy
-    )
+    return row.at[_SOLVER_OBJECTIVE_INDEX["mixing_length_heat_flux_proxy"]].set(flux)
 
 
 def _transport_feature_table_from_state(
@@ -787,24 +710,13 @@ def _transport_feature_table_from_state(
                 validate_finite=bool(config.validate_finite),
             )
             for selected_ky_index in selected_indices:
-                gamma = solver_growth_rate_from_geometry(
-                    geom,
-                    selected_ky_index=int(selected_ky_index),
-                    n_laguerre=int(config.n_laguerre),
-                    n_hermite=int(config.n_hermite),
-                    nx=int(config.nx),
-                    ny=int(grid_options["ny"]),
-                    ly=float(grid_options["ly"]),
-                )
-                if config.kind == "growth":
-                    rows.append(_solver_objective_row(gamma))
-                    continue
                 rows.append(
-                    _transport_weighted_solver_row(
+                    _transport_row_from_geometry(
                         geom,
-                        gamma,
+                        config.kind,
                         selected_ky_index=int(selected_ky_index),
-                        ly=float(grid_options["ly"]),
+                        config=config,
+                        grid_options=grid_options,
                     )
                 )
     if not rows:
@@ -861,10 +773,7 @@ def _transport_objective_raw_value_from_state(
         cfg,
         grid_options,
     )
-    if cfg.kind == "nonlinear_window_heat_flux":
-        objective_table = _solver_table_to_nonlinear_window_proxy(table, cfg)[..., None]
-        weights = (1.0,) if cfg.objective_weights is None else cfg.objective_weights
-    elif cfg.kind == "growth":
+    if cfg.kind == "growth":
         objective_table = table[..., SOLVER_OBJECTIVE_NAMES.index("gamma")][..., None]
         weights = (1.0,) if cfg.objective_weights is None else cfg.objective_weights
     else:

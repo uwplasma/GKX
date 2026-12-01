@@ -328,7 +328,8 @@ recursive = true
 # 59330 -> 59416: collision_operator = "none" ignores nu (linear, nonlinear, split, IMEX, kinetic electrons).
 # 59472 -> 59516: fake-clock test of the timed progress lines and the still-running line.
 # 59516 -> 59571: VMEX checkout discovery under both directory names.
-baseline = 59571
+# 59571 -> 59693: one quasilinear flux, tests.
+baseline = 59693
 target = 35000
 
 [[line_budget_policy.counts]]
