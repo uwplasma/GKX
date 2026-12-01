@@ -1041,21 +1041,18 @@ def _run_sheared(
         ),
     )
     state, times, flux, t, dt = ctx.G0, [], [], 0.0, ctx.dt
-    while t < t_max * (1.0 - 1.0e-9):
-        trace = run(
-            state,
-            dt=dt,
-            steps=ctx.steps if fixed else 256,
-            initial_time=t,
-            initial_dt=dt,
-        )
+    progress, steps_left = getattr(status, "update", None), ctx.steps
+    while t < t_max * (1.0 - 1.0e-9) and (not fixed or steps_left > 0):
+        steps_now = min(256, steps_left) if fixed else 256
+        trace = run(state, dt=dt, steps=steps_now, initial_time=t, initial_dt=dt)
+        steps_left -= steps_now
         state = trace.final_state
         times.append(np.asarray(trace.time))
         flux.append(np.asarray(trace.heat_flux))
         t = float(times[-1][-1])
         dt = float(np.diff(times[-1][-2:])[0]) if times[-1].size > 1 else dt
-        if fixed:
-            break
+        if progress:
+            progress(t, t_max, np.atleast_1d(flux[-1][-1]))
     t_arr = np.concatenate(times)
     q_s = np.concatenate(flux).reshape(t_arr.size, -1)
     zeros: dict[str, Any] = dict.fromkeys(
