@@ -1302,7 +1302,10 @@ def run_runtime_nonlinear(
     )
     if warn_resolution:
         warn_below_minimum_resolution(
-            Nl=Nl, Nm=Nm, Nz=int(ctx.grid.z.size), moments=ctx.params.moments
+            Nl=Nl,
+            Nm=Nm,
+            Nz=int(ctx.grid.z.size),
+            moments=getattr(ctx.params, "moments", None),
         )
     if method == "auto":
         method = cfg.time.method

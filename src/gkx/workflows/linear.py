@@ -230,8 +230,8 @@ def _prepare_linear_runtime_context(
             Nl=n_laguerre,
             Nm=n_hermite,
             Nz=int(grid.z.size),
-            moments=params.moments,
-            nodal=params.mu_vperp_max is not None,
+            moments=getattr(params, "moments", None),
+            nodal=getattr(params, "mu_vperp_max", None) is not None,
         ),
     )
 

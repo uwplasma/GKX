@@ -483,8 +483,8 @@ def _batch_scan_setup(
         Nl=Nl,
         Nm=Nm,
         Nz=int(grid.z.size),
-        moments=params.moments,
-        nodal=params.mu_vperp_max is not None,
+        moments=getattr(params, "moments", None),
+        nodal=getattr(params, "mu_vperp_max", None) is not None,
     )
     terms = build_runtime_linear_terms(cfg)
     ky_indices = np.arange(ky_arr.size, dtype=int)
