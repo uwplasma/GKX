@@ -467,6 +467,10 @@ def _run_independent_ky_scan(
     )
     if refusal is None and ky_arr.size > 1:
         return _run_warm_serial_ky_scan(ky_arr, tasks, parallel_plan)
+    if status and parallel_plan.executor == "process":  # workers cannot call back
+        status(
+            f"{ky_arr.size} ky values on {parallel_plan.requested_workers} worker processes"
+        )
     results = independent_map(
         run_runtime_scan_ky_task,
         tasks,

@@ -1110,6 +1110,8 @@ def _run_once(
         result, G_final = _run_final_state(cfg, ctx, policy, status=status)
         return replace(result, integrator=cfg.time.method), G_final
 
+    if cfg.time.state_sharding:
+        status("state_sharding unused: it needs a fixed step and diagnostics off")
     used, first = method or cfg.time.method, ctx
     while True:
         try:
