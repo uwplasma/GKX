@@ -317,7 +317,8 @@ recursive = true
 # 64850 -> 58713: measured; four copy-pasted test pairs become parametrizations.
 # 64850 -> 58728: measured; the sharded call-graph tests share one parametrization.
 # 59330 -> 59420: species-Hermite device memory check.
-baseline = 59420
+# 59420 -> 59494: memory-check edge cases.
+baseline = 59494
 target = 35000
 
 [[line_budget_policy.counts]]

@@ -43,8 +43,10 @@ def check_device_memory(
     """Refuse a run whose compiled step needs more than 90% of a device's free memory.
 
     ``compiled.memory_analysis()`` reports the argument, output and temporary
-    bytes of one device's partition of the program. ``budget_bytes`` stands in
-    for the free memory of every device (used by tests); otherwise each device
+    bytes of one device's partition of the program. The arguments are already on
+    the device when this runs and are part of what ``bytes_in_use`` reports, so
+    the need is the output plus temporary bytes. ``budget_bytes`` stands in for
+    the free memory of every device (used by tests); otherwise each device
     reports ``bytes_limit - bytes_in_use`` through ``memory_stats()``. Backends
     that report neither (CPU) or no analysis are not checked. Returns the need
     in bytes, or ``None`` when it is unknown.
@@ -53,11 +55,7 @@ def check_device_memory(
     analysis = compiled.memory_analysis()
     if analysis is None:
         return None
-    need = int(
-        analysis.argument_size_in_bytes
-        + analysis.output_size_in_bytes
-        + analysis.temp_size_in_bytes
-    )
+    need = int(analysis.output_size_in_bytes + analysis.temp_size_in_bytes)
     for device in np.asarray(devices, dtype=object).ravel():
         if budget_bytes is not None:
             free = int(budget_bytes)
@@ -68,7 +66,7 @@ def check_device_memory(
             free = int(stats["bytes_limit"]) - int(stats.get("bytes_in_use", 0))
         if need > _MEMORY_FRACTION * free:
             raise MemoryError(
-                f"{device} needs {need} bytes (arguments, outputs and temporaries of "
+                f"{device} needs {need} bytes (outputs and temporaries of "
                 f"the compiled step) but has {free} bytes free; the limit is "
                 f"{int(_MEMORY_FRACTION * 100)}% of the free memory. Reduce the grid "
                 "or use more devices."
@@ -1023,11 +1021,11 @@ def _prepare_nonlinear_species_hermite(
         else:
             key = str(jax.tree_util.tree_map(lambda a: (a.shape, a.dtype), args))
             if key not in aot:
-                # Compile once, check every device before the first step, and
-                # run the same executable: the check costs no second compile.
-                exe = compiled.lower(*args).compile()
-                check_device_memory(exe, mesh.devices, device_budget_bytes)
-                aot[key] = exe
+                # Compile once per shape and dtype and run that executable: the
+                # check costs no second compile.
+                aot[key] = compiled.lower(*args).compile()
+            # Free memory changes between calls, so every call is checked.
+            check_device_memory(aot[key], mesh.devices, device_budget_bytes)
             final, stacked = aot[key](*args)
         traces = dict(zip(_TRACE_NAMES, stacked, strict=True)) if record else {}
         return SpeciesHermiteRun(
