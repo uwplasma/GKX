@@ -11,7 +11,10 @@ import jax.numpy as jnp
 
 
 _PROGRESS_START: dict[str, float] = {}
-_TARGET_PROGRESS_UPDATES = 50
+_PROGRESS_LAST: dict[str, float] = {"wall": -math.inf, "t": 0.0, "amp": 0.0}
+_PROGRESS_INTERVAL = 2.0  # seconds between printed lines; the host drops the rest
+_TARGET_PROGRESS_UPDATES = 1000
+_MIN_PROGRESS_STRIDE = 8  # a host callback on every step costs 50% on a GPU
 
 
 def _format_duration(seconds: float) -> str:
@@ -30,7 +33,7 @@ def progress_update_stride(
 
     steps_i = max(int(steps), 1)
     target_i = max(int(target_updates), 1)
-    return max((steps_i + target_i - 1) // target_i, 1)
+    return max((steps_i + target_i - 1) // target_i, _MIN_PROGRESS_STRIDE)
 
 
 def should_emit_progress(
@@ -42,7 +45,7 @@ def should_emit_progress(
     steps_i = jnp.maximum(jnp.asarray(steps, dtype=jnp.int32), 1)
     step_i = idx_i + 1
     target_i = jnp.asarray(max(int(target_updates), 1), dtype=jnp.int32)
-    stride = jnp.maximum((steps_i + target_i - 1) // target_i, 1)
+    stride = jnp.maximum((steps_i + target_i - 1) // target_i, _MIN_PROGRESS_STRIDE)
     return (step_i == 1) | (step_i == steps_i) | ((step_i % stride) == 0)
 
 
@@ -68,34 +71,44 @@ def _emit_progress(
     now = time.perf_counter()
     if idx_i <= 0 or key not in _PROGRESS_START:
         _PROGRESS_START[key] = now
-    elapsed = max(now - _PROGRESS_START[key], 0.0)
+        _PROGRESS_LAST.update(t=0.0, amp=0.0)
+    start = _PROGRESS_START[key]
+    if idx_i + 1 >= steps_i:
+        del _PROGRESS_START[key]
+    if 0.0 <= now - _PROGRESS_LAST["wall"] < _PROGRESS_INTERVAL:
+        return
+    elapsed = max(now - start, 0.0)
     rate = float(idx_i + 1) / elapsed if elapsed > 1.0e-12 else 0.0
     remaining_steps = max(steps_i - (idx_i + 1), 0)
     if remaining_steps == 0:
         eta = 0.0
     else:
         eta = remaining_steps / rate if rate > 1.0e-12 else float("inf")
-    sim_text = ""
+    sim_text, t_now = "", float("nan")
     if sim_time is not None:
-        sim_time_f = float(sim_time)
-        if sim_total is not None:
-            sim_total_f = float(sim_total)
-            if math.isfinite(sim_total_f) and sim_total_f > 0.0:
-                sim_text = f" t={sim_time_f:.6g}/{sim_total_f:.6g}"
-            else:
-                sim_text = f" t={sim_time_f:.6g}"
-        else:
-            sim_text = f" t={sim_time_f:.6g}"
+        t_now = float(sim_time)
+        total = None if sim_total is None else float(sim_total)
+        sim_text = f" t={t_now:.6g}"
+        if total is not None and math.isfinite(total) and total > 0.0:
+            sim_text += f"/{total:.6g}"
+    rate_text = f"gamma={gamma_f:.6g} omega={omega_f:.6g}"
+    if metric_labels[0].startswith("|"):  # a linear run: gamma from the amplitude
+        dt_wall = t_now - _PROGRESS_LAST["t"]
+        grow = (
+            math.log(wphi_f / _PROGRESS_LAST["amp"]) / dt_wall
+            if _PROGRESS_LAST["amp"] > 0.0 < wphi_f and dt_wall > 0.0
+            else float("nan")
+        )
+        rate_text = f"gamma~{grow:.4g}" if math.isfinite(grow) else "gamma~--"
+    _PROGRESS_LAST.update(wall=now, t=t_now, amp=wphi_f)
     print(
         f"[gkx:segment] step={idx_i + 1}/{steps_i} "
         f"progress={pct:5.1f}%{sim_text} elapsed={_format_duration(elapsed)} "
         f"eta={_format_duration(eta) if eta != float('inf') else '--:--'} "
-        f"gamma={gamma_f:.6g} omega={omega_f:.6g} "
+        f"{rate_text} "
         f"{metric_labels[0]}={wphi_f:.6g} {metric_labels[1]}={wg_f:.6g}",
         flush=True,
     )
-    if idx_i + 1 >= steps_i:
-        _PROGRESS_START.pop(key, None)
 
 
 def print_callback(
