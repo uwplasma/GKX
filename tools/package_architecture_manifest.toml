@@ -318,7 +318,9 @@ recursive = true
 # 64850 -> 58728: measured; the sharded call-graph tests share one parametrization.
 # 59330 -> 59386: --node-chunk test splitting and the wide-group coverage check.
 # 59386 -> 59654: reference tables and provenance tests.
-baseline = 59654
+# 59654 -> 59753: zonal oracle tests.
+# 59753 -> 59755: zonal oracle tests.
+baseline = 59755
 target = 35000
 
 [[line_budget_policy.counts]]
