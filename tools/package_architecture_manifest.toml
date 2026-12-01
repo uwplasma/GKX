@@ -317,9 +317,9 @@ recursive = true
 # Progress reporter regressions fit the main test baseline.
 # 64850 -> 58713: measured; four copy-pasted test pairs become parametrizations.
 # 64850 -> 58728: measured; the sharded call-graph tests share one parametrization.
-# 59330 -> 59397: checkpoint chunks hand state over in memory.
-# 59397 -> 59464: Edge-case tests for checkpoints in memory.
-baseline = 59464
+# 59330 -> 59386: --node-chunk test splitting and the wide-group coverage check.
+# 59386 -> 59517: checkpoint chunks hand state over in memory.
+baseline = 59517
 target = 35000
 
 [[line_budget_policy.counts]]
