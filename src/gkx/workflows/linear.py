@@ -43,6 +43,7 @@ from gkx.workflows.runtime.results import (
     solve_stats_request,
 )
 from gkx.solvers.time_explicit import integrate_linear_explicit_from_config
+from gkx.workflows.runtime.chunks import ProgressReporter
 
 
 _StatusCallback = Callable[[str], None] | None
@@ -490,7 +491,7 @@ def _integrate_linear_time_series(
     elif need_density:
         _status(
             status_callback,
-            f"running diagnostics integrator over {n_steps} steps with sample_stride={int(tcfg.sample_stride)}",
+            f"running diagnostics integrator over {n_steps} steps with sample_stride={int(tcfg.sample_stride)} (the first call compiles)",
         )
         trajectory = _integrate_linear_density_path(
             ctx,
@@ -501,7 +502,7 @@ def _integrate_linear_time_series(
     else:
         _status(
             status_callback,
-            f"running cached linear integrator over {n_steps} steps with sample_stride={int(tcfg.sample_stride)}",
+            f"running cached linear integrator over {n_steps} steps with sample_stride={int(tcfg.sample_stride)} (the first call compiles)",
         )
         trajectory = _integrate_linear_cached_phi_path(
             ctx,
@@ -738,6 +739,8 @@ def run_runtime_linear(
     ``ky_target``, ``kx_target``, ``Nl``, ``Nm`` and ``solver`` default to the deck's ``[run]``
     block, then to 0.3, the runtime fallback and ``"auto"``.
     """
+    if show_progress and status_callback is None:
+        status_callback = ProgressReporter(heartbeat=True)
     ky_target = cfg.run.ky or 0.3 if ky_target is None else ky_target
     kx_target = cfg.run.kx if kx_target is None else kx_target
     solver = cfg.run.solver or "auto" if solver is None else solver

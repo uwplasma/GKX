@@ -66,7 +66,7 @@ path = "tests"
 pattern = "*.py"
 recursive = true
 # 30 -> 29: test_reference_comparison_tools.py removed with the portfolio and holdout gate it tested.
-# 29 -> 30: tests/unit/reference/test_reference_tables.py and tests/support/literature.py (step 2.2).
+# 29 -> 30: tests/support/literature.py and tests/unit/reference/test_reference_tables.py.
 baseline = 30
 target = 29
 
@@ -162,6 +162,13 @@ path = "config.py"
 baseline_lines = 1225
 target_lines = 1200
 reason = "Each deck dataclass checks its own values at construction, so the load-time checks sit beside the fields they check."
+
+[[complexity_policy.exceptions]]
+path = "workflows/runtime/startup.py"
+# 1200 -> 1203: collision_operator = "none" zeroes the species rates and the collision term.
+baseline_lines = 1203
+target_lines = 1200
+reason = "The runtime builds LinearParams and LinearTerms from the deck in one place, so every solver path sees the same collision switch."
 
 [[complexity_policy.exceptions]]
 path = "solvers/nonlinear/imex.py"
@@ -292,7 +299,9 @@ recursive = true
 # 70643 -> 70645: a named (Nl, Nm) is not replaced by the per-species fallback.
 # 70615 -> 70861: time.compact_modes, the kept-mode step for every operator and stepper, on by default.
 # 70561 -> 70600: the Landau operator as one dense product below 1536 slots.
-baseline = 71059
+# 71059 -> 71071: collision_operator = "none" switches collisions off.
+# 71071 -> 71162: timed progress lines on every run path, a still-running line, per-ky scan lines.
+baseline = 71162
 target = 45000
 
 [[line_budget_policy.counts]]
@@ -317,10 +326,11 @@ recursive = true
 # 64850 -> 58713: measured; four copy-pasted test pairs become parametrizations.
 # 64850 -> 58728: measured; the sharded call-graph tests share one parametrization.
 # 59330 -> 59386: --node-chunk test splitting and the wide-group coverage check.
-# 59386 -> 59654: reference tables and provenance tests.
-# 59654 -> 59753: zonal oracle tests.
-# 59753 -> 59755: zonal oracle tests.
-baseline = 59755
+# 59330 -> 59416: collision_operator = "none" ignores nu (linear, nonlinear, split, IMEX, kinetic electrons).
+# 59472 -> 59516: fake-clock test of the timed progress lines and the still-running line.
+# 59516 -> 59784: reference tables, provenance and the regression marker.
+# 59784 -> 59885: zonal oracle.
+baseline = 59885
 target = 35000
 
 [[line_budget_policy.counts]]
