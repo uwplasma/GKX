@@ -353,14 +353,14 @@ digits), the Landau operator 0.2656, 0.2388, 0.2130. At :math:`k_y\rho_i=0.5`
 Convergence of the GKX ``landau`` rates, :math:`k_y\rho_i=0.3`. Beyond
 :math:`(12,32)` the shift-invert Krylov solve does not fit in memory (it reached
 52 GB resident at :math:`(16,48)`), so these runs integrate in time (``rk4``,
-:math:`\Delta t` 0.0005 to 0.0004, :math:`t_{\max}=40`); at :math:`(4,8)` the two
+:math:`\Delta t` 0.0005 to 0.0004, :math:`t_{\max}=40`); at :math:`(4,16)` the two
 methods agree to :math:`10^{-4}` relative.
 
 .. list-table::
    :header-rows: 1
 
    * - :math:`(N_l,N_m)`
-     - (4, 8)
+     - (4, 16)
      - (6, 16)
      - (8, 24)
      - (12, 32)
@@ -427,12 +427,12 @@ Two checks on the cause. The low-energy pitch-angle frequency
 :math:`\nu_D(x)=\nu\,[\mathrm{erf}(x)-G(x)]/x^3`, which diverges as :math:`x\to0`,
 was capped below :math:`x_0` in all four species pairs. It changes the rate at
 :math:`\nu=0.05` by -0.1%, -0.4%, -0.3% for :math:`x_0=0.3, 0.6, 1.0` at
-:math:`(4,8)` and by -0.2%, -0.2% for :math:`x_0=0.3, 0.6` at :math:`(12,32)`:
+:math:`(4,16)` and by -0.2%, -0.2% for :math:`x_0=0.3, 0.6` at :math:`(12,32)`:
 the hypothesis that the singular low-energy frequency limits the convergence is
 not supported. The closure matters at the percent level: the collisionless rate
 at :math:`(12,32)` is 0.3159, 0.3208, 0.3201 for :math:`k_z`-scaled
 hypercollision coefficients 0.5, 1, 2, and without hypercollisions 0.2701 and
-0.2430 at :math:`(4,8)` and :math:`(6,16)` (Krylov), where the reflected
+0.2430 at :math:`(4,16)` and :math:`(6,16)` (Krylov), where the reflected
 Hermite ladder is not damped.
 
 stella's Fokker-Planck model (``collision_model = "fokker-planck"``, test
@@ -451,7 +451,7 @@ collisional rate agrees across codes to 3% (GKX 0.2587, stella's Fokker-Planck
 test part 0.2575 at its second grid, GS2 0.2666); the collisionless rates differ by 6% at
 the best resolution run (GKX 0.340, estimated limit 0.354 +- 0.010; stella 0.341 at its
 finest and still rising; GS2 0.3625). The reduction depends on the model: GKX ``lenard_bernstein`` and
-stella's Dougherty operator are the same model and agree to 5% at :math:`(4,8)`
+stella's Dougherty operator are the same model and agree to 5% at :math:`(4,16)`
 and :math:`\nu=0.05`, and GS2 with ``zeff = 0`` gives 0.2999 (0.828) there; the
 electron-ion scattering of GS2's ``zeff = 1`` and of the Landau operator makes
 the reduction larger.
