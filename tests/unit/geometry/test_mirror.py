@@ -6,7 +6,8 @@ physics anchor is the interchange estimate ``gamma^2 = omega_*T <omega_D>`` in t
 strong-gradient limit (Biglari, Diamond & Rosenbluth, Phys. Fluids B 1, 109
 (1989)), with the drift averaged over the flux-tube volume ``dl/B`` as for mirror
 flute modes (Rosenbluth & Longmire, Ann. Phys. 1, 120 (1957)):
-``gamma = k_y sqrt(2 (a/L_T) <cv>)`` for ``cv = gb``.
+``gamma = k_y sqrt(2 (a/L_T) <cv>)`` for ``cv = gb``, adiabatic electrons with
+``Te = Ti``, in the fast-transit flute regime (``k_par v_ti ~ 1 >> gamma``).
 """
 
 from __future__ import annotations
@@ -98,7 +99,9 @@ def _growth(mirror_ratio=R, rhoc=RHOC, tprim=6.0, terms=None, ky=0.1):
     geometry = sample_flux_tube_geometry(
         MirrorGeometry(mirror_ratio=mirror_ratio, z0=Z0, rhoc=rhoc), THETA[::4]
     )
-    params = replace(_default_gradient_linear_params(geometry), tprim=tprim, fprim=0.0)
+    params = replace(  # Hermite hypercollision exponent of the deck: Nm / 2
+        _default_gradient_linear_params(geometry), tprim=tprim, fprim=0.0, p_hyper_m=6.0
+    )
     matrix = solver_linear_operator_matrix_from_geometry(
         geometry,
         n_laguerre=4,
@@ -136,7 +139,9 @@ def test_mirror_growth_needs_curvature_and_an_outward_gradient() -> None:
     assert abs(_growth(mirror_ratio=1.0)) < 1e-5  # uniform field: shear-free slab
     assert _growth(tprim=-6.0) < 0.15 * base  # gradient reversed
     assert _growth(terms=LinearTerms(curvature=0.0, gradb=0.0)) < 0.15 * base
-    assert _growth(tprim=0.0) < 0.06 * base  # drive-free floor of the truncated basis
+    # No drive: the |kz| hypercollisions damp the grid-scale streaming-mirror mode
+    # that grows at ~1 v_ti/a without them.
+    assert _growth(tprim=0.0) < 0.025 * base
 
 
 def test_a_written_mirror_line_runs_as_the_analytic_deck(tmp_path) -> None:

@@ -128,7 +128,8 @@ with on-axis field and flux-conserving tube radius
    r = r_0\, b^{-1/2},
 
 where :math:`R` is ``mirror_ratio``, :math:`z_0` is ``z0`` (``gradpar = 1/z0``)
-and :math:`r_0` is ``rhoc``, all lengths in :math:`a`. With :math:`x\propto\psi`
+and :math:`r_0` is ``rhoc``, all lengths in :math:`a`; :math:`r(z)` conserves
+the flux :math:`r^2B/2` (Kotelnikov & Zeng, arXiv:2011.14555, Eq. (2)). With :math:`x\propto\psi`
 and :math:`y=-r_0\varphi`, :math:`|\nabla x|^2=|\nabla y|^2=b` and
 :math:`\nabla x\cdot\nabla y=0`, so ``gds2 = gds22 = bmag``, ``gds21 = 0`` and
 ``s_hat = 0``. The paraxial field :math:`B_r=-rB'/2`, :math:`B_z=B-r^2B''/4`
@@ -146,11 +147,18 @@ sheath or ambipolar boundaries, are not modelled (see below).
 ``tests/unit/geometry/test_mirror.py`` checks the coefficients against the
 field line :math:`r(z)` and the slab, and the growth rate of the ion
 temperature-gradient interchange against
-:math:`\gamma = k_y\sqrt{2(a/L_T)\langle c_v\rangle}`, the strong-gradient
-interchange estimate with the drift averaged over the flux-tube volume
-(:math:`dl/B`): 2-6% above it at :math:`R=2, 4`. Reversing the gradient or
-switching off the drifts leaves 8% of the growth rate; with no gradient the
-truncated velocity basis leaves a floor of 4%.
+:math:`\gamma = k_y\sqrt{2(a/L_T)\langle c_v\rangle}`: the leading order of
+:math:`\gamma^2=\omega_T\langle\omega_D\rangle` in the fast-transit flute regime
+(:math:`k_\parallel v_{ti}\approx1\gg\gamma`) for adiabatic electrons with
+:math:`T_e=T_i`, with :math:`c_v` averaged over the flux-tube volume
+(:math:`dl/B`, the Rosenbluth-Longmire integral). GKX is 2-6% above it at
+:math:`R=2, 4`, and at :math:`R=4` the rate moves from 0.0572 at
+:math:`(N_l,N_m)=(4,12)` to 0.0589 at :math:`(8,32)`. Reversing the gradient or
+switching off the drifts leaves 8-10% of the growth rate. With no gradient the
+deck's :math:`|k_z|` hypercollisions (exponent :math:`N_m/2`) leave a growth
+rate of at most :math:`10^{-3}` (1.8% of the drive) from :math:`(4,12)` to
+:math:`(8,32)`; without them the grid-scale streaming-mirror mode described
+under the closed VMEX mirror below grows at 1.0-2.6 :math:`v_{ti}/a`.
 
 Geometry Data Contract
 ----------------------
