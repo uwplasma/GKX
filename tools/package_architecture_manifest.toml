@@ -291,8 +291,7 @@ recursive = true
 # 70643 -> 70645: a named (Nl, Nm) is not replaced by the per-species fallback.
 # 70615 -> 70861: time.compact_modes, the kept-mode step for every operator and stepper, on by default.
 # 70561 -> 70600: the Landau operator as one dense product below 1536 slots.
-# 71059 -> 71179: run provenance and the resolved deck.
-# 71179 -> 71192: provenance edge cases.
+# 71059 -> 71192: run provenance and the resolved deck.
 baseline = 71192
 target = 45000
 
@@ -317,10 +316,9 @@ recursive = true
 # Progress reporter regressions fit the main test baseline.
 # 64850 -> 58713: measured; four copy-pasted test pairs become parametrizations.
 # 64850 -> 58728: measured; the sharded call-graph tests share one parametrization.
-# 59330 -> 59380: run provenance and the resolved deck.
-# 59380 -> 59382: run provenance and the resolved deck.
-# 59382 -> 59643: provenance edge cases.
-baseline = 59643
+# 59330 -> 59386: --node-chunk test splitting and the wide-group coverage check.
+# 59386 -> 59696: run provenance and the resolved deck.
+baseline = 59696
 target = 35000
 
 [[line_budget_policy.counts]]
