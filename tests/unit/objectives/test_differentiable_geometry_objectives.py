@@ -299,11 +299,16 @@ def test_vmex_discovery_finds_a_checkout_named_after_the_repository(
 ) -> None:
     # `git clone https://github.com/uwplasma/VMEX` creates VMEX/; a lowercase
     # vmex/ from an older clone must keep working, and on a case-insensitive
-    # file system the two names must not list the same checkout twice.
+    # file system the two names must not list the same checkout twice. Where
+    # both directories can exist, VMEX comes first.
     import gkx.geometry.backend_discovery as discovery
 
     checkout = tmp_path / "local" / "VMEX"
     checkout.mkdir(parents=True)
+    expected = [checkout]
+    if not (tmp_path / "local" / "vmex").exists():
+        (tmp_path / "local" / "vmex").mkdir()
+        expected.append(tmp_path / "local" / "vmex")
     monkeypatch.setattr(discovery.Path, "home", lambda: tmp_path)
     monkeypatch.setattr(discovery, "_find_importable_module", lambda name, paths: None)
     monkeypatch.delenv("GKX_VMEX_PATH", raising=False)
@@ -311,7 +316,37 @@ def test_vmex_discovery_finds_a_checkout_named_after_the_repository(
 
     paths = discovery.discover_differentiable_geometry_backends()["vmex_paths"]
 
-    assert sum(Path(path).samefile(checkout) for path in paths) == 1
+    assert [Path(path) for path in paths if Path(path).is_relative_to(tmp_path)] == [
+        path.resolve() for path in expected
+    ]
+
+
+def test_vmex_discovery_keeps_a_vmex_imported_from_a_lowercase_checkout(
+    tmp_path: Path, monkeypatch
+) -> None:
+    # An older clone lives in vmex/. Re-importing vmex drops its pytree
+    # registrations, so discovery must keep the module it already imported,
+    # including on a case-insensitive file system where VMEX also reaches it.
+    import gkx.geometry.backend_discovery as discovery
+
+    checkout = tmp_path / "local" / "vmex"
+    (checkout / "vmex").mkdir(parents=True)
+    (checkout / "vmex" / "__init__.py").write_text("", encoding="utf-8")
+    source = tmp_path / "local" / "GKX" / "src" / "gkx" / "geometry" / "discovery.py"
+    monkeypatch.setattr(discovery, "__file__", str(source))
+    monkeypatch.setattr(discovery.Path, "home", lambda: tmp_path)
+    monkeypatch.delenv("GKX_VMEX_PATH", raising=False)
+    monkeypatch.delenv("VMEX_PATH", raising=False)
+    for name in [m for m in sys.modules if m == "vmex" or m.startswith("vmex.")]:
+        monkeypatch.delitem(sys.modules, name)
+    monkeypatch.syspath_prepend(str(checkout))
+    imported = __import__("vmex")
+    monkeypatch.setitem(sys.modules, "vmex", imported)
+
+    paths = discovery.discover_differentiable_geometry_backends()["vmex_paths"]
+
+    assert [Path(path).samefile(checkout) for path in paths] == [True]
+    assert sys.modules["vmex"] is imported
 
 
 def test_differentiable_backend_path_helpers_prefer_configured_checkout(

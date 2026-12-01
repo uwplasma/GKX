@@ -71,14 +71,17 @@ def _find_importable_module(name: str, paths: Sequence[Path]) -> Any | None:
         return Path(str(raw)).resolve(strict=False)
 
     def _inside_candidates(path: Path | None) -> bool:
+        # Compare by file identity, not by string: on a case-insensitive file
+        # system VMEX/ and vmex/ name the same checkout.
         if path is None:
             return False
-        for root in paths:
-            try:
-                path.relative_to(root.resolve(strict=False))
-                return True
-            except ValueError:
-                continue
+        for parent in path.parents:
+            for root in paths:
+                try:
+                    if parent.samefile(root):
+                        return True
+                except OSError:
+                    continue
         return False
 
     for path in reversed(paths):
@@ -130,14 +133,18 @@ def discover_differentiable_geometry_backends() -> dict[str, object]:
 
     repo_parent = Path(__file__).resolve().parents[3].parent
     home = Path.home()
-    vmec_paths = _candidate_paths(
-        ("GKX_VMEX_PATH", "VMEX_PATH"),
-        tuple(
-            parent / name
-            for parent in (repo_parent, home, home / "local")
-            for name in ("VMEX", "vmex")
-        ),
-    )
+    # Keep the spelling on disk: a case-insensitive file system also opens
+    # vmex/ as VMEX/. When both directories exist, VMEX comes first.
+    vmec_defaults: list[Path] = []
+    for parent in (repo_parent, home, home / "local"):
+        try:
+            entries = os.listdir(parent)
+        except OSError:
+            continue
+        vmec_defaults.extend(
+            parent / name for name in ("VMEX", "vmex") if name in entries
+        )
+    vmec_paths = _candidate_paths(("GKX_VMEX_PATH", "VMEX_PATH"), vmec_defaults)
     booz_paths = _candidate_paths(
         ("GKX_BOOZ_XFORM_JAX_PATH", "BOOZ_XFORM_JAX_PATH"),
         (
