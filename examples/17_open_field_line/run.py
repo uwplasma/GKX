@@ -1,4 +1,4 @@
-"""Ions leaving an open field line between two absorbing walls.
+"""Ions leaving an open field line between two walls; a conducting-wall mode.
 
 ``case.toml`` is a shear-free slab with ``grid.boundary = "open"``: an ion density
 perturbation uniform along a line of length ``L = 2 pi a``, Boltzmann electrons,
@@ -14,9 +14,16 @@ matches the rule to about 2e-3 and the rule is within 1.3e-2 of the formula at
 Boltzmann-electron potential now pushes the ions out, and the line empties faster.
 The steps in the density profile are the ``Nm`` discrete parallel velocities.
 
-Prints the largest departures from the rule and the formula. Writes
+Sheath path: ``sheath.toml``, kinetic electrons (``m_i/m_e = 100``) with an
+electron temperature gradient and no curvature, ``grid.open_wall = "sheath"``.
+A ``k_par = 0`` start grows as the conducting-wall mode (Berk, Ryutov &
+Tsidulko 1991) at about 1.6 ``v_ti/a``; with ``open_wall = "absorbing"`` the
+walls take every electron and it decays.
+
+Prints the largest departures from the rule and the formula and the two
+growth rates. Writes
 ``summary.json`` and ``open_field_line.png`` to ``outputs/17_open_field_line``.
-About 10 s on a laptop CPU.
+About 20 s on a laptop CPU.
 """
 
 import json
@@ -31,6 +38,7 @@ from scipy.special import erf
 import gkx
 
 CASE = Path(__file__).with_name("case.toml")
+SHEATH = Path(__file__).with_name("sheath.toml")
 OUTPUT = Path("outputs/17_open_field_line")
 TAU_E = 1.0  # T_i / T_e of the research path
 
@@ -70,6 +78,13 @@ print(
     f"N/N0 at t = {t[-1]:g}: {free[-1]:.3f} free, {pushed[-1]:.3f} at T_i/T_e = {TAU_E:g}"
 )
 
+# ---- Sheath path: the conducting-wall mode needs the sheath ----
+deck = gkx.load(SHEATH)
+walls = {}
+for wall in ("sheath", "absorbing"):
+    walls[wall] = gkx.solve(deck.replace(grid=replace(deck.grid, open_wall=wall)))
+    print(f"{wall} walls: gamma = {walls[wall].gamma:.3f} v_ti/a")
+
 # ---- Outputs ----
 OUTPUT.mkdir(parents=True, exist_ok=True)
 summary = {
@@ -79,11 +94,13 @@ summary = {
     "N_formula": formula.tolist(),
     "N_tau_e": pushed.tolist(),
     "tau_e": TAU_E,
+    "gamma_sheath": walls["sheath"].gamma,
+    "gamma_absorbing": walls["absorbing"].gamma,
 }
 (OUTPUT / "summary.json").write_text(json.dumps(summary, indent=2) + "\n")
 
 gkx.set_plot_style()
-fig, (ax_n, ax_z) = plt.subplots(1, 2, figsize=(9.0, 3.4))
+fig, (ax_n, ax_z, ax_w) = plt.subplots(1, 3, figsize=(13.0, 3.4))
 ax_n.plot(t, formula, "k-", lw=2.5, alpha=0.35, label="free streaming (exact)")
 ax_n.plot(t, free, "tab:blue", label=r"GKX, $T_i/T_e = 100$")
 ax_n.plot(t_warm, pushed, "tab:red", label=rf"GKX, $T_i/T_e = {TAU_E:g}$")
@@ -94,6 +111,13 @@ for k in (0, len(t) // 4, len(t) // 2, len(t) - 1):
     ax_z.plot(run.z, phi[k] / phi[0].max(), label=f"t = {t[k]:.1f}")
 ax_z.set(xlabel=r"$z/a$", ylabel=r"$n(z)/n_0$", title=r"Density, $T_i/T_e = 100$")
 ax_z.legend(frameon=False, fontsize="small")
+for wall, result in walls.items():
+    amplitude = np.abs(np.asarray(result.field_history)[:, 0, 0, :]).mean(axis=-1)
+    ax_w.semilogy(result.t, amplitude / amplitude[0], label=f"{wall} walls")
+ax_w.set(
+    xlabel=r"$t\,v_{ti}/a$", ylabel=r"$|\phi|/|\phi_0|$", title="Conducting-wall mode"
+)
+ax_w.legend(frameon=False, fontsize="small")
 fig.tight_layout()
 fig.savefig(OUTPUT / "open_field_line.png", dpi=110)
 print(f"wrote {OUTPUT}/summary.json and {OUTPUT}/open_field_line.png")

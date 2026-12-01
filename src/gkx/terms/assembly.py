@@ -425,7 +425,7 @@ def _streaming_contribution(
 ) -> jnp.ndarray:
     if getattr(cache, "open_ends", False):
         return open_streaming(
-            rhs_fields.H, cache, species, scalars, weights, hermite_window
+            rhs_fields.H, cache, species, scalars, weights, hermite_window, G
         )
     return linked_streaming_contribution(
         G,

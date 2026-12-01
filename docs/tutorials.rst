@@ -294,4 +294,7 @@ uniform along a shear-free line between two absorbing walls. At
 as the :math:`N_m`-point Gauss-Hermite rule (to 2e-3 at :math:`N_z=64`; the rule
 is 1.3e-2 from the formula at :math:`N_m=32`). At :math:`T_i/T_e=1` the
 Boltzmann-electron potential pushes the ions out faster. The steps in
-:math:`n(z)` are the :math:`N_m` discrete parallel velocities.
+:math:`n(z)` are the :math:`N_m` discrete parallel velocities. ``sheath.toml``
+adds kinetic electrons with a temperature gradient and
+``grid.open_wall = "sheath"``: the conducting-wall mode grows at about
+1.6 :math:`v_{ti}/a` with the sheath and decays between absorbing walls.

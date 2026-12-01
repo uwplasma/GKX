@@ -69,7 +69,8 @@ recursive = true
 # 30 -> 29: test_reference_comparison_tools.py removed with the portfolio and holdout gate it tested.
 # 29 -> 40: one test file per verification step of the plan's packages 1 and 2 (target raised by the owner).
 # 40 -> 41: test_open_boundary.py, exact-outflow checks of boundary = "open".
-baseline = 41
+# 41 -> 40: the open-boundary tests folded into test_operator_kernels.py.
+baseline = 40
 target = 40
 
 [[topology_policy.counts]]
@@ -163,7 +164,8 @@ path = "config.py"
 # 1224 -> 1225: time.compact_modes.
 # 1225 -> 1229: geometry.mirror_ratio and its load-time check.
 # 1229 -> 1241: grid.boundary validated; boundary = "open" refusals at load.
-baseline_lines = 1241
+# 1241 -> 1247: grid.open_wall and grid.sheath_lambda (linearised conducting sheath).
+baseline_lines = 1247
 target_lines = 1200
 reason = "Each deck dataclass checks its own values at construction, so the load-time checks sit beside the fields they check."
 
@@ -177,7 +179,8 @@ reason = "The cache builder resolves the parallel boundary once, so the open-lin
 [[complexity_policy.exceptions]]
 path = "workflows/runtime/startup.py"
 # 1200 -> 1203: collision_operator = "none" zeroes the species rates and the collision term.
-baseline_lines = 1203
+# 1203 -> 1205: the sheath drop of grid.open_wall = "sheath" passed to LinearParams.
+baseline_lines = 1205
 target_lines = 1200
 reason = "The runtime builds LinearParams and LinearTerms from the deck in one place, so every solver path sees the same collision switch."
 
@@ -321,7 +324,8 @@ recursive = true
 # 71376 -> 71382: a process scan and an unused state_sharding say so.
 # 71382 -> 71439: device memory check.
 # 71439 -> 71623: boundary = "open", characteristic streaming between absorbing walls; open-line CFL bound.
-baseline = 71623
+# 71623 -> 71806: grid.open_wall = "sheath", the linearised conducting sheath; wall_fluxes end-loss diagnostic.
+baseline = 71806
 target = 45000
 
 [[line_budget_policy.counts]]
@@ -355,7 +359,8 @@ recursive = true
 # 60113 -> 60134: a process scan names its work before it waits.
 # 60134 -> 60298: device memory check.
 # 60298 -> 60679: test_open_boundary.py, exact outflow, convergence, ion-acoustic exit, refusals, interior RHS at variable |B|; ion-acoustic reflection measured against a three-times longer line; example 17 smoke entry.
-baseline = 60679
+# 60679 -> 60889: sheath checks: floating drop and partial node, cut-Maxwellian current (Shi E.23), electron reflection, sheath interchange, conducting-wall mode, refusals and wall fluxes.
+baseline = 60889
 target = 35000
 
 [[line_budget_policy.counts]]

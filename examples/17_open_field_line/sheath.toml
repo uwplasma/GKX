@@ -1,0 +1,69 @@
+schema_version = 1
+
+# Conducting-wall mode on an open field line (grid.open_wall = "sheath"): a shear-free
+# slab of length 2 pi a with kinetic electrons (m_i/m_e = 100, T_e = 10 T_i), an electron
+# temperature gradient a/L_Te = 10 and no curvature. A k_par = 0 start grows only with the
+# linearised conducting sheath, whose electron current follows dT_e; between absorbing
+# walls (open_wall = "absorbing") it decays.
+
+[[species]]
+name = "ion"
+charge = 1.0
+mass = 1.0
+temperature = 1.0
+tprim = 0.0
+fprim = 0.0
+nu = 0.0
+
+[[species]]
+name = "electron"
+charge = -1.0
+mass = 0.01  # m_e / m_i = 1/100, light enough to step explicitly in seconds
+temperature = 10.0
+tprim = 10.0
+fprim = 0.0
+nu = 0.0
+
+[grid]
+Nx = 1
+Ny = 4
+Nz = 8  # the mode is flat along the line
+Ly = 39.738353063184405  # ky spacing 2 pi / Ly = 0.158: k_y rho_s = 0.5
+boundary = "open"
+open_wall = "sheath"  # e phi_sh / T_e = ln[m_i / (2 pi m_e (1 + T_i/T_e))] / 2 = 1.34
+
+[time]
+damp_ends_rate = 0.0
+t_max = 12.0  # in a / v_ti
+dt = 0.0008  # 0.2 of the electron streaming limit (dz / (1.5 v_te x_max))
+method = "rk4"
+sample_stride = 50
+fixed_dt = true
+
+[geometry]
+model = "slab"
+s_hat = 0.0
+zero_shat = true
+
+[init]
+init_field = "density"
+init_amp = 1.0e-6
+gaussian_init = false
+init_single = true
+
+[physics]
+linear = true
+nonlinear = false
+adiabatic_electrons = false
+
+[collisions]
+hypercollisions_kz = 0.0
+
+[terms]
+hyperdiffusion = 0.0
+
+[run]
+ky = 0.158113883  # k_y rho_i
+Nl = 2
+Nm = 16
+solver = "time"
