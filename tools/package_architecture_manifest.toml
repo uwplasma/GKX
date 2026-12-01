@@ -66,10 +66,9 @@ path = "tests"
 pattern = "*.py"
 recursive = true
 # 30 -> 29: test_reference_comparison_tools.py removed with the portfolio and holdout gate it tested.
-# 29 -> 30: tests/support/literature.py and tests/unit/reference/test_reference_tables.py.
-# 30 -> 31: new test file of this change.
-baseline = 31
-target = 29
+# 29 -> 40: one test file per verification step of the plan's packages 1 and 2 (target raised by the owner).
+baseline = 40
+target = 40
 
 [[topology_policy.counts]]
 name = "tool_python_files"
@@ -329,9 +328,10 @@ recursive = true
 # 59330 -> 59386: --node-chunk test splitting and the wide-group coverage check.
 # 59330 -> 59416: collision_operator = "none" ignores nu (linear, nonlinear, split, IMEX, kinetic electrons).
 # 59472 -> 59516: fake-clock test of the timed progress lines and the still-running line.
-# 59516 -> 59784: reference tables, provenance and the regression marker.
-# 59784 -> 60335: kinetic Alfven wave test.
-baseline = 60335
+# 59516 -> 59571: VMEX checkout discovery under both directory names.
+# 59571 -> 59839: reference tables.
+# 59839 -> 60390: kinetic Alfven wave test.
+baseline = 60390
 target = 35000
 
 [[line_budget_policy.counts]]
