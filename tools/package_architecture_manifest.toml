@@ -173,7 +173,8 @@ reason = "The runtime builds LinearParams and LinearTerms from the deck in one p
 path = "solvers/nonlinear/imex.py"
 # 1966 -> 1967: the host dt probe cuts a full-grid state to the kept block.
 # 1967 -> 1969: rejected steps and chain residual.
-baseline_lines = 1969
+# 1969 -> 1971: float32 gate of the chain residual status.
+baseline_lines = 1971
 target_lines = 1200
 reason = "The chain factor, its probes and its solve share one block layout; splitting the mirror blocks out would leave a helper with one consumer."
 
@@ -304,7 +305,8 @@ recursive = true
 # 71059 -> 71071: collision_operator = "none" switches collisions off.
 # 71071 -> 71162: timed progress lines on every run path, a still-running line, per-ky scan lines.
 # 71162 -> 71244: rejected steps and chain residual.
-baseline = 71244
+# 71244 -> 71248: float32 gate of the chain residual status.
+baseline = 71248
 target = 45000
 
 [[line_budget_policy.counts]]
@@ -333,7 +335,8 @@ recursive = true
 # 59472 -> 59516: fake-clock test of the timed progress lines and the still-running line.
 # 59516 -> 59571: VMEX checkout discovery under both directory names.
 # 59571 -> 59862: rejected steps and chain residual.
-baseline = 59862
+# 59862 -> 59870: float32 gate of the chain residual status.
+baseline = 59870
 target = 35000
 
 [[line_budget_policy.counts]]
