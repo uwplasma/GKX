@@ -3387,6 +3387,7 @@ def test_resume_with_same_deck_stops_at_absolute_t_max(
     cfg = _restart_base_cfg()
     cfg = replace(
         cfg,
+        init=replace(cfg.init, init_single=True),  # the (0, 0) row: dt = 0.1 is stable
         time=replace(
             cfg.time,
             t_max=5.0,
