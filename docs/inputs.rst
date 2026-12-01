@@ -309,7 +309,9 @@ implemented models are selected and parameterized.
 For slab benchmarks, set ``model = "slab"``. Optional slab-specific keys are
 ``z0`` (sets ``gradpar = 1/z0`` when positive, matching the reference slab domain
 normalization) and ``zero_shat = true`` (forces the zero-shear slab metric
-``gds2 = 1, gds21 = 0, gds22 = 1``).
+``gds2 = 1, gds21 = 0, gds22 = 1``). ``model = "mirror"`` is a periodic
+paraxial mirror cell set by ``mirror_ratio``, ``z0`` and ``rhoc``
+(:ref:`mirror-geometry`).
 It also accepts ``model = "imported-netcdf"`` with
 ``geometry_file = "external_geometry.nc"`` to run from imported sampled
 field-line geometry instead of the analytic ``s-alpha`` model. The imported
@@ -588,11 +590,11 @@ rates and departures from the stepper carry a comment (:ref:`common-deck`).
    :header: "Key", "Type", "Default", "Meaning"
    :widths: 18, 9, 14, 59
 
-   "``model``","str","``""s-alpha""``","Geometry: ``s-alpha``, ``slab``, ``miller``, ``vmec``, ``desc``, ``gvec``, ``imported-netcdf``."
+   "``model``","str","``""s-alpha""``","Geometry: ``s-alpha``, ``slab``, ``mirror``, ``miller``, ``vmec``, ``desc``, ``gvec``, ``imported-netcdf``."
    "``geometry_backend``","str","``""auto""``","Backend that builds the Miller or VMEC field-line geometry; ``auto`` picks one."
    "``geometry_file``","str","unset","Imported ``*.eik.nc`` file, or the output path of a generated one."
    "``vmec_file``","str","unset","Equilibrium file for ``vmec``, ``desc`` or ``gvec``; ``equilibrium_file`` is the same key and picks the model from the suffix (``.nc``, ``.h5``, ``.dat``)."
-   "``rhoc``","float","``0.5``","Miller flux-surface minor radius over ``a``."
+   "``rhoc``","float","``0.5``","Miller flux-surface minor radius over ``a``; ``mirror``: midplane tube radius."
    "``R_geo``","float","unset","Miller reference major radius; ``R0`` when unset."
    "``shift``","float","``0.0``","Miller Shafranov shift derivative."
    "``akappa``","float","``1.0``","Miller elongation."
@@ -609,7 +611,7 @@ rates and departures from the stepper carry a comment (:ref:`common-deck`).
    "``betaprim``","float","unset","Pressure gradient ``d beta/d rho`` of the local equilibrium."
    "``q``","float","``1.4``","Safety factor of the analytic geometry."
    "``s_hat``","float","``0.8``","Magnetic shear of the analytic geometry."
-   "``z0``","float","unset","Slab length; sets ``gradpar = 1/z0``."
+   "``z0``","float","unset","Slab length, or mirror cell length over 2 pi; sets ``gradpar = 1/z0``."
    "``zero_shat``","bool","``false``","Slab with zero shear."
    "``epsilon``","float","``0.18``","Inverse aspect ratio of the ``s-alpha`` model."
    "``R0``","float","``1.0``","Major radius over ``a``."
@@ -618,6 +620,7 @@ rates and departures from the stepper carry a comment (:ref:`common-deck`).
    "``drift_scale``","float","``1.0``","Magnetic-drift convention: 1 standard, 2 doubled."
    "``kperp2_bmag``","bool","``true``","Include the ``1/B^2`` factor in ``k_perp^2``."
    "``bessel_bmag_power``","float","``0.0``","Power of ``1/B`` in the Bessel argument."
+   "``mirror_ratio``","float","``1.0``","``mirror``: throat over midplane field strength."
 
 ``[init]``
 ^^^^^^^^^^

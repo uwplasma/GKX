@@ -265,6 +265,21 @@ towards the formula as velocity space is resolved). The research path adds colli
 every operator relaxes the residual to about 0.006 at :math:`\nu a/v_{ti}=0.05`
 (:doc:`validation`).
 
+15. Mirror
+----------
+
+.. code-block:: bash
+
+   gkx examples/15_mirror/case.toml
+   python examples/15_mirror/run.py
+
+A paraxial mirror cell with mirror ratio 4 (:ref:`mirror-geometry`) and an ion
+temperature gradient. The growth rate follows the interchange estimate
+:math:`k_y\sqrt{2(a/L_T)\langle c_v\rangle}` to 3% for
+:math:`k_y\rho_i\le0.15` (0.057 at 0.1); with a uniform field or the gradient
+reversed it is at most 0.006. The mode peaks at the midplane, where the curvature
+is unfavourable.
+
 16. Open field line
 -------------------
 
