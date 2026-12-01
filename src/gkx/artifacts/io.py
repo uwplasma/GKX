@@ -794,7 +794,7 @@ def write_netcdf_restart_state(
 def load_netcdf_restart_dt(path: str | Path) -> float | None:
     """Return the adaptive controller's next step stored in a restart file.
 
-    ``None`` for a file without it (GX files and earlier GKX files), which
+    ``None`` for a file without it (written elsewhere or by an earlier version), which
     resume from the deck's first step as before.
     """
 
