@@ -42,8 +42,6 @@ prefer one parametrized module per physical or workflow contract.
      - Literature-anchored physics gates (``physics_gates/``), benchmark
        contracts, nonlinear transport windows, quasilinear calibration and
        guardrails, stellarator/VMEC policy.
-   * - ``tools/``
-     - Tests for the ``tools/comparison`` scripts.
    * - ``release/``
      - Source, package, CI and repository-policy gates
        (``test_release_gates.py``).
