@@ -1411,6 +1411,7 @@ class ImexDtControl:
             self.dt_max = min(self.dt_max, COLLISION_DT_CAP / op.collisions.rho)
 
         def probe(op, G):
+            G = project(G)  # a compact-mode step cuts the full-grid state here
             dG, fields = rhs(G)
             _, err = op.ars_step(G, dG, lambda s: rhs(s)[0], project, with_error=True)
             rel = jnp.linalg.norm(err) / (self.rtol * jnp.linalg.norm(G) + 1e-30)

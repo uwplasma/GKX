@@ -188,6 +188,7 @@ class TimeConfig:
     collision_scheme: str = "implicit"
     collision_operator: str = "landau"
     compressed_real_fft: bool = True
+    compact_modes: bool = True  # explicit step on the kept 2/3 block when exact
     nonlinear_dealias: bool = True
     laguerre_nonlinear_mode: str = "grid"
     # Nonlinear stop policy. "saturation" (default) ends a diagnosed run once the

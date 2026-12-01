@@ -184,6 +184,20 @@ Keys in ``[time]`` besides ``t_max``, ``dt`` and ``method``:
 - ``compressed_real_fft`` (default ``true``): compressed real-FFT nonlinear
   bracket; ``false`` uses a full complex FFT and requires two-sided
   ``ky_layout = "full"`` storage. A half-spectrum state is refused.
+- ``compact_modes`` (default ``true``): every explicit and chain-IMEX
+  nonlinear step carries only the ``(ky, kx)`` modes the 2/3 rule keeps and
+  zero-pads them for the bracket transforms; the state, restart files and
+  diagnostics keep the full grid. It covers every collision operator, adiabatic
+  and kinetic electrons, electromagnetic runs, linked and periodic boundaries
+  and per-species moment counts, and equals the full-grid step to float64
+  round-off. Runs it cannot carry exactly take the full grid: ``ky_layout =
+  "full"``, ``non_twist = true``, ``nonlinear_dealias = false``, a pinned mode or
+  external field, ``state_sharding``, or a starting state with power outside
+  the kept modes. ``false`` forces the full grid. One RTX A4000, float32,
+  ``rk4``, Landau: Cyclone 96 x 96 x 24 at (4, 8) 25.9 to 19.2 ms per step, at
+  (6, 12) 62.8 to 44.8; stellarator 96 x 96 x 48 at (4, 8) 53.8 to 37.1;
+  kinetic electrons 64 x 64 x 24 at (4, 16) 183 to 121. Laptop CPU, float64,
+  Cyclone 48 x 48 x 16 at (4, 8): 95.5 to 75.1.
 - ``checkpoint`` (default ``false``): rematerialize fixed-step explicit
   nonlinear scans during reverse-mode differentiation. This reduces retained
   intermediates at the cost of recomputation, including diagnosed and prepared
@@ -556,6 +570,7 @@ rates and departures from the stepper carry a comment (:ref:`common-deck`).
    "``collision_scheme``","str","``""implicit""``","Split update: ``implicit``, ``exp``, ``sts`` or ``rkc``."
    "``collision_operator``","str","``""landau""``","Collision model: ``landau``, ``none``, ``lenard_bernstein``, ``sugama``, ``improved_sugama``, ``coulomb``, ``coulomb_finite_kperp``."
    "``compressed_real_fft``","bool","``true``","Evaluate the nonlinear bracket on the half spectrum with paired real FFTs."
+   "``compact_modes``","bool","``true``","Explicit nonlinear step on the kept 2/3 modes only, where that is exact; ``false`` forces the full grid."
    "``nonlinear_dealias``","bool","``true``","Apply the 2/3 dealiasing mask to the nonlinear term."
    "``laguerre_nonlinear_mode``","str","``""grid""``","Laguerre treatment of the bracket: ``grid`` or ``spectral``."
    "``run_to``","str","``""saturation""``","Nonlinear stop: ``saturation`` ends the run at a stationary heat flux, ``t_max`` runs the full horizon."
