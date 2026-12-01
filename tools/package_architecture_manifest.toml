@@ -163,6 +163,13 @@ target_lines = 1200
 reason = "Each deck dataclass checks its own values at construction, so the load-time checks sit beside the fields they check."
 
 [[complexity_policy.exceptions]]
+path = "workflows/runtime/startup.py"
+# 1200 -> 1203: collision_operator = "none" zeroes the species rates and the collision term.
+baseline_lines = 1203
+target_lines = 1200
+reason = "The runtime builds LinearParams and LinearTerms from the deck in one place, so every solver path sees the same collision switch."
+
+[[complexity_policy.exceptions]]
 path = "solvers/nonlinear/imex.py"
 # 1966 -> 1967: the host dt probe cuts a full-grid state to the kept block.
 baseline_lines = 1967
@@ -291,7 +298,8 @@ recursive = true
 # 70643 -> 70645: a named (Nl, Nm) is not replaced by the per-species fallback.
 # 70615 -> 70861: time.compact_modes, the kept-mode step for every operator and stepper, on by default.
 # 70561 -> 70600: the Landau operator as one dense product below 1536 slots.
-baseline = 71059
+# 71059 -> 71071: collision_operator = "none" switches collisions off.
+baseline = 71071
 target = 45000
 
 [[line_budget_policy.counts]]
@@ -316,9 +324,9 @@ recursive = true
 # 64850 -> 58713: measured; four copy-pasted test pairs become parametrizations.
 # 64850 -> 58728: measured; the sharded call-graph tests share one parametrization.
 # 59330 -> 59386: --node-chunk test splitting and the wide-group coverage check.
-# 59386 -> 59653: ETG-ITG isomorphism test.
-# 59653 -> 59660: ETG-ITG isomorphism test.
-baseline = 59660
+# 59330 -> 59416: collision_operator = "none" ignores nu (linear, nonlinear, split, IMEX, kinetic electrons).
+# 59472 -> 59746: ETG-ITG isomorphism test.
+baseline = 59746
 target = 35000
 
 [[line_budget_policy.counts]]
