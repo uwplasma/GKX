@@ -66,7 +66,8 @@ path = "tests"
 pattern = "*.py"
 recursive = true
 # 30 -> 29: test_reference_comparison_tools.py removed with the portfolio and holdout gate it tested.
-baseline = 29
+# 29 -> 30: test_checkpoint_in_memory.py and test_restart_controller_state.py.
+baseline = 30
 target = 29
 
 [[topology_policy.counts]]
@@ -304,7 +305,8 @@ recursive = true
 # 71059 -> 71071: collision_operator = "none" switches collisions off.
 # 71071 -> 71162: timed progress lines on every run path, a still-running line, per-ky scan lines.
 # 71162 -> 71232: dt_next in the restart file.
-baseline = 71232
+# 71232 -> 71253: checkpoint chunks hand state and step over in memory.
+baseline = 71253
 target = 45000
 
 [[line_budget_policy.counts]]
@@ -332,7 +334,8 @@ recursive = true
 # 59330 -> 59416: collision_operator = "none" ignores nu (linear, nonlinear, split, IMEX, kinetic electrons).
 # 59472 -> 59516: fake-clock test of the timed progress lines and the still-running line.
 # 59516 -> 59688: dt_next in the restart file.
-baseline = 59688
+# 59688 -> 59847: checkpoint chunks hand state and step over in memory.
+baseline = 59847
 target = 35000
 
 [[line_budget_policy.counts]]
