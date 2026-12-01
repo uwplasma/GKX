@@ -285,7 +285,10 @@ def prepare_simulation(case: Any, **options: Any) -> PreparedSimulation:
     case.validate()
     kind = _case_kind(case)
     n_laguerre, n_hermite = _resolve_velocity_resolution(case, kind, options)
-    options.update(Nl=n_laguerre, Nm=n_hermite)
+    run = getattr(case, "run", None)
+    named = (options.get(k) or getattr(run, k, None) for k in ("Nl", "Nm"))
+    if any(named):  # unnamed counts stay unset: the runtime picks them per species
+        options.update(Nl=n_laguerre, Nm=n_hermite)
     backend = None
     shape = _state_shape(case, n_laguerre=n_laguerre, n_hermite=n_hermite)
     if kind == "nonlinear":

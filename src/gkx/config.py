@@ -188,6 +188,7 @@ class TimeConfig:
     collision_scheme: str = "implicit"
     collision_operator: str = "landau"
     compressed_real_fft: bool = True
+    compact_modes: bool = True  # explicit step on the kept 2/3 block when exact
     nonlinear_dealias: bool = True
     laguerre_nonlinear_mode: str = "grid"
     # Nonlinear stop policy. "saturation" (default) ends a diagnosed run once the
@@ -333,6 +334,16 @@ class GeometryConfig:
         }
         for name, value in values.items():
             object.__setattr__(self, name, value)
+        for name in "q s_hat epsilon R0 rhoc shift akappa akappri tri tripri".split():
+            if not math.isfinite(float(values[name])):  # type: ignore[arg-type]
+                raise ValueError(f"geometry.{name} must be finite, got {values[name]}")
+        if q == 0.0:
+            raise ValueError("geometry.q must be nonzero")
+        if R0 <= 0.0:
+            raise ValueError(f"geometry.R0 must be positive, got {R0}")
+        analytic = str(model).strip().lower().replace("_", "-")
+        if analytic in {"s-alpha", "salpha", "analytic"} and not 0.0 <= epsilon < 1.0:
+            raise ValueError(f"geometry.epsilon must lie in [0, 1), got {epsilon}")
 
     def to_dict(self) -> Dict[str, Any]:
         return asdict(self)
@@ -513,6 +524,20 @@ class RuntimeSpeciesConfig:
     hermite_closure: str = "hypercollision"
 
     def __post_init__(self) -> None:
+        positive = ("mass", "density", "temperature")
+        for key in ("charge", *positive, "tprim", "fprim", "nu"):
+            value = float(getattr(self, key))
+            need = " and positive" if key in positive else ""
+            need = " and nonzero" if key == "charge" else need
+            if (
+                not math.isfinite(value)
+                or (key in positive and value <= 0)
+                or (key == "charge" and value == 0)
+            ):
+                raise ValueError(
+                    f"[[species]] {self.name!r}: {key} must be finite{need}, "
+                    f"got {value}"
+                )
         for name in ("Nl", "Nm"):
             value = getattr(self, name)
             if value is not None and int(value) < 1:
@@ -1097,7 +1122,7 @@ class RuntimeConfig:
             and not self.geometry.vmec_file
         ):
             errors.append(
-                f"geometry.model = '{self.geometry.model}' requires geometry.vmec_file"
+                f"model = '{self.geometry.model}' requires geometry.equilibrium_file"
             )
         errors.extend(field_line_errors(self))
         if errors:

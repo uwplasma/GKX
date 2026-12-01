@@ -345,7 +345,30 @@ def _normalize_geometry_overrides(overrides: dict | None) -> dict | None:
 
     if not isinstance(overrides, dict):
         return overrides
-    return dict(overrides)
+    out = dict(overrides)
+    path = out.pop("equilibrium_file", None)
+    if path is not None:
+        if out.get("vmec_file"):
+            raise ValueError(
+                "set geometry.equilibrium_file or geometry.vmec_file, not both"
+            )
+        out["vmec_file"] = path
+        if "model" not in out:
+            out["model"] = equilibrium_model(str(path))
+    return out
+
+
+def equilibrium_model(path: str) -> str:
+    """Geometry model of an equilibrium file: VMEC ``.nc``, DESC ``.h5``, GVEC ``.dat``."""
+
+    models = {".nc": "vmec", ".h5": "desc", ".hdf5": "desc", ".dat": "gvec"}
+    model = models.get(Path(path).suffix.lower())
+    if model is None:
+        raise ValueError(
+            f"cannot tell the equilibrium format of {path}: expected a VMEC wout (.nc), "
+            "a DESC output (.h5) or a GVEC state (.dat); set geometry.model"
+        )
+    return model
 
 
 _IMEX_BETA_MAX = 3.0e-4  # electromagnetic threshold for automatic IMEX selection
@@ -463,6 +486,11 @@ def _runtime_species_from_toml(
     for item in species_raw:
         if not isinstance(item, dict):
             raise TypeError("Each [[species]] entry must be a table")
+        reject_unknown_keys(
+            f"[[species]] {item.get('name', len(species))!r}",
+            item,
+            RuntimeSpeciesConfig.__dataclass_fields__,
+        )
         species.append(RuntimeSpeciesConfig(**item))
     return tuple(species) if species else None
 

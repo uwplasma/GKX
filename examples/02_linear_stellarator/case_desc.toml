@@ -1,0 +1,49 @@
+schema_version = 1
+
+# Linear ITG in the Landreman-Paul (2021) precise quasi-axisymmetric stellarator
+# (nfp = 2), read from a DESC equilibrium. GKX converts the DESC output to a
+# VMEC-style wout once (cached) and cuts the flux tube from it; the converted
+# path is not differentiable. case_gvec.toml is the same equilibrium from GVEC;
+# run.py compares both with the VMEC wout. Adiabatic electrons.
+[[species]]
+name = "ion"
+charge = 1.0
+mass = 1.0
+density = 1.0
+temperature = 1.0
+tprim = 3.0  # a/L_Ti; ITG drive, unstable above about 1 here
+fprim = 1.0  # a/L_n
+nu = 0.01  # ion collisionality; weak, does not move gamma at this level
+kinetic = true
+
+[grid]
+Nx = 1  # radial points = kx modes; 1 = single kx = 0 row, enough for a three-way geometry comparison
+Ny = 12  # binormal points: 7 ky rows, 0 to 1.2 in steps of 0.2
+Nz = 32  # unused while ntheta is set
+Lx = 62.8  # radial box length in rho_i; unused at Nx = 1
+Ly = 62.8  # unused while y0 is set
+boundary = "linked"  # twist-and-shift parallel boundary
+y0 = 5.0  # ky spacing 1/y0 = 0.2, the lowest finite ky
+ntheta = 96  # VMEC: total points along the 3-turn line, 32 per turn; above the 16 per turn warning, a demonstration resolution
+nperiod = 2  # supplies the line length npol = 2*nperiod - 1 = 3 turns, the shortest converged line
+
+[geometry]
+equilibrium_file = "../../tests/support/data/stellarator_equilibria/qa_small.desc.h5"  # DESC .h5 (format from the suffix); 120 kB fit with L = 16, M = N = 5
+torflux = 0.5  # normalized toroidal flux s of the tube, 0 to 1
+alpha = 0.0  # field-line label; 0 = the stellarator-symmetric line
+
+[init]
+init_field = "density"
+init_amp = 1e-3
+
+[physics]
+linear = true
+nonlinear = false
+electrostatic = true
+adiabatic_electrons = true
+tau_e = 1.0  # T_i/T_e
+
+[run]
+Nl = 2  # Laguerre moments; default 12; tutorial size, the comparison is between geometries
+Nm = 4  # Hermite moments; default 24; tutorial size
+solver = "krylov"  # certified eigenpair, no fit window
