@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, replace
 import json
+import math
 from pathlib import Path
 from typing import Any
 
@@ -795,7 +796,9 @@ def load_netcdf_restart_dt(path: str | Path) -> float | None:
     """Return the adaptive controller's next step stored in a restart file.
 
     ``None`` for a file without it (written elsewhere or by an earlier version), which
-    resume from the deck's first step as before.
+    resume from the deck's first step as before, and for a stored value that is not a
+    finite positive step (the resumed run's CFL limit then sets the first step).
+    A finite step above the CFL limit is kept: the controller takes the smaller.
     """
 
     if Path(path).suffix.lower() != ".nc":
@@ -805,7 +808,8 @@ def load_netcdf_restart_dt(path: str | Path) -> float | None:
     with Dataset(Path(path), "r") as root:
         if "dt_next" not in root.variables:
             return None
-        return float(root.variables["dt_next"][...])
+        dt = float(root.variables["dt_next"][...])
+    return dt if math.isfinite(dt) and dt > 0.0 else None
 
 
 def load_netcdf_restart_state(
