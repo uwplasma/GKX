@@ -50,14 +50,11 @@ def _candidate_paths(env_names: Sequence[str], defaults: Sequence[Path]) -> list
     paths.extend(defaults)
 
     out: list[Path] = []
-    seen: set[Path] = set()
     for base in paths:
         for candidate in (base, base / "src"):
             resolved = candidate.resolve(strict=False)
-            if resolved in seen or not resolved.exists():
-                continue
-            seen.add(resolved)
-            out.append(resolved)
+            if resolved.exists() and not any(resolved.samefile(path) for path in out):
+                out.append(resolved)
     return out
 
 
@@ -125,7 +122,7 @@ def discover_differentiable_geometry_backends() -> dict[str, object]:
     """Discover the optional ``vmex`` and ``booz_xform_jax`` bridge APIs.
 
     ``vmex`` is normally the installed package; the filesystem fallbacks keep
-    working for local checkouts (the historical ``vmex`` repository IS the
+    working for local checkouts (a ``VMEX`` or ``vmex`` clone directory holds the
     vmex source tree).  The report KEY NAMES intentionally keep the legacy
     ``vmex_*`` spelling: they are string-coupled to frozen validation
     artifacts, and the coordinated identifier rename happens in a later phase.
@@ -135,10 +132,10 @@ def discover_differentiable_geometry_backends() -> dict[str, object]:
     home = Path.home()
     vmec_paths = _candidate_paths(
         ("GKX_VMEX_PATH", "VMEX_PATH"),
-        (
-            repo_parent / "vmex",
-            home / "vmex",
-            home / "local" / "vmex",
+        tuple(
+            parent / name
+            for parent in (repo_parent, home, home / "local")
+            for name in ("VMEX", "vmex")
         ),
     )
     booz_paths = _candidate_paths(

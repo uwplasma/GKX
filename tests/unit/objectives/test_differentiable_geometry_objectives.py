@@ -294,6 +294,26 @@ def test_flux_tube_geometry_from_mapping_refuses_vanishing_gradpar() -> None:
     assert geom.gradpar() == pytest.approx(0.0345, rel=1e-12)
 
 
+def test_vmex_discovery_finds_a_checkout_named_after_the_repository(
+    tmp_path: Path, monkeypatch
+) -> None:
+    # `git clone https://github.com/uwplasma/VMEX` creates VMEX/; a lowercase
+    # vmex/ from an older clone must keep working, and on a case-insensitive
+    # file system the two names must not list the same checkout twice.
+    import gkx.geometry.backend_discovery as discovery
+
+    checkout = tmp_path / "local" / "VMEX"
+    checkout.mkdir(parents=True)
+    monkeypatch.setattr(discovery.Path, "home", lambda: tmp_path)
+    monkeypatch.setattr(discovery, "_find_importable_module", lambda name, paths: None)
+    monkeypatch.delenv("GKX_VMEX_PATH", raising=False)
+    monkeypatch.delenv("VMEX_PATH", raising=False)
+
+    paths = discovery.discover_differentiable_geometry_backends()["vmex_paths"]
+
+    assert sum(Path(path).samefile(checkout) for path in paths) == 1
+
+
 def test_differentiable_backend_path_helpers_prefer_configured_checkout(
     tmp_path: Path, monkeypatch
 ) -> None:
