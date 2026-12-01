@@ -158,7 +158,8 @@ path = "config.py"
 # 1200 -> 1214: [[species]] keys and values checked at load.
 # 1214 -> 1224: geometry values checked at load.
 # 1224 -> 1225: time.compact_modes.
-baseline_lines = 1225
+# 1225 -> 1229: geometry.mirror_ratio and its load-time check.
+baseline_lines = 1229
 target_lines = 1200
 reason = "Each deck dataclass checks its own values at construction, so the load-time checks sit beside the fields they check."
 
@@ -300,8 +301,9 @@ recursive = true
 # 70561 -> 70600: the Landau operator as one dense product below 1536 slots.
 # 71059 -> 71071: collision_operator = "none" switches collisions off.
 # 71071 -> 71162: timed progress lines on every run path, a still-running line, per-ky scan lines.
-# 71162 -> 71176: growth guard startup transient.
-baseline = 71176
+# 71162 -> 71252: geometry.model = "mirror", the paraxial mirror cell.
+# 71252 -> 71269: growth guard startup transient.
+baseline = 71269
 target = 45000
 
 [[line_budget_policy.counts]]
@@ -329,8 +331,9 @@ recursive = true
 # 59330 -> 59416: collision_operator = "none" ignores nu (linear, nonlinear, split, IMEX, kinetic electrons).
 # 59472 -> 59516: fake-clock test of the timed progress lines and the still-running line.
 # 59516 -> 59571: VMEX checkout discovery under both directory names.
-# 59571 -> 59679: growth guard startup transient.
-baseline = 59679
+# 59571 -> 59712: paraxial mirror geometry, interchange growth and example 15 smoke.
+# 59712 -> 59820: growth guard startup transient.
+baseline = 59820
 target = 35000
 
 [[line_budget_policy.counts]]
