@@ -66,8 +66,7 @@ path = "tests"
 pattern = "*.py"
 recursive = true
 # 30 -> 29: test_reference_comparison_tools.py removed with the portfolio and holdout gate it tested.
-# 29 -> 30: test_checkpoint_in_memory.py and test_restart_controller_state.py.
-baseline = 30
+baseline = 29
 target = 29
 
 [[topology_policy.counts]]
@@ -236,9 +235,9 @@ path = "workflows/nonlinear.py"
 # 1422 -> 1428: Wg growth guard on fixed-step runs.
 # 1422 -> 1437: saturation check on the absolute time axis of a resumed run.
 # 1422 -> 1423: time.compact_modes, the kept-mode explicit step.
-# 1460 -> 1499: dt_next in the restart file.
-# 1499 -> 1508: checkpoint chunks hand state and step over in memory.
-baseline_lines = 1508
+# 1460 -> 1496: dt_next in the restart file.
+# 1496 -> 1505: checkpoint chunks hand state and step over in memory.
+baseline_lines = 1505
 target_lines = 1000
 reason = "One nonlinear-runtime dispatcher keeps the solver branches reporting the same result contract; reduce the per-branch duplication rather than splitting the dispatcher."
 
@@ -303,9 +302,9 @@ recursive = true
 # 70615 -> 70861: time.compact_modes, the kept-mode step for every operator and stepper, on by default.
 # 70561 -> 70600: the Landau operator as one dense product below 1536 slots.
 # 71059 -> 71071: collision_operator = "none" switches collisions off.
-# 71071 -> 71141: dt_next in the restart file.
-# 71141 -> 71162: checkpoint chunks hand state and step over in memory.
-baseline = 71162
+# 71071 -> 71162: timed progress lines on every run path, a still-running line, per-ky scan lines.
+# 71162 -> 71232: dt_next in the restart file.
+baseline = 71232
 target = 45000
 
 [[line_budget_policy.counts]]
@@ -331,9 +330,9 @@ recursive = true
 # 64850 -> 58728: measured; the sharded call-graph tests share one parametrization.
 # 59330 -> 59386: --node-chunk test splitting and the wide-group coverage check.
 # 59330 -> 59416: collision_operator = "none" ignores nu (linear, nonlinear, split, IMEX, kinetic electrons).
-# 59472 -> 59641: dt_next in the restart file.
-# 59641 -> 59800: checkpoint chunks hand state and step over in memory.
-baseline = 59800
+# 59472 -> 59516: fake-clock test of the timed progress lines and the still-running line.
+# 59516 -> 59688: dt_next in the restart file.
+baseline = 59688
 target = 35000
 
 [[line_budget_policy.counts]]
