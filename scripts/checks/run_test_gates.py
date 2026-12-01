@@ -549,7 +549,8 @@ def main_wide(argv: list[str] | None = None) -> int:
         raise SystemExit(f"no test_*.py files found under {test_dir}")
     shards = split_shards(tests, int(args.shards))
 
-    for idx, shard in enumerate(shards):
+    # The combine step joins the workflow's static groups, not this packing.
+    for idx, shard in [] if args.combine_only else enumerate(shards):
         load = sum(unit_seconds(unit) for unit in shard)
         print(f"shard {idx + 1}/{len(shards)}: {len(shard)} units, ~{load:.0f} s")
         for path, chunk, count in shard:

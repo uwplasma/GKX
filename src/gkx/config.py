@@ -1064,8 +1064,7 @@ class RuntimeConfig:
         ):
             raise ValueError("electron_ion supports electrostatic beta=0 only")
         if (
-            self.time.collision_operator.strip().lower()
-            not in ("none", "lenard_bernstein")
+            self.time.collision_operator.strip().lower() != "lenard_bernstein"
             or self.collisions.nu_hermite != 1
             or self.collisions.nu_laguerre != 2
             or not self.physics.collisions
