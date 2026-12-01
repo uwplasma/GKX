@@ -3982,6 +3982,31 @@ def test_explicit_step_respects_a_large_end_damping_rate(method):
     assert float(np.max(np.asarray(d.dt_t))) * radius <= cap
 
 
+def test_fixed_step_cfl_bound_counts_the_end_absorber():
+    """rk4 at the reported fixed-step bound stays finite on a kinetic-electron box.
+
+    The field solve amplifies the end absorber far past its rate, so the analytic
+    streaming estimate alone reports a step that overflows within a few steps.
+    """
+    import gkx
+    from gkx.workflows.nonlinear import _nonlinear_cfl_margin, _prepare_context
+
+    cfg, *_ = _tiny_kinetic_electron_box()
+    time = replace(cfg.time, method="rk4", fixed_dt=True, damp_ends_rate=600.0)
+    cfg = cfg.replace(time=replace(time, dt=1.0e-6, run_to="t_max"))
+    ctx, _ = _prepare_context(
+        cfg, ky_target=cfg.run.ky, kx_target=None, Nl=KE_NL, Nm=KE_NM,
+        dt=None, steps=1, status=lambda _line: None,
+    )  # fmt: skip
+    bound, _ratio, omega = _nonlinear_cfl_margin(cfg, ctx, Nl=KE_NL, Nm=KE_NM)
+    assert omega[2] > 600.0
+    run = cfg.replace(time=replace(cfg.time, dt=bound, t_max=200 * bound))
+    out = gkx.solve(run, ky_target=cfg.run.ky, Nl=KE_NL, Nm=KE_NM)
+    wg = np.asarray(out.diagnostics.Wg_t)
+    wg = wg.reshape(wg.shape[0], -1).sum(axis=1)
+    assert np.isfinite(wg).all() and wg[-1] < 10.0 * wg[0]
+
+
 def test_chain_solve_inverts_the_stiff_linear_operator():
     cfg, params, cache, shape = _tiny_kinetic_electron_box()
     terms = rt.build_runtime_term_config(cfg)
@@ -4625,6 +4650,36 @@ def test_chunk_runaway_ignores_small_seeds_and_zero_start():
     assert _chunk_runaway(np.asarray([0.0, np.inf]))
 
 
+def _tutorial_fixed_rk4(dt: float, t_max: float):
+    import gkx
+
+    deck = gkx.load(REPO_ROOT / "examples/03_nonlinear_tokamak/case.toml")
+    time_cfg = replace(
+        deck.time, method="rk4", fixed_dt=True, dt=dt, t_max=t_max, sample_stride=1
+    )
+    case = deck.replace(time=replace(time_cfg, diagnostics_stride=1))
+    return gkx.solve(case, ky_target=case.run.ky).diagnostics
+
+
+@pytest.mark.skipif(not jax.config.jax_enable_x64, reason="float32 overflows first")
+def test_fixed_step_growth_guard_on_the_tutorial_deck():
+    """An unstable fixed step raises before Wg overflows; the default step does not.
+
+    The rk4 stability edge of the tutorial deck is between dt = 0.21 (Wg follows
+    the ITG growth to t = 10) and 0.22, measured by bisection like the expm edge
+    of the numerics report (e1). At 1.5 times the edge, dt = 0.32, Wg grows by
+    e^3.7 per step and reaches 1.5e42 at t = 4.8 while staying finite in float64.
+    """
+
+    with pytest.warns(RuntimeWarning, match="explicit CFL bound"):
+        with pytest.raises(
+            RuntimeError, match=r"Wg grew by a factor .* sample 5 at t=1\.92"
+        ):
+            _tutorial_fixed_rk4(0.32, 4.8)
+    wg = np.asarray(_tutorial_fixed_rk4(0.1, 10.0).Wg_t)
+    assert np.isfinite(wg).all() and wg[-1] < 1e-4
+
+
 # ``[time] compact_modes`` carries only the kept 2/3 (ky, kx) block inside the
 # compiled explicit step and zero-pads it for the bracket transforms. Same
 # operators on the same modes, so the two code paths agree to round-off; the
@@ -4780,8 +4835,16 @@ def test_compact_modes_step_is_identical_across_steppers_and_grids(case):
     _assert_same_run(full, compact, tol=1e-10 if "electrons" in case else 1e-12)
 
 
-def test_compact_modes_step_is_identical_electromagnetic():
-    """KBM deck (kinetic electrons, A_parallel, beta 0.015) at 12 x 12 x 8."""
+def test_compact_modes_step_is_identical_electromagnetic(monkeypatch):
+    """KBM deck (kinetic electrons, A_parallel, beta 0.015) at 12 x 12 x 8.
+
+    At three Hermite moments the deck's start-up transient grows Wg at a rate
+    above the fixed-step growth guard (the rate is the same at half the step,
+    so it is not a step instability); the guard is lifted for this identity.
+    """
+    from gkx.workflows.runtime import diagnostic_arrays
+
+    monkeypatch.setattr(diagnostic_arrays, "WG_GROWTH_LIMIT", np.inf)
     cfg = load(REPO_ROOT / "benchmarks/cases/kbm_nonlinear_short.toml")
     cfg = replace(
         cfg,

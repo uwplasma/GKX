@@ -1122,7 +1122,7 @@ class RuntimeConfig:
             and not self.geometry.vmec_file
         ):
             errors.append(
-                f"geometry.model = '{self.geometry.model}' requires geometry.vmec_file"
+                f"model = '{self.geometry.model}' requires geometry.equilibrium_file"
             )
         errors.extend(field_line_errors(self))
         if errors:
