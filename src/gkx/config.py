@@ -188,6 +188,7 @@ class TimeConfig:
     collision_scheme: str = "implicit"
     collision_operator: str = "landau"
     compressed_real_fft: bool = True
+    compact_modes: bool = True  # explicit step on the kept 2/3 block when exact
     nonlinear_dealias: bool = True
     laguerre_nonlinear_mode: str = "grid"
     # Nonlinear stop policy. "saturation" (default) ends a diagnosed run once the
@@ -1121,7 +1122,7 @@ class RuntimeConfig:
             and not self.geometry.vmec_file
         ):
             errors.append(
-                f"geometry.model = '{self.geometry.model}' requires geometry.vmec_file"
+                f"model = '{self.geometry.model}' requires geometry.equilibrium_file"
             )
         errors.extend(field_line_errors(self))
         if errors:

@@ -2387,7 +2387,7 @@ def test_linear_rhs_parallel_cached_streaming_only_matches_serial_call_graph() -
     from gkx.geometry import SAlphaGeometry
     from gkx.core_grid import build_spectral_grid
     from gkx.operators.linear.cache_builder import build_linear_cache
-    from gkx.operators.linear.params import LinearParams, LinearTerms
+    from gkx.operators.linear.params import LinearParams
     from gkx.operators.linear.rhs import linear_rhs_cached
     from gkx.solvers.linear.parallel import linear_rhs_parallel_cached
     from gkx.config import RuntimeParallelConfig
@@ -2404,18 +2404,7 @@ def test_linear_rhs_parallel_cached_streaming_only_matches_serial_call_graph() -
         (2, 4, grid.ky.size, grid.kx.size, grid.z.size), dtype=jnp.complex64
     )
     state = state.at[0, 2, min(1, grid.ky.size - 1), 0, :].set(jnp.exp(1j * z))
-    terms = LinearTerms(
-        streaming=1.0,
-        mirror=0.0,
-        curvature=0.0,
-        gradb=0.0,
-        diamagnetic=0.0,
-        collisions=0.0,
-        hypercollisions=0.0,
-        end_damping=0.0,
-        apar=0.0,
-        bpar=0.0,
-    )
+    terms = _streaming_only_terms()
     parallel = RuntimeParallelConfig(
         strategy="velocity", backend="streaming_only", axis="hermite", num_devices=1
     )
@@ -2442,60 +2431,44 @@ def test_linear_rhs_parallel_cached_streaming_only_matches_serial_call_graph() -
     )
 
 
-def test_linear_rhs_parallel_cached_electrostatic_streaming_matches_serial_call_graph() -> (
-    None
-):
-    from gkx.config import CycloneBaseCase, GridConfig
-    from gkx.geometry import SAlphaGeometry
-    from gkx.core_grid import build_spectral_grid
-    from gkx.operators.linear.cache_builder import build_linear_cache
-    from gkx.operators.linear.params import LinearParams, LinearTerms
+@pytest.mark.parametrize(
+    ("backend", "terms_factory", "sharded_name"),
+    [
+        (
+            "streaming_electrostatic",
+            _streaming_only_terms,
+            "linear_rhs_streaming_electrostatic_velocity_sharded",
+        ),
+        (
+            "electrostatic_linear_slices",
+            _electrostatic_slice_terms,
+            "linear_rhs_electrostatic_slices_velocity_sharded",
+        ),
+    ],
+)
+def test_linear_rhs_parallel_cached_matches_serial_call_graph(
+    backend: str, terms_factory, sharded_name: str
+) -> None:
+    """Each velocity backend reproduces the serial RHS and phi on one device."""
+
     from gkx.operators.linear.rhs import linear_rhs_cached
     from gkx.solvers.linear.parallel import linear_rhs_parallel_cached
     from gkx.config import RuntimeParallelConfig
 
-    cfg = CycloneBaseCase(
-        grid=GridConfig(Nx=1, Ny=4, Nz=8, Lx=6.0, Ly=6.0, boundary="periodic")
-    )
-    grid = build_spectral_grid(cfg.grid)
-    geom = SAlphaGeometry.from_config(cfg.geometry)
-    params = LinearParams(beta=0.0, fapar=0.0)
-    cache = build_linear_cache(grid, geom, params, Nl=2, Nm=4)
-    z = jnp.linspace(0.0, 2.0 * jnp.pi, grid.z.size, endpoint=False)
-    state = jnp.zeros(
-        (2, 4, grid.ky.size, grid.kx.size, grid.z.size), dtype=jnp.complex64
-    )
-    state = state.at[0, 0, min(1, grid.ky.size - 1), 0, :].set(0.2 * jnp.exp(1j * z))
-    state = state.at[1, 2, min(1, grid.ky.size - 1), 0, :].set(0.1 * jnp.exp(2j * z))
-    terms = LinearTerms(
-        streaming=1.0,
-        mirror=0.0,
-        curvature=0.0,
-        gradb=0.0,
-        diamagnetic=0.0,
-        collisions=0.0,
-        hypercollisions=0.0,
-        end_damping=0.0,
-        apar=0.0,
-        bpar=0.0,
-    )
+    state, cache, params = _small_periodic_field_problem()
+    z = jnp.linspace(0.0, 2.0 * jnp.pi, state.shape[-1], endpoint=False)
+    state = state.at[0, 2, min(1, state.shape[2] - 1), 0, :].set(0.07 * jnp.exp(2j * z))
+    state = state.at[1, 3, min(1, state.shape[2] - 1), 0, :].set(0.03 * jnp.exp(3j * z))
+    terms = terms_factory()
     parallel = RuntimeParallelConfig(
-        strategy="velocity",
-        backend="streaming_electrostatic",
-        axis="hermite",
-        num_devices=1,
+        strategy="velocity", backend=backend, axis="hermite", num_devices=1
     )
 
     serial, phi_serial = linear_rhs_cached(
         state, cache, params, terms=terms, use_jit=False, use_custom_vjp=False
     )
     sharded, phi_sharded = linear_rhs_parallel_cached(
-        state,
-        cache,
-        params,
-        terms=terms,
-        parallel=parallel,
-        use_custom_vjp=False,
+        state, cache, params, terms=terms, parallel=parallel, use_custom_vjp=False
     )
 
     assert float(jnp.linalg.norm(phi_serial)) > 0.0
@@ -2505,69 +2478,10 @@ def test_linear_rhs_parallel_cached_electrostatic_streaming_matches_serial_call_
     np.testing.assert_allclose(
         np.asarray(sharded), np.asarray(serial), rtol=2.0e-6, atol=2.0e-6
     )
-    assert (
-        gkx.linear_rhs_streaming_electrostatic_velocity_sharded(
-            state, cache, params, num_devices=1
-        )[0].shape
-        == state.shape
-    )
-
-
-def test_linear_rhs_parallel_cached_electrostatic_linear_slices_match_serial_call_graph() -> (
-    None
-):
-    from gkx.operators.linear.params import LinearTerms
-    from gkx.operators.linear.rhs import linear_rhs_cached
-    from gkx.solvers.linear.parallel import linear_rhs_parallel_cached
-    from gkx.config import RuntimeParallelConfig
-
-    state, cache, params = _small_periodic_field_problem()
-    z = jnp.linspace(0.0, 2.0 * jnp.pi, state.shape[-1], endpoint=False)
-    state = state.at[0, 2, min(1, state.shape[2] - 1), 0, :].set(0.07 * jnp.exp(2j * z))
-    state = state.at[1, 3, min(1, state.shape[2] - 1), 0, :].set(0.03 * jnp.exp(3j * z))
-    terms = LinearTerms(
-        streaming=1.0,
-        mirror=1.0,
-        curvature=1.0,
-        gradb=1.0,
-        diamagnetic=1.0,
-        collisions=0.0,
-        hypercollisions=0.0,
-        end_damping=0.0,
-        apar=0.0,
-        bpar=0.0,
-    )
-    parallel = RuntimeParallelConfig(
-        strategy="velocity",
-        backend="electrostatic_linear_slices",
-        axis="hermite",
-        num_devices=1,
-    )
-
-    serial, phi_serial = linear_rhs_cached(
-        state, cache, params, terms=terms, use_jit=False, use_custom_vjp=False
-    )
-    sharded, phi_sharded = linear_rhs_parallel_cached(
-        state,
-        cache,
-        params,
-        terms=terms,
-        parallel=parallel,
-        use_custom_vjp=False,
-    )
-
-    np.testing.assert_allclose(
-        np.asarray(phi_sharded), np.asarray(phi_serial), rtol=2.0e-6, atol=2.0e-6
-    )
-    np.testing.assert_allclose(
-        np.asarray(sharded), np.asarray(serial), rtol=2.0e-6, atol=2.0e-6
-    )
-    assert (
-        gkx.linear_rhs_electrostatic_slices_velocity_sharded(
-            state, cache, params, terms=terms, num_devices=1
-        )[0].shape
-        == state.shape
-    )
+    entry = getattr(gkx, sharded_name)
+    extra = {"terms": terms} if backend == "electrostatic_linear_slices" else {}
+    observed = entry(state, cache, params, num_devices=1, **extra)[0]
+    assert observed.shape == state.shape
 
 
 def test_linear_rhs_parallel_cached_electrostatic_linear_slices_rejects_ungated_terms() -> (
@@ -2741,16 +2655,28 @@ def test_fused_electrostatic_route_rejects_invalid_decompositions() -> None:
         assert route.next_pairs == ((1, 0),)
 
 
-def test_bounded_mixed_species_hermite_rhs_matches_serial_operator() -> None:
-    """One complete mixed RHS compile must preserve the serial equations."""
+@pytest.mark.parametrize(
+    ("route", "n_devices"), [("species_hermite", 4), ("species", 2)]
+)
+def test_bounded_sharded_rhs_matches_serial_operator(
+    route: str, n_devices: int
+) -> None:
+    """One complete sharded RHS compile must preserve the serial equations."""
 
     from gkx.operators.linear.rhs import linear_rhs_cached
 
     devices = jax.devices()
-    if len(devices) < 4:
-        pytest.skip("requires four logical CPU devices or accelerators")
+    if len(devices) < n_devices:
+        pytest.skip(f"requires {n_devices} logical CPU devices or accelerators")
     state, cache, params, _grid, _geom = _small_kinetic_electron_problem()
-    terms = _streaming_only_terms()
+    if route == "species_hermite":
+        terms = _streaming_only_terms()
+        sharded = (
+            linear_parallel_streaming.linear_rhs_electrostatic_species_hermite_sharded
+        )
+    else:
+        terms = _electrostatic_slice_terms()
+        sharded = linear_parallel_electrostatic.linear_rhs_electrostatic_species_sharded
 
     expected_rhs, expected_phi = linear_rhs_cached(
         state,
@@ -2761,14 +2687,8 @@ def test_bounded_mixed_species_hermite_rhs_matches_serial_operator() -> None:
         use_custom_vjp=False,
         force_electrostatic_fields=True,
     )
-    observed_rhs, observed_phi = (
-        linear_parallel_streaming.linear_rhs_electrostatic_species_hermite_sharded(
-            state,
-            cache,
-            params,
-            terms=terms,
-            devices=devices[:4],
-        )
+    observed_rhs, observed_phi = sharded(
+        state, cache, params, terms=terms, devices=devices[:n_devices]
     )
 
     assert float(jnp.linalg.norm(expected_rhs)) > 0.0
@@ -2787,45 +2707,6 @@ def test_mixed_species_hermite_route_refuses_reflectionless_closure() -> None:
         linear_parallel_streaming.linear_rhs_electrostatic_species_hermite_sharded(
             state, cache, closed, terms=_streaming_only_terms(), devices=None
         )
-
-
-def test_bounded_species_sharded_rhs_matches_serial_operator() -> None:
-    """One complete species-sharded compile must preserve the serial equations."""
-
-    from gkx.operators.linear.rhs import linear_rhs_cached
-
-    devices = jax.devices()
-    if len(devices) < 2:
-        pytest.skip("requires two logical CPU devices or accelerators")
-    state, cache, params, _grid, _geom = _small_kinetic_electron_problem()
-    terms = _electrostatic_slice_terms()
-
-    expected_rhs, expected_phi = linear_rhs_cached(
-        state,
-        cache,
-        params,
-        terms=terms,
-        use_jit=False,
-        use_custom_vjp=False,
-        force_electrostatic_fields=True,
-    )
-    observed_rhs, observed_phi = (
-        linear_parallel_electrostatic.linear_rhs_electrostatic_species_sharded(
-            state,
-            cache,
-            params,
-            terms=terms,
-            devices=devices[:2],
-        )
-    )
-
-    assert float(jnp.linalg.norm(expected_rhs)) > 0.0
-    np.testing.assert_allclose(
-        np.asarray(observed_phi), np.asarray(expected_phi), rtol=3.0e-6, atol=3.0e-6
-    )
-    np.testing.assert_allclose(
-        np.asarray(observed_rhs), np.asarray(expected_rhs), rtol=4.0e-5, atol=4.0e-6
-    )
 
 
 # ---- production species x Hermite mesh (plan item 4.2) ----

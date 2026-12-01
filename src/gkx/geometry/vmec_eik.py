@@ -19,11 +19,9 @@ from gkx.geometry.imported_vmec import (
     generate_vmec_eik_internal,
     internal_vmec_backend_available,
 )
+from gkx.compilation_cache import user_cache_directory
 from gkx.config import RuntimeConfig
 
-
-_REPO_ROOT = Path(__file__).resolve().parents[3]
-_DEFAULT_CACHE_DIR = _REPO_ROOT / ".cache" / "gkx" / "vmec_eik"
 _REQUIRED_EIK_VARIABLES = ("theta", "bmag", "gradpar", "q", "shat")
 
 
@@ -172,7 +170,7 @@ def default_vmec_eik_output_path(
         json.dumps(payload, sort_keys=True).encode("utf-8")
     ).hexdigest()[:16]
     stem = vmec_path.stem.removeprefix("wout_")
-    return _DEFAULT_CACHE_DIR / f"{stem}_{digest}.eik.nc"
+    return user_cache_directory("vmec_eik") / f"{stem}_{digest}.eik.nc"
 
 
 def _resolve_output_path(path: str | Path) -> Path:
@@ -201,7 +199,9 @@ def generate_runtime_vmec_eik(
 
     model = str(cfg.geometry.model).strip().lower()
     if model in {"desc", "gvec"}:
-        wout = _convert_equilibrium(model, cfg.geometry.vmec_file, _DEFAULT_CACHE_DIR)
+        wout = _convert_equilibrium(
+            model, cfg.geometry.vmec_file, user_cache_directory("vmec_eik")
+        )
         cfg = replace(
             cfg, geometry=replace(cfg.geometry, model="vmec", vmec_file=str(wout))
         )
@@ -388,12 +388,8 @@ def write_wout(
 def _cached(
     path: Path, kind: str, convert: Callable[[Path], Path], cache: Path
 ) -> Path:
-    stat = path.stat()
-    key = f"{path.resolve()}|{stat.st_size}|{stat.st_mtime_ns}|{kind}"
-    out = (
-        cache
-        / f"{path.stem}_{kind}_{hashlib.sha256(key.encode()).hexdigest()[:12]}.wout.nc"
-    )
+    digest = hashlib.sha256(kind.encode() + path.read_bytes()).hexdigest()[:12]
+    out = cache / f"{path.stem}_{kind}_{digest}.wout.nc"
     if not out.exists():
         cache.mkdir(parents=True, exist_ok=True)
         tmp = out.with_suffix(".tmp.nc")
@@ -453,7 +449,13 @@ def gvec_to_wout(state_file: str | Path, out: str | Path, *, ns: int = 16) -> Pa
     state_file = Path(state_file)
     params = state_file.with_name("parameter.ini")
     if not params.exists():
-        params = next(state_file.parent.glob("*.ini"), params)
+        found = sorted(state_file.parent.glob("*.ini"))
+        if len(found) != 1:
+            raise ValueError(
+                f"GVEC state {state_file.name} needs its parameter file: name it "
+                f"parameter.ini (found {[p.name for p in found] or 'no .ini'})"
+            )
+        params = found[0]
     st = gvec.load_state(params, state_file)
     if [st.parameters.get(f"{k}_sin_cos") for k in ("X1", "X2", "LA")] != [
         "_cos_",
@@ -530,13 +532,20 @@ def _convert_equilibrium(
     to_wout = {"desc": desc_to_wout, "gvec": gvec_to_wout}[model]
 
     def convert(out: Path) -> Path:
+        import jax
+
+        x64 = bool(
+            jax.config.read("jax_enable_x64")
+        )  # importing DESC switches x64 on globally
         try:
             importlib.import_module(model)
+            return to_wout(src, out, **kw)
         except ImportError as err:
             raise ImportError(
                 f"geometry.model = '{model}' needs the optional package: "
                 f"pip install 'gkx[{model}]'"
             ) from err
-        return to_wout(src, out, **kw)
+        finally:
+            jax.config.update("jax_enable_x64", x64)
 
     return _cached(src, model, convert, cache / "wout")

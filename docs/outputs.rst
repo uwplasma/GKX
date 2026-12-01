@@ -342,8 +342,10 @@ the restart file are unchanged. The table below is the source
 ^^^^^^^^^^^^^^^^
 
 The restart sidecar stores the nonlinear Hermite-Laguerre state in the packed
-restart layout together with the final time. GKX can reload this file
-directly through either:
+restart layout together with the final time. ``G`` is stored as ``f8`` when
+the run is in float64 and as ``f4`` otherwise, so a fixed-step run split at a
+restart equals the uninterrupted run bit for bit in either precision; GX's
+``f4`` files still load. GKX can reload this file directly through either:
 
 - the explicit ``[init] init_file`` path, or
 - the higher-level ``[output] restart*`` controls.
@@ -378,10 +380,12 @@ Behavior of the main restart controls:
 - ``save_for_restart``: emit the checkpoint file during nonlinear runs
 - ``time.nstep_restart`` or ``output.nsave``: choose checkpoint cadence in steps
 
-For long adaptive jobs, the usual pattern is to rerun the
-same nonlinear command. If ``restart_if_exists = true`` and the checkpoint is
-present, the runtime resumes from ``*.restart.nc`` and keeps growing the
-history in ``*.out.nc``.
+For long jobs, the usual pattern is to rerun the same nonlinear command. If
+``restart_if_exists = true`` and the checkpoint is present, the runtime resumes
+from ``*.restart.nc`` and runs on to ``t_max``, the end time on the time axis of
+``*.out.nc``, for fixed and adaptive steps alike. Raise ``t_max`` to continue a
+finished run, or pass ``--steps N`` to add ``N`` steps; a rerun already at
+``t_max`` does nothing and says so.
 
 Plotting diagnostics
 --------------------
