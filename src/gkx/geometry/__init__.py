@@ -1,9 +1,10 @@
-"""Analytic, slab, imported, and sampled flux-tube geometry contracts."""
+"""Analytic, slab, mirror, imported, and sampled flux-tube geometry contracts."""
 
 from __future__ import annotations
 
 from gkx.config import GeometryConfig, GridConfig
 from gkx.geometry.analytic import (
+    MirrorGeometry,
     SAlphaGeometry,
     SlabGeometry,
     ZERO_SHAT_THRESHOLD,
@@ -32,6 +33,7 @@ __all__ = [
     "FluxTubeGeometryLike",
     "GeometryConfig",
     "GridConfig",
+    "MirrorGeometry",
     "SAlphaGeometry",
     "SlabGeometry",
     "ZERO_SHAT_THRESHOLD",
