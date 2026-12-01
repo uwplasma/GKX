@@ -67,7 +67,8 @@ pattern = "*.py"
 recursive = true
 # 30 -> 29: test_reference_comparison_tools.py removed with the portfolio and holdout gate it tested.
 # 29 -> 30: tests/unit/reference/test_reference_tables.py and tests/support/literature.py (step 2.2).
-baseline = 30
+# 30 -> 31: tests/validation/physics_gates/test_kinetic_alfven_wave.py (step 2.12).
+baseline = 31
 target = 29
 
 [[topology_policy.counts]]
@@ -318,7 +319,8 @@ recursive = true
 # 64850 -> 58728: measured; the sharded call-graph tests share one parametrization.
 # 59330 -> 59386: --node-chunk test splitting and the wide-group coverage check.
 # 59386 -> 59654: reference tables and provenance tests.
-baseline = 59654
+# 59654 -> 60205: kinetic Alfven wave test and dispersion-relation solver.
+baseline = 60205
 target = 35000
 
 [[line_budget_policy.counts]]

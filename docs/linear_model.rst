@@ -10,6 +10,7 @@ Scope
 Representative linear validation problems include:
 
 - KAW: slab kinetic Alfven wave against the analytic dispersion relation
+  (``tests/validation/physics_gates/test_kinetic_alfven_wave.py``)
 - ETG: kinetic electrons with Boltzmann ions, electrostatic
 - W7-X and HSX: ITG on VMEC-derived stellarator geometry
 - Cyclone base case (adiabatic electrons), in s-alpha and in Miller geometry
