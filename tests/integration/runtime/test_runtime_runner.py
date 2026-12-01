@@ -1869,7 +1869,10 @@ def test_runtime_linear_accepts_root_level_gx_eik_geometry(
             cfg.geometry, model="imported-netcdf", geometry_file=str(path)
         ),
     )
-    out = run_runtime_linear(cfg_nc, ky_target=0.2, Nl=4, Nm=6, solver=solver)
+    # The eigensolver needs a finite row (ky = 1): ky = 0.2 selects the all-neutral
+    # (0, 0) mode; the time run keeps it, inside its CFL step.
+    ky = 1.0 if solver == "krylov" else 0.2
+    out = run_runtime_linear(cfg_nc, ky_target=ky, Nl=4, Nm=6, solver=solver)
 
     assert np.isfinite(out.gamma)
     assert np.isfinite(out.omega)
