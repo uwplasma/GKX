@@ -292,8 +292,7 @@ recursive = true
 # 70643 -> 70645: a named (Nl, Nm) is not replaced by the per-species fallback.
 # 70615 -> 70861: time.compact_modes, the kept-mode step for every operator and stepper, on by default.
 # 70561 -> 70600: the Landau operator as one dense product below 1536 slots.
-# 71059 -> 71235: units on every NetCDF variable.
-# 71235 -> 71250: units writer checks every variable.
+# 71059 -> 71250: units on every NetCDF variable.
 baseline = 71250
 target = 45000
 
@@ -318,10 +317,9 @@ recursive = true
 # Progress reporter regressions fit the main test baseline.
 # 64850 -> 58713: measured; four copy-pasted test pairs become parametrizations.
 # 64850 -> 58728: measured; the sharded call-graph tests share one parametrization.
-# 59330 -> 59384: units on every NetCDF variable.
-# 59384 -> 59492: units writer checks every variable.
-# 59492 -> 59495: units test.
-baseline = 59495
+# 59330 -> 59386: --node-chunk test splitting and the wide-group coverage check.
+# 59386 -> 59548: units on every NetCDF variable.
+baseline = 59548
 target = 35000
 
 [[line_budget_policy.counts]]
