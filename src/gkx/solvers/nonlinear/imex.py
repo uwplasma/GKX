@@ -13,10 +13,10 @@ import jax.numpy as jnp
 import numpy as np
 from dataclasses import dataclass
 from functools import partial
-from jax.sharding import Mesh, NamedSharding, PartitionSpec as P
 from solvax import KrylovSolution, gmres, linear_solve
 from typing import Any, Callable, Sequence, cast
 from gkx.diagnostics_contract import CHAIN_RESIDUAL_GATE
+from gkx.parallel.state import shard_chain_apply
 from gkx.solvers.linear.implicit import (
     ImplicitSolveStats,
     _GmresStatus,
@@ -754,100 +754,21 @@ IMEX_CHAIN_METHODS = frozenset(ARS_TABLEAUX)
 )
 @dataclass(frozen=True)
 class _ChainGroup:
-    ky: tuple  # (chains, L) row indices (tuples: static in the pytree)
-    kx: tuple  # (chains, L) column indices
-    factors: Any  # per species group: (dinv, D, ladder scalars, mirror) of I - gdt S
-    u: Any  # per species group: (chains, s, l, rows_m, N, nf*N), fields -> RHS rows
-    bu: Any  # per species group: (chains, s, l, Nm, N, nf*N), cached B^-1 U
-    w: Any  # per species group: (chains, nf, s, l, cols_m, N), moments -> fields
-    cap: jnp.ndarray  # (chains, nf*N, nf*N): (Dr (I - gamma dt Q B^-1 U) Dc)^-1
-    dr: jnp.ndarray  # (chains, nf*N) row equilibration
-    dc: jnp.ndarray  # (chains, nf*N) column equilibration
-
-
-def _pad_axis(a: jnp.ndarray, axis: int, pad: int) -> jnp.ndarray:
-    if pad == 0:
-        return a
-    widths = [(0, 0)] * a.ndim
-    widths[axis] = (0, pad)
-    return jnp.pad(a, widths, mode="edge")
-
-
-def _pad_factor(fac: tuple, pad: int) -> tuple:
-    dinv, d, lo, up, el, eu = fac
-    return (
-        _pad_axis(dinv, 1, pad),
-        _pad_axis(d, 0, pad),
-        _pad_axis(lo, 1, pad),
-        _pad_axis(up, 1, pad),
-        el,
-        eu,
-    )
-
-
-def _factor_spec(fac: tuple) -> tuple:
-    _, _, _, _, el, eu = fac
-    return (
-        P(None, "c"),
-        P("c"),
-        P(None, "c"),
-        P(None, "c"),
-        P() if el is not None else None,
-        P() if eu is not None else None,
-    )
-
-
-def _shard_chain_apply(
-    local_apply: Callable[..., jnp.ndarray],
-    g: _ChainGroup,
-    x: jnp.ndarray,
-    devices: Sequence[Any],
-) -> jnp.ndarray:
-    """Apply ``local_apply`` over decoupled chains distributed across ``devices``."""
-    n_chains = int(x.shape[0])
-    pad = (-n_chains) % len(devices)
-    mesh = Mesh(np.asarray(devices, dtype=object), ("c",))
-    rep = NamedSharding(mesh, P())
-    args = (
-        tuple(_pad_factor(f, pad) for f in g.factors),
-        tuple(_pad_axis(b, 0, pad) for b in g.bu),
-        tuple(_pad_axis(wg, 0, pad) for wg in g.w),
-        _pad_axis(g.cap, 0, pad),
-        _pad_axis(g.dr, 0, pad),
-        _pad_axis(g.dc, 0, pad),
-        _pad_axis(x, 0, pad),
-    )
-    args = jax.tree_util.tree_map(
-        lambda a: (
-            jax.lax.with_sharding_constraint(a, rep) if isinstance(a, jax.Array) else a
-        ),
-        args,
-    )
-    in_specs = (
-        tuple(_factor_spec(f) for f in g.factors),
-        tuple(P("c") for _ in g.bu),
-        tuple(P("c") for _ in g.w),
-        P("c"),
-        P("c"),
-        P("c"),
-        P("c"),
-    )
-    smap: Any = jax.shard_map
-    out = smap(
-        local_apply,
-        mesh=mesh,
-        in_specs=in_specs,
-        out_specs=P("c"),
-        check_vma=False,
-    )(*args)
-    out = jax.lax.with_sharding_constraint(out, rep)
-    return out[:n_chains]
+    ky: tuple
+    kx: tuple
+    factors: Any
+    u: Any
+    bu: Any
+    w: Any
+    cap: jnp.ndarray
+    dr: jnp.ndarray
+    dc: jnp.ndarray
 
 
 @partial(
     jax.tree_util.register_dataclass,
     data_fields=["groups", "dt", "on", "cfac"],
-    meta_fields=[
+    meta_fields=(
         "shape",
         "scheme",
         "rows_m",
@@ -856,7 +777,7 @@ def _shard_chain_apply(
         "spec",
         "dims",
         "collisions",
-    ],
+    ),
 )
 @dataclass(frozen=True)
 class ChainImplicitLinear:
@@ -918,29 +839,14 @@ class ChainImplicitLinear:
             )
             out = x_in
             for i, v, bug in zip(ixs, x0, bu):
-                # Woodbury correction using cached B^-1 U avoids a second block-Thomas solve.
                 r = v + gdt * jnp.einsum("cslmni,ci->cslmn", bug, y, precision=_HI)
                 out = r if len(ixs) == 1 else out.at[i].set(r)
             return out
 
-        devices = jax.devices()
-        n_chains = int(x.shape[0])
-        can_shard = (
-            len(devices) > 1
-            and n_chains >= len(devices)
-            and getattr(jax.config, "jax_default_device", None) is None
-        )
-        if not can_shard:
-            return _local_apply(g.factors, g.bu, g.w, g.cap, g.dr, g.dc, x)
-        return _shard_chain_apply(_local_apply, g, x, devices)
+        return shard_chain_apply(_local_apply, g, x)
 
     def solve(self, R: jnp.ndarray) -> jnp.ndarray:
-        """``(I - gamma dt L)^{-1} R`` on the chains (identity elsewhere).
-
-        With ``on`` set, one step of iterative refinement (set at build when
-        the check residual exceeds 1e-2; one step takes 3e-2 to 1e-5 and 0.8
-        to 4e-3 at dt 0.2 and 0.8, 32x32, (4, 8), complex64).
-        """
+        """``(I - gamma dt L)^{-1} R`` on the chains, with optional refinement."""
         y = self._solve(R)
         if self.on is None:
             return y
@@ -1558,12 +1464,10 @@ def _static(a: np.ndarray) -> tuple:
 @partial(jax.jit, static_argnames=("rows_m", "cols_m", "dims"))
 def _capacitance(factors, u, wq, gdt, rows_m, cols_m, dims):
     """Equilibrated ``(I - gdt Q B^-1 U)^-1``, scalings, and cached ``B^-1 U``."""
-    c, n, k = u[0].shape[0], u[0].shape[4], u[0].shape[-1]
-    dtype = u[0].dtype
+    c, n, k, dtype = u[0].shape[0], u[0].shape[4], u[0].shape[-1], u[0].dtype
 
     def column(i):
-        tot = 0.0
-        bu_cols = []
+        tot, bu_cols = 0.0, []
         for fac, ug, w, (_gl, gm) in zip(factors, u, wq, dims):
             ui = (
                 jnp.zeros((c, *ug.shape[1:3], gm, n), dtype)
@@ -1572,14 +1476,14 @@ def _capacitance(factors, u, wq, gdt, rows_m, cols_m, dims):
             )
             full_y = _thomas_solve(fac, ui)
             bu_cols.append(full_y)
-            y = full_y[:, :, :, list(cols_m)]
-            tot = tot + jnp.einsum("cfslmn,cslmn->cfn", w, y, precision=_HI)
+            tot = tot + jnp.einsum(
+                "cfslmn,cslmn->cfn", w, full_y[:, :, :, list(cols_m)], precision=_HI
+            )
         return tot.reshape(c, -1), tuple(bu_cols)
 
     qbu_raw, bu_raw = jax.lax.map(column, jnp.arange(k), batch_size=_PROBE_BATCH)
-    qbu = jnp.moveaxis(qbu_raw, 0, -1)
     bu = tuple(jnp.moveaxis(b, 0, -1) for b in bu_raw)
-    cap = jnp.eye(k, dtype=dtype) - gdt * qbu
+    cap = jnp.eye(k, dtype=dtype) - gdt * jnp.moveaxis(qbu_raw, 0, -1)
     # Equilibrate before inverting: near-zonal chains carry field blocks four
     # orders apart (A_par against phi), cond 2e8 raw and ~1e3 balanced.
     dr = jnp.ones(cap.shape[:2], jnp.real(cap).dtype)

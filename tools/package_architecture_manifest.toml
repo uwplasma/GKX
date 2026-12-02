@@ -336,7 +336,8 @@ recursive = true
 # 71684 -> 71817: run provenance.
 # 71817 -> 72008: NetCDF units.
 # 71439 -> 71623: boundary = "open", characteristic streaming between absorbing walls; open-line CFL bound.
-baseline = 72193
+# 72193 -> 72298: cached B^-1 U in IMEX chains, multi-device chain sharding, and SLURM distributed startup.
+baseline = 72298
 target = 45000
 
 [[line_budget_policy.counts]]
@@ -385,7 +386,8 @@ recursive = true
 # 63424 -> 63915: stepper order test.
 # 61749 -> 61753: example 15 nonlinear deck in the default-stepper, run_to and CFL deck audits.
 # 60298 -> 60679: test_open_boundary.py, exact outflow, convergence, ion-acoustic exit, refusals, interior RHS at variable |B|; ion-acoustic reflection measured against a three-times longer line; example 17 smoke entry.
-baseline = 64300
+# 64300 -> 64355: IMEX chain sharding and SLURM distributed startup + rank-0 artifact guard tests.
+baseline = 64355
 target = 35000
 
 [[line_budget_policy.counts]]

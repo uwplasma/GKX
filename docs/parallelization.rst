@@ -58,11 +58,15 @@ Diagnosed preparation uses the same backend with ``strict_identity = false``.
 Its fixed-step array interface supports matched model differentiation under the
 prepared topology constraints described in :doc:`api`.
 
-Active physical collisions, sources, fixed-mode restrictions, checkpointing,
-additional state sharding, unequal per-species moment counts and reflectionless
-closures use the ordinary solver with whole-state placement. IMEX policies also
-use that fallback. Status messages identify this placement; it does not establish
-distributed RHS work. Unsupported strategies or axes still raise.
+Active physical collisions when the Hermite axis is split (species-only meshes
+with ``nm_chunks == 1`` support local collisions), sources, fixed-mode
+restrictions, checkpointing, additional state sharding, unequal per-species
+moment counts and reflectionless closures use the ordinary solver with
+whole-state placement. For stiff kinetic-electron runs (``imex-ars3`` /
+``imex-ark3``), ``ChainImplicitLinear`` automatically shards decoupled
+twist-shift chains across all visible devices via ``jax.shard_map`` while
+caching ``B^-1 U`` to avoid a second block-Thomas solve per stage. Status
+messages identify placement; unsupported strategies or axes still raise.
 Adaptive chain IMEX and generic ``imex`` preparation are refused. Changing a
 method or collision model changes the numerical problem and requires its own
 validation.
@@ -90,9 +94,25 @@ physical CPU resources and cannot establish hardware scaling.
 Multiple processes
 ------------------
 
-Initialize JAX distributed execution externally and enter the solve on every
-rank. The selected mesh must contain devices from every initialized process.
-Auto selection balances the participating device count across processes before
+The ``gkx`` CLI automatically calls ``jax.distributed.initialize()`` when
+``SLURM_NTASKS > 1`` or ``JAX_COORDINATOR_ADDRESS`` is set, and restricts
+command artifact writes to process 0 so multi-node jobs do not race on shared
+filesystems. For Python scripts, call ``solvax.initialize_distributed()`` (or
+``jax.distributed.initialize()``) before any JAX computation and enter the
+solve on every rank. On multi-node GPU clusters with Slurm (for example,
+NERSC Perlmutter with 4 GPUs per node and the Slingshot NCCL plugin):
+
+.. code-block:: bash
+
+   srun -N 2 -n 8 --gpus-per-node=4 --gpu-bind=none \
+     shifter --module=gpu,nccl-cu13-plugin --image=nvcr.io/nvidia/jax:26.10-py3 \
+     gkx run case.toml
+
+For multi-core CPU workstations without GPUs, XLA uses host threads
+automatically; to test or run multi-device sharding across CPU cores, expose
+logical host devices with ``XLA_FLAGS="--xla_force_host_platform_device_count=4"``.
+The selected mesh must contain devices from every initialized process. Auto
+selection balances the participating device count across processes before
 factoring the species--Hermite mesh. The ``ky`` placement diagnostic accepts
 only one process.
 

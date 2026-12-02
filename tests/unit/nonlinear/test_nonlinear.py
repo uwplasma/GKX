@@ -4042,12 +4042,8 @@ def test_chain_solve_inverts_the_stiff_linear_operator():
     assert float(jnp.linalg.norm(x - G) / jnp.linalg.norm(G)) < 2e-3
 
     # Verify chain sharding helpers match the local path (including edge padding).
-    from gkx.solvers.nonlinear.imex import (
-        _gather,
-        _pad_axis,
-        _pad_factor,
-        _shard_chain_apply,
-    )
+    from gkx.parallel.state import _pad_axis, _pad_factor, shard_chain_apply
+    from gkx.solvers.nonlinear.imex import _gather
 
     g0 = op.groups[0]
     x_g = _gather(np.asarray(g0.ky), np.asarray(g0.kx), G).astype(g0.cap.dtype)
@@ -4074,7 +4070,7 @@ def test_chain_solve_inverts_the_stiff_linear_operator():
             out = r if len(ixs) == 1 else out.at[i].set(r)
         return out
 
-    sharded = _shard_chain_apply(_local, g0, x_g, jax.devices())
+    sharded = shard_chain_apply(_local, g0, x_g, jax.devices())
     assert float(jnp.linalg.norm(sharded - ref) / jnp.linalg.norm(ref)) < 1e-6
 
 
