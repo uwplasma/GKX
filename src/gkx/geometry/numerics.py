@@ -33,7 +33,7 @@ def _interp_equal_arc_profile(
     The Boozer transform feeding this remap must use safe divisions in inactive
     Fourier branches; otherwise nonfinite upstream cotangents contaminate the
     moving equal-arc coordinate sensitivity. Sparse boundary finite-difference
-    gates remain the promotion criterion for VMEC-JAX transport gradients.
+    gates remain the promotion criterion for VMEX transport gradients.
     """
 
     values = jnp.asarray(values_closed)

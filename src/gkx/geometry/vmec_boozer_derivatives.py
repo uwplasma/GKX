@@ -801,6 +801,7 @@ def _assemble_fieldline_struct(
         alpha=alpha,
         theta_b=samples.theta_b,
         phi_b=samples.phi_b,
+        phi_cyl=samples.phi_b - samples.nu_b,  # VMEC angle: phi_B = phi + nu
         theta_PEST=theta_pest,
         theta_geo=theta_geo,
         edge_toroidal_flux_over_2pi=scalars.edge_toroidal_flux_over_2pi,

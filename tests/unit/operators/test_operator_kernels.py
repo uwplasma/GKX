@@ -12,8 +12,11 @@ import numpy as np
 import pytest
 from scipy.special import eval_genlaguerre, eval_laguerre, j0, j1, jv
 from scipy.special import roots_hermite, roots_laguerre
+from numpy.polynomial.hermite_e import hermegauss
+from scipy.optimize import newton
+from scipy.special import erf, wofz
 
-from gkx.config import GridConfig
+from gkx.config import GridConfig, RuntimeParallelConfig, TimeConfig
 from pathlib import Path
 
 from gkx.operators.linear.collision_tables import (
@@ -39,7 +42,8 @@ from gkx.core_velocity import (
     mu_grid_nodes,
 )
 from gkx.diagnostics.analysis import fit_growth_rate
-from gkx.geometry import SAlphaGeometry
+from gkx.geometry import SAlphaGeometry, SlabGeometry, effective_boundary
+from gkx.geometry.analytic import MirrorGeometry
 from gkx.operators.linear.cache_builder import build_linear_cache
 from gkx.operators.linear.params import LinearParams, LinearTerms
 from gkx.operators.linear.rhs import linear_rhs_cached
@@ -65,6 +69,18 @@ from gkx.operators.linear.dissipation import (
     multispecies_collision_invariant_rates,
 )
 from gkx.terms.assembly import assemble_rhs_cached
+from gkx.core_ky_layout import kept_block, kept_rows
+from gkx.operators.linear.cache_model import compact_cache
+from gkx.operators.linear.open_boundary import (
+    floating_lambda,
+    hermite_characteristics,
+    open_stream,
+    sheath_drop,
+    sheath_nodes,
+    upwind_dz,
+    wall_fluxes,
+)
+from gkx.workflows.runtime.startup import end_damping_status
 from gkx.terms.config import FieldState, TermConfig
 from support.reference_physics import (
     DriftKineticMomentCollisionOperator,
@@ -3015,3 +3031,637 @@ def test_hyperdiffusion_refuses_a_misshapen_kx_and_normalises_by_the_full_ky_axi
         G, kx=jnp.broadcast_to(kx, (4, 3)), ky=ky, **args
     )
     np.testing.assert_allclose(per_row, full)
+
+
+# ---- Open field-line ends (grid.boundary = "open") ----
+# Open field-line ends (``grid.boundary = "open"``): exact outflow checks.
+#
+# Units: the code advances ``dG/dt = -k_par v_th A dH/dz`` with the probabilists'
+# Hermite ladder ``A``, so a discrete velocity ``x`` (a standard normal variable)
+# moves at ``c x`` with ``c = k_par v_th``; here ``c = 1``. The ``Nz`` points are
+# cell centres between walls half a cell outside them: ``L = Nz dz``.
+
+STREAMING_ONLY = LinearTerms(
+    streaming=1.0,
+    mirror=0.0,
+    curvature=0.0,
+    gradb=0.0,
+    diamagnetic=0.0,
+    collisions=0.0,
+    hypercollisions=0.0,
+    hyperdiffusion=0.0,
+    end_damping=0.0,
+    apar=0.0,
+    bpar=0.0,
+)
+
+
+def _params(tau_e: float = 1.0, **kw) -> LinearParams:
+    one = lambda v: jnp.asarray([v])  # noqa: E731
+    base = dict(charge_sign=one(1.0), density=one(1.0), mass=one(1.0), temp=one(1.0))
+    base.update(vth=one(1.0), rho=one(1.0), tz=one(1.0), fprim=one(0.0), tprim=one(0.0))
+    return LinearParams(**base, tau_e=tau_e, kpar_scale=1.0, nu_hyper_m=0.0, **kw)
+
+
+def _world(Nz, Nm, boundary="open", *, span=1, Ny=1, Ly=2.0 * np.pi, tau_e=1.0):
+    grid = build_spectral_grid(
+        GridConfig(Nx=1, Ny=Ny, Nz=Nz * span, Lx=2.0 * np.pi, Ly=Ly,
+                   boundary=boundary, z_min=-span * np.pi, z_max=span * np.pi)
+    )  # fmt: skip
+    params = _params(tau_e)
+    cache = build_linear_cache(grid, SlabGeometry(), params, Nl=1, Nm=Nm)
+    return grid, cache, params
+
+
+def _run(cache, params, G0, T, Nm, record, terms=STREAMING_ONLY, cfl=0.5):
+    """RK4 at ``cfl`` times the upwind limit of the fastest species; ``record(G, phi)``."""
+
+    dz, vth = float(cache.dz), float(np.max(np.asarray(params.vth)))
+    steps = int(np.ceil(T / (cfl * dz / (vth * hermegauss(Nm)[0].max()))))
+    dt = T / steps
+
+    def rhs(G):
+        return linear_rhs_cached(G, cache, params, terms=terms, use_jit=False)
+
+    @jax.jit
+    def scan(G):
+        def step(G, _):
+            k1 = rhs(G)[0]
+            k2 = rhs(G + 0.5 * dt * k1)[0]
+            k3 = rhs(G + 0.5 * dt * k2)[0]
+            G = G + dt / 6.0 * (k1 + 2.0 * k2 + 2.0 * k3 + rhs(G + dt * k3)[0])
+            return G, record(G, rhs(G)[1])
+
+        return jax.lax.scan(step, G0, None, length=steps)
+
+    G, trace = scan(G0)
+    return np.asarray(G), jax.tree_util.tree_map(np.asarray, trace), dt
+
+
+def _density_state(grid, Nm, profile, ky_row=0):
+    G = np.zeros((1, 1, Nm, grid.ky.size, 1, grid.z.size), complex)
+    G[0, 0, 0, ky_row, 0] = profile
+    return jnp.asarray(G)
+
+
+def test_characteristics_diagonalize_the_hermite_ladder() -> None:
+    """``A = V diag(x) V^T`` to round-off; ``x`` are the Gauss-Hermite nodes."""
+
+    nm = 24
+    nodes, V = hermite_characteristics(nm)
+    ladder = np.diag(np.sqrt(np.arange(1.0, nm)), 1)
+    ladder = ladder + ladder.T
+    x, w = hermegauss(nm)
+    assert np.abs(V @ np.diag(nodes) @ V.T - ladder).max() < 1e-13
+    assert np.abs(V @ V.T - np.eye(nm)).max() < 1e-14
+    assert np.abs(nodes - x).max() < 1e-12
+    # the density row of V is the square root of the normalized weights
+    assert np.abs(V[0] ** 2 - w / w.sum()).max() < 1e-14
+
+
+@pytest.mark.parametrize("Nz", [3, 16, 256])
+def test_upwind_operator_is_stable_with_absorbing_walls(Nz) -> None:
+    """Every eigenvalue of ``-c d/dz`` has a negative real part, radius < 1.5/dz."""
+
+    eye = jnp.eye(Nz).reshape(Nz, 1, 1, 1, 1, Nz)
+    right = jnp.asarray([True]).reshape(1, 1, 1, 1)
+    D = np.asarray(upwind_dz(eye, right, 1.0))[:, 0, 0, 0, 0, :].T
+    eigenvalues = np.linalg.eigvals(-D)
+    assert eigenvalues.real.max() < -0.1
+    assert np.abs(eigenvalues).max() < 1.5  # the stencil symbol's peak: the CFL bound
+    with pytest.raises(ValueError, match="Nz >= 3"):
+        upwind_dz(eye[..., :2], right, 1.0)
+
+
+def test_uniform_slab_empties_as_the_free_streaming_formula() -> None:
+    r"""A uniform Maxwellian between absorbing walls keeps
+
+    .. math:: N(t)/N_0 = \int F_M \max(0, 1 - |v| t / L) dv
+              = \mathrm{erf}(a) - (1 - e^{-a^2}) / (a \sqrt\pi),
+              \quad a = L / (\sqrt 2 c t).
+
+    ``Nm`` Hermite moments replace the integral by the ``Nm``-point
+    Gauss-Hermite rule exactly, which converges as ``1/Nm`` (the kink of
+    ``|v|`` at ``v = 0``). The wall jump of the initial state costs
+    ``0.27 dz / L`` in ``N/L``, at first order in ``dz``.
+    """
+
+    Nz, s = 128, 0.25  # s = c t / L
+    a = 1.0 / (np.sqrt(2.0) * s)
+    exact = erf(a) - (1.0 - np.exp(-a * a)) / (a * np.sqrt(np.pi))
+    errors = {}
+    for Nm in (16, 64):
+        grid, cache, params = _world(Nz, Nm)
+        dz = float(cache.dz)
+        L = Nz * dz
+        G0 = _density_state(grid, Nm, np.ones(Nz))
+        _, N, dt = _run(cache, params, G0, s * L, Nm, lambda G, p: G[0, 0, 0, 0, 0])
+        remaining = float(np.sum(N[-1].real) * dz / L)
+        x, w = hermegauss(Nm)
+        rule = float(np.sum(w * np.maximum(0.0, 1.0 - np.abs(x) * s)) / w.sum())
+        assert 0.0 < remaining - rule < 0.3 * dz / L
+        errors[Nm] = abs(rule - exact)
+    assert 0.0045 < errors[16] < 0.0055  # 5.2e-3
+    assert 3.8 < errors[16] / errors[64] < 4.3  # first order in Nm
+
+
+def test_smooth_profile_outflow_converges_in_z_and_matches_the_ray_solution() -> None:
+    """``n0 = sin^2(pi (z - z_l) / L)``: ``N(t)`` and ``n(z, t)`` against the rays.
+
+    Each node carries ``n0(z - x_k c t)`` (zero once it has left), so
+    ``N_k(t) = F(z_r - |x_k| c t) - F(z_l)`` with ``F`` the antiderivative of
+    ``n0``. Measured ``N`` errors at ``Nz = 32, 64, 128``: 8.1e-5, 2.9e-5,
+    8.6e-6 (orders 1.5, 1.8). The profile is compared with the
+    continuous-velocity ray solution, which the 16 moments resolve to 3e-3.
+    """
+
+    Nm, s = 16, 0.25
+    x, w = hermegauss(Nm)
+    w = w / w.sum()
+    errors = []
+    for Nz in (32, 64, 128):
+        grid, cache, params = _world(Nz, Nm)
+        dz = float(cache.dz)
+        L = Nz * dz
+        z = np.asarray(grid.z)
+        z_l = z[0] - 0.5 * dz
+
+        def n0(u):
+            inside = (u >= z_l) & (u <= z_l + L)
+            return np.where(inside, np.sin(np.pi * (u - z_l) / L) ** 2, 0.0)
+
+        def F(u):
+            return 0.5 * (u - z_l) - L / (4.0 * np.pi) * np.sin(
+                2.0 * np.pi * (u - z_l) / L
+            )
+
+        N0 = float(np.sum(n0(z)) * dz)
+        G0 = _density_state(grid, Nm, n0(z))
+        G, N, dt = _run(cache, params, G0, s * L, Nm, lambda G, p: G[0, 0, 0, 0, 0])
+        t = s * L
+        rule = np.sum(w * np.where(np.abs(x) * t < L, F(z_l + L - np.abs(x) * t), 0.0))
+        errors.append(abs(float(np.sum(N[-1].real) * dz) / N0 - rule / (L / 2)))
+    orders = np.log2(np.asarray(errors[:-1]) / np.asarray(errors[1:]))
+    assert errors[-1] < 1.2e-5 and orders.min() > 1.4, (errors, orders)
+    v, wv = hermegauss(200)
+    rays = np.sum((wv / wv.sum())[:, None] * n0(z[None, :] - v[:, None] * t), axis=0)
+    assert np.abs(G[0, 0, 0, 0, 0].real - rays).max() < 5e-3
+
+
+def test_pulse_leaves_and_does_not_come_back() -> None:
+    """A ``k_perp = 0`` pulse: the open line equals a three-times-longer line.
+
+    Nothing re-enters, so on the original line the open run matches the run on
+    ``[-3 pi, 3 pi)`` (the outflow closure costs 3e-4 of the initial peak, at the wall), whereas the
+    periodic run brings the pulse back around. The free energy ``sum |G|^2``
+    never grows.
+    """
+
+    Nz, Nm, T = 64, 16, 2.0 * np.pi
+    profiles = {}
+    for boundary, span in (("open", 1), ("open", 3), ("periodic", 1)):
+        grid, cache, params = _world(Nz, Nm, boundary, span=span)
+        z = np.asarray(grid.z)
+        G0 = _density_state(grid, Nm, np.exp(-0.5 * (z / 0.3) ** 2))
+        G, energy, _ = _run(
+            cache, params, G0, T, Nm, lambda G, p: jnp.sum(jnp.abs(G) ** 2)
+        )
+        inside = (z > -np.pi - 1e-9) & (z < np.pi - 1e-9)
+        profiles[boundary, span] = G[0, 0, 0, 0, 0, inside].real
+        if boundary == "open":
+            assert np.diff(energy).max() <= 0.0
+    assert np.abs(profiles["open", 1] - profiles["open", 3]).max() < 5e-4
+    assert np.abs(profiles["periodic", 1] - profiles["open", 3]).max() > 0.05
+
+
+def test_ion_acoustic_pulse_travels_at_the_kinetic_sound_speed_and_reflects() -> None:
+    r"""Boltzmann electrons, ``tau_e = T_i/T_e = 0.1``, ``k_perp rho_i = 0.05``.
+
+    Ions obey ``tau_e + 1 + J_0^2 \zeta Z(\zeta) = 0`` with
+    ``\zeta = \omega / (\sqrt 2 k_par c)`` and ``Z`` the plasma dispersion
+    function (Fried & Conte 1961): ``\zeta = 2.613 - 0.045 i``, so the pulse
+    moves at ``\sqrt 2 Re \zeta c = 3.695 c`` (measured 1.2% faster here, 0.5%
+    at ``Nz = 128``, ``Nm = 32``). The absorbing wall is not transparent to this
+    collective wave: against the same run on a three-times longer line, 0.30 of
+    the pulse amplitude has come back at ``t = 1.6`` (0.26 to 0.34 over
+    ``t = 1`` to ``1.6`` at ``Nz = 128, 256`` with ``Nm = 32, 64``; incoming
+    ``g = 0`` instead of ``h = 0`` changes it by 0.01). The free energy
+    ``sum |G|^2 / 2 + sum Q |phi|^2 / 2`` never grows.
+    """
+
+    Nz, Nm, tau_e = 64, 16, 0.1
+    phis = {}
+    for span in (1, 3):
+        grid, cache, params = _world(
+            Nz, Nm, span=span, Ny=4, Ly=2.0 * np.pi / 0.05, tau_e=tau_e
+        )  # row 1: ky = 0.05
+        J2 = float(np.asarray(cache.Jl)[0, 0, 1, 0, 0]) ** 2
+        z = np.asarray(grid.z)
+        G0 = _density_state(grid, Nm, np.exp(-0.5 * (z / 0.3) ** 2), ky_row=1)
+        Q = tau_e + 1.0 - J2
+
+        def record(G, phi):
+            energy = jnp.sum(jnp.abs(G[..., 1, :, :]) ** 2) + Q * jnp.sum(
+                jnp.abs(phi[1]) ** 2
+            )
+            return phi[1, 0].real, energy
+
+        _, (phi, energy), dt = _run(cache, params, G0, 1.6, Nm, record)
+        assert np.diff(energy).max() <= 1e-12 * energy[0]
+        inside = (z > -np.pi - 1e-9) & (z < np.pi - 1e-9)
+        phis[span] = phi[:, inside]
+    zeta = newton(lambda q: tau_e + 1.0 + J2 * q * 1j * np.sqrt(np.pi) * wofz(q), 2.2)
+    z = z[inside]
+
+    def peak(t):
+        row = phis[1][int(round(t / dt)) - 1] * (z > 0)
+        j = int(np.argmax(row))
+        a, b, c = row[j - 1 : j + 2]
+        return z[j] + 0.5 * (a - c) / (a - 2.0 * b + c) * float(cache.dz), b
+
+    (z0, _), (z1, amplitude) = peak(0.2), peak(0.7)
+    assert abs((z1 - z0) / 0.5 / (np.sqrt(2.0) * zeta.real) - 1.0) < 0.02
+    returned = np.abs(phis[1][-1] - phis[3][-1]).max() / amplitude
+    assert 0.25 < returned < 0.35, returned
+    assert np.abs(phis[3][-1]).max() < 0.15 * amplitude  # the long line has emptied
+
+
+def test_open_rhs_matches_the_spectral_rhs_away_from_the_walls() -> None:
+    """Every term, electromagnetic fields on (beta = 0.05), at variable
+    ``|B| = exp(0.3 sin z)``: the open RHS of a pulse far from the walls is the
+    periodic one to third order in ``dz``.
+
+    Both routes stream the same ``H`` (``G`` plus the field terms on
+    ``m = 0, 1``) and share the mirror term, so any ``b'(z) H`` part of streaming
+    that one route drops shows here as a difference that does not converge.
+    Measured relative differences at ``Nz = 64, 128, 256``: 4.8e-3, 6.2e-4, 7.9e-5.
+    """
+
+    params = replace(_params(), fprim=jnp.asarray([1.0]), tprim=jnp.asarray([3.0]))
+    params = replace(params, beta=0.05, fapar=1.0)
+    rng = np.random.default_rng(0)
+    coefficients = rng.normal(size=(1, 2, 6)) + 1j * rng.normal(size=(1, 2, 6))
+    errors = []
+    for Nz in (64, 128):
+        rhs = {}
+        for boundary in ("open", "periodic"):
+            grid = build_spectral_grid(
+                GridConfig(Nx=1, Ny=4, Nz=Nz, Ly=2 * np.pi / 0.3, boundary=boundary)
+            )
+            cache = build_linear_cache(grid, SlabGeometry(), params, Nl=2, Nm=6)
+            z = np.asarray(grid.z)
+            # kpar_scale = 1, so bgrad = d ln|B|/dz
+            cache = replace(
+                cache, bmag=jnp.exp(0.3 * jnp.sin(z)), bgrad=0.3 * jnp.cos(z)
+            )
+            G = np.zeros((1, 2, 6, grid.ky.size, 1, Nz), complex)
+            G[..., 1, 0, :] = coefficients[..., None] * np.exp(-0.5 * (z / 0.4) ** 2)
+            rhs[boundary] = np.asarray(
+                linear_rhs_cached(jnp.asarray(G), cache, params, use_jit=False)[0]
+            )
+        scale = np.abs(rhs["periodic"]).max()
+        errors.append(np.abs(rhs["open"] - rhs["periodic"]).max() / scale)
+    assert errors[1] < 7e-4 and np.log2(errors[0] / errors[1]) > 2.8, errors
+
+
+def test_compact_mode_cache_slices_the_open_rhs() -> None:
+    """The kept 2/3 block of the open RHS is the RHS on the compact cache."""
+
+    grid = build_spectral_grid(
+        GridConfig(Nx=4, Ny=6, Nz=8, Lx=2 * np.pi, Ly=2 * np.pi, boundary="open")
+    )
+    params = _params()
+    cache = build_linear_cache(grid, SlabGeometry(), params, Nl=2, Nm=5)
+    rng = np.random.default_rng(3)
+    shape = (1, 2, 5, grid.ky.size, grid.kx.size, 8)
+    G = jnp.asarray(rng.normal(size=shape) + 1j * rng.normal(size=shape))
+    full, _ = linear_rhs_cached(G, cache, params, use_jit=False)
+    rows, nkx = kept_rows(grid.ny_full), 1 + 2 * ((grid.kx.size - 1) // 3)
+
+    def cut(a):
+        return kept_block(a, rows=rows, nkx=nkx, axis=-3)
+
+    small, _ = linear_rhs_cached(cut(G), compact_cache(cache), params, use_jit=False)
+    assert np.allclose(small, cut(full), rtol=1e-13, atol=1e-13)
+
+
+def test_open_refuses_what_needs_a_periodic_or_linked_z() -> None:
+    with pytest.raises(ValueError, match="unknown"):
+        GridConfig(boundary="sheath")
+    assert GridConfig(boundary=" Open ").boundary == "open"
+    assert effective_boundary("open", s_hat=0.0) == "open"
+    assert effective_boundary("linked", s_hat=0.0) == "periodic"
+    with pytest.raises(ValueError, match="zero magnetic shear"):
+        effective_boundary("open", s_hat=0.8)
+    grid = build_spectral_grid(GridConfig(Nx=1, Ny=4, Nz=8, boundary="open"))
+    for change, match in (
+        (dict(hypercollisions_kz=1.0, nu_hyper_m=1.0), "hypercollisions_kz"),
+        (dict(closure=jnp.asarray([1.0])), "closure"),
+    ):
+        bad = replace(_params(), **change)
+        with pytest.raises(NotImplementedError, match=match):
+            build_linear_cache(grid, SlabGeometry(), bad, Nl=1, Nm=4)
+    with pytest.raises(NotImplementedError, match="shear"):
+        build_linear_cache(grid, SlabGeometry(s_hat=0.5), _params(), Nl=1, Nm=4)
+    cache = build_linear_cache(grid, SlabGeometry(), _params(), Nl=1, Nm=4)
+    assert cache.open_ends and not np.any(np.asarray(cache.damp_profile))
+    G0 = jnp.zeros((1, 1, 4, grid.ky.size, 1, 8), jnp.complex128)
+    for kwargs in (
+        dict(method="implicit"),
+        dict(parallel=RuntimeParallelConfig(strategy="shard_map")),
+    ):
+        with pytest.raises(NotImplementedError, match="boundary = 'open'"):
+            integrate_linear(
+                G0, grid, SlabGeometry(), _params(), 0.1, 2, cache=cache, **kwargs
+            )
+    with pytest.raises(ValueError, match="electrostatic, explicit and serial"):
+        RuntimeConfig(
+            grid=GridConfig(boundary="open"), time=TimeConfig(method="imex")
+        ).validate()
+    with pytest.raises(NotImplementedError, match="unsharded in Hermite"):
+        open_stream(G0, cache, None, None, None, window=object())
+    assert (
+        end_damping_status(_params(), grid, "open")
+        == "end damping: off (open boundary)"
+    )
+
+
+def _ions_and_electrons(sheath=True, mass_ratio=100.0, tau=0.1, **kw) -> LinearParams:
+    """Ions (reference) and kinetic electrons, ``T_e = T_i / tau``, ``m_e = m_i / mass_ratio``."""
+
+    te, me = 1.0 / tau, 1.0 / mass_ratio
+    pair = lambda i, e: jnp.asarray([i, e])  # noqa: E731
+    lam = floating_lambda(mass_ratio, tau) if sheath else None
+    base = dict(charge_sign=pair(1.0, -1.0), density=pair(1.0, 1.0), temp=pair(1.0, te))
+    base.update(mass=pair(1.0, me), vth=pair(1.0, np.sqrt(te / me)), tz=pair(1.0, -te))
+    base.update(
+        rho=pair(1.0, np.sqrt(te * me)), fprim=pair(0.0, 0.0), tprim=pair(0.0, 0.0)
+    )
+    base.update(kw)
+    return LinearParams(
+        **base, tau_e=0.0, kpar_scale=1.0, nu_hyper_m=0.0, sheath_lambda=lam
+    )
+
+
+def test_floating_sheath_drop_and_its_partial_node() -> None:
+    r"""``Lambda = ln[m_i / (2 pi m_e (1 + T_i/T_e))] / 2`` (Shi thesis E.21-22;
+    GBS, Giacomin et al. 2022, eqs. 61-62): 2.84 for hydrogen, 3.19 for
+    deuterium. The nodes absorb exactly the continuous flux
+    ``e^{-Lambda} / sqrt(2 pi)`` of an outgoing Maxwellian, one node is
+    partial, and the cutoff source carries exact density and flux.
+    """
+
+    assert abs(floating_lambda(1836.15) - 2.8388) < 1e-4
+    assert abs(floating_lambda(2 * 1836.15) - 3.1853) < 1e-4
+    assert abs(floating_lambda(1836.15, 1.0) - 2.4923) < 1e-4
+    lam = floating_lambda(1836.15)
+    flux, xc = np.exp(-lam) / np.sqrt(2.0 * np.pi), np.sqrt(2.0 * lam)
+    for nm in (8, 16, 64, 256):
+        x, V = hermite_characteristics(nm)
+        theta, source = sheath_nodes(nm, lam)
+        out = x > 0.0
+        assert np.allclose(theta, theta[::-1]) and np.all((theta >= 0) & (theta <= 1))
+        assert np.sum((0.0 < theta) & (theta < 1.0)) <= 2  # one partial pair
+        assert abs(np.sum((x * V[0] ** 2 * (1.0 - theta))[out]) / flux - 1.0) < 1e-12
+        assert abs(np.sum((source * V[0])[out]) * xc / flux - 1.0) < 1e-12
+        assert abs(np.sum((x * source * V[0])[out]) / flux - 1.0) < 1e-12
+
+
+def test_kinetic_sheath_current_is_the_cut_maxwellian_current() -> None:
+    r"""Electron flux to a wall from an outgoing perturbed Maxwellian
+    ``g = F_0 [dn + (x^2 - 1) dT / 2]`` with sheath potential ``e dphi / T_e``:
+
+    .. math:: \delta\Gamma_e = \Gamma_0 [dn + (\Lambda + 1/2) dT - e\delta\phi/T_e],
+              \quad \Gamma_0 = n v_{te} e^{-\Lambda} / \sqrt{2\pi}
+
+    (Shi, PhD thesis, arXiv:1708.07283, eq. E.23). With the Bohm ion flux
+    ``Gamma_0`` this is the sheath conductance ``dj = e n c_s e dphi / T_e``
+    plus the ``dn`` and ``-(Lambda + 1/2) dT`` terms of eq. E.26; the fluid
+    form ``j = e n c_s [1 - exp(Lambda - e phi / T_e)]`` with ``c_s`` following
+    ``T_e`` has ``-Lambda dT`` instead. The ``dn`` and ``dphi`` responses are
+    exact; the ``dT`` one is a Gauss-Hermite rule of a cut distribution,
+    5.4e-2, 3.0e-2, 6.8e-3, 6.3e-4 off at ``Nm = 8, 16, 64, 256``.
+    """
+
+    lam = floating_lambda(1836.15)
+    flux = np.exp(-lam) / np.sqrt(2.0 * np.pi)
+    electrons = SimpleNamespace(charge=jnp.asarray([-1.0]))
+    cache = SimpleNamespace(sheath_lambda=lam)
+    errors = []
+    for nm in (8, 16, 64, 256):
+        response = []
+        for dn, dT, ephi in ((1.0, 0.0, 0.0), (0.0, 1.0, 0.0), (0.0, 0.0, 1.0)):
+            G = np.zeros((1, 2, nm, 1, 1, 4))
+            G[0, 0, 0], G[0, 0, 2] = dn, dT / np.sqrt(2.0)
+            H = G.copy()
+            H[0, 0, 0] -= ephi  # chi = Z J phi / T = -e phi / T_e
+            out = wall_fluxes(jnp.asarray(H), jnp.asarray(G), cache, electrons)
+            response.append(np.asarray(out["particle"])[:, 0, 0, 0] / flux)
+        (n, t, p) = response
+        assert np.allclose(n, 1.0, atol=1e-12) and np.allclose(p, -1.0, atol=1e-12)
+        errors.append(abs(t[0] / (lam + 0.5) - 1.0))
+    assert np.allclose(errors, [5.4e-2, 3.0e-2, 6.8e-3, 6.3e-4], rtol=0.05), errors
+
+
+def test_sheath_reflects_slow_electrons_and_absorbs_fast_ones() -> None:
+    """``Lambda = 2``, ``phi = 0`` (``k_perp = 0``): a pulse on the nodes below
+    the cutoff ``x_c = 2`` comes back with its particle number and parallel
+    energy (to 1e-4 at ``Nz = 64``, 1e-5 at 128), one above it leaves as from an
+    absorbing wall. ``sum |G|^2`` never grows; the upwind stencil takes 3% of it
+    in the two reflections (0.5% at ``Nz = 128``).
+    """
+
+    Nz, Nm = 64, 16
+    grid = build_spectral_grid(GridConfig(Nx=1, Ny=1, Nz=Nz, boundary="open"))
+    params = replace(
+        _params(),
+        charge_sign=jnp.asarray([-1.0]),
+        tz=jnp.asarray([-1.0]),
+        sheath_lambda=2.0,
+    )
+    cache = build_linear_cache(grid, SlabGeometry(), params, Nl=1, Nm=Nm)
+    x, V = hermite_characteristics(Nm)
+    z = np.asarray(grid.z)
+    for slow in (True, False):
+        nodes = np.where((np.abs(x) < 1.6) if slow else (np.abs(x) > 2.4), V[0], 0.0)
+        profile = (V @ nodes)[:, None] * np.exp(-0.5 * (z / 0.4) ** 2)
+        G0 = jnp.asarray(profile[None, None, :, None, None].astype(complex))
+
+        def record(G, phi):
+            return (
+                G[0, 0, 0, 0, 0].sum(),
+                G[0, 0, 2, 0, 0].sum(),
+                jnp.sum(jnp.abs(G) ** 2),
+            )
+
+        _, (N, E, F), _ = _run(cache, params, G0, 4.0 * np.pi, Nm, record)
+        number, energy = N[-1].real / N[0].real, E[-1].real / E[0].real
+        assert np.diff(F).max() <= 1e-14 * F[0]
+        if slow:
+            assert abs(number - 1.0) < 2e-4 and abs(energy - 1.0) < 2e-4, (
+                number,
+                energy,
+            )
+            assert 0.96 < F[-1] / F[0] < 0.975
+        else:
+            assert abs(number) < 1e-6 and F[-1] < 1e-10 * F[0]
+
+
+def _flute_growth(wall, kys, drift=0.0, fprim=0.0, tprim_e=0.0, Nm=16, T=12.0):
+    """Growth rate of a ``k_par = 0`` start on a line of length ``2 pi``.
+
+    ``m_i/m_e = 100``, ``T_i/T_e = 0.1`` (``rho_s = c_s / v_ti = sqrt 10``),
+    ``k_y rho_s = kys``, curvature and grad-B drifts ``drift * k_y`` constant
+    along the line. ``wall``: ``"sheath"``, ``"absorbing"`` or ``"periodic"``.
+    """
+
+    params = _ions_and_electrons(
+        wall == "sheath",
+        fprim=jnp.asarray([fprim, fprim]),
+        tprim=jnp.asarray([0.0, tprim_e]),
+    )
+    boundary = "periodic" if wall == "periodic" else "open"
+    ky = kys / np.sqrt(10.0)
+    grid = build_spectral_grid(
+        GridConfig(Nx=1, Ny=4, Nz=8, Lx=2 * np.pi, Ly=2 * np.pi / ky, boundary=boundary)
+    )
+    cache = build_linear_cache(grid, SlabGeometry(), params, Nl=2, Nm=Nm)
+    drifts = drift * jnp.asarray(cache.ky)[:, None, None] * jnp.ones_like(cache.cv_d)
+    cache = replace(cache, cv_d=drifts, gb_d=drifts, omega_d=2.0 * drifts)
+    G0 = np.zeros((2, 2, Nm, grid.ky.size, 1, 8), complex)
+    G0[0, 0, 0, 1, 0] = 1e-3
+    record = lambda G, phi: jnp.mean(jnp.abs(phi[1, 0]))  # noqa: E731
+    _, amplitude, dt = _run(cache, params, jnp.asarray(G0), T, Nm, record, None, 0.2)
+    i, j = int(0.6 * amplitude.size), amplitude.size - 1
+    return float(np.log(amplitude[j] / amplitude[i]) / ((j - i) * dt))
+
+
+def test_sheath_interchange_slows_at_low_k_and_dies_between_absorbing_walls() -> None:
+    r"""Flute modes on an open line close their current through the sheath.
+
+    Interchange (``drift = 0.05``, ``a/L_n = 1``) grows at 0.87 to 0.94 at
+    ``k_par = 0`` (periodic). With the sheath the wall current lowers it, the
+    more the lower ``k_y rho_s``: 0.58, 0.39 and below 0.1 at ``k_y rho_s = 1,
+    0.5, 0.25`` (``Nm = 16``). The sheath-interchange relation
+    ``gamma^2 k^2 rho_s^2 + gamma 2 c_s' / L - gamma_I^2 k_y^2 rho_s^2 = 0``
+    (Shi thesis eq. E.39, here ``c_s' = c_s sqrt(1 + T_i/T_e)`` and
+    ``gamma_I`` the periodic rate) gives 0.49, 0.19 and 0.05. The kinetic rate
+    is not converged in ``Nm`` (0.47, 0.39, 0.35 at ``Nm = 8, 16, 32`` for
+    ``k_y rho_s = 0.5``), and with ions at rest the ion flux has no Bohm part
+    ``c_s dn_i`` to cancel the electron ``dn_e`` term of eq. E.23, so the
+    relation is a trend here, not a tolerance. Absorbing walls take every
+    electron and damp the mode.
+    """
+
+    flute = dict(drift=0.05, fprim=1.0)
+    periodic = _flute_growth("periodic", 0.5, **flute)
+    sheath = [_flute_growth("sheath", k, **flute) for k in (1.0, 0.5)]
+    assert 0.9 < periodic < 0.95, periodic
+    assert np.allclose(sheath, [0.578, 0.393], rtol=0.02), sheath
+    assert _flute_growth("absorbing", 0.5, **flute) < 0.0
+
+
+def test_conducting_wall_mode_needs_the_sheath() -> None:
+    """Conducting-wall mode (Berk, Ryutov & Tsidulko, Phys. Fluids B 3, 1346
+    (1991)): ``a/L_{Te} = 10``, no curvature, no density gradient. Marginal at
+    ``k_par = 0``, damped between absorbing walls, unstable only with the
+    sheath, whose current follows ``dT_e`` (eq. E.23): 1.58, 1.06, 0.99 at
+    ``Nm = 16, 24, 32`` (1.52 at ``Nz = 16``). At ``a/L_{Te} = 3`` it is
+    unstable at ``Nm = 8`` only.
+    """
+
+    assert abs(_flute_growth("periodic", 0.5, tprim_e=10.0)) < 1e-6
+    assert 1.5 < _flute_growth("sheath", 0.5, tprim_e=10.0) < 1.65
+    assert _flute_growth("absorbing", 0.5, tprim_e=10.0) < 0.0
+
+
+def test_sheath_refusals_floating_drop_and_absorbing_wall_fluxes() -> None:
+    with pytest.raises(ValueError, match="open_wall"):
+        GridConfig(open_wall="logical")
+    periodic = build_spectral_grid(GridConfig(Nx=1, Ny=4, Nz=8))
+    open_line = build_spectral_grid(GridConfig(Nx=1, Ny=4, Nz=8, boundary="open"))
+    with pytest.raises(NotImplementedError, match="a sheath needs"):
+        build_linear_cache(periodic, SlabGeometry(), _ions_and_electrons(), Nl=1, Nm=4)
+    ions = replace(_params(), sheath_lambda=2.0)
+    with pytest.raises(NotImplementedError, match="kinetic electrons"):
+        build_linear_cache(open_line, SlabGeometry(), ions, Nl=1, Nm=4)
+    species = [
+        SimpleNamespace(charge=1.0, mass=2.0, temperature=1.0),
+        SimpleNamespace(charge=-1.0, mass=2.0 / 3671.0, temperature=2.0),
+    ]
+    sheath = GridConfig(boundary="open", open_wall="sheath")
+    assert sheath_drop(sheath, species) == floating_lambda(3671.0, 0.5)
+    assert sheath_drop(GridConfig(boundary="open"), species) is None
+    assert sheath_drop(replace(sheath, sheath_lambda=3.0), species[:1]) == 3.0
+    with pytest.raises(ValueError, match="kinetic ions and electrons"):
+        sheath_drop(sheath, species[:1])
+    # absorbing wall, uniform Maxwellian: the outgoing Gauss-Hermite half-sums
+    nm = 12
+    x, V = hermite_characteristics(nm)
+    G = np.zeros((1, 1, nm, 1, 1, 5))
+    G[0, 0, 0] = 1.0
+    out = wall_fluxes(jnp.asarray(G), jnp.asarray(G), SimpleNamespace(), None)
+    half = x > 0.0
+    assert np.allclose(out["particle"], np.sum((x * V[0] ** 2)[half]), rtol=1e-12)
+    assert np.allclose(out["energy"], np.sum((x * V[0] ** 2 * (x * x / 2 + 1))[half]))
+    assert np.allclose(out["free_energy"], np.sum((x * V[0] ** 2)[half]) / 2.0)
+
+
+def test_open_mirror_keeps_trapped_ions_and_sheath_reflected_electrons() -> None:
+    r"""An open paraxial mirror, ``R = 4``, walls at ``z = +-1.25 pi`` beyond the
+    throats, a pulse ``exp(-z^2 / 2 (0.25)^2)`` at the midplane, ``k_perp = 0``.
+
+    Orbits (``mu`` conserved, ``v_par^2 = v^2 - v_perp0^2 B / B0``) keep the
+    trapped ions, ``v_par^2 < v_perp^2 (R/b - 1)``: 0.8606 of this launch
+    (``sqrt(1 - 1/R) = 0.866`` for a point launch); the passing ones leave, so
+    ``N/N0`` = 0.8661 at ``t = 10`` and 0.8606 at 20. At ``(Nl, Nm) = (4, 32)``
+    the run keeps 0.875 and 0.857, then loses about 0.2% per unit time (0.83 at
+    40): the truncated Hermite-Laguerre basis traps only approximately
+    (0.795 at ``t = 20`` with ``Nm = 16``; 0.836 with ``Nm = 64``). Electrons
+    (``m_i/m_e = 100``, ``T_e = T_i``) at ``t = 1`` (ten electron times) keep the
+    same 0.875 between absorbing walls; the sheath (``Lambda = 1.037``) also
+    keeps those it reflects, ``v_par,wall^2 + ... < 2 Lambda``: 0.962 from the
+    orbits, 0.948 in the run (0.955 at ``Nm = 64``). Away from the walls the
+    sheath leaves the RHS untouched at variable ``|B|``.
+    """
+
+    geom = MirrorGeometry(mirror_ratio=4.0, z0=1.0, rhoc=0.2)
+    grid = build_spectral_grid(
+        GridConfig(
+            Nx=1, Ny=1, Nz=48, boundary="open", z_min=-1.25 * np.pi, z_max=1.25 * np.pi
+        )
+    )
+    z = np.asarray(grid.z)
+    kept = {}
+    for name, params, T in (
+        ("ions", _params(), 20.0),
+        ("sheath", _ions_and_electrons(tau=1.0), 1.0),
+        ("absorbing", _ions_and_electrons(False, tau=1.0), 1.0),
+    ):
+        ns = np.asarray(params.vth).size
+        cache = build_linear_cache(grid, geom, params, Nl=4, Nm=32)
+        J = jnp.asarray(np.asarray(cache.jacobian).reshape(-1) * np.ones(z.size))
+        G0 = np.zeros((ns, 4, 32, 1, 1, z.size), complex)
+        G0[:, 0, 0, 0, 0] = np.exp(-0.5 * (z / 0.25) ** 2)
+        record = lambda G, phi: jnp.sum(G[:, 0, 0, 0, 0].real * J, axis=-1)  # noqa: E731
+        _, N, dt = _run(cache, params, jnp.asarray(G0), T, 32, record, None)
+        kept[name] = N / np.sum(G0[:, 0, 0, 0, 0].real * np.asarray(J), axis=-1)
+        if name == "ions":
+            at = lambda t: kept[name][int(round(t / dt)) - 1, 0]  # noqa: E731
+            assert abs(at(10.0) - 0.8661) < 0.012 and abs(at(20.0) - 0.8606) < 0.006
+        if name == "sheath":
+            rng = np.random.default_rng(5)
+            G = jnp.asarray(rng.normal(size=G0.shape) + 1j * rng.normal(size=G0.shape))
+            absorbing = replace(cache, sheath_lambda=None)
+            rhs = [
+                linear_rhs_cached(G, c, params, use_jit=False)[0]
+                for c in (cache, absorbing)
+            ]
+            assert np.array_equal(
+                np.asarray(rhs[0])[..., 3:-3], np.asarray(rhs[1])[..., 3:-3]
+            )
+    assert (
+        0.94 < kept["sheath"][-1, 1] < 0.962
+        and abs(kept["absorbing"][-1, 1] - 0.875) < 0.01
+    )
+    assert abs(kept["sheath"][-1, 0] - 1.0) < 1e-3  # the ions barely move by t = 1

@@ -88,8 +88,8 @@ still settling, at 7.7 over t = 200-300.
 
 `geometry.model = "mirror"` builds a paraxial, axisymmetric mirror cell around a
 straight axis from `mirror_ratio`, `z0` (cell length over 2 pi) and `rhoc` (tube
-radius). The cell is periodic along the field, one of a closed chain of identical
-mirrors; end losses are not modelled ([geometry](docs/geometry.rst)). At mirror
+radius). By default the cell is periodic along the field, one of a closed chain of
+identical mirrors ([geometry](docs/geometry.rst)). At mirror
 ratio 4 and a/L_T = 6 the linear mode peaks where the curvature is unfavourable
 and grows at the rate the interchange estimate k_y sqrt(2 (a/L_T) <c_v>) gives to
 4% for k_y rho_i = 0.05-0.2 (`python examples/15_mirror/run.py`).
@@ -100,6 +100,20 @@ The movie runs the same cell nonlinearly
 larger. Over t = 200-400, Q_i = 16 +- 2; a doubled radial box gives 15 +- 1 and a
 halved time step 14 +- 3, but at (Nl, Nm) = (6, 12) the flux is about half (10
 against 19 over t = 150-300), so the run is illustrative, not converged.
+
+`grid.boundary = "open"` ends the line at two walls instead
+([numerics](docs/numerics.rst)). Absorbing walls take every particle that reaches
+them; `grid.open_wall = "sheath"` adds the linearised conducting sheath, which
+reflects electrons slower than the sheath drop. The background stays a Maxwellian,
+so this is the linear response of an open flux tube, not a confinement
+calculation: there is no ambipolar potential or loss-cone equilibrium.
+
+<img src="docs/_static/open_mirror.webp" width="760" alt="Fraction of ions kept in an open mirror cell against the mirror ratio, next to the trapped fraction; electrons kept at mirror ratio 4 with absorbing and with sheath walls, against the orbit count">
+
+A collisionless pulse at the midplane keeps its trapped fraction: 0.68, 0.87 and
+0.92 at mirror ratio 2, 4 and 8 against 0.70, 0.86 and 0.93 from the orbits. With
+the sheath the line also keeps the electrons the wall reflects, 0.95 against 0.96
+(`python examples/18_open_mirror/run.py`).
 
 `gkx.geometry.from_vmex_mirror` takes a closed field line of a VMEX
 stellarator-mirror hybrid ([example 16](examples/16_mirror_hybrid/run.py)).
@@ -211,6 +225,8 @@ present, is the literature-resolution deck ([examples/](examples)).
 | [14](examples/14_zonal_flows) | linear | Rosenbluth-Hinton residual and GAM |
 | [15](examples/15_mirror) | mirror, periodic cell | interchange growth; nonlinear saturation |
 | [16](examples/16_mirror_hybrid) | mirror hybrid | ITG on a closed line of a VMEX stellarator-mirror |
+| [17](examples/17_open_field_line) | open line | outflow to absorbing walls; a conducting-wall mode with the sheath |
+| [18](examples/18_open_mirror) | mirror, open ends | trapped fraction kept; electrons the sheath reflects |
 
 ## Documentation, development and citation
 
