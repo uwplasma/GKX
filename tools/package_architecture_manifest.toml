@@ -367,7 +367,8 @@ recursive = true
 # 61434 -> 61599: NetCDF units.
 # 61599 -> 61749: recorded CFL margins.
 # 61749 -> 62017: reference tables.
-baseline = 62017
+# 62017 -> 62900: operator moment equations test.
+baseline = 62900
 target = 35000
 
 [[line_budget_policy.counts]]
