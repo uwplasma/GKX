@@ -490,7 +490,9 @@ def test_cmd_run_runtime_nonlinear_branches(
         lambda *args, **kwargs: (result, paths),
     )
     args = argparse.Namespace(
-        config="case.toml", init_file=str(tmp_path / "seed.bin"), out="out.nc"
+        config="case.toml",
+        init_file=str(tmp_path / "seed.bin"),
+        out=str(tmp_path / "out.nc"),
     )
     assert _cmd_run_runtime_nonlinear(args) == 0
     out = capsys.readouterr().out
