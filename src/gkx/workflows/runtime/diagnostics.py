@@ -500,7 +500,8 @@ def half_horizon_settled_probe(
         warnings.warn(
             f"fit not settled: gamma moves {100.0 * drift:.1f}% (to "
             f"{half.gamma:.6g}) when the fit window is halved -- the mode has "
-            "not reached exponential dominance; extend the run",
+            "not reached exponential dominance; extend the run, or take the "
+            'rightmost eigenvalue with run.solver = "krylov"',
             RuntimeWarning,
         )
     return drift, settled
@@ -574,6 +575,20 @@ def fit_runtime_linear_diagnostics(
         selection=selection,
         options=options,
     )
+    t_w, t_half = inputs.t, 0.5 * float(inputs.t[0] + inputs.t[-1])
+    rising = auto_window and fit.gamma > 0.0
+    late = fit_growth_rate(t_w, fit.signal, tmin=t_half) if rising else (0.0, 0.0)
+    beat = late[0] * (float(t_w[-1]) - t_half) < -0.1  # falls >10% in its second half
+    if beat:  # report the rate at the end of the run, where the slowest mode leads
+        warnings.warn(
+            f"the auto window rises (gamma = {fit.gamma:.4g}) inside a trace that "
+            f"falls over its second half: a beat of damped modes; reporting the "
+            f'late-half fit {late[0]:.4g} -- take run.solver = "krylov" for the '
+            "rightmost eigenvalue",
+            RuntimeWarning,
+        )
+        fit = replace(fit, gamma=late[0], omega=late[1], fit_window_tmin=t_half)
+        fit = replace(fit, fit_window_tmax=float(t_w[-1]))
     eigenfunction = _extract_runtime_linear_eigenfunction(
         inputs,
         selection=selection,
@@ -600,6 +615,7 @@ def fit_runtime_linear_diagnostics(
         ends = (t_w[0] if lo is None else lo, t_w[-1] if hi is None else hi)
         grown = np.diff(np.interp(ends, t_w, log_amp))[0]
         fit_settled = unresolved is None and bool(grown >= 2.0)
+    fit_settled = False if beat else fit_settled
 
     return RuntimeLinearFitResult(
         gamma=fit.gamma,

@@ -2135,6 +2135,36 @@ def test_fit_settled_requires_two_growth_times_in_the_window(tmax, settled) -> N
     assert out.fit_settled is settled
 
 
+def test_a_beat_of_damped_modes_is_not_reported_as_settled_growth() -> None:
+    """Two damped modes that beat rise between interference minima; the runtime
+    defaults fitted that rising stretch as gamma = +0.199, unflagged in print."""
+
+    def fit(t, signal):
+        options = {**_AUTO_FIT_OPTIONS, "window_fraction": 0.4, "min_points": 40}
+        options.update(start_fraction=0.2, growth_weight=0.2)
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore", RuntimeWarning)
+            return fit_runtime_linear_diagnostics(
+                t=t,
+                phi_t=signal[:, None, None, None] * np.ones((1, 1, 1, 2)),
+                density_t=None,
+                selection=ModeSelection(ky_index=0, kx_index=0, z_index=0),
+                z=np.asarray([-1.0, 1.0]),
+                fit_signal="phi",
+                **options,
+            )
+
+    t = np.linspace(0.04, 12.0, 300)
+    beat = fit(t, np.exp((-0.14 - 0.4j) * t) + np.exp((-0.3 - 1.2j) * t))
+    assert beat.gamma < 0.0 and beat.fit_settled is False
+    assert beat.fit_window_tmax == pytest.approx(12.0)
+
+    t = np.linspace(0.0, 40.0, 800)
+    growing = fit(t, np.exp((0.2 - 0.3j) * t) + 50.0 * np.exp((-0.15 - 1.0j) * t))
+    assert growing.gamma == pytest.approx(0.2, rel=2e-3)
+    assert growing.fit_settled is True
+
+
 def test_saved_physical_cadence_preserves_native_summary_and_result(
     tmp_path, monkeypatch
 ):
