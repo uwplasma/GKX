@@ -72,8 +72,10 @@ References
    "Electron temperature gradient driven turbulence," Physics of Plasmas 7,
    1904 (2000). `DOI <https://doi.org/10.1063/1.874014>`__.
 
-.. [GX] N. R. Mandell et al., "GX: a GPU-native gyrokinetic turbulence code for
-   tokamak and stellarator design," Journal of Plasma Physics 90, 905900402 (2024).
+.. [GX] N. R. Mandell, W. Dorland, I. Abel, R. Gaur, P. Kim, M. Martin, and
+   T. Qian, "GX: a GPU-native gyrokinetic turbulence code for tokamak and
+   stellarator design," Journal of Plasma Physics 90, 905900402 (2024).
+   `arXiv <https://arxiv.org/abs/2209.06731>`__,
    `DOI <https://doi.org/10.1017/S0022377824000631>`__.
 
 .. [GonzalezJerez22] A. González-Jerez et al., "Electrostatic gyrokinetic
