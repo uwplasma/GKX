@@ -367,8 +367,12 @@ recursive = true
 # 61434 -> 61599: NetCDF units.
 # 61599 -> 61749: recorded CFL margins.
 # 61749 -> 62017: reference tables.
-# 62017 -> 62132: zonal oracle test.
-baseline = 62132
+# 62017 -> 62900: operator moment equations test.
+# 62900 -> 63147: collision frequency test.
+# 63147 -> 63424: ETG-ITG isomorphism test.
+# 63424 -> 63915: stepper order test.
+# 63915 -> 64030: zonal oracle test.
+baseline = 64030
 target = 35000
 
 [[line_budget_policy.counts]]
