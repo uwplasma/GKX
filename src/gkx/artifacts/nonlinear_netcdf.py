@@ -8,6 +8,7 @@ from typing import Any, Mapping
 
 import numpy as np
 
+from gkx.diagnostics_contract import step_status_payload
 from gkx.artifacts.io import _ensure_parent, _netcdf_bundle_base
 from gkx.artifacts.io import (
     _resolve_restart_path,
@@ -853,6 +854,9 @@ def _write_diagnostics_group(
 ) -> None:
     """Write scalar, species, resolved, and split nonlinear diagnostics."""
     diag_group = root.createGroup("Diagnostics")
+    diag_group.setncatts(
+        {k: v for k, v in step_status_payload(diag).items() if v is not None}
+    )
     native_dt = getattr(diag, "dt_t", None)
     if native_dt is not None:
         native_dt = np.asarray(native_dt, dtype=np.float64)
@@ -939,8 +943,12 @@ def _write_restart_netcdf(
     time_vals: np.ndarray,
     *,
     ny_full: int | None = None,
+    dt_next: float | None = None,
 ) -> str | None:
     """Write the compact restart file and return its path when state exists.
+
+    ``dt_next`` is the adaptive controller's next step, so a resumed run takes
+    the step the uninterrupted run would have taken.
 
     ``ny_full`` is the two-sided ``ky`` length of the grid the state was
     evolved on; the file's dealiased block is a property of it rather than of
@@ -968,6 +976,8 @@ def _write_restart_netcdf(
         )[:, :, :, :, :, :, :] = restart_state_layout
         time_last = float(time_vals[-1]) if time_vals.size else 0.0
         root.createVariable("time", "f8", ())[:] = time_last
+        if dt_next is not None:
+            root.createVariable("dt_next", "f8", ())[:] = float(dt_next)
     return str(path)
 
 
@@ -1122,6 +1132,7 @@ def _write_optional_nonlinear_netcdf_artifacts(
         result.state,
         layout.time_vals,
         ny_full=source_ny_full(layout.grid),
+        dt_next=getattr(result, "dt_next", None),
     )
     if restart_written is not None:
         written["restart"] = restart_written

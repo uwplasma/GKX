@@ -72,12 +72,12 @@ saturation_drift_rel = 0.1  # Tolerated relative drift of the window mean
 # damp_ends_rate = (unset)  Field-line end-absorber rate in v_ti/a; the 30-transit rule when unset, 0 turns it off
 
 [geometry]
-model = "s-alpha"  # Geometry: s-alpha, slab, miller, vmec, desc, gvec, imported-netcdf (imported-eik)
+model = "s-alpha"  # Geometry: s-alpha, slab, mirror, miller, vmec, desc, gvec, imported-netcdf (imported-eik)
 geometry_backend = "auto"  # Backend that builds the Miller or VMEC field-line geometry; auto picks one
 # geometry_file = (unset)  Imported *.eik.nc file, or the output path of a generated one
 # vmec_file = (unset)  Equilibrium file for model = "vmec", "desc" or "gvec"
 # equilibrium_file: the same key; the model follows from the suffix (.nc VMEC, .h5 DESC, .dat GVEC)
-rhoc = 0.5  # Miller flux-surface minor radius over a
+rhoc = 0.5  # Miller flux-surface minor radius over a; mirror: midplane tube radius
 # R_geo = (unset)  Miller reference major radius; R0 when unset
 shift = 0.0  # Miller Shafranov shift derivative
 akappa = 1.0  # Miller elongation
@@ -94,7 +94,7 @@ include_pressure_variation = false  # Apply the local-equilibrium pressure-varia
 # betaprim = (unset)  Pressure gradient d beta/d rho of the local equilibrium
 q = 1.4  # Safety factor of the analytic geometry
 s_hat = 0.8  # Magnetic shear of the analytic geometry
-# z0 = (unset)  Slab length; sets gradpar = 1/z0
+# z0 = (unset)  Slab length, or mirror cell length over 2 pi; sets gradpar = 1/z0
 zero_shat = false  # Slab with zero shear
 epsilon = 0.18  # Inverse aspect ratio of the s-alpha model
 R0 = 2.77778  # case: Major radius over a
@@ -103,6 +103,7 @@ alpha = 0.0  # Field-line label of the VMEC flux tube
 drift_scale = 1.0  # Magnetic-drift convention: 1 standard, 2 doubled
 kperp2_bmag = true  # Include the 1/B^2 factor in k_perp^2
 bessel_bmag_power = 0.0  # Power of 1/B in the Bessel argument
+mirror_ratio = 1.0  # mirror: throat over midplane field strength
 
 [init]
 init_field = "density"  # Seeded field: density, upar, tpar, tperp, qpar, qperp, phi or all

@@ -156,10 +156,10 @@ def mirror_drift_reference(
     ell_p1 = ell + 1.0
     H_m_p1 = hermite_shift_reference(arr, offset=1)
     H_m_m1 = hermite_shift_reference(arr, offset=-1)
-    mirror_term = (
-        -sqrt_m_p1 * ell_p1 * H_m_p1
+    mirror_term = (  # same-l ell + 1/2: see gkx.terms.linear_terms.mirror_term
+        -sqrt_m_p1 * (ell + 0.5) * H_m_p1
         - sqrt_m_p1 * ell * shift_axis(H_m_p1, -1, axis=axis_l)
-        + sqrt_m * ell * H_m_m1
+        + sqrt_m * (ell + 0.5) * H_m_m1
         + sqrt_m * ell_p1 * shift_axis(H_m_m1, 1, axis=axis_l)
     )
     bgrad_shape = [1] * arr.ndim
@@ -206,10 +206,10 @@ def mirror_drift_shard_map(
     H_m_m1 = hermite_shift_shard_map(
         arr, plan, offset=-1, devices=devices, axis_name=axis_name
     )
-    mirror_term = (
-        -sqrt_m_p1 * ell_p1 * H_m_p1
+    mirror_term = (  # same-l ell + 1/2: see gkx.terms.linear_terms.mirror_term
+        -sqrt_m_p1 * (ell + 0.5) * H_m_p1
         - sqrt_m_p1 * ell * shift_axis(H_m_p1, -1, axis=axis_l)
-        + sqrt_m * ell * H_m_m1
+        + sqrt_m * (ell + 0.5) * H_m_m1
         + sqrt_m * ell_p1 * shift_axis(H_m_m1, 1, axis=axis_l)
     )
     bgrad_shape = [1] * arr.ndim

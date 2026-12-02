@@ -345,7 +345,11 @@ The restart sidecar stores the nonlinear Hermite-Laguerre state in the packed
 restart layout together with the final time. ``G`` is stored as ``f8`` when
 the run is in float64 and as ``f4`` otherwise, so a fixed-step run split at a
 restart equals the uninterrupted run bit for bit in either precision; GX's
-``f4`` files still load. GKX can reload this file directly through either:
+``f4`` files still load. An adaptive ``rk4-pi`` run also stores the controller's
+next step as the scalar ``dt_next``, so legs counted in steps (``--steps``) take
+the steps of the uninterrupted run; a leg ended by ``t_max`` ends on a shortened
+step and does not. A file without ``dt_next``, or with one that is not a finite
+positive number, starts from the CFL limit, as before. GKX can reload this file directly through either:
 
 - the explicit ``[init] init_file`` path, or
 - the higher-level ``[output] restart*`` controls.
@@ -435,6 +439,19 @@ which is where the measured saturation window and ``<Q> +/- SEM`` are recorded
 in machine-readable form. ``gkx plot`` reads it back, so a re-plot shades the
 same window the run reported rather than falling back to the second half of
 the trace.
+
+``gkx run`` also writes the deck as it ran, with flag overrides folded in, to
+``<base>.resolved.toml``; rerunning it (with ``--out`` set elsewhere) gives the
+same physics values bit for bit on CPU. The summary's ``provenance`` block, and
+the root attributes of ``<base>.out.nc``, record the GKX, JAX, jaxlib and
+SOLVAX versions, ``jax_enable_x64``, the device kind and count, the command
+line (shell-quoted, home directory written ``~``, ``--set`` values as typed, so
+do not pass a secret there), the wall time of this call (all checkpoint chunks
+of it) and ``os.getloadavg()`` (absent where the platform has none). Neither
+the user name nor the host name is recorded, but the resolved deck holds
+absolute paths. A rerun into the same folder, or a restart, overwrites the
+resolved deck and the attributes with those of the latest call. The command,
+wall time and load differ between two runs of the same deck.
 
 To re-render a saved bundle later, or to look at a GX run with the same
 command:
