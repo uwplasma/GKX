@@ -765,16 +765,6 @@ class _ChainGroup:
     dc: jnp.ndarray  # (chains, nf*N) column equilibration
 
 
-try:
-    from jax import shard_map as _SHARD_MAP
-
-    _SHARD_CHECK_KW = "check_vma"
-except ImportError:
-    from jax.experimental.shard_map import shard_map as _SHARD_MAP
-
-    _SHARD_CHECK_KW = "check_rep"
-
-
 def _pad_axis(a: jnp.ndarray, axis: int, pad: int) -> jnp.ndarray:
     if pad == 0:
         return a
@@ -805,6 +795,53 @@ def _factor_spec(fac: tuple) -> tuple:
         P() if el is not None else None,
         P() if eu is not None else None,
     )
+
+
+def _shard_chain_apply(
+    local_apply: Callable[..., jnp.ndarray],
+    g: _ChainGroup,
+    x: jnp.ndarray,
+    devices: Sequence[Any],
+) -> jnp.ndarray:
+    """Apply ``local_apply`` over decoupled chains distributed across ``devices``."""
+    n_chains = int(x.shape[0])
+    pad = (-n_chains) % len(devices)
+    mesh = Mesh(np.asarray(devices, dtype=object), ("c",))
+    rep = NamedSharding(mesh, P())
+    args = (
+        tuple(_pad_factor(f, pad) for f in g.factors),
+        tuple(_pad_axis(b, 0, pad) for b in g.bu),
+        tuple(_pad_axis(wg, 0, pad) for wg in g.w),
+        _pad_axis(g.cap, 0, pad),
+        _pad_axis(g.dr, 0, pad),
+        _pad_axis(g.dc, 0, pad),
+        _pad_axis(x, 0, pad),
+    )
+    args = jax.tree_util.tree_map(
+        lambda a: (
+            jax.lax.with_sharding_constraint(a, rep) if isinstance(a, jax.Array) else a
+        ),
+        args,
+    )
+    in_specs = (
+        tuple(_factor_spec(f) for f in g.factors),
+        tuple(P("c") for _ in g.bu),
+        tuple(P("c") for _ in g.w),
+        P("c"),
+        P("c"),
+        P("c"),
+        P("c"),
+    )
+    smap: Any = jax.shard_map
+    out = smap(
+        local_apply,
+        mesh=mesh,
+        in_specs=in_specs,
+        out_specs=P("c"),
+        check_vma=False,
+    )(*args)
+    out = jax.lax.with_sharding_constraint(out, rep)
+    return out[:n_chains]
 
 
 @partial(
@@ -895,40 +932,7 @@ class ChainImplicitLinear:
         )
         if not can_shard:
             return _local_apply(g.factors, g.bu, g.w, g.cap, g.dr, g.dc, x)
-        pad = (-n_chains) % len(devices)
-        mesh = Mesh(np.asarray(devices, dtype=object), ("c",))
-        rep = NamedSharding(mesh, P())
-        args = (
-            tuple(_pad_factor(f, pad) for f in g.factors),
-            tuple(_pad_axis(b, 0, pad) for b in g.bu),
-            tuple(_pad_axis(wg, 0, pad) for wg in g.w),
-            _pad_axis(g.cap, 0, pad),
-            _pad_axis(g.dr, 0, pad),
-            _pad_axis(g.dc, 0, pad),
-            _pad_axis(x, 0, pad),
-        )
-        args = jax.tree_util.tree_map(
-            lambda a: jax.lax.with_sharding_constraint(a, rep) if isinstance(a, jax.Array) else a,
-            args,
-        )
-        in_specs = (
-            tuple(_factor_spec(f) for f in g.factors),
-            tuple(P("c") for _ in g.bu),
-            tuple(P("c") for _ in g.w),
-            P("c"),
-            P("c"),
-            P("c"),
-            P("c"),
-        )
-        out = _SHARD_MAP(
-            _local_apply,
-            mesh=mesh,
-            in_specs=in_specs,
-            out_specs=P("c"),
-            **{_SHARD_CHECK_KW: False},
-        )(*args)
-        out = jax.lax.with_sharding_constraint(out, rep)
-        return out[:n_chains]
+        return _shard_chain_apply(_local_apply, g, x, devices)
 
     def solve(self, R: jnp.ndarray) -> jnp.ndarray:
         """``(I - gamma dt L)^{-1} R`` on the chains (identity elsewhere).

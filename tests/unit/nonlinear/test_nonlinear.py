@@ -4041,6 +4041,42 @@ def test_chain_solve_inverts_the_stiff_linear_operator():
     x = op2.solve(G - gamma * 4 * dt * op.linear(G))
     assert float(jnp.linalg.norm(x - G) / jnp.linalg.norm(G)) < 2e-3
 
+    # Verify chain sharding helpers match the local path (including edge padding).
+    from gkx.solvers.nonlinear.imex import (
+        _gather,
+        _pad_axis,
+        _pad_factor,
+        _shard_chain_apply,
+    )
+
+    g0 = op.groups[0]
+    x_g = _gather(np.asarray(g0.ky), np.asarray(g0.kx), G).astype(g0.cap.dtype)
+    assert _pad_axis(x_g, 0, 0).shape == x_g.shape
+    assert _pad_axis(x_g, 0, 2).shape[0] == x_g.shape[0] + 2
+    assert _pad_factor(g0.factors[0], 1)[1].shape[0] == x_g.shape[0] + 1
+    ref = op._apply_inverse(g0, x_g)
+    ixs, cols, gdt = op._ix(x_g), list(op.cols_m), op.gamma_dt
+
+    def _local(factors, bu, w, cap, dr, dc, x_in):
+        from gkx.solvers.nonlinear.imex import _HI, _thomas_solve
+
+        x0 = [_thomas_solve(f, x_in[i]) for f, i in zip(factors, ixs)]
+        f_val = sum(
+            jnp.einsum("cfslmn,cslmn->cfn", wg, v[:, :, :, cols], precision=_HI)
+            for wg, v in zip(w, x0)
+        )
+        y = dc * jnp.einsum(
+            "cij,cj->ci", cap, dr * f_val.reshape(f_val.shape[0], -1), precision=_HI
+        )
+        out = x_in
+        for i, v, bug in zip(ixs, x0, bu):
+            r = v + gdt * jnp.einsum("cslmni,ci->cslmn", bug, y, precision=_HI)
+            out = r if len(ixs) == 1 else out.at[i].set(r)
+        return out
+
+    sharded = _shard_chain_apply(_local, g0, x_g, jax.devices())
+    assert float(jnp.linalg.norm(sharded - ref) / jnp.linalg.norm(ref)) < 1e-6
+
 
 def test_chain_factor_follows_each_species_moment_count():
     """Ions keeping fewer moments: the factor and the collision sub-step shrink, same result."""
