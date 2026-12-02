@@ -342,8 +342,9 @@ recursive = true
 # 71439 -> 71623: boundary = "open", characteristic streaming between absorbing walls; open-line CFL bound.
 # 71869 -> 72055: grid.open_wall = "sheath", the linearised conducting sheath; wall_fluxes end-loss diagnostic.
 # 72008 -> 72014: VMEC eik stores the cylindrical angle of the line (zeta_plot).
-# 72570 -> 72573: state_sharding with diagnostics is refused.
-baseline = 72573
+# 72570 -> 72574: a process scan worker prints its own ky lines.
+# 72574 -> 72577: state_sharding with diagnostics is refused.
+baseline = 72577
 target = 45000
 
 [[line_budget_policy.counts]]
@@ -396,8 +397,9 @@ recursive = true
 # 61749 -> 61769: VMEC geometry-request refusals and npol/relative-path defaults.
 # 61749 -> 61761: VMEC 3-D line checked against the wout field line for both signs of iota.
 # 61749 -> 61751: gkx plot --help case in the CLI usage test.
-# 64989 -> 64992: refused state_sharding test.
-baseline = 64992
+# 64989 -> 64994: process scan workers carry a printing status.
+# 64994 -> 64997: refused state_sharding test.
+baseline = 64997
 target = 35000
 
 [[line_budget_policy.counts]]
