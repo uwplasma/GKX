@@ -167,9 +167,10 @@ def _streaming_parallel_derivative(
     linked_use_gather: bool,
     ny_full: int | None = None,
     ntft_m0: jnp.ndarray | None = None,
+    post: jnp.ndarray | float = 1.0,
 ) -> jnp.ndarray:
     if not use_twist_shift:
-        return grad_z_periodic(rhs, kz=kz, ny_full=ny_full)
+        return post * grad_z_periodic(rhs, kz=kz, ny_full=ny_full)
     if linked_indices is None or linked_kz is None:
         raise ValueError(
             "linked_indices and linked_kz must be provided for linked streaming"
@@ -186,6 +187,7 @@ def _streaming_parallel_derivative(
         linked_use_gather=linked_use_gather,
         ny_full=ny_full,
         ntft_m0=ntft_m0,
+        post=post,
     )
 
 
@@ -249,8 +251,13 @@ def linked_streaming_contribution(
     ntft_m0: jnp.ndarray | None = None,
     hermite_closure: str = "truncation",
     hermite_window: HermiteWindow | None = None,
+    bmag: jnp.ndarray | None = None,
 ) -> jnp.ndarray:
     """Hermite-Laguerre streaming: ladder on g, add field terms, then apply parallel derivative.
+
+    With ``bmag`` the derivative is skew-symmetric, ``B^{1/2} d/dz B^{-1/2}``
+    (``J ~ 1/B``): anti-symmetric in the ``J``-weighted norm on the grid. Its
+    ``-(1/2) d ln B / dz`` is added back by :func:`mirror_term`.
 
     ``hermite_closure`` selects how the hierarchy terminates at ``m = M``.
     ``"truncation"`` sets ``g_{M+1} = 0``, which reflects the free-energy pulse
@@ -262,6 +269,7 @@ def linked_streaming_contribution(
     if _is_static_zero(weight, jnp.real(G).dtype):
         return _zeros_like_result(G, weight)
 
+    root_b = 1.0 if bmag is None else jnp.sqrt(bmag)
     rhs = linked_streaming_operand(
         G,
         phi=phi,
@@ -273,7 +281,7 @@ def linked_streaming_contribution(
         vth=vth,
         sqrt_p=sqrt_p,
         sqrt_m=sqrt_m,
-        kpar_scale=kpar_scale,
+        kpar_scale=kpar_scale / root_b,
         hermite_window=hermite_window,
     )
     streamed = weight * _streaming_parallel_derivative(
@@ -290,6 +298,7 @@ def linked_streaming_contribution(
         linked_use_gather=linked_use_gather,
         ny_full=ny_full,
         ntft_m0=ntft_m0,
+        post=root_b,
     )
     if str(hermite_closure).strip().lower() != "reflectionless":
         return streamed
@@ -399,18 +408,18 @@ def _lm_views(H):
 def mirror_term(H, ell, sqrt_m, sqrt_m_p1, nodal=False):
     """Mirror coupling ``(l, m) <- (l, m+1), (l-1, m+1), (l, m-1), (l+1, m-1)``.
 
-    Nodal: ``ell`` is ``mu_j B`` and ``[(x-1) sqrt(m) H_{m-1} - (x+1) sqrt(m+1) H_{m+1}] / 2``.
+    Same-``l`` coefficients are ``l + 1/2``: they carry the half streaming ladder
+    the skew-symmetric derivative removes (:func:`linked_streaming_contribution`).
+    Nodal: ``ell`` is ``mu_j B``; ``x [sqrt(m) H_{m-1} - sqrt(m+1) H_{m+1}] / 2``.
     """
 
     view = _lm_views(H)
     if nodal:
-        return 0.5 * (
-            sqrt_m * (ell - 1.0) * view(0, -1) - sqrt_m_p1 * (ell + 1.0) * view(0, 1)
-        )
+        return 0.5 * ell * (sqrt_m * view(0, -1) - sqrt_m_p1 * view(0, 1))
     return (
-        -sqrt_m_p1 * (ell + 1.0) * view(0, 1)
+        -sqrt_m_p1 * (ell + 0.5) * view(0, 1)
         - sqrt_m_p1 * ell * view(-1, 1)
-        + sqrt_m * ell * view(0, -1)
+        + sqrt_m * (ell + 0.5) * view(0, -1)
         + sqrt_m * (ell + 1.0) * view(1, -1)
     )
 
