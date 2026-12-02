@@ -53,6 +53,8 @@ _RUNTIME_FIELD_NAMES = ("phi", "apar", "bpar")
 
 
 def _artifact_base(path: Path) -> Path:
+    if path.name.lower().endswith(".out.nc"):  # only a nonlinear run writes NetCDF
+        return path.with_name(path.name[:-7])
     if path.suffix.lower() in {".json", ".csv", ".npy", ".npz"}:
         return path.with_suffix("")
     return path

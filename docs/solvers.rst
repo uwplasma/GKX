@@ -15,7 +15,7 @@ Linear methods run inside a JAX ``scan``:
    * - ``rk2``, ``rk4``, ``sspx3``
      - explicit
    * - ``imex``
-     - first-order diagonal IMEX: collision and hyper-diffusion damping
+     - first-order diagonal IMEX: collision and hypercollision damping
        implicit, drift and streaming explicit
    * - ``imex2``
      - the same diagonal split as ARS(2,2,2), second order
@@ -56,11 +56,13 @@ seconds per unit of simulated time, Cyclone kinetic electrons at
 
 With adiabatic electrons at 64x64x24 (4, 8), ``rk4`` + CFL takes 0.35 s per
 unit time against 0.77 for ``rk3`` + CFL; on the 16x16 tutorial grids every
-explicit choice is launch-bound and within noise.  So ``rk4`` is preferred
-over ``rk3``; the nonlinear default is its error-controlled form ``rk4-pi``
-(below), and kinetic electrons at :math:`\beta \le 3\times10^{-4}` default to
-the adaptive ``imex-ark3`` (:doc:`inputs`).  ``imex-ars3`` is 6-14 times faster per unit time at 32x32
-and above, but is not selected automatically: its fixed step has no safe a
+explicit choice is launch-bound and within noise.  So the default of a bare
+``TimeConfig()`` stays ``rk4`` + CFL; a nonlinear deck without ``dt`` gets
+``auto``, or ``imex-ark3`` for kinetic electrons at
+:math:`\beta \le 3\times10^{-4}` (:doc:`guidance`).  ``imex-ars3`` is 6-14
+times faster per unit time at 32x32 and above at low beta (at
+:math:`\beta \ge 10^{-3}` the adaptive ``imex-ark3`` measured 1.7 to 3.7
+times slower than ``rk4-pi`` at 32x32x16), but is not selected automatically: its fixed step has no safe a
 priori value (0.05 is stable at 32x32 and non-finite at t = 15 at 64x64;
 0.1 fails at 32x32), its factor build doubles the cold start, and on the
 tutorial grids it does not pay.  Choose it, with ``dt`` from the kinetic
