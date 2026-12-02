@@ -393,7 +393,8 @@ recursive = true
 # 61483 -> 61757: sheath checks: floating drop and partial node, cut-Maxwellian current (Shi E.23), electron reflection, sheath interchange, conducting-wall mode, refusals and wall fluxes; open mirror trapped fraction; example 18 smoke.
 # 61749 -> 61769: VMEC geometry-request refusals and npol/relative-path defaults.
 # 61749 -> 61761: VMEC 3-D line checked against the wout field line for both signs of iota.
-baseline = 64987
+# 64987 -> 65251: DESC and GVEC converters through API stand-ins on an analytic tokamak; refusal tables; cumulative_trapezoid against SciPy; GX ky spectrum.
+baseline = 65251
 target = 35000
 
 [[line_budget_policy.counts]]
