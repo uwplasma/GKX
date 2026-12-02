@@ -1140,8 +1140,11 @@ def _run_once(
         result, G_final = _run_final_state(cfg, ctx, policy, status=status)
         return replace(result, integrator=cfg.time.method), G_final
 
-    if cfg.time.state_sharding:
-        status("state_sharding unused: it needs a fixed step and diagnostics off")
+    if str(cfg.time.state_sharding or "none").lower() not in {"none", "off"}:
+        raise ValueError(
+            "state_sharding needs a fixed step and diagnostics off, and every device "
+            "still does the whole step; [parallel] auto = true divides the work"
+        )
     used, first = method or cfg.time.method, ctx
     controller: dict[str, Any] = {}
     while True:
