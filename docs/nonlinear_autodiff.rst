@@ -197,6 +197,7 @@ References
   <https://docs.jax.dev/en/latest/gradient-checkpointing.html>`_.
 * Mandell, Dorland & Landreman, `Laguerre--Hermite gyrokinetics
   <https://arxiv.org/abs/1708.04029>`_, *JPP* **84** (2018).
-* Mandell et al., `GX <https://arxiv.org/abs/2209.06731>`_ (2022).
+* Mandell et al., `GX <https://arxiv.org/abs/2209.06731>`_, *JPP* **90**,
+  905900402 (2024).
 * Wang, Hu & Blonigan, `least-squares shadowing
   <https://arxiv.org/abs/1204.0159>`_, *JCP* **267**, 210--224 (2014).
