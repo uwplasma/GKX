@@ -175,6 +175,7 @@ def write_vmec_eik_netcdf(
         _v("jacob")[:] = jacob
         _v("Rplot")[:] = np.asarray(profiles["Rplot"], dtype=float)
         _v("Zplot")[:] = np.asarray(profiles["Zplot"], dtype=float)
+        _v("zeta_plot")[:] = np.asarray(profiles["zeta_plot"], dtype=float)
         _v("grad_x", dims=("3", "z"))[:, :] = np.asarray(
             profiles["grad_x"], dtype=float
         )
@@ -252,6 +253,7 @@ class _FluxTubeSamples:
     grho: np.ndarray
     R: np.ndarray
     Z: np.ndarray
+    phi: np.ndarray
     grad_x: np.ndarray
     grad_y: np.ndarray
 
@@ -275,6 +277,7 @@ def _vmec_line_samples(geo: _Struct) -> _FluxTubeSamples:
         grho=_sl(geo.grho),
         R=_sl(geo.R_b),
         Z=_sl(geo.Z_b),
+        phi=_sl(geo.phi_cyl),
         grad_x=geo.grad_x[:, 0, 0, :],
         grad_y=geo.grad_y[:, 0, 0, :],
     )
@@ -327,6 +330,7 @@ def _remap_flux_tube_samples(
         "grho": _interp(samples.grho),
         "Rplot": _interp(samples.R),
         "Zplot": _interp(samples.Z),
+        "zeta_plot": _interp(samples.phi),
         "grad_x": grad_x_arr,
         "grad_y": grad_y_arr,
         "b_vec": _unit_b_from_gradients(grad_x_arr, grad_y_arr),
@@ -498,6 +502,7 @@ def _equal_arc_remap(
         "grho": _interp(arrays["grho"]),
         "Rplot": _interp(arrays["Rplot"]),
         "Zplot": _interp(arrays["Zplot"]),
+        "zeta_plot": _interp(arrays["zeta_plot"]),
         "grad_x": grad_x_arr,
         "grad_y": grad_y_arr,
         "b_vec": bv / bv_norm,
