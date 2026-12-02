@@ -380,8 +380,9 @@ recursive = true
 # 61599 -> 61749: recorded CFL margins.
 # 61749 -> 62017: reference tables.
 # 62017 -> 62900: operator moment equations test.
+# 62900 -> 63147: collision frequency test.
 # 60298 -> 60679: test_open_boundary.py, exact outflow, convergence, ion-acoustic exit, refusals, interior RHS at variable |B|; ion-acoustic reflection measured against a three-times longer line; example 17 smoke entry.
-baseline = 63281
+baseline = 63528
 target = 35000
 
 [[line_budget_policy.counts]]
