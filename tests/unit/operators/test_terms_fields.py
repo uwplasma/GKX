@@ -407,8 +407,12 @@ def test_geometry_flr_matches_independent_three_field_residual(kperp2_bmag):
     assert jnp.abs(jnp.real(jnp.sum(exchange))) < tol * scale
 
 
-def test_variable_b_conservative_linear_weighted_exchange_converges():
-    """Periodic streaming/mirror exchange converges in the volume measure.
+def test_variable_b_conservative_linear_weighted_exchange_is_exact():
+    """Periodic streaming/mirror exchange vanishes to round-off in the volume measure.
+
+    The skew-symmetric streaming derivative makes streaming and mirror each
+    anti-symmetric in the ``J``-weighted norm at every ``Nz``; the plain
+    derivative (no ``bmag``) leaves an ``O(d ln B / dz)`` exchange.
 
     This is a term-level gate, not a full free-energy budget with drives,
     collisions, damping, curvature, or nonlinear transfer.
@@ -445,7 +449,7 @@ def test_variable_b_conservative_linear_weighted_exchange_converges():
 
     defects = []
     wrong_weights = []
-    wrong_signs = []
+    plain_forms = []
     isolated_rates = []
     total_defects = []
     drift_defects = {"curvature": [], "gradb": []}
@@ -551,8 +555,7 @@ def test_variable_b_conservative_linear_weighted_exchange_converges():
                 float(jnp.abs(source_energy - wrong_energy) / jnp.abs(channel))
             )
 
-        streaming = linked_streaming_contribution(
-            G_jax,
+        stream_kw = dict(
             phi=fields.phi,
             apar=fields.apar,
             bpar=fields.bpar,
@@ -568,6 +571,7 @@ def test_variable_b_conservative_linear_weighted_exchange_converges():
             dz=cache.dz,
             hermite_closure="truncation",
         )
+        streaming = linked_streaming_contribution(G_jax, **stream_kw, bmag=cache.bmag)
         mirror = mirror_contribution(
             H,
             vth=jax_values["vth"],
@@ -590,10 +594,11 @@ def test_variable_b_conservative_linear_weighted_exchange_converges():
             return float(jnp.abs(jnp.real(jnp.sum(exchange))) / scale)
 
         defects.append(normalized_rate(streaming + mirror, independent_vol))
+        plain = linked_streaming_contribution(G_jax, **stream_kw)
+        plain_forms.append(normalized_rate(plain + mirror, independent_vol))
         wrong_weights.append(
             normalized_rate(streaming + mirror, jnp.ones(nz, dtype=dtype) / nz)
         )
-        wrong_signs.append(normalized_rate(streaming - mirror, independent_vol))
         isolated_rates.append(
             (
                 normalized_rate(streaming, independent_vol),
@@ -615,21 +620,96 @@ def test_variable_b_conservative_linear_weighted_exchange_converges():
         ):
             np.testing.assert_allclose(np.asarray(contributions[name]), 0.0, atol=tol)
 
-    min_reduction = 100 if dtype == np.float64 else 32
     resolved_tol = tol if dtype == np.float64 else 8 * np.finfo(dtype).eps
-    assert defects[0] > min_reduction * max(defects[1:])
-    assert max(defects[1:]) < resolved_tol
-    assert total_defects[0] > min_reduction * max(total_defects[1:])
-    assert max(total_defects[1:]) < resolved_tol
+    assert max(defects) < resolved_tol
+    assert max(total_defects) < resolved_tol
+    assert max(rate for pair in isolated_rates for rate in pair) < resolved_tol
     assert (
         max(rate for rates in drift_defects.values() for rate in rates) < resolved_tol
     )
     assert max(energy_errors) < resolved_tol
     assert min(energy_mutations) > 10 * tol
-    assert min(rate for pair in isolated_rates for rate in pair) > 10 * tol
     assert min(drift_mutations) > 10 * tol
     assert min(wrong_weights[-2:]) > 10 * tol
-    assert min(wrong_signs[-2:]) > 10 * tol
+    assert min(plain_forms) > 10 * tol
+
+
+def _undriven_operator(nl, *, linked, epsilon=0.18, nm=4, nz=8, iy=1):
+    """Dense undriven, collisionless RHS operator on one ``ky`` row (float64)."""
+
+    grid_cfg = (
+        GridConfig(Nx=4, Ny=4, Nz=nz, Lx=62.8, Ly=2 * np.pi, boundary="linked", y0=1.0)
+        if linked
+        else GridConfig(Nx=1, Ny=4, Nz=nz, Lx=6.0, Ly=6.0, boundary="periodic")
+    )
+    cfg = CycloneBaseCase(grid=grid_cfg)
+    geom = replace(SAlphaGeometry.from_config(cfg.geometry), epsilon=epsilon)
+    grid = build_spectral_grid(cfg.grid)
+    params = LinearParams(tprim=0.0, fprim=0.0, kpar_scale=float(geom.gradpar()))
+    cache = build_linear_cache(grid, geom, params, Nl=nl, Nm=nm)
+    terms = TermConfig(collisions=0.0, hypercollisions=0.0, end_damping=0.0)
+    shape = (nl, nm, grid.ky.size, grid.kx.size, nz)
+    row = (nl, nm, grid.kx.size, nz)
+    n = int(np.prod(row))
+
+    def rhs(v):
+        G = jnp.zeros(shape, jnp.complex128).at[:, :, iy].set(v.reshape(row))
+        out, fields = assemble_rhs_cached(G, cache, params, terms=terms)
+        return out[:, :, iy].reshape(-1), fields, G
+
+    L = jax.lax.map(lambda v: rhs(v)[0], jnp.eye(n, dtype=jnp.complex128))
+    return np.asarray(L).T, rhs, cache, params
+
+
+@pytest.mark.parametrize("linked", [False, True])
+def test_undriven_collisionless_spectrum_is_on_the_imaginary_axis(linked):
+    """Skew-symmetric streaming keeps the modulated-``|B|`` spectrum neutral.
+
+    With the plain spectral derivative ``max Re(lambda)`` is 3e-3 to 4e-2 here
+    (periodic ``Nl >= 2``; linked at every ``Nl``): the mirror/streaming
+    cancellation needs a product rule the grid lacks.
+    """
+
+    with jax.enable_x64():
+        for nl in (2, 4, 8):
+            L, *_ = _undriven_operator(nl, linked=linked)
+            assert np.abs(np.linalg.eigvals(L).real).max() < 1e-10
+
+
+def test_undriven_free_energy_is_conserved_by_the_exact_propagator():
+    """``Re sum_z J conj(H) G`` is constant along ``exp(L t) G0`` to round-off."""
+
+    from scipy.linalg import expm
+
+    with jax.enable_x64():
+        L, rhs, cache, params = _undriven_operator(4, linked=True)
+        v0 = np.array([1.0, 1j]) @ np.random.default_rng(3).normal(size=(2, L.shape[0]))
+
+        def energy(v):
+            _, fields, G = rhs(jnp.asarray(v))
+            H = build_H(G, cache.Jl, fields.phi, jnp.asarray([params.tz]))
+            return float(jnp.real(jnp.sum(cache.jacobian * jnp.conj(H) * G)))
+
+        w = [energy(expm(L * t) @ v0) for t in (0.0, 2.0, 10.0)]
+        np.testing.assert_allclose(w[1:], w[0], rtol=1e-11)
+
+
+def test_uniform_b_streaming_and_mirror_are_unchanged():
+    """At constant ``|B|`` the skew form is the plain derivative, bit for bit."""
+
+    with jax.enable_x64():
+        _, rhs, cache, params = _undriven_operator(2, linked=False, epsilon=0.0)
+        v = np.array([1.0, 1j]) @ np.random.default_rng(5).normal(size=(2, 64))
+        _, fields, G = rhs(jnp.asarray(v))
+        _, _, terms = assemble_rhs_terms_cached(G, cache, params)
+        kw = dict(phi=fields.phi, apar=None, bpar=None, Jl=cache.Jl, JlB=cache.JlB)
+        kw.update(tz=jnp.asarray([params.tz]), vth=jnp.asarray([params.vth]))
+        kw.update(sqrt_p=cache.sqrt_p, sqrt_m=cache.sqrt_m_ladder, kz=cache.kz)
+        kw.update(kpar_scale=params.kpar_scale, weight=1.0, dz=cache.dz)
+        plain = linked_streaming_contribution(G[None], **kw)
+        skew = linked_streaming_contribution(G[None], **kw, bmag=cache.bmag)
+        assert np.array_equal(np.asarray(skew), np.asarray(plain))
+        assert not np.any(np.asarray(terms["mirror"]))
 
 
 def test_variable_b_bpar_local_normalization_pressure_and_flux():
@@ -2227,12 +2307,9 @@ def test_three_field_free_energy_budget_closes_multimode(bpar):
     scale = float(jnp.sum(jnp.abs(weight * total)))
     if bpar:
         np.testing.assert_allclose(float(dW), sum(rates.values()), atol=tol * scale)
-    for name in ("curvature", "gradb"):
+    # Skew-symmetric streaming: each term is conservative on the grid.
+    for name in ("curvature", "gradb", "streaming", "mirror"):
         assert abs(rates[name]) < tol * scale
-    # Discretization-limited at Nz = 32; it converges with Nz (test above).
-    assert abs(rates["streaming"] + rates["mirror"]) < 1e-6 * scale
-    ratio = 1e3 if dtype == np.float64 else 1e2
-    assert abs(rates["streaming"]) > ratio * abs(rates["streaming"] + rates["mirror"])
     for name in ("collisions", "hypercollisions", "hyperdiffusion"):
         assert rates[name] < 0.0
     drive = _drive_from_fluxes(case, fields, bpar=bpar)
