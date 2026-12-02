@@ -3507,24 +3507,30 @@ def test_sheath_reflects_slow_electrons_and_absorbs_fast_ones() -> None:
             assert abs(number) < 1e-6 and F[-1] < 1e-10 * F[0]
 
 
-def _flute_growth(wall, kys, drift=0.0, fprim=0.0, tprim_e=0.0, Nm=16, T=12.0):
-    """Growth rate of a ``k_par = 0`` start on a line of length ``2 pi``.
+def _flute_growth(wall, kys, drift=0.0, fprim=0.0, tprim_e=0.0, span=1, nu_e=0.0):
+    """Growth rate of a ``k_par = 0`` start on a line of length ``2 pi span``.
 
-    ``m_i/m_e = 100``, ``T_i/T_e = 0.1`` (``rho_s = c_s / v_ti = sqrt 10``),
-    ``k_y rho_s = kys``, curvature and grad-B drifts ``drift * k_y`` constant
-    along the line. ``wall``: ``"sheath"``, ``"absorbing"`` or ``"periodic"``.
+    ``T_i/T_e = 0.1`` (``rho_s = c_s / v_ti = sqrt 10``), ``k_y rho_s = kys``,
+    curvature and grad-B drifts ``drift * k_y`` constant along the line,
+    ``m_i/m_e = 100`` (1836 with ``span > 1``), electron Dougherty collisions
+    ``nu_e``. ``wall``: ``"sheath"``, ``"absorbing"`` or ``"periodic"``.
     """
 
+    Nm, T = 16, 12.0
     params = _ions_and_electrons(
         wall == "sheath",
+        mass_ratio=100.0 if span == 1 else 1836.0,
         fprim=jnp.asarray([fprim, fprim]),
         tprim=jnp.asarray([0.0, tprim_e]),
+        nu=jnp.asarray([0.0, nu_e]),
+        collision_model="dougherty",
     )
     boundary = "periodic" if wall == "periodic" else "open"
     ky = kys / np.sqrt(10.0)
     grid = build_spectral_grid(
-        GridConfig(Nx=1, Ny=4, Nz=8, Lx=2 * np.pi, Ly=2 * np.pi / ky, boundary=boundary)
-    )
+        GridConfig(Nx=1, Ny=4, Nz=8, Lx=2 * np.pi, Ly=2 * np.pi / ky,
+                   boundary=boundary, z_min=-span * np.pi, z_max=span * np.pi)
+    )  # fmt: skip
     cache = build_linear_cache(grid, SlabGeometry(), params, Nl=2, Nm=Nm)
     drifts = drift * jnp.asarray(cache.ky)[:, None, None] * jnp.ones_like(cache.cv_d)
     cache = replace(cache, cv_d=drifts, gb_d=drifts, omega_d=2.0 * drifts)
@@ -3536,29 +3542,25 @@ def _flute_growth(wall, kys, drift=0.0, fprim=0.0, tprim_e=0.0, Nm=16, T=12.0):
     return float(np.log(amplitude[j] / amplitude[i]) / ((j - i) * dt))
 
 
-def test_sheath_interchange_slows_at_low_k_and_dies_between_absorbing_walls() -> None:
-    r"""Flute modes on an open line close their current through the sheath.
-
-    Interchange (``drift = 0.05``, ``a/L_n = 1``) grows at 0.87 to 0.94 at
-    ``k_par = 0`` (periodic). With the sheath the wall current lowers it, the
-    more the lower ``k_y rho_s``: 0.58, 0.39 and below 0.1 at ``k_y rho_s = 1,
-    0.5, 0.25`` (``Nm = 16``). The sheath-interchange relation
-    ``gamma^2 k^2 rho_s^2 + gamma 2 c_s' / L - gamma_I^2 k_y^2 rho_s^2 = 0``
-    (Shi thesis eq. E.39, here ``c_s' = c_s sqrt(1 + T_i/T_e)`` and
-    ``gamma_I`` the periodic rate) gives 0.49, 0.19 and 0.05. The kinetic rate
-    is not converged in ``Nm`` (0.47, 0.39, 0.35 at ``Nm = 8, 16, 32`` for
-    ``k_y rho_s = 0.5``), and with ions at rest the ion flux has no Bohm part
-    ``c_s dn_i`` to cancel the electron ``dn_e`` term of eq. E.23, so the
-    relation is a trend here, not a tolerance. Absorbing walls take every
-    electron and damp the mode.
+def test_sheath_interchange_matches_the_fluid_sheath_relation() -> None:
+    r"""Flute interchange (``drift = 0.05``, ``a/L_n = 1``) against Shi thesis
+    eq. E.39, ``gamma^2 k^2 rho_s^2 + gamma omega_t - gamma_I^2 k^2 rho_s^2 = 0``,
+    ``omega_t = 2 c_s' / L``, ``gamma_I`` the periodic rate, where E.39 holds:
+    Maxwellian electrons at the sheath (eq. E.19), ions too slow to carry current
+    (above eq. E.32). ``L = 10 pi``, ``m_i/m_e = 1836``, ``nu_e = 100``: E.39
+    gives 0.606, 0.250 at ``k_y rho_s = 0.5, 0.25``, the run 0.553, 0.253
+    (``Nm = 8, 32``: 0.564, 0.545 and 0.281, 0.237; ``Nz = 16``: 0.564, 0.267).
+    Collisionless electrons on a ``2 pi`` line (``m_i/m_e = 100``) grow 1.2-2x
+    faster: their cut distribution is not the Maxwellian of eq. E.23.
     """
 
-    flute = dict(drift=0.05, fprim=1.0)
-    periodic = _flute_growth("periodic", 0.5, **flute)
-    sheath = [_flute_growth("sheath", k, **flute) for k in (1.0, 0.5)]
-    assert 0.9 < periodic < 0.95, periodic
-    assert np.allclose(sheath, [0.578, 0.393], rtol=0.02), sheath
-    assert _flute_growth("absorbing", 0.5, **flute) < 0.0
+    flute = dict(drift=0.05, fprim=1.0, span=5, nu_e=100.0)
+    for k, rate in ((0.5, 0.553), (0.25, 0.2533)):
+        sheath = _flute_growth("sheath", k, **flute)
+        gamma_i = _flute_growth("periodic", k, **flute)
+        omega_t = 2.0 * np.sqrt(1.1 * 10.0) / (10.0 * np.pi)
+        fluid = (np.sqrt(omega_t**2 + 4.0 * k**4 * gamma_i**2) - omega_t) / (2 * k * k)
+        assert abs(sheath / fluid - 1.0) < 0.1 and abs(sheath / rate - 1.0) < 0.01
 
 
 def test_conducting_wall_mode_needs_the_sheath() -> None:
@@ -3665,3 +3667,22 @@ def test_open_mirror_keeps_trapped_ions_and_sheath_reflected_electrons() -> None
         and abs(kept["absorbing"][-1, 1] - 0.875) < 0.01
     )
     assert abs(kept["sheath"][-1, 0] - 1.0) < 1e-3  # the ions barely move by t = 1
+
+
+def test_cfl_bound_covers_the_wall_discharge_of_kinetic_electrons() -> None:
+    """An open wall discharges its last cell at ``~ v_te / (dz k_perp^2 rho_s^2)``:
+    the bound holds the Arnoldi radius by < 1.3x; at ``k_y rho_s = 0.5`` it is
+    ``v_te (1.5 / dz) / (k_perp rho_i)``, the streaming bound with its guard."""
+
+    from gkx.operators.nonlinear.policies import measured_streaming_frequency
+    from gkx.solvers.time_explicit import _linear_frequency_bound
+
+    for sheath, kys in ((True, 0.05), (False, 0.05), (True, 0.5)):
+        params = _ions_and_electrons(sheath, mass_ratio=400.0, tau=0.1)
+        Ly = 2 * np.pi * np.sqrt(10) / kys
+        grid = build_spectral_grid(GridConfig(Nx=1, Ny=4, Nz=8, Ly=Ly, boundary="open"))
+        bound = float(_linear_frequency_bound(grid, SlabGeometry(), params, 2, 8)[2])
+        cache = build_linear_cache(grid, SlabGeometry(), params, Nl=2, Nm=8)
+        radius = measured_streaming_frequency(params, cache, nl=2, nm=8)
+        assert radius < bound < 1.3 * radius or kys == 0.5, (radius, bound)
+    assert np.isclose(bound, np.sqrt(4000.0) * 1.5 / (np.pi / 4) * np.sqrt(10) / 0.5)

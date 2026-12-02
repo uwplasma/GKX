@@ -395,6 +395,8 @@ _DEFAULT_STEPPER_DECKS = {
     "examples/15_mirror/case.toml",
     "examples/15_mirror/case_nonlinear.toml",
     "examples/16_mirror_hybrid/case.toml",
+    "examples/17_open_field_line/sheath.toml",  # rk4, wall-discharge CFL bound
+    "examples/18_open_mirror/sheath.toml",
     "examples/common_input.toml",
 }
 

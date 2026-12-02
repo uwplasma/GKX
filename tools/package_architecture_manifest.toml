@@ -212,7 +212,8 @@ reason = "The explicit and IMEX diagnostic drivers, the state integrators and th
 [[complexity_policy.exceptions]]
 path = "solvers/time_explicit.py"
 # 1701 -> 1703: open lines take the upwind stencil's CFL bound.
-baseline_lines = 1703
+# 1703 -> 1712: open walls with kinetic electrons bound the step by the wall discharge.
+baseline_lines = 1712
 target_lines = 1200
 reason = "The CFL estimate, the one-step kernels and the linear explicit drivers are one integrator; the offcuts had a single consumer."
 
@@ -390,7 +391,8 @@ recursive = true
 # 61749 -> 61753: example 15 nonlinear deck in the default-stepper, run_to and CFL deck audits.
 # 60298 -> 60679: test_open_boundary.py, exact outflow, convergence, ion-acoustic exit, refusals, interior RHS at variable |B|; ion-acoustic reflection measured against a three-times longer line; example 17 smoke entry.
 # 61483 -> 61757: sheath checks: floating drop and partial node, cut-Maxwellian current (Shi E.23), electron reflection, sheath interchange, conducting-wall mode, refusals and wall fluxes; open mirror trapped fraction; example 18 smoke.
-baseline = 64955
+# 64955 -> 64976: sheath interchange against eq. E.39 where it holds; wall-discharge CFL bound test; sheath decks on the controller.
+baseline = 64976
 target = 35000
 
 [[line_budget_policy.counts]]
