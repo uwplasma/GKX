@@ -388,7 +388,8 @@ recursive = true
 # 61749 -> 61753: example 15 nonlinear deck in the default-stepper, run_to and CFL deck audits.
 # 60298 -> 60679: test_open_boundary.py, exact outflow, convergence, ion-acoustic exit, refusals, interior RHS at variable |B|; ion-acoustic reflection measured against a three-times longer line; example 17 smoke entry.
 # 61749 -> 61793: z-constant stationarity and linked zonal-row spectrum test; summed-ky FD step.
-baseline = 64344
+# 64344 -> 64397: linked nonlinear box free-energy conservation test with zonal content.
+baseline = 64397
 target = 35000
 
 [[line_budget_policy.counts]]

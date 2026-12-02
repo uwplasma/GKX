@@ -735,6 +735,59 @@ def test_undriven_free_energy_is_conserved_by_the_exact_propagator():
         np.testing.assert_allclose(w[1:], w[0], rtol=1e-11)
 
 
+def test_linked_nonlinear_box_conserves_free_energy_with_zonal_content():
+    """Undriven, collisionless, sheared linked box with zonal and non-zonal content.
+
+    ``max Re(lambda)`` of the linked ``ky = 0`` row is round-off at ``Nz = 8, 16``
+    (4.7e-2 and 0.10 with the non-conservative rows of #571), and
+    ``dW/dt = Re sum w_ky J conj(H) dG/dt`` of the full nonlinear RHS (spectral
+    Laguerre route; the grid route conserves only to its truncation) vanishes to
+    round-off (those rows left 2.3e-5 of ``sum |.|`` here).
+    """
+
+    from gkx.operators.linear.linked import linked_cover_mask_from_cache
+    from gkx.operators.nonlinear.rhs import nonlinear_rhs_cached_impl
+
+    with jax.enable_x64():
+        for nz in (8, 16):
+            L, rhs, *_ = _undriven_operator(2, linked=True, nz=nz, iy=0)
+            Li = jax.lax.map(lambda v: rhs(v)[0], 1j * jnp.eye(L.shape[0]))
+            Li = np.asarray(Li).T  # ky = 0 is real-linear: [Re; Im] blocks
+            M = np.block([[L.real, Li.real], [L.imag, Li.imag]])
+            assert np.abs(np.linalg.eigvals(M).real).max() < 1e-10
+        grid_cfg = GridConfig(
+            Nx=8, Ny=8, Nz=8, Lx=6.28, Ly=6.28, boundary="linked", jtwist=1
+        )
+        cfg = CycloneBaseCase(grid=grid_cfg)
+        grid = build_spectral_grid(grid_cfg)
+        geom = SAlphaGeometry.from_config(cfg.geometry)
+        params = LinearParams(tprim=0.0, fprim=0.0, kpar_scale=float(geom.gradpar()))
+        cache = build_linear_cache(grid, geom, params, Nl=2, Nm=4)
+        G = np.fft.fft2(
+            np.random.default_rng(1).normal(size=(2, 4, 8, 8, 8)), axes=(2, 3)
+        )
+        G = G[:, :, : grid.ky.size] * np.asarray(grid.dealias_mask)[:, :, None]
+        G = 0.05 * np.where(
+            np.asarray(linked_cover_mask_from_cache(cache))[:, :, None], G, 0
+        )
+        G[:, :, -1] = 0.0  # Nyquist row
+        terms = TermConfig(
+            collisions=0.0, hypercollisions=0.0, end_damping=0.0, nonlinear=1.0
+        )
+        G = jnp.asarray(G[None])
+        dG, fields = nonlinear_rhs_cached_impl(
+            G, cache, params, terms, laguerre_mode="spectral"
+        )
+        H = build_H(G, cache.Jl, fields.phi, jnp.asarray([params.tz]))
+        vol, _ = fieldline_quadrature_weights(geom, grid)
+        w_ky = jnp.where(grid.ky == 0.0, 1.0, 2.0)[:, None, None]
+        exchange = w_ky * vol * jnp.conj(H) * dG
+        assert float(jnp.abs(jnp.real(exchange[..., 0, :, :])).max()) > 1e-4  # zonal
+        assert abs(float(jnp.real(exchange.sum()))) < 1e-13 * float(
+            jnp.abs(exchange).sum()
+        )
+
+
 def test_uniform_b_streaming_and_mirror_are_unchanged():
     """At constant ``|B|`` the skew form is the plain derivative, bit for bit."""
 
