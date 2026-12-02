@@ -365,8 +365,9 @@ recursive = true
 # 59712 -> 59797: undriven spectrum, exact-propagator free energy and uniform-B gates of skew streaming; resume-clock test keeps its single-mode seed.
 # 61102 -> 61434: run provenance.
 # 61434 -> 61599: NetCDF units.
-# 61599 -> 61619: VMEC geometry-request refusals and npol/relative-path defaults.
-baseline = 61619
+# 61599 -> 61749: recorded CFL margins.
+# 61749 -> 61769: VMEC geometry-request refusals and npol/relative-path defaults.
+baseline = 61769
 target = 35000
 
 [[line_budget_policy.counts]]
