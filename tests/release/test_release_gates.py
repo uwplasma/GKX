@@ -3,6 +3,7 @@
 from __future__ import annotations
 import re
 import tomllib
+from collections.abc import Callable
 from pathlib import Path
 import pytest
 
@@ -2046,6 +2047,8 @@ _RUN_TO_REQUIRED = {
     "examples/04_nonlinear_stellarator/case.toml": "t_max",
     "examples/05_kinetic_electrons/case.toml": "t_max",
     "examples/05_kinetic_electrons/case_stellarator.toml": "t_max",
+    # Fixed horizon: the heat flux is averaged over t = 200-400 by the reader.
+    "examples/15_mirror/case_nonlinear.toml": "t_max",
 }
 
 # Decks cleared to run under the default, with the measurement that cleared
@@ -2233,43 +2236,56 @@ human took, exactly as ``_RUN_TO_DEFAULT_CLEARED`` records a stop decision, and
 the gate's real work is that a new fixed_dt deck fails here until somebody
 measures it.
 
-Measurement protocol: build the deck's geometry, grid and params the way
-``_prepare_context`` does, sample the geometry onto ``grid.z`` with
-``ensure_flux_tube_geometry_data``, and evaluate
-
-    omega = _linear_frequency_bound(grid, geom, params, Nl, Nm,
-                                    include_diamagnetic_drive=False)
-    bound = resolve_cfl_fac(method, cfl_fac) * cfl / sum(omega)
-    margin = dt / bound
-
-``include_diamagnetic_drive=False`` is the convention the nonlinear adaptive
-step itself uses; the drive term is not a step-size constraint, and including it
-reports a margin the runtime never applies. Use the dt that actually runs: for a
-driver-promoted deck that is the promoted value, not the deck's own.
+Measurement protocol: the number is the ratio the runtime itself reports, so the
+table cannot drift from it. Build the deck's context through
+``gkx.workflows.nonlinear._prepare_context`` (which applies the deck's
+``[run]`` ``Nl``/``Nm`` and the per-species moment fallback, so a kinetic-electron
+deck is measured at the moment count it runs, not the one its ``[run]`` block
+names) and take ``_nonlinear_cfl_margin(cfg, ctx, Nl=Nl, Nm=Nm)[1]``, the second
+element of its result: dt / bound, with the bound taken from
+``resolve_nonlinear_cfl_fac`` (the deck's own ``cfl_fac`` when it sets one),
+``cfl`` and the no-diamagnetic-drive frequency sum. This is the "CFL margin"
+line the run prints and the value ``FIXED_DT_CFL_WARN_RATIO`` is compared with.
+Use the dt that actually runs: for a driver-promoted deck that is the promoted
+value, not the deck's own. An earlier version of this table was measured with
+``resolve_cfl_fac``, the ``[run]`` moment counts and the method default in place
+of the deck's ``cfl_fac``; it disagreed with the runtime by up to 2.8x.
 """
 
 # Measured dt / CFL-bound for each fixed_dt deck reaching the nonlinear runtime.
 _CFL_MARGIN_MEASURED: dict[str, float] = {
     "benchmarks/cases/miller_zonal_response.toml": 0.46,
-    "benchmarks/cases/w7x_zonal_response_vmec.toml": 0.65,
+    "benchmarks/cases/w7x_zonal_response_vmec.toml": 0.82,
     # Promoted: build_secondary_stage2_config replaces the deck's dt = 0.05 with
     # dt = 0.01 before the nonlinear stage, so the deck's own dt is the linear
     # seed stage's (0.65x the linear bound) and is not what this audit is about.
     "benchmarks/cases/secondary_slab.toml": 0.13,
-    "benchmarks/cases/cyclone_nonlinear_short.toml": 1.33,
+    "benchmarks/cases/cyclone_nonlinear_short.toml": 2.29,
     "benchmarks/cases/kbm_nonlinear.toml": 0.60,  # electrons (4, 48); 0.19 at (4, 8)
     "benchmarks/cases/kbm_nonlinear_seed.toml": 0.60,
     "benchmarks/cases/kbm_nonlinear_short.toml": 0.60,
     "benchmarks/cases/kbm_nonlinear_short_lockin.toml": 0.60,
-    "benchmarks/cases/kbm_nonlinear_t100.toml": 0.90,
-    "benchmarks/cases/kbm_nonlinear_t100_nx4ny8_dt9e4.toml": 0.65,
+    "benchmarks/cases/kbm_nonlinear_t100.toml": 2.54,
+    "benchmarks/cases/kbm_nonlinear_t100_nx4ny8_dt9e4.toml": 1.84,
 }
 
-# Decks over FIXED_DT_CFL_WARN_RATIO that ship anyway, and the failure each one
-# was measured to produce. This is debt, not clearance: empty it by fixing the
-# deck, not by moving the number. A deck may only sit here with evidence that
-# somebody ran it and saw what happens.
-_CFL_MARGIN_OVER_BOUND: dict[str, str] = {}
+# Decks over FIXED_DT_CFL_WARN_RATIO that ship anyway, and what each one was
+# measured to do. This is debt, not clearance: empty it by fixing the deck, not
+# by moving the number. A deck may only sit here with evidence that somebody
+# ran it and saw what happens. None of these three failed in the runs below
+# (offline CPU, float64, 2026-11-30); the first is the whole deck, the other two
+# are a short prefix, so the 100-time-unit horizon of those two is not cleared.
+_CFL_MARGIN_OVER_BOUND: dict[str, str] = {
+    "benchmarks/cases/cyclone_nonlinear_short.toml": (
+        "2.29x; the whole run (100 steps, t = 5) stays finite, Wg 1.5e-4 to 4.1e-4"
+    ),
+    "benchmarks/cases/kbm_nonlinear_t100.toml": (
+        "2.54x; first 600 steps (t = 0.74 of 100) finite, Wg bounded below 1.7e-16"
+    ),
+    "benchmarks/cases/kbm_nonlinear_t100_nx4ny8_dt9e4.toml": (
+        "1.84x; first 3000 steps (t = 2.7 of 100) finite, Wg bounded below 1.7e-16"
+    ),
+}
 
 # Decks reaching the nonlinear runtime that do not need a recorded margin,
 # and why. Adaptive runs recompute dt against this same bound every step, so
@@ -2281,6 +2297,7 @@ _CFL_MARGIN_NOT_APPLICABLE: dict[str, str] = dict.fromkeys(
         "examples/04_nonlinear_stellarator/case.toml",
         "examples/05_kinetic_electrons/case.toml",
         "examples/05_kinetic_electrons/case_stellarator.toml",
+        "examples/15_mirror/case_nonlinear.toml",
         "benchmarks/cases/circular_vmec_nonlinear.toml",
         "benchmarks/cases/etg_nonlinear.toml",
         "examples/03_nonlinear_tokamak/case_full.toml",
@@ -2310,53 +2327,184 @@ def _deck_uses_fixed_dt(relative: str) -> bool:
     return bool(cfg.time.fixed_dt)
 
 
+def _cfl_audit_problems(
+    reaches: set[str],
+    measured: dict[str, float],
+    not_applicable: dict[str, str],
+    over_bound: dict[str, str],
+    *,
+    fixed_dt: Callable[[str], bool],
+    warn_ratio: float,
+) -> list[str]:
+    """Everything wrong with the CFL margin tables, one message per problem."""
+
+    problems = []
+    audited = set(measured) | set(not_applicable)
+    if reaches - audited:
+        problems.append(
+            "these decks reach the nonlinear runtime and have no recorded CFL "
+            "margin. Measure dt / bound (see this module's protocol) and add them "
+            f"to _CFL_MARGIN_MEASURED: {sorted(reaches - audited)}"
+        )
+    if audited - reaches:
+        problems.append(
+            "these decks carry a CFL margin but no longer reach the nonlinear "
+            f"runtime; drop them from the audit: {sorted(audited - reaches)}"
+        )
+    for relative in sorted(measured):
+        if not fixed_dt(relative):
+            problems.append(
+                f"{relative} records a fixed-step CFL margin but sets "
+                "fixed_dt = false; the adaptive step recomputes the bound every "
+                "step, so move it to _CFL_MARGIN_NOT_APPLICABLE"
+            )
+    for relative, margin in sorted(measured.items()):
+        if margin <= warn_ratio:
+            if relative in over_bound:
+                problems.append(
+                    f"{relative} is recorded at {margin}x, under the "
+                    f"{warn_ratio}x warn ratio, but is still listed as "
+                    "over the bound; drop it from _CFL_MARGIN_OVER_BOUND"
+                )
+        elif relative not in over_bound:
+            problems.append(
+                f"{relative} runs at {margin}x its explicit CFL bound "
+                "with fixed_dt = true. Nothing reduces the step, so the trajectory "
+                "is expected to overflow. Reduce dt below the bound, or -- if it "
+                "ships broken on purpose -- record in _CFL_MARGIN_OVER_BOUND what "
+                "running it actually produces"
+            )
+    for relative in sorted(set(over_bound) - set(measured)):
+        problems.append(
+            f"{relative} is listed in _CFL_MARGIN_OVER_BOUND but has no recorded margin"
+        )
+    return problems
+
+
 def test_every_fixed_dt_nonlinear_deck_records_a_cfl_margin() -> None:
     """No fixed-step deck reaches the nonlinear runtime unmeasured."""
 
-    reaches, _unparseable = _decks_reaching_the_nonlinear_runtime()
-    audited = set(_CFL_MARGIN_MEASURED) | set(_CFL_MARGIN_NOT_APPLICABLE)
+    from gkx.solvers.time_explicit import FIXED_DT_CFL_WARN_RATIO
 
-    assert reaches - audited == set(), (
-        "these decks reach the nonlinear runtime and have no recorded CFL "
-        "margin. Measure dt / bound (see this module's protocol) and add them "
-        f"to _CFL_MARGIN_MEASURED: {sorted(reaches - audited)}"
-    )
-    assert audited - reaches == set(), (
-        "these decks carry a CFL margin but no longer reach the nonlinear "
-        f"runtime; drop them from the audit: {sorted(audited - reaches)}"
-    )
-    for relative in sorted(_CFL_MARGIN_MEASURED):
-        assert _deck_uses_fixed_dt(relative), (
-            f"{relative} records a fixed-step CFL margin but sets "
-            "fixed_dt = false; the adaptive step recomputes the bound every "
-            "step, so move it to _CFL_MARGIN_NOT_APPLICABLE"
+    reaches, _unparseable = _decks_reaching_the_nonlinear_runtime()
+    assert (
+        _cfl_audit_problems(
+            reaches,
+            _CFL_MARGIN_MEASURED,
+            _CFL_MARGIN_NOT_APPLICABLE,
+            _CFL_MARGIN_OVER_BOUND,
+            fixed_dt=_deck_uses_fixed_dt,
+            warn_ratio=FIXED_DT_CFL_WARN_RATIO,
         )
+        == []
+    )
 
 
 def test_recorded_cfl_margins_are_under_the_warn_ratio() -> None:
     """A deck over its CFL bound is a bug, and has to be named as one.
 
     This is the check that was missing. Both decks that shipped over their
-    bound would have failed here on the commit that introduced them.
+    bound would have failed here on the commit that introduced them. The same
+    function checks the tables of the test above; this one keeps the name.
     """
 
     from gkx.solvers.time_explicit import FIXED_DT_CFL_WARN_RATIO
 
-    for relative, margin in sorted(_CFL_MARGIN_MEASURED.items()):
-        if margin <= FIXED_DT_CFL_WARN_RATIO:
-            assert relative not in _CFL_MARGIN_OVER_BOUND, (
-                f"{relative} is recorded at {margin}x, under the "
-                f"{FIXED_DT_CFL_WARN_RATIO}x warn ratio, but is still listed as "
-                "over the bound; drop it from _CFL_MARGIN_OVER_BOUND"
-            )
-            continue
-        assert relative in _CFL_MARGIN_OVER_BOUND, (
-            f"{relative} runs at {margin}x its explicit CFL bound with "
-            "fixed_dt = true. Nothing reduces the step, so the trajectory is "
-            "expected to overflow. Reduce dt below the bound, or -- if it "
-            "ships broken on purpose -- record in _CFL_MARGIN_OVER_BOUND what "
-            "running it actually produces"
-        )
+    over = {
+        relative
+        for relative, margin in _CFL_MARGIN_MEASURED.items()
+        if margin > FIXED_DT_CFL_WARN_RATIO
+    }
+    assert over == set(_CFL_MARGIN_OVER_BOUND)
+
+
+@pytest.mark.parametrize(
+    ("measured", "reaches", "over", "fixed", "expect"),
+    [
+        ({"a": 0.5}, {"a"}, {}, True, None),
+        # A new deck with no entry: the message says what to do.
+        ({}, {"a"}, {}, True, "Measure dt / bound"),
+        # An entry for a deck that no longer exists.
+        ({"a": 0.5}, set(), {}, True, "drop them from the audit"),
+        # An adaptive deck does not belong in the fixed-step table.
+        ({"a": 0.5}, {"a"}, {}, False, "move it to _CFL_MARGIN_NOT_APPLICABLE"),
+        # Over the warn ratio and not listed: fail; exactly at the ratio: pass.
+        ({"a": 1.51}, {"a"}, {}, True, "Reduce dt below the bound"),
+        ({"a": 1.5}, {"a"}, {}, True, None),
+        ({"a": 1.51}, {"a"}, {"a": "ran"}, True, None),
+        # Listed as debt but no longer over the ratio: drop it.
+        ({"a": 1.5}, {"a"}, {"a": "ran"}, True, "drop it from _CFL_MARGIN_OVER_BOUND"),
+        ({"a": 0.5}, {"a"}, {"b": "ran"}, True, "has no recorded margin"),
+    ],
+)
+def test_cfl_audit_tables_fail_with_a_message_that_says_what_to_do(
+    measured, reaches, over, fixed, expect
+) -> None:
+    problems = _cfl_audit_problems(
+        reaches,
+        measured,
+        {},
+        over,
+        fixed_dt=lambda _relative: fixed,
+        warn_ratio=1.5,
+    )
+    if expect is None:
+        assert problems == []
+    else:
+        assert len(problems) == 1 and expect in problems[0]
+
+
+# The recorded margins of decks that need no equilibrium file, recomputed from the
+# runtime's own function. A deck whose dt is replaced by a driver before the run
+# is measured at the replaced dt (the same as the table's comment says).
+_CFL_MARGIN_RECOMPUTED_DT: dict[str, float | None] = {
+    "benchmarks/cases/miller_zonal_response.toml": None,
+    "benchmarks/cases/secondary_slab.toml": 0.01,
+    "benchmarks/cases/cyclone_nonlinear_short.toml": None,
+    "benchmarks/cases/kbm_nonlinear.toml": None,
+    "benchmarks/cases/kbm_nonlinear_t100.toml": None,
+    "benchmarks/cases/kbm_nonlinear_t100_nx4ny8_dt9e4.toml": None,
+}
+
+
+@pytest.mark.parametrize("relative", sorted(_CFL_MARGIN_RECOMPUTED_DT))
+def test_recorded_cfl_margin_equals_the_runtime_margin(
+    relative: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The table holds the number the run prints, to its two recorded decimals.
+
+    Decks that need an equilibrium file (the W7-X zonal benchmark) stay
+    hand-recorded: a clean checkout has no wout. The other decks build their
+    context in well under a second. A drift larger than the rounding of the
+    recorded value (0.005) fails, whatever moved it: the deck, the moment-count
+    fallback, the CFL factor or the end absorber.
+    """
+
+    import gkx.workflows.nonlinear as workflow
+    from gkx.workflows.runtime.startup import _resolve_runtime_hl_dims
+    from gkx.workflows.runtime.toml import load_runtime_from_toml
+
+    cfg, _raw = load_runtime_from_toml(RUN_TO_REPO_ROOT / relative)
+    cfg, nl, nm = _resolve_runtime_hl_dims(cfg, Nl=None, Nm=None, nonlinear=True)
+    seen: list[float] = []
+
+    def record(cfg, ctx, *, Nl, Nm, status):
+        margin = workflow._nonlinear_cfl_margin(cfg, ctx, Nl=Nl, Nm=Nm)
+        assert margin is not None
+        seen.append(margin[1])
+
+    monkeypatch.setattr(workflow, "_report_nonlinear_cfl_margin", record)
+    workflow._prepare_context(
+        cfg,
+        ky_target=cfg.run.ky or 0.3,
+        kx_target=cfg.run.kx,
+        Nl=nl,
+        Nm=nm,
+        dt=_CFL_MARGIN_RECOMPUTED_DT[relative],
+        steps=1,
+        status=lambda _message: None,
+    )
+    assert seen == [pytest.approx(_CFL_MARGIN_MEASURED[relative], abs=0.0051)]
 
 
 def test_the_cfl_warn_ratio_sits_between_the_measured_good_and_bad_decks() -> None:
@@ -2365,6 +2513,11 @@ def test_the_cfl_warn_ratio_sits_between_the_measured_good_and_bad_decks() -> No
     1.33x runs clean for 500 steps; 1.60x produced the W7-X zonal NaN trace.
     A threshold outside that gap either misses a known failure or fires on a
     deck known to be fine, so moving it needs new measurements, not an edit.
+    Both numbers were taken with the earlier ``resolve_cfl_fac`` protocol, not
+    the runtime's ratio the threshold is compared with; the runtime reports the
+    1.33x deck (cyclone_nonlinear_short) as 2.29x and it still runs clean, so
+    the gap has to be re-measured in the runtime's convention before it is
+    relied on.
     """
 
     from gkx.solvers.time_explicit import FIXED_DT_CFL_WARN_RATIO

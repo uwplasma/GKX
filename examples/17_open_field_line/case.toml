@@ -54,6 +54,6 @@ hyperdiffusion = 0.0
 
 [run]
 ky = 0.05  # k_y rho_i
-Nl = 1  # Laguerre moments (v_perp)
+Nl = 2  # Laguerre moments (v_perp); the outflow test needs none, the ITG minimum is 2
 Nm = 32  # Hermite moments (v_par)
 solver = "time"

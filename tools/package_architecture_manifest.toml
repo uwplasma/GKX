@@ -70,7 +70,7 @@ recursive = true
 # 29 -> 40: one test file per verification step of the plan's packages 1 and 2 (target raised by the owner).
 # 40 -> 41: test_open_boundary.py, exact-outflow checks of boundary = "open".
 # 41 -> 40: the open-boundary tests folded into test_operator_kernels.py.
-baseline = 40
+baseline = 41
 target = 40
 
 [[topology_policy.counts]]
@@ -165,7 +165,7 @@ path = "config.py"
 # 1225 -> 1229: geometry.mirror_ratio and its load-time check.
 # 1229 -> 1241: grid.boundary validated; boundary = "open" refusals at load.
 # 1241 -> 1247: grid.open_wall and grid.sheath_lambda (linearised conducting sheath).
-baseline_lines = 1247
+baseline_lines = 1259
 target_lines = 1200
 reason = "Each deck dataclass checks its own values at construction, so the load-time checks sit beside the fields they check."
 
@@ -221,7 +221,8 @@ path = "artifacts/nonlinear_netcdf.py"
 # 1183 -> 1185: restart files keep the run's precision.
 # 1185 -> 1189: rejected steps and chain residual.
 # 1189 -> 1196: restart controller state.
-baseline_lines = 1196
+# 1196 -> 1200: NetCDF units.
+baseline_lines = 1200
 target_lines = 1000
 reason = "One NetCDF schema owner keeps dimensions, geometry, diagnostics, restart, and final-field variables consistent; reduce helper repetition without splitting the schema again."
 
@@ -335,9 +336,11 @@ recursive = true
 # 71600 -> 71621: checkpoints in memory.
 # 71439 -> 71469: write_geometry_netcdf, a sampled line for geometry_file.
 # 71252 -> 71285: skew-symmetric streaming derivative in every streaming path; chain-layout post factor.
+# 71684 -> 71817: run provenance.
+# 71817 -> 72008: NetCDF units.
 # 71439 -> 71623: boundary = "open", characteristic streaming between absorbing walls; open-line CFL bound.
 # 71869 -> 72055: grid.open_wall = "sheath", the linearised conducting sheath; wall_fluxes end-loss diagnostic.
-baseline = 72055
+baseline = 72564
 target = 45000
 
 [[line_budget_policy.counts]]
@@ -376,9 +379,18 @@ recursive = true
 # 60781 -> 60940: checkpoints in memory.
 # 60298 -> 60375: a written mirror line run from geometry_file; example 16 smoke, its drive-free spectrum and deck list; deck hypercollision exponent in the mirror tests.
 # 59712 -> 59797: undriven spectrum, exact-propagator free energy and uniform-B gates of skew streaming; resume-clock test keeps its single-mode seed.
+# 61102 -> 61434: run provenance.
+# 61434 -> 61599: NetCDF units.
+# 61599 -> 61749: recorded CFL margins.
+# 61749 -> 62017: reference tables.
+# 62017 -> 62900: operator moment equations test.
+# 62900 -> 63147: collision frequency test.
+# 63147 -> 63424: ETG-ITG isomorphism test.
+# 63424 -> 63915: stepper order test.
+# 61749 -> 61753: example 15 nonlinear deck in the default-stepper, run_to and CFL deck audits.
 # 60298 -> 60679: test_open_boundary.py, exact outflow, convergence, ion-acoustic exit, refusals, interior RHS at variable |B|; ion-acoustic reflection measured against a three-times longer line; example 17 smoke entry.
 # 61483 -> 61757: sheath checks: floating drop and partial node, cut-Maxwellian current (Shi E.23), electron reflection, sheath interchange, conducting-wall mode, refusals and wall fluxes; open mirror trapped fraction; example 18 smoke.
-baseline = 61757
+baseline = 64955
 target = 35000
 
 [[line_budget_policy.counts]]

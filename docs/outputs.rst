@@ -166,6 +166,178 @@ inspection and comparison:
 - particle moments such as ``ParticleDensity``, ``ParticleUpar``,
   ``ParticleUperp``, ``ParticleTemp``
 
+Units of every variable
+^^^^^^^^^^^^^^^^^^^^^^^
+
+Every variable of ``*.out.nc`` and ``*.big.nc`` carries a ``units`` attribute.
+The units are those of :doc:`normalization`: times in ``a/v_ti``, wave numbers
+and lengths in ``rho_i``, fluxes in gyro-Bohm units
+(``Q_gB = n_ref T_ref v_ti (rho_i/a)^2``, ``Gamma_gB = n_ref v_ti (rho_i/a)^2``),
+the energy density ``W_gB = n_ref T_ref rho_*^2``, and the fields and moments
+in the ``rho_*`` scaling of the delta-f. ``1`` is a pure number: a count, a
+flag, or a quantity already divided by its reference (the geometry arrays carry
+the ``L_ref`` and ``B_ref`` factors). ``Rplot`` and ``Zplot``, written only for
+VMEC geometry, are in metres. The attribute is added only; names, dtypes and
+the restart file are unchanged. The table below is the source
+``gkx.artifacts.spectral_layout.NETCDF_UNITS``, and a test keeps the two equal.
+
+.. csv-table:: Units by variable name
+   :header: "Variable", "Units"
+   :widths: 60, 40
+
+   "``ny``","``1``"
+   "``nx``","``1``"
+   "``ntheta``","``1``"
+   "``nhermite``","``1``"
+   "``nlaguerre``","``1``"
+   "``nspecies``","``1``"
+   "``nperiod``","``1``"
+   "``debug``","``1``"
+   "``code_info``","``1``"
+   "``nfp``","``1``"
+   "``igeo``","``1``"
+   "``slab``","``1``"
+   "``const_curv``","``1``"
+   "``geofile_dum``","``1``"
+   "``zero_shat``","``1``"
+   "``time``","``a/v_ti``"
+   "``kx``","``1/rho_i``"
+   "``ky``","``1/rho_i``"
+   "``kz``","``1``"
+   "``x``","``rho_i``"
+   "``y``","``rho_i``"
+   "``theta``","``1``"
+   "``dt_t``","``a/v_ti``"
+   "``bmag``","``1``"
+   "``bgrad``","``1``"
+   "``gbdrift``","``1``"
+   "``gbdrift0``","``1``"
+   "``cvdrift``","``1``"
+   "``cvdrift0``","``1``"
+   "``gds2``","``1``"
+   "``gds21``","``1``"
+   "``gds22``","``1``"
+   "``grho``","``1``"
+   "``jacobian``","``1``"
+   "``gradpar``","``1``"
+   "``q``","``1``"
+   "``shat``","``1``"
+   "``shift``","``1``"
+   "``rmaj``","``1``"
+   "``aminor``","``1``"
+   "``kxfac``","``1``"
+   "``drhodpsi``","``1``"
+   "``theta_scale``","``1``"
+   "``alpha``","``1``"
+   "``zeta_center``","``1``"
+   "``zeta_plot``","``1``"
+   "``Rmaj``","``1``"
+   "``eps``","``1``"
+   "``kappa``","``1``"
+   "``kappa_prime``","``1``"
+   "``tri``","``1``"
+   "``tri_prime``","``1``"
+   "``beta``","``1``"
+   "``B_ref``","``1``"
+   "``a_ref``","``1``"
+   "``grhoavg``","``1``"
+   "``surfarea``","``1``"
+   "``Rplot``","``m``"
+   "``Zplot``","``m``"
+   "``Phi``","``rho_* T_ref/e``"
+   "``PhiXY``","``rho_* T_ref/e``"
+   "``Phi_zonal_mode_kxt``","``rho_* T_ref/e``"
+   "``Phi_zonal_line_kxt``","``rho_* T_ref/e``"
+   "``Phi2_t``","``(rho_* T_ref/e)^2``"
+   "``Phi2_kxt``","``(rho_* T_ref/e)^2``"
+   "``Phi2_kyt``","``(rho_* T_ref/e)^2``"
+   "``Phi2_kxkyt``","``(rho_* T_ref/e)^2``"
+   "``Phi2_zt``","``(rho_* T_ref/e)^2``"
+   "``Phi2_zonal_t``","``(rho_* T_ref/e)^2``"
+   "``Phi2_zonal_kxt``","``(rho_* T_ref/e)^2``"
+   "``Phi2_zonal_zt``","``(rho_* T_ref/e)^2``"
+   "``Apar``","``rho_* rho_ref B_ref``"
+   "``AparXY``","``rho_* rho_ref B_ref``"
+   "``Bpar``","``rho_* B(z)``"
+   "``BparXY``","``rho_* B(z)``"
+   "``Wg_st``","``W_gB``"
+   "``Wg_kxst``","``W_gB``"
+   "``Wg_kyst``","``W_gB``"
+   "``Wg_kxkyst``","``W_gB``"
+   "``Wg_zst``","``W_gB``"
+   "``Wphi_st``","``W_gB``"
+   "``Wphi_kxst``","``W_gB``"
+   "``Wphi_kyst``","``W_gB``"
+   "``Wphi_kxkyst``","``W_gB``"
+   "``Wphi_zst``","``W_gB``"
+   "``Wapar_st``","``W_gB``"
+   "``Wapar_kxst``","``W_gB``"
+   "``Wapar_kyst``","``W_gB``"
+   "``Wapar_kxkyst``","``W_gB``"
+   "``Wapar_zst``","``W_gB``"
+   "``Wg_lmst``","``W_gB``"
+   "``HeatFlux_st``","``Q_gB``"
+   "``HeatFlux_kxst``","``Q_gB``"
+   "``HeatFlux_kyst``","``Q_gB``"
+   "``HeatFlux_kxkyst``","``Q_gB``"
+   "``HeatFlux_zst``","``Q_gB``"
+   "``HeatFluxES_st``","``Q_gB``"
+   "``HeatFluxES_kxst``","``Q_gB``"
+   "``HeatFluxES_kyst``","``Q_gB``"
+   "``HeatFluxES_kxkyst``","``Q_gB``"
+   "``HeatFluxES_zst``","``Q_gB``"
+   "``HeatFluxApar_st``","``Q_gB``"
+   "``HeatFluxApar_kxst``","``Q_gB``"
+   "``HeatFluxApar_kyst``","``Q_gB``"
+   "``HeatFluxApar_kxkyst``","``Q_gB``"
+   "``HeatFluxApar_zst``","``Q_gB``"
+   "``HeatFluxBpar_st``","``Q_gB``"
+   "``HeatFluxBpar_kxst``","``Q_gB``"
+   "``HeatFluxBpar_kyst``","``Q_gB``"
+   "``HeatFluxBpar_kxkyst``","``Q_gB``"
+   "``HeatFluxBpar_zst``","``Q_gB``"
+   "``ParticleFlux_st``","``Gamma_gB``"
+   "``ParticleFlux_kxst``","``Gamma_gB``"
+   "``ParticleFlux_kyst``","``Gamma_gB``"
+   "``ParticleFlux_kxkyst``","``Gamma_gB``"
+   "``ParticleFlux_zst``","``Gamma_gB``"
+   "``ParticleFluxES_st``","``Gamma_gB``"
+   "``ParticleFluxES_kxst``","``Gamma_gB``"
+   "``ParticleFluxES_kyst``","``Gamma_gB``"
+   "``ParticleFluxES_kxkyst``","``Gamma_gB``"
+   "``ParticleFluxES_zst``","``Gamma_gB``"
+   "``ParticleFluxApar_st``","``Gamma_gB``"
+   "``ParticleFluxApar_kxst``","``Gamma_gB``"
+   "``ParticleFluxApar_kyst``","``Gamma_gB``"
+   "``ParticleFluxApar_kxkyst``","``Gamma_gB``"
+   "``ParticleFluxApar_zst``","``Gamma_gB``"
+   "``ParticleFluxBpar_st``","``Gamma_gB``"
+   "``ParticleFluxBpar_kxst``","``Gamma_gB``"
+   "``ParticleFluxBpar_kyst``","``Gamma_gB``"
+   "``ParticleFluxBpar_kxkyst``","``Gamma_gB``"
+   "``ParticleFluxBpar_zst``","``Gamma_gB``"
+   "``TurbulentHeating_st``","``W_gB v_ti/a``"
+   "``TurbulentHeating_kxst``","``W_gB v_ti/a``"
+   "``TurbulentHeating_kyst``","``W_gB v_ti/a``"
+   "``TurbulentHeating_kxkyst``","``W_gB v_ti/a``"
+   "``TurbulentHeating_zst``","``W_gB v_ti/a``"
+   "``Density``","``rho_* n_s``"
+   "``DensityXY``","``rho_* n_s``"
+   "``ParticleDensity``","``rho_* n_s``"
+   "``ParticleDensityXY``","``rho_* n_s``"
+   "``Upar``","``rho_* v_ts``"
+   "``UparXY``","``rho_* v_ts``"
+   "``ParticleUpar``","``rho_* v_ts``"
+   "``ParticleUparXY``","``rho_* v_ts``"
+   "``ParticleUperp``","``rho_* v_ts``"
+   "``ParticleUperpXY``","``rho_* v_ts``"
+   "``Tpar``","``rho_* T_s``"
+   "``TparXY``","``rho_* T_s``"
+   "``Tperp``","``rho_* T_s``"
+   "``TperpXY``","``rho_* T_s``"
+   "``ParticleTemp``","``rho_* T_s``"
+   "``ParticleTempXY``","``rho_* T_s``"
+
 ``*.restart.nc``
 ^^^^^^^^^^^^^^^^
 
@@ -267,6 +439,19 @@ which is where the measured saturation window and ``<Q> +/- SEM`` are recorded
 in machine-readable form. ``gkx plot`` reads it back, so a re-plot shades the
 same window the run reported rather than falling back to the second half of
 the trace.
+
+``gkx run`` also writes the deck as it ran, with flag overrides folded in, to
+``<base>.resolved.toml``; rerunning it (with ``--out`` set elsewhere) gives the
+same physics values bit for bit on CPU. The summary's ``provenance`` block, and
+the root attributes of ``<base>.out.nc``, record the GKX, JAX, jaxlib and
+SOLVAX versions, ``jax_enable_x64``, the device kind and count, the command
+line (shell-quoted, home directory written ``~``, ``--set`` values as typed, so
+do not pass a secret there), the wall time of this call (all checkpoint chunks
+of it) and ``os.getloadavg()`` (absent where the platform has none). Neither
+the user name nor the host name is recorded, but the resolved deck holds
+absolute paths. A rerun into the same folder, or a restart, overwrites the
+resolved deck and the attributes with those of the latest call. The command,
+wall time and load differ between two runs of the same deck.
 
 To re-render a saved bundle later, or to look at a GX run with the same
 command:
