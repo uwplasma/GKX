@@ -170,7 +170,8 @@ reason = "Each deck dataclass checks its own values at construction, so the load
 [[complexity_policy.exceptions]]
 path = "operators/linear/cache_builder.py"
 # 1200 -> 1201: the open-line cache mark and its refusals (open_boundary.open_cache).
-baseline_lines = 1201
+# 1201 -> 1202: the mirror coefficient comes from the streaming derivative (skew_mirror_bgrad).
+baseline_lines = 1202
 target_lines = 1200
 reason = "The cache builder resolves the parallel boundary once, so the open-line mark sits beside the twist-shift policy."
 
