@@ -248,5 +248,4 @@ Figure generation
 
 .. code-block:: bash
 
-   # make_benchmark_atlas.py was removed from scripts/; recover it with
-   git show df2953026:scripts/artifacts/make_benchmark_atlas.py > make_benchmark_atlas.py
+   python docs/figures/four_code_comparison.py   # redraws the figures from the JSON beside it

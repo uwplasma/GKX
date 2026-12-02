@@ -81,8 +81,6 @@ lanes:
 
    # CASE at the top of the script selects the deck
    python examples/12_restart_and_analysis/run.py
-   python scripts/benchmark.py linear_benchmark etg --outdir tools_out/etg
-   python scripts/benchmark.py linear_benchmark kbm --outdir tools_out
 
    gkx run-runtime-linear \
      --config examples/08_quasilinear/case_full.toml \
@@ -121,22 +119,22 @@ the package helpers:
 .. code-block:: python
 
    import jax.numpy as jnp
-   import gkx as sgk
+   import gkx
 
    ky = jnp.asarray([0.1, 0.2, 0.3, 0.4])
-   chunks = sgk.ky_scan_batches(ky, n_batches=2)
-   values = sgk.batch_map(
+   chunks = gkx.ky_scan_batches(ky, n_batches=2)
+   values = gkx.batch_map(
        lambda x: {"gamma": x, "ql_weight": x**2},
        ky,
        batch_size=2,
    )
 
 For file-backed calibration and uncertainty workflows that are independent but
-not JAX-array ``vmap`` workloads, use ``sgk.independent_map``:
+not JAX-array ``vmap`` workloads, use ``gkx.independent_map``:
 
 .. code-block:: python
 
-   rows = sgk.independent_map(
+   rows = gkx.independent_map(
        lambda case: {"case": case, "score": len(case)},
        ["cyclone", "hsx", "w7x"],
        workers=2,

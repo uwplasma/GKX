@@ -107,8 +107,8 @@ References
    gyrokinetic simulations," Journal of Physics: Conference Series 775,
    012009 (2016). `DOI <https://doi.org/10.1088/1742-6596/775/1/012009>`__.
 
-.. [GENE] F. Jenko et al., "The GENE code," Journal of Computational Physics
-   230, 6979 (2011). `DOI <https://doi.org/10.1016/j.jcp.2011.05.034>`__.
+.. [GENE] T. Görler et al., "The global version of the gyrokinetic turbulence code
+   GENE," Journal of Computational Physics 230, 7053 (2011). `DOI <https://doi.org/10.1016/j.jcp.2011.05.034>`__.
 
 .. [Stephens21] C. D. Stephens et al., "Quasilinear gyrokinetic theory: A
    derivation of QuaLiKiz," Journal of Plasma Physics 87, 905870409 (2021).
