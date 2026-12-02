@@ -113,8 +113,8 @@ Opt-in parity gates skip unless their environment variable is set:
 Tests that need an equilibrium, an optional package or a device count skip
 with the reason, and every CI pytest step lists them (``PYTEST_ADDOPTS=-rs``).
 Wide shard 5 solves the QHS and QI wouts of ``examples/vmec`` with ``vmex``
-(cached on the two input files), so the stellarator cases of the
-adaptive-eigensolver gate run in CI. Still skipped in CI: the DESC and GVEC
+(cached on the two input files) and the adaptive-eigensolver job restores
+that cache, so the stellarator cases of the adaptive-eigensolver gate run in both. Still skipped in CI: the DESC and GVEC
 conversions (neither package is installed), the example scripts that need
 ``vmex`` or the wouts, the GPU parity test, the multi-device tests outside shard 4,
 and the opt-in gates above.
