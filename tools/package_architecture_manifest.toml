@@ -405,7 +405,7 @@ recursive = true
 # 61749 -> 61793: z-constant stationarity and linked zonal-row spectrum test; summed-ky FD step.
 # 64344 -> 64397: linked nonlinear box free-energy conservation test with zonal content.
 # 64987 -> 65008: sheath interchange against eq. E.39 where it holds; wall-discharge CFL bound test; sheath decks on the controller.
-baseline = 65116
+baseline = 65118
 target = 35000
 
 [[line_budget_policy.counts]]
