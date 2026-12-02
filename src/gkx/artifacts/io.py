@@ -3,8 +3,12 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, replace
+from importlib import metadata
 import json
 import math
+import os
+import shlex
+import sys
 from pathlib import Path
 from typing import Any
 
@@ -21,6 +25,7 @@ from gkx.artifacts.spectral_layout import (
     _require_netcdf4,
     _validate_netcdf_schema_version,
 )
+from gkx._version import __version__
 from gkx.core_ky_layout import (
     FULL,
     HALF,
@@ -65,6 +70,96 @@ def _netcdf_bundle_base(path: Path) -> Path:
             return path.with_name(name[: -len(suffix)])
     if path.suffix.lower() == ".nc":
         return path.with_suffix("")
+    return path
+
+
+# Keys that differ between two runs of the same deck; an identity comparison
+# of the physics values leaves them out.
+VOLATILE_PROVENANCE_KEYS = ("command", "wall_seconds", "loadavg")
+
+
+def _package_version(name: str) -> str:
+    try:
+        return metadata.version(name)
+    except metadata.PackageNotFoundError:
+        return "not installed"
+
+
+def _loadavg() -> list[float] | None:
+    try:
+        return [float(v) for v in os.getloadavg()]
+    except (AttributeError, OSError):  # Windows has no load average
+        return None
+
+
+def run_provenance(wall_seconds: float | None = None) -> dict[str, Any]:
+    """Software, device and call record of one run.
+
+    No user name, host name or e-mail is recorded, and the home directory is
+    written ``~`` in the command line.
+    """
+
+    import jax
+
+    home = str(Path.home())
+    mask = home not in ("", "/")  # HOME=/ would turn every slash into "~"
+    argv = [
+        Path(sys.argv[0]).name,
+        *(a.replace(home, "~") if mask else a for a in sys.argv[1:]),
+    ]
+    devices = jax.devices()
+    return {
+        "gkx_version": __version__,
+        "jax_version": jax.__version__,
+        "jaxlib_version": _package_version("jaxlib"),
+        "solvax_version": _package_version("solvax"),
+        "jax_enable_x64": bool(jax.config.read("jax_enable_x64")),
+        "device_kind": str(devices[0].device_kind),
+        "device_count": len(devices),
+        "command": shlex.join(argv),
+        "wall_seconds": None if wall_seconds is None else float(wall_seconds),
+        "loadavg": _loadavg(),
+    }
+
+
+def write_provenance_attributes(
+    out_nc_path: str | Path, provenance: dict[str, Any]
+) -> None:
+    """Record the provenance block as root attributes of a NetCDF file."""
+
+    from netCDF4 import Dataset
+
+    with Dataset(out_nc_path, "a") as root:
+        for key, value in provenance.items():
+            if value is not None:
+                root.setncattr(key, int(value) if isinstance(value, bool) else value)
+
+
+def write_resolved_deck(
+    data: dict[str, Any], *, config: str | Path, base: Path
+) -> Path | None:
+    """Write the deck as run (flag overrides folded in) to ``<base>.resolved.toml``.
+
+    Returns ``None`` when ``config`` already is the resolved deck of the
+    equilibrium shorthand, which wrote it first.
+    """
+
+    from gkx.config import deck_text
+
+    if Path(config).resolve() == Path(f"{base}.toml").resolve():
+        return None
+    path = Path(f"{base}.resolved.toml")
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(
+        deck_text(
+            data,
+            header=(
+                "# Resolved GKX input of this run.",
+                "# Rerun with: gkx run --config <this file>",
+            ),
+        ),
+        encoding="utf-8",
+    )
     return path
 
 
@@ -614,6 +709,7 @@ def _nonlinear_summary(result: Any) -> dict[str, Any]:
     saturation = getattr(result, "saturation", None)
     if saturation is not None:
         payload["saturation"] = saturation
+    payload["provenance"] = run_provenance(getattr(result, "wall_seconds", None))
     return payload
 
 
