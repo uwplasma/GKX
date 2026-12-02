@@ -371,7 +371,8 @@ recursive = true
 # 62900 -> 63147: collision frequency test.
 # 63147 -> 63424: ETG-ITG isomorphism test.
 # 63424 -> 63915: stepper order test.
-baseline = 63915
+# 63915 -> 64149: kinetic-electron linear gate.
+baseline = 64149
 target = 35000
 
 [[line_budget_policy.counts]]
