@@ -8,8 +8,8 @@ and exact derivatives. Start with :doc:`quickstart` and :doc:`tutorials`;
 what is and is not claimed; :doc:`design` explains why the code is built this
 way; :doc:`validation` holds the evidence.
 
-.. figure:: _static/readme/readme_linear.png
-   :alt: Linear growth rates, frequencies and an eigenfunction against GX
+.. figure:: _static/tokamak_turbulence.webp
+   :alt: Cyclone ITG turbulence from linear growth to saturation: the potential on a cut-open tokamak flux surface and at the outboard midplane, above the ion heat flux
    :width: 100%
 
 .. toctree::

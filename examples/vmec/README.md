@@ -1,4 +1,4 @@
-# VMEX Geometry Inputs
+# VMEX geometry inputs
 
 This directory contains small VMEC input decks copied from the `vmex`
 example set so GKX examples can be run from a normal clone without

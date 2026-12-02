@@ -50,7 +50,7 @@ Workflow
 ``scan``
    ``gkx.runtime.run_runtime_scan``: a linear :math:`k_y` scan.
 ``plot``
-   ``gkx.artifacts.plotting.plot``: returns ``(Figure, axes)`` for a linear,
+   ``gkx.workflows.runtime.results.plot``: returns ``(Figure, axes)`` for a linear,
    scan, or nonlinear result, and neither saves nor shows the figure.
 ``prepare``
    ``gkx.api.prepared.prepare_simulation``: validates the case and returns a
@@ -58,7 +58,8 @@ Workflow
 
 When the deck has no ``[run]`` table and no ``Nl``/``Nm`` argument is given,
 ``(Nl, Nm)`` defaults to (12, 24) for a linear case and (4, 8) for a nonlinear
-case, the same fallback the runtime and the CLI use.
+case, the same fallback the runtime and the CLI use; a deck with kinetic
+electrons gets per-species counts instead (:ref:`per-species-moments`).
 
 Prepared simulations
 --------------------
@@ -820,8 +821,8 @@ Solver Objective Core
 .. automodule:: gkx.objectives.core
    :members:
 
-VMEC-JAX Transport Objective
-----------------------------
+VMEX Transport Objective
+------------------------
 
 .. automodule:: gkx.objectives.vmec_transport
    :members:

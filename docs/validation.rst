@@ -446,6 +446,14 @@ of the converged GKX ``landau`` value 0.2587 and 3% below GS2. Its field part wi
 ``exact_conservation_tp`` aborts at start-up on two ranks in this build (``free(): invalid
 pointer``); the field part alone runs.
 
+.. figure:: _static/collision_operators.png
+   :alt: Collisional trapped-electron mode growth rate against collisionality for the GKX landau, sugama, improved_sugama and lenard_bernstein operators, GS2 and stella
+   :width: 100%
+
+   Growth rate at :math:`k_y\rho_i=0.3` against :math:`\nu` for the four GKX
+   operators at :math:`(N_l,N_m)=(4,16)`, GS2 and stella
+   (``python docs/figures/collision_operators.py``).
+
 What the comparison supports. Collisions lower the growth rate in all three
 codes by the same order, and with the Landau-like models the absolute
 collisional rate agrees across codes to 3% (GKX 0.2587, stella's Fokker-Planck
@@ -576,8 +584,8 @@ the published model and analysis protocol before interpreting agreement.
 Comparison with GX, GS2 and stella
 ----------------------------------
 
-The three comparison figures in the README plot GKX, GX, GS2 and stella on the
-same flux-tube problems.
+The README's linear and speed figures and the heat-flux traces below plot GKX,
+GX, GS2 and stella on the same flux-tube problems.
 ``docs/figures/four_code_comparison.json`` holds every plotted value, and
 ``python docs/figures/four_code_comparison.py`` redraws the figures from it.
 The raw runs are not scripted in the repository. The GKX decks are in
@@ -682,6 +690,12 @@ not measurements. Both codes reproduce the first peak and the relaxation that
 follows. The stella mean over ``t = 104 .. 140`` is 6.1 +- 0.8 (GKX 7.3, GX 6.7
 over the same interval) but spans five autocorrelation times, and GS2 has not
 left the relaxation. The heat flux uses the same estimator for every code.
+
+.. figure:: _static/four_code_traces.png
+   :alt: Nonlinear Cyclone heat flux against time for GKX, GX, GS2 and stella
+   :width: 100%
+
+   Nonlinear Cyclone ion heat flux against time for the four codes.
 
 Speed benchmark deck. ``benchmarks/cases/cyclone_nonlinear_t400.toml``
 (64x64x24, ``(Nl, Nm) = (4, 8)``) measures speed; it is not a converged

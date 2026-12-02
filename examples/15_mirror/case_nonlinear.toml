@@ -1,0 +1,65 @@
+schema_version = 1
+
+# Nonlinear ion-temperature-gradient turbulence in the mirror cell of case.toml:
+# mirror ratio 4, a/L_T = 6, kinetic ions, adiabatic electrons, periodic in z.
+# The interchange and the higher-k_y branch (gamma up to 0.33 near k_y rho_i = 1.4)
+# grow from noise and saturate by t ~ 100. Ion-ion collisions (nu = 0.05) damp the
+# zonal flow; without them it keeps growing at the box scale and the heat flux
+# drifts. Q_i over t = 200-400 (one seed, block standard error): 16.5 +- 1.5; with
+# Lx and Nx doubled 14.7 +- 1.0; with the CFL step halved 13.7 +- 2.7. Over
+# t = 150-300 (Nl, Nm) = (6, 12) gives 9.9 +- 1.8 against 18.6 +- 2.0 here, and the
+# zonal flow peaks at the box scale: an illustrative resolution, not a converged
+# one. About 7 minutes on a laptop CPU.
+# Starts from examples/common_input.toml: the species, geometry, grid, resolution and horizon
+# below are the case; a departure from its stepper or end-damping choice has its own comment.
+
+[[species]]
+name = "ion"
+tprim = 6.0  # a/L_Ti
+fprim = 0.0  # a/L_n
+nu = 0.05  # ion-ion collision frequency, v_ti/a; damps the zonal flow
+
+[grid]
+Nx = 48  # radial points = kx modes, spacing 2 pi/Lx = 0.2
+Ny = 48  # binormal points: 16 ky rows 0 to 3.0 in steps of 0.2
+Nz = 16  # unused while ntheta is set
+Lx = 31.4159  # radial box length in rho_i
+boundary = "periodic"  # one mirror cell, periodic in z; s_hat = 0, so nothing is linked
+y0 = 5.0  # ky spacing 1/y0 = 0.2
+ntheta = 16  # points along the cell
+nperiod = 1  # one cell, z/z0 from -pi to pi
+
+[time]
+# Off: a periodic cell has no ends to damp. No dt or method: the CFL controller
+# picks the step and the stepper (auto).
+damp_ends_rate = 0.0
+t_max = 400.0  # end time in a/v_ti
+run_to = "t_max"  # a fixed horizon; the heat flux is averaged over t = 200-400
+
+[geometry]
+model = "mirror"
+mirror_ratio = 4.0  # B_max / B_min = B(throat) / B(midplane)
+z0 = 1.0  # cell length / 2 pi, in a; gradpar = 1 / z0
+rhoc = 0.2  # radius of the flux tube at the midplane, in a
+
+[init]
+init_amp = 1e-3
+init_single = false
+
+[physics]
+linear = false
+nonlinear = true
+adiabatic_electrons = true
+collisions = true
+
+[collisions]
+D_hyper = 0.05
+
+[terms]
+hyperdiffusion = 1.0
+nonlinear = 1.0
+
+[run]
+ky = 0.2  # k_y rho_i of the reported mode, the first finite row
+Nl = 4  # Laguerre moments (v_perp)
+Nm = 8  # Hermite moments (v_par)
