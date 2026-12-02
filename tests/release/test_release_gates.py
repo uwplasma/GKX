@@ -1030,11 +1030,11 @@ def test_distribution_metadata_includes_third_party_provenance() -> None:
     import tomllib
 
     metadata = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))
-    assert metadata["project"]["license-files"] == ["LICENSE", "PROVENANCE.md"]
+    assert metadata["project"]["license-files"] == ["LICENSE"]
 
-    provenance = (ROOT / "PROVENANCE.md").read_text(encoding="utf-8")
-    assert "Copyright (c) 2011-2023 Noah R. Mandell" in provenance
-    assert "https://bitbucket.org/gyrokinetics/gx" in provenance
+    license_text = (ROOT / "LICENSE").read_text(encoding="utf-8")
+    assert "Copyright (c) 2011-2023 Noah R. Mandell" in license_text
+    assert "https://bitbucket.org/gyrokinetics/gx" in license_text
 
 
 CLAIM_SCOPE_PAGES = (
@@ -2740,7 +2740,6 @@ def test_release_readiness_rejects_removed_executable_contract(
         "src/gkx/_version.py",
         "README.md",
         "LICENSE",
-        "PROVENANCE.md",
         "tools/validation_coverage_manifest.toml",
         ".github/workflows/ci.yml",
         ".github/workflows/release.yml",
