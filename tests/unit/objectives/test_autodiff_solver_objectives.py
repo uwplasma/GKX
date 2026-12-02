@@ -1147,7 +1147,10 @@ def test_summed_ky_growth_rate_forward_gradient_and_descent_step() -> None:
     x = default_solver_geometry_design_params()
     value = objective(x)
     grad = np.asarray(jax.jacfwd(objective)(x))
-    step = 1.0e-2
+    # ky index 2 is near marginal and curved in the drift scale: at 1e-2 the
+    # central difference is off by 87% (0.0041 vs 0.0310); it converges to the
+    # forward-mode value as 1e-3 -> 1e-4 (0.03076, 0.03100).
+    step = 1.0e-3
     fd = [
         float(objective(x + step * e) - objective(x - step * e)) / (2 * step)
         for e in jnp.eye(2, dtype=x.dtype)
