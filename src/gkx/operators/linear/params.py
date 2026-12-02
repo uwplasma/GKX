@@ -196,6 +196,9 @@ class LinearParams:
     #: coefficient per ``kx`` mode, added to ``phi`` in the nonlinear E x B bracket
     #: only (:func:`gkx.operators.nonlinear.rhs.zonal_flow_modes`); ``None`` costs nothing.
     zonal_flow: jnp.ndarray | None = None
+    #: ``e phi_sh / T_e`` of the conducting sheath on open lines
+    #: (:func:`gkx.operators.linear.open_boundary.sheath_nodes`); ``None``: absorbing.
+    sheath_lambda: float | None = None
 
     def species_slice(self, a: int, b: int, **overrides: Any) -> "LinearParams":
         """The parameters of species ``a:b`` of a ``moments`` run, with ``overrides``."""
@@ -289,7 +292,8 @@ class LinearParams:
             self._nu_ei,
             self.zonal_flow,
         )
-        return children, (self.collision_model, self.mu_vperp_max, self.moments)
+        aux = (self.collision_model, self.mu_vperp_max, self.moments)
+        return children, aux + (self.sheath_lambda,)
 
     @classmethod
     def tree_unflatten(cls, aux_data, children):
@@ -300,6 +304,7 @@ class LinearParams:
             collision_model=aux_data[0],
             mu_vperp_max=aux_data[1],
             moments=aux_data[2],
+            sheath_lambda=aux_data[3],
         )
 
 

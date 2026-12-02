@@ -69,6 +69,7 @@ recursive = true
 # 30 -> 29: test_reference_comparison_tools.py removed with the portfolio and holdout gate it tested.
 # 29 -> 40: one test file per verification step of the plan's packages 1 and 2 (target raised by the owner).
 # 40 -> 41: test_open_boundary.py, exact-outflow checks of boundary = "open".
+# 41 -> 40: the open-boundary tests folded into test_operator_kernels.py.
 baseline = 41
 target = 40
 
@@ -163,7 +164,8 @@ path = "config.py"
 # 1224 -> 1225: time.compact_modes.
 # 1225 -> 1229: geometry.mirror_ratio and its load-time check.
 # 1229 -> 1241: grid.boundary validated; boundary = "open" refusals at load.
-baseline_lines = 1241
+# 1241 -> 1247: grid.open_wall and grid.sheath_lambda (linearised conducting sheath).
+baseline_lines = 1259
 target_lines = 1200
 reason = "Each deck dataclass checks its own values at construction, so the load-time checks sit beside the fields they check."
 
@@ -177,7 +179,8 @@ reason = "The cache builder resolves the parallel boundary once, so the open-lin
 [[complexity_policy.exceptions]]
 path = "workflows/runtime/startup.py"
 # 1200 -> 1203: collision_operator = "none" zeroes the species rates and the collision term.
-baseline_lines = 1203
+# 1203 -> 1205: the sheath drop of grid.open_wall = "sheath" passed to LinearParams.
+baseline_lines = 1205
 target_lines = 1200
 reason = "The runtime builds LinearParams and LinearTerms from the deck in one place, so every solver path sees the same collision switch."
 
@@ -336,7 +339,8 @@ recursive = true
 # 71684 -> 71817: run provenance.
 # 71817 -> 72008: NetCDF units.
 # 71439 -> 71623: boundary = "open", characteristic streaming between absorbing walls; open-line CFL bound.
-baseline = 72193
+# 71869 -> 72055: grid.open_wall = "sheath", the linearised conducting sheath; wall_fluxes end-loss diagnostic.
+baseline = 72564
 target = 45000
 
 [[line_budget_policy.counts]]
@@ -385,7 +389,8 @@ recursive = true
 # 63424 -> 63915: stepper order test.
 # 61749 -> 61753: example 15 nonlinear deck in the default-stepper, run_to and CFL deck audits.
 # 60298 -> 60679: test_open_boundary.py, exact outflow, convergence, ion-acoustic exit, refusals, interior RHS at variable |B|; ion-acoustic reflection measured against a three-times longer line; example 17 smoke entry.
-baseline = 64300
+# 61483 -> 61757: sheath checks: floating drop and partial node, cut-Maxwellian current (Shi E.23), electron reflection, sheath interchange, conducting-wall mode, refusals and wall fluxes; open mirror trapped fraction; example 18 smoke.
+baseline = 64955
 target = 35000
 
 [[line_budget_policy.counts]]

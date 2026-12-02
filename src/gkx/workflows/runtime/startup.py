@@ -54,6 +54,7 @@ from gkx.core_ky_layout import (
     to_half,
 )
 from gkx.operators.linear.cache_arrays import keep_moments
+from gkx.operators.linear.open_boundary import sheath_drop
 from gkx.operators.linear.cache_builder import build_linear_cache, mask_off_chain_rows
 
 
@@ -532,6 +533,7 @@ def build_runtime_linear_params(
         damp_ends_rate=_runtime_damp_ends_rate(cfg),
         mu_vperp_max=cfg.run.mu_vperp_max,
         collision_model=model,
+        sheath_lambda=sheath_drop(cfg.grid, species),
     )
 
 

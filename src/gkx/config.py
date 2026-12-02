@@ -135,6 +135,10 @@ class GridConfig:
     #: run. Both layouts represent the same physical state; half storage omits
     #: conjugate rows and reconstructs their contribution in diagnostics.
     ky_layout: str = "half"
+    #: Walls of ``boundary = "open"``: ``"absorbing"`` or ``"sheath"``; ``sheath_lambda``
+    #: overrides the floating ``e phi_sh / T_e`` (:mod:`gkx.operators.linear.open_boundary`).
+    open_wall: str = "absorbing"
+    sheath_lambda: float | None = None
 
     def __post_init__(self) -> None:
         layout = str(self.ky_layout).strip().lower()
@@ -148,6 +152,8 @@ class GridConfig:
         if boundary not in BOUNDARIES:
             raise ValueError(f"unknown [grid] boundary {self.boundary!r}: {BOUNDARIES}")
         object.__setattr__(self, "boundary", boundary)
+        if self.open_wall not in ("absorbing", "sheath"):
+            raise ValueError("[grid] open_wall is 'absorbing' or 'sheath'")
 
     def to_dict(self) -> Dict[str, Any]:
         return asdict(self)
