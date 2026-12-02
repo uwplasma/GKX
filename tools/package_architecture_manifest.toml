@@ -333,7 +333,7 @@ recursive = true
 # 71439 -> 71469: write_geometry_netcdf, a sampled line for geometry_file.
 # 71252 -> 71285: skew-symmetric streaming derivative in every streaming path; chain-layout post factor.
 # 71439 -> 71623: boundary = "open", characteristic streaming between absorbing walls; open-line CFL bound.
-baseline = 71868
+baseline = 71869
 target = 45000
 
 [[line_budget_policy.counts]]

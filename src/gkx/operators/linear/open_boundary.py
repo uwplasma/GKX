@@ -95,13 +95,14 @@ def upwind_dz(
     return (centred + sign * fourth) / (12.0 * dz_val)
 
 
-def open_streaming(
-    H: jnp.ndarray, cache: Any, species: Any, scalars: Any, weights: Any, window: Any
+def open_stream(
+    fields: Any, cache: Any, species: Any, scalars: Any, weights: Any, window: Any
 ) -> jnp.ndarray:
-    """``-k_par v_th A dH/dz`` with absorbing walls, ``H`` shaped ``(s, l, m, ky, kx, z)``."""
+    """``-k_par v_th A dH/dz`` with absorbing walls; ``fields.H`` is ``(s, l, m, ky, kx, z)``."""
 
     if window is not None:
         raise NotImplementedError("boundary = 'open' runs unsharded in Hermite")
+    H = fields.H
     real = jnp.real(H).dtype
     nodes_np, V_np = hermite_characteristics(int(H.shape[NODE_AXIS]))
     nodes, V = jnp.asarray(nodes_np, real), jnp.asarray(V_np, real)
