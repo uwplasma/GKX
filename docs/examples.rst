@@ -374,10 +374,21 @@ step, so the electron-streaming CFL does not apply.
 Turbulence movies
 -----------------
 
-``docs/figures/turbulence_movies.py`` draws the README movies from two runs, a
-Miller Cyclone deck and the example 04 stellarator deck. Each run advances in
-legs: after a leg the potential is kept, the state is written as a restart file
-and the next leg starts from it, as in example 12.
+``docs/figures/turbulence_movies.py`` draws the three README movies. Each puts
+runs on one flux tube side by side, one frame every 3 time units:
+
+* tokamak: Cyclone ITG with Boltzmann electrons
+  (``benchmarks/cases/cyclone_nonlinear_miller.toml``) and its ETG image, the
+  same deck with the kinetic species' charge reversed and Boltzmann ions;
+* stellarators: the deck of example 04 on the quasi-axisymmetric,
+  quasi-helically symmetric and quasi-isodynamic equilibria of ``examples/vmec``;
+* mirror: the periodic cell of ``examples/15_mirror/case_nonlinear.toml`` beside
+  the open line of ``examples/18_open_mirror/sheath.toml``, a density pulse with
+  absorbing and with sheath walls.
+
+Each nonlinear run advances in legs of one time unit: after a leg two slices of
+the potential are kept, the state is written as a restart file and the next leg
+starts from it, as in example 12.
 
 Geometry generation workflows
 -----------------------------
