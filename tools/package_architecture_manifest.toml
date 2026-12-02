@@ -228,7 +228,8 @@ reason = "One NetCDF schema owner keeps dimensions, geometry, diagnostics, resta
 
 [[complexity_policy.exceptions]]
 path = "artifacts/io.py"
-baseline_lines = 1151
+# 1151 -> 1155: open-line wall-flux sidecar.
+baseline_lines = 1155
 target_lines = 1000
 reason = "One runtime I/O owner keeps summaries, tables, restart packing, and diagnostic reload consistent; reduce repeated serializers without restoring format-specific modules."
 
@@ -393,7 +394,8 @@ recursive = true
 # 61483 -> 61757: sheath checks: floating drop and partial node, cut-Maxwellian current (Shi E.23), electron reflection, sheath interchange, conducting-wall mode, refusals and wall fluxes; open mirror trapped fraction; example 18 smoke.
 # 61749 -> 61769: VMEC geometry-request refusals and npol/relative-path defaults.
 # 61749 -> 61761: VMEC 3-D line checked against the wout field line for both signs of iota.
-baseline = 64987
+# 64987 -> 65013: recorded wall flux against particle conservation.
+baseline = 65013
 target = 35000
 
 [[line_budget_policy.counts]]

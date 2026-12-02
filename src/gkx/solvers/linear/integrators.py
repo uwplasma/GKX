@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import replace
+from types import SimpleNamespace
 from typing import Any, Callable
 import jax
 import jax.numpy as jnp
@@ -14,7 +15,8 @@ from gkx.core_grid import (
     _gyrokinetic_moment_shape,
 )
 from gkx.operators.linear.cache_model import LinearCache
-from gkx.operators.linear.open_boundary import refuse_open
+from gkx.operators.linear.moments import build_H
+from gkx.operators.linear.open_boundary import refuse_open, wall_fluxes
 from gkx.operators.linear.cache_builder import build_linear_cache
 from gkx.operators.linear.cache_arrays import (
     collision_damping,
@@ -858,9 +860,16 @@ def _diagnostic_sample(
 ) -> tuple[jnp.ndarray, ...]:
     _dG, phi = _rhs(G, cache, params, terms, collision_operator)
     density = _density_from_state(G, cache, species_index)
-    if record_hl_energy:
-        return phi, density, _hl_energy_from_state(G)
-    return phi, density
+    extra = (_hl_energy_from_state(G),) if record_hl_energy else ()
+    if getattr(cache, "open_ends", False):  # static: periodic/linked trace no more
+        G6 = G if G.ndim == 6 else G[None]
+        H = build_H(G6, cache.Jl, phi, params.tz, vth=params.vth)
+        charge = SimpleNamespace(charge=params.charge_sign)
+        flux = wall_fluxes(H, G6, cache, charge, params.kpar_scale)
+        vth = jnp.reshape(params.vth, (1, -1, 1, 1))  # wall_fluxes is per k_par v_ts
+        rows = ("particle", "energy", "free_energy")  # (quantity, wall, s, ky, kx)
+        extra += (jnp.stack([flux[k] * vth for k in rows]),)
+    return phi, density, *extra
 
 
 # One step maps (state, carried solve status) to the same pair. Explicit

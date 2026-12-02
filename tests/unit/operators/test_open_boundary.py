@@ -31,7 +31,10 @@ from gkx.operators.linear.open_boundary import (
 )
 from gkx.operators.linear.params import LinearParams, LinearTerms
 from gkx.operators.linear.rhs import linear_rhs_cached
-from gkx.solvers.linear.integrators import integrate_linear
+from gkx.solvers.linear.integrators import (
+    integrate_linear,
+    integrate_linear_diagnostics,
+)
 from gkx.workflows.runtime.startup import end_damping_status
 
 STREAMING_ONLY = LinearTerms(
@@ -225,6 +228,31 @@ def test_pulse_leaves_and_does_not_come_back() -> None:
             assert np.diff(energy).max() <= 0.0
     assert np.abs(profiles["open", 1] - profiles["open", 3]).max() < 5e-4
     assert np.abs(profiles["periodic", 1] - profiles["open", 3]).max() > 0.05
+
+
+def test_recorded_wall_flux_accounts_for_the_particles_that_leave() -> None:
+    """``dN/dt = -(Gamma(z_max) + Gamma(z_min))`` for a free-streaming pulse.
+
+    The per-sample wall-flux record of the linear diagnostics, integrated in
+    time (trapezoid), equals the drop of ``N = sum n dz`` to 3.2e-4 of ``N``
+    at ``Nz = 64`` (1.2e-3 at 32, 8.2e-5 at 128: second order in ``dz``).
+    """
+
+    Nz, Nm = 64, 16
+    grid, cache, params = _world(Nz, Nm)
+    z = np.asarray(grid.z)
+    G0 = _density_state(grid, Nm, np.exp(-0.5 * (z / 0.3) ** 2))
+    dt = 0.25 * float(cache.dz) / hermegauss(Nm)[0].max()
+    out = integrate_linear_diagnostics(
+        G0, grid, None, params, dt, int(2.0 * np.pi / dt), cache=cache,
+        terms=STREAMING_ONLY,
+    )  # fmt: skip
+    number = np.asarray(out[2])[:, 0, 0].real.sum(axis=-1) * float(cache.dz)
+    outflow = np.asarray(out[3])[:, 0, :, 0, 0, 0].real.sum(axis=-1)
+    left = number[0] - number
+    crossed = np.cumsum(0.5 * dt * (outflow[1:] + outflow[:-1]))
+    assert left[-1] > 0.4 * number[0]  # the fast nodes have gone
+    assert np.abs(left[1:] - crossed).max() < 5e-4 * number[0]
 
 
 def test_ion_acoustic_pulse_travels_at_the_kinetic_sound_speed_and_reflects() -> None:
