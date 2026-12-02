@@ -370,7 +370,8 @@ recursive = true
 # 62017 -> 62900: operator moment equations test.
 # 62900 -> 63147: collision frequency test.
 # 63147 -> 63424: ETG-ITG isomorphism test.
-baseline = 63424
+# 63424 -> 63915: stepper order test.
+baseline = 63915
 target = 35000
 
 [[line_budget_policy.counts]]
