@@ -41,7 +41,9 @@ dependencies = [
   # under jax >= 0.10. 0.29.0 adds block_tridiagonal_from_products and
   # block_thomas_factor(shift=), which the banded eigensolver imports. 0.30.0
   # adds solvax.ode (erk_step, RK4_2, step_factor), which rk4-pi imports.
-  "solvax>=0.35.0",
+  # 0.37.0 is the tested floor: same results as 0.35.0 for every symbol GKX
+  # uses, and the release that vmex>=0.15 resolves against.
+  "solvax>=0.37.0",
   # The VMEC geometry path hard-requires the booz_xform_jax bridge
   # (gkx.geometry.backend_discovery); 0.4.1 is the first with a jax floor.
   "booz_xform_jax>=0.4.3",
