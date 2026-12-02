@@ -368,8 +368,9 @@ recursive = true
 # 61599 -> 61749: recorded CFL margins.
 # 61749 -> 62017: reference tables.
 # 62017 -> 62900: operator moment equations test.
-# 62900 -> 63177: test-etg-isomorphism.
-baseline = 63177
+# 62900 -> 63147: collision frequency test.
+# 63147 -> 63424: ETG-ITG isomorphism test.
+baseline = 63424
 target = 35000
 
 [[line_budget_policy.counts]]
