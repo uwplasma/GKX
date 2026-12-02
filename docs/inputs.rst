@@ -268,10 +268,10 @@ Keys in ``[time]`` besides ``t_max``, ``dt`` and ``method``:
   reference/debug runs.
 - ``state_sharding``: ``"auto"`` or ``"ky"`` shards the packed state over
   multiple JAX devices along ``ky``; ``"kx"``, ``"z"``, ``"l"``, ``"m"`` and
-  ``"species"`` shard along that axis. Sharding-aware integration paths honor
-  it; unsupported solver paths and one-device runs fall back to single-device
-  execution. Treat it as a correctness-gated option unless the run also has a
-  matched scaling artifact.
+  ``"species"`` shard along that axis. A nonlinear run honors it only with a
+  fixed step and diagnostics off, and every device still does the whole step;
+  with diagnostics on it is refused, and ``[parallel] auto = true`` is the
+  route that divides the work. One-device runs ignore it.
 
 Unless ``collision_split = false``, the explicit steppers take the
 conserving collision operator out of the Runge--Kutta stages and apply it once
