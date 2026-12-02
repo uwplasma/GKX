@@ -2844,8 +2844,10 @@ def test_run_runtime_scan_warm_start_seeds_neighbours_and_restores_order(
 def test_run_runtime_scan_warm_start_matches_cold_growth_rates() -> None:
     """The correctness gate: warm and cold must report the same physics."""
 
+    base = _base_runtime_cfg()
     cfg = replace(
-        _base_runtime_cfg(),
+        base,
+        grid=replace(base.grid, Ny=16, Ly=62.8),  # ky = 0.1 n: the scan is on the grid
         species=(RuntimeSpeciesConfig(name="ion", tprim=3.0, fprim=1.0),),
         normalization=RuntimeNormalizationConfig(contract="cyclone"),
     )
@@ -2856,7 +2858,8 @@ def test_run_runtime_scan_warm_start_matches_cold_growth_rates() -> None:
     warm = run_runtime_scan(cfg, ky_values=ky_values, warm_start=True, **shared)
 
     assert warm.warm_start["warm_points"] == 2
-    np.testing.assert_allclose(warm.ky, cold.ky)
+    np.testing.assert_allclose(warm.ky, ky_values, rtol=2.0e-3)
+    assert np.all(cold.gamma > 0.1)  # unstable ITG, not the neutral zonal mode
     np.testing.assert_allclose(warm.gamma, cold.gamma, rtol=2.0e-3, atol=1.0e-6)
     np.testing.assert_allclose(warm.omega, cold.omega, rtol=2.0e-3, atol=1.0e-6)
 
