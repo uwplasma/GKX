@@ -4073,6 +4073,22 @@ def test_chain_solve_inverts_the_stiff_linear_operator():
     sharded = shard_chain_apply(_local, g0, x_g, jax.devices())
     assert float(jnp.linalg.norm(sharded - ref) / jnp.linalg.norm(ref)) < 1e-6
 
+    from gkx.parallel.state import replicate_for_multiprocess
+
+    arr = jnp.ones((2,), dtype=jnp.float32)
+    assert replicate_for_multiprocess(arr) is arr
+    orig_pc, orig_dc = jax.process_count, jax.device_count
+    orig_make = jax.make_array_from_process_local_data
+    try:
+        jax.process_count = lambda: 2  # type: ignore[assignment]
+        jax.device_count = lambda: len(jax.devices()) + 1  # type: ignore[assignment]
+        jax.make_array_from_process_local_data = lambda _s, a: jnp.asarray(a)  # type: ignore[assignment]
+        out = replicate_for_multiprocess((arr, "meta"))
+        assert out[1] == "meta" and np.allclose(out[0], arr)
+    finally:
+        jax.process_count, jax.device_count = orig_pc, orig_dc  # type: ignore[assignment]
+        jax.make_array_from_process_local_data = orig_make  # type: ignore[assignment]
+
 
 def test_chain_factor_follows_each_species_moment_count():
     """Ions keeping fewer moments: the factor and the collision sub-step shrink, same result."""

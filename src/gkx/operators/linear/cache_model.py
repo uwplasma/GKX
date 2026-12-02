@@ -112,6 +112,9 @@ class LinearCache:
     #: ``grid.boundary = "open"``: walls at the line ends
     #: (:mod:`gkx.operators.linear.open_boundary`).
     open_ends: bool = False
+    #: Sheath drop ``e phi_sh / T_e`` of ``grid.open_wall = "sheath"``; ``None``
+    #: is the absorbing wall.
+    sheath_lambda: float | None = None
     jtwist: int = 0
     #: Length of the two-sided ``ky`` axis behind ``ky``, or ``None`` when the
     #: cached rows are not a complete axis.  Carried from the grid because a
@@ -216,6 +219,7 @@ class LinearCache:
             self.mu_grid,
             self.nx_full,
             self.open_ends,
+            self.sheath_lambda,
         )
         return children, aux_data
 
@@ -233,6 +237,7 @@ class LinearCache:
             mu_grid,
             nx_full,
             open_ends,
+            sheath_lambda,
         ) = aux_data
         base_count = 50
         base_children = list(children[:base_count])
@@ -255,6 +260,7 @@ class LinearCache:
             mu_grid=mu_grid,
             nx_full=nx_full,
             open_ends=open_ends,
+            sheath_lambda=sheath_lambda,
             ky_cut=children[-5],
             ntft_m0=children[-4],
             landau_pairs=children[-3],

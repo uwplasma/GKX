@@ -16,7 +16,7 @@ from functools import partial
 from solvax import KrylovSolution, gmres, linear_solve
 from typing import Any, Callable, Sequence, cast
 from gkx.diagnostics_contract import CHAIN_RESIDUAL_GATE
-from gkx.parallel.state import shard_chain_apply
+from gkx.parallel.state import replicate_for_multiprocess as _rep, shard_chain_apply
 from gkx.solvers.linear.implicit import (
     ImplicitSolveStats,
     _GmresStatus,
@@ -1355,7 +1355,7 @@ def _factor_chunked(sel, e, gdt, chunk_bytes: float = 4e8):
 def _refactor_group(g: _ChainGroup, raw, gdt, rows_m, cols_m, dims) -> _ChainGroup:
     factors = tuple(_factor_chunked(blocks, e, gdt) for blocks, e in raw)
     cap, dr, dc, bu = _capacitance(factors, g.u, g.w, gdt, rows_m, cols_m, dims)
-    return dataclasses.replace(g, factors=factors, bu=bu, cap=cap, dr=dr, dc=dc)
+    return _rep(dataclasses.replace(g, factors=factors, bu=bu, cap=cap, dr=dr, dc=dc))
 
 
 def refactor_chain_implicit_linear(

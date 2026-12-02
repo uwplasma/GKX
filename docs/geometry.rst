@@ -129,7 +129,8 @@ with on-axis field and flux-conserving tube radius
 
 where :math:`R` is ``mirror_ratio``, :math:`z_0` is ``z0`` (``gradpar = 1/z0``)
 and :math:`r_0` is ``rhoc``, all lengths in :math:`a`; :math:`r(z)` conserves
-the flux :math:`r^2B/2` (Kotelnikov & Zeng, arXiv:2011.14555, Eq. (2)). With :math:`x\propto\psi`
+the flux :math:`r^2B/2` (Kotelnikov, Lizunov & Zeng, Plasma Sci. Technol. 24,
+015102 (2022); arXiv:2011.14555, Eq. (2)). With :math:`x\propto\psi`
 and :math:`y=-r_0\varphi`, :math:`|\nabla x|^2=|\nabla y|^2=b` and
 :math:`\nabla x\cdot\nabla y=0`, so ``gds2 = gds22 = bmag``, ``gds21 = 0`` and
 ``s_hat = 0``. The paraxial field :math:`B_r=-rB'/2`, :math:`B_z=B-r^2B''/4`
@@ -141,9 +142,10 @@ positive (unfavourable) around the midplane, negative near the throats
 (2011)). ``bgrad = gradpar d ln b/dz`` and ``cvdrift0 = gbdrift0 = 0``. At
 ``mirror_ratio = 1`` the arrays are those of the shear-free slab.
 
-The parallel boundary is periodic: the cell is one of a closed chain of
-identical mirrors. Open mirrors, with end losses, a loss-cone distribution and
-sheath or ambipolar boundaries, are not modelled (see below).
+The parallel boundary is periodic by default: the cell is one of a closed chain
+of identical mirrors. ``grid.boundary = "open"`` ends the line at absorbing or
+sheath walls instead (:ref:`open-boundary`); the background stays a Maxwellian,
+so a loss-cone equilibrium and its ambipolar potential are not modelled.
 ``tests/unit/geometry/test_mirror.py`` checks the coefficients against the
 field line :math:`r(z)` and the slab, and the growth rate of the ion
 temperature-gradient interchange against

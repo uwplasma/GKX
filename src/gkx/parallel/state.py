@@ -234,10 +234,31 @@ def shard_chain_apply(
     return out[:n_chains]
 
 
+def replicate_for_multiprocess(tree: Any) -> Any:
+    """Promote local arrays to replicated global arrays on multi-process runs."""
+    if jax.process_count() <= 1:
+        return tree
+    n_dev = jax.device_count()
+    rep = NamedSharding(
+        Mesh(np.asarray(jax.devices(), dtype=object), ("c",)), PartitionSpec()
+    )
+    return jax.tree_util.tree_map(
+        lambda a: (
+            jax.make_array_from_process_local_data(rep, np.asarray(a))
+            if isinstance(a, jax.Array)
+            and not isinstance(a, jax.core.Tracer)
+            and a.sharding.num_devices < n_dev
+            else a
+        ),
+        tree,
+    )
+
+
 __all__ = [
     "HERMITE_MESH_AXIS",
     "SPECIES_MESH_AXIS",
     "build_species_hermite_mesh",
+    "replicate_for_multiprocess",
     "resolve_species_hermite_sharding",
     "resolve_state_sharding",
     "shard_chain_apply",
