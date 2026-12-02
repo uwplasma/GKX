@@ -666,6 +666,34 @@ def scan_runtime_linear_command(args: Any) -> int:
     return 0
 
 
+def _write_resolved_nonlinear_deck(
+    args: Any,
+    data: dict[str, Any],
+    opts: RuntimeNonlinearCommandOptions,
+    out_path: str,
+) -> None:
+    """Write the deck as run, flag overrides included, beside the outputs."""
+
+    from gkx.artifacts.io import _netcdf_bundle_base, write_resolved_deck
+    from gkx.workflows.runtime.wout import _resolve_deck_paths
+
+    resolved = dict(data)
+    _resolve_deck_paths(resolved, base_dir=Path(args.config).resolve().parent)
+    run = {**resolved.get("run", {}), "ky": opts.ky, "Nl": opts.Nl, "Nm": opts.Nm}
+    run.update(method=opts.method, dt=opts.dt, sample_stride=opts.sample_stride)
+    run.update(steps=opts.steps, laguerre_mode=opts.laguerre_mode)
+    resolved["run"] = run
+    resolved["output"] = {
+        **resolved.get("output", {}),
+        "path": str(Path(out_path).resolve()),
+    }
+    if opts.run_to is not None:
+        resolved["time"] = {**resolved.get("time", {}), "run_to": opts.run_to}
+    write_resolved_deck(
+        resolved, config=args.config, base=_netcdf_bundle_base(Path(out_path).resolve())
+    )
+
+
 def run_runtime_nonlinear_command(args: Any) -> int:
     """Execute the runtime-nonlinear subcommand after parser dispatch."""
 
@@ -695,6 +723,8 @@ def run_runtime_nonlinear_command(args: Any) -> int:
 
     out_path = runtime_output_path(args, cfg, default_suffix=".out.nc")
     kx = run_cfg.get("kx")
+    if out_path is not None:
+        _write_resolved_nonlinear_deck(args, data, opts, out_path)
     status = _status_printer("runtime")
     reporter = ProgressReporter(status, heartbeat=True) if opts.show_progress else None
     result, paths = run_runtime_nonlinear_with_artifacts(

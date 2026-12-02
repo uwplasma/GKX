@@ -1,0 +1,46 @@
+schema_version = 1
+
+# Ion-temperature-gradient mode on one closed field line of a stellarator-mirror
+# hybrid: two straight 4 m legs joined by two 2 m returns, solved by VMEX at zero
+# current (mirror ratio 1.038 along the line, curvature favourable all along it).
+# run.py solves the equilibrium and writes the line to geometry_file; then
+# `gkx examples/16_mirror_hybrid/case.toml`, from the repository root, runs it.
+# Kinetic ions, adiabatic electrons. At (Nl, Nm) = (8, 16) the growth rates for
+# ky rho_i <= 1.05 are within 0.1% of (16, 24); (4, 16) is 4% off at ky 1.05.
+# Starts from examples/common_input.toml: the species, geometry, grid, resolution and horizon
+# below are the case; a departure from its stepper or end-damping choice has its own comment.
+
+[[species]]
+name = "ion"
+tprim = 6.0  # a/L_Ti
+fprim = 0.8  # a/L_n
+nu = 0.0
+
+[grid]
+Nx = 1  # radial points = kx modes; 1 = the single kx = 0 mode, right for a linear run
+Ny = 16  # binormal points: ky rows 0 to 1.31 in steps of 0.262; [run] ky picks one
+boundary = "periodic"  # the line closes after one circuit; s_hat = 0, so nothing is linked
+y0 = 3.8197  # ky spacing 1/y0 = 0.262
+
+[time]
+# Off: a closed line has no ends to damp.
+damp_ends_rate = 0.0
+
+[geometry]
+model = "imported-netcdf"
+# Written by run.py (relative to this deck); the 32 points along the line set Nz.
+geometry_file = "../../outputs/16_mirror_hybrid/hybrid_line.nc"
+
+[physics]
+linear = true
+nonlinear = false
+adiabatic_electrons = true
+
+[terms]
+hyperdiffusion = 0.0
+
+[run]
+ky = 0.524  # k_y rho_i
+Nl = 8  # Laguerre moments (v_perp)
+Nm = 16  # Hermite moments (v_par)
+solver = "krylov"  # eigensolver
