@@ -535,3 +535,31 @@ def load_imported_geometry_netcdf(path: str | Path) -> FluxTubeGeometryData:
         )
     finally:
         root.close()
+
+
+def write_geometry_netcdf(geom: FluxTubeGeometryData, path: str | Path) -> Path:
+    """Write sampled geometry as a file ``geometry.geometry_file`` can load.
+
+    The grouped layout (``Grids/theta``, ``Geometry/*``) stores the profiles as
+    the solver uses them, so ``load_imported_geometry_netcdf`` returns them
+    unchanged; a deck then runs any sampled line, e.g. ``from_vmex_mirror``.
+    """
+
+    from netCDF4 import Dataset
+
+    names = "bmag bgrad gds2 gds21 gds22 cv gb cv0 gb0 jacobian grho".split()
+    files = {"cv": "cvdrift", "gb": "gbdrift", "cv0": "cvdrift0", "gb0": "gbdrift0"}
+    scalars = {"gradpar": geom.gradpar(), "q": geom.q, "shat": geom.s_hat}
+    scalars |= {"rmaj": geom.R0, "aminor": geom.epsilon * geom.R0, "nfp": geom.nfp}
+    scalars |= {"alpha": geom.alpha, "kxfac": geom.kxfac, "scale": geom.theta_scale}
+    with Dataset(Path(path), "w") as root:
+        root.createDimension("z", np.asarray(geom.theta).size)
+        theta = root.createGroup("Grids").createVariable("theta", "f8", ("z",))
+        theta[:] = np.asarray(geom.theta)
+        group = root.createGroup("Geometry")
+        for name in names:
+            variable = group.createVariable(files.get(name, name), "f8", ("z",))
+            variable[:] = np.asarray(getattr(geom, f"{name}_profile"))
+        for name, value in scalars.items():
+            group.createVariable(name, "f8").assignValue(float(value))
+    return Path(path)
