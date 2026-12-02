@@ -1453,7 +1453,7 @@ requires-dist = [
     { name = "pytest-xdist", marker = "extra == 'dev'" },
     { name = "ruff", marker = "extra == 'dev'", specifier = "==0.16.4" },
     { name = "scipy" },
-    { name = "solvax", specifier = ">=0.35.0" },
+    { name = "solvax", specifier = ">=0.37.0" },
     { name = "sphinx", marker = "extra == 'dev'" },
     { name = "sphinx", marker = "extra == 'docs'" },
     { name = "sphinx-rtd-theme", marker = "extra == 'dev'" },
@@ -4200,7 +4200,7 @@ wheels = [
 
 [[package]]
 name = "solvax"
-version = "0.36.1"
+version = "0.37.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "equinox" },
@@ -4214,9 +4214,9 @@ dependencies = [
     { name = "numpy", version = "2.4.6", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version == '3.11.*'" },
     { name = "numpy", version = "2.5.4", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.12'" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/8d/56/f6c6d182db4b11dea28241efab8326a150eaf620fbc7e685f97bf4feb831/solvax-0.36.1.tar.gz", hash = "sha256:a19e608f56bee6fb3776d70a405a9283683db8bb2a590bd0290ca2367634edb6", size = 674170, upload-time = "2026-11-11T04:00:24.337Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/15/ae/111a975fa6fdf6c67e4a96f262f9668f8fbd81a72095bfcc2d261615dc7c/solvax-0.37.0.tar.gz", hash = "sha256:9c17ed7bb973db4a30cff174df4f85eee055a4ed1b8289235ecea6335c79bd87", size = 725163, upload-time = "2026-11-29T15:24:21.323Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/12/a5/353f0ebee6a4df961cb23fb7dfc5742885c40d69463c8bad5fea54454db1/solvax-0.36.1-py3-none-any.whl", hash = "sha256:76b512f826849b8bf69010b36e6df14341396a02b18032f09ecae22f01fbbc13", size = 218150, upload-time = "2026-11-11T04:00:22.761Z" },
+    { url = "https://files.pythonhosted.org/packages/c3/a9/461b283b2e1e8399f89251f9f8d5b2def1e759f24159b039941c38b06a4e/solvax-0.37.0-py3-none-any.whl", hash = "sha256:0b8dd271a387634f3823ca9cdf96b7102ed919d362cbfffa8a8c6d0952713a6f", size = 241847, upload-time = "2026-11-29T15:24:19.759Z" },
 ]
 
 [[package]]
