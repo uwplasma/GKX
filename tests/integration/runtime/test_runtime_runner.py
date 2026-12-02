@@ -2608,13 +2608,15 @@ def test_combined_ky_on_its_fall_through_axis_still_reaches_the_worker() -> None
     np.testing.assert_array_equal(dispatched.omega, serial.omega)
 
 
-def test_a_process_scan_says_what_it_runs(monkeypatch) -> None:
-    """Worker processes cannot report, so the scan names the work before it waits."""
+def test_a_process_scan_says_what_it_runs(monkeypatch, capsys) -> None:
+    """Worker processes cannot call back: the scan names the work, they print."""
 
     import gkx.workflows.runtime.orchestration_scan as scan
 
     point = SimpleNamespace(gamma=0.1, omega=0.2, quasilinear=None)
-    monkeypatch.setattr(scan, "independent_map", lambda _fn, tasks, **_kw: [point] * 2)
+    seen: list[dict] = []
+    fake = lambda _fn, tasks, **_kw: seen.extend(tasks) or [point] * 2  # noqa: E731
+    monkeypatch.setattr(scan, "independent_map", fake)
     lines: list[str] = []
     run_runtime_scan(
         _base_runtime_cfg(),
@@ -2626,6 +2628,9 @@ def test_a_process_scan_says_what_it_runs(monkeypatch) -> None:
         status_callback=lines.append,
     )
     assert lines == ["2 ky values on 2 worker processes"]
+    assert all(task["status"] is scan._say for task in seen)
+    scan._say("ky=0.2000 (1/2) started")
+    assert capsys.readouterr().out == "scan: ky=0.2000 (1/2) started\n"
 
 
 def test_run_runtime_scan_parallel_config_batch_rejects_non_ky_axis() -> None:
