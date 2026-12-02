@@ -691,7 +691,22 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
+def _initialize_distributed_if_needed() -> None:
+    """Initialize multi-node JAX when launched under SLURM or with a coordinator."""
+    import os
+
+    slurm_tasks = os.environ.get("SLURM_NTASKS", "")
+    if (slurm_tasks.isdecimal() and int(slurm_tasks) > 1) or os.environ.get(
+        "JAX_COORDINATOR_ADDRESS"
+    ):
+        import jax
+
+        if not bool(getattr(jax.distributed, "is_initialized", lambda: False)()):
+            jax.distributed.initialize()
+
+
 def main() -> int:
+    _initialize_distributed_if_needed()
     argv = extract_set_overrides(sys.argv[1:])
     if not argv or argv == ["--plot"]:
         return run_default_linear_demo(show=bool(argv))

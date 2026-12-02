@@ -75,6 +75,10 @@ def write_command_outputs(
 
     if out_path is None or payload is None:
         return {}
+    import jax
+
+    if jax.process_index() != 0:
+        return {}
     paths = writer(out_path, payload)
     print_saved_paths(paths, display_keys)
     return paths
