@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from pathlib import Path
 from typing import Any
 
 import numpy as np
@@ -29,6 +30,190 @@ NETCDF_SCHEMA_VERSION = 1
 KY_WEIGHTING_PER_ROW = "per_row"
 KY_WEIGHTING_PAIR = "pair"
 _KY_WEIGHTINGS = (KY_WEIGHTING_PER_ROW, KY_WEIGHTING_PAIR)
+
+
+# Units of every variable of ``*.out.nc`` and ``*.big.nc``.
+#
+# One table, keyed by the bare variable name (no two groups share a name with
+# different units).  The units are those of ``docs/normalization.rst``: lengths
+# in the reference length ``a`` and ``rho_i``, times in ``a/v_ti``, fluxes in
+# gyro-Bohm units (``Q_gB = n_ref T_ref v_ti (rho_i/a)^2`` and
+# ``Gamma_gB = n_ref v_ti (rho_i/a)^2``), energy density in
+# ``W_gB = n_ref T_ref rho_*^2`` and the fields in the ``rho_*`` scaling.
+# ``"1"`` is a pure number: a count, a flag, or a quantity already divided by
+# its reference (the geometry arrays carry the ``L_ref`` and ``B_ref`` factors,
+# ``docs/geometry.rst``).  ``docs/outputs.rst`` lists the same names and a test
+# compares the two.
+_SPECTRA = ("_st", "_kxst", "_kyst", "_kxkyst", "_zst")
+
+
+def _family(prefixes: tuple[str, ...], unit: str) -> dict[str, str]:
+    return {f"{p}{s}": unit for p in prefixes for s in _SPECTRA}
+
+
+NETCDF_UNITS: dict[str, str] = {
+    # counts, flags and metadata
+    **dict.fromkeys(
+        (
+            "ny",
+            "nx",
+            "ntheta",
+            "nhermite",
+            "nlaguerre",
+            "nspecies",
+            "nperiod",
+            "debug",
+            "code_info",
+            "nfp",
+            "igeo",
+            "slab",
+            "const_curv",
+            "geofile_dum",
+            "zero_shat",
+        ),
+        "1",
+    ),
+    # coordinates (Grids)
+    "time": "a/v_ti",
+    "kx": "1/rho_i",
+    "ky": "1/rho_i",
+    "kz": "1",  # holds the theta grid
+    "x": "rho_i",
+    "y": "rho_i",
+    "theta": "1",
+    "dt_t": "a/v_ti",
+    # geometry and inputs, in units of L_ref and B_ref
+    **dict.fromkeys(
+        (
+            "bmag",
+            "bgrad",
+            "gbdrift",
+            "gbdrift0",
+            "cvdrift",
+            "cvdrift0",
+            "gds2",
+            "gds21",
+            "gds22",
+            "grho",
+            "jacobian",
+            "gradpar",
+            "q",
+            "shat",
+            "shift",
+            "rmaj",
+            "aminor",
+            "kxfac",
+            "drhodpsi",
+            "theta_scale",
+            "alpha",
+            "zeta_center",
+            "zeta_plot",
+            "Rmaj",
+            "eps",
+            "kappa",
+            "kappa_prime",
+            "tri",
+            "tri_prime",
+            "beta",
+            "B_ref",
+            "a_ref",
+            "grhoavg",
+            "surfarea",
+        ),
+        "1",
+    ),
+    "Rplot": "m",
+    "Zplot": "m",
+    # fields
+    **dict.fromkeys(
+        ("Phi", "PhiXY", "Phi_zonal_mode_kxt", "Phi_zonal_line_kxt"),
+        "rho_* T_ref/e",
+    ),
+    **dict.fromkeys(
+        (
+            "Phi2_t",
+            "Phi2_kxt",
+            "Phi2_kyt",
+            "Phi2_kxkyt",
+            "Phi2_zt",
+            "Phi2_zonal_t",
+            "Phi2_zonal_kxt",
+            "Phi2_zonal_zt",
+        ),
+        "(rho_* T_ref/e)^2",
+    ),
+    "Apar": "rho_* rho_ref B_ref",
+    "AparXY": "rho_* rho_ref B_ref",
+    "Bpar": "rho_* B(z)",
+    "BparXY": "rho_* B(z)",
+    # energies, fluxes and heating
+    **_family(("Wg", "Wphi", "Wapar"), "W_gB"),
+    "Wg_lmst": "W_gB",
+    **_family(("HeatFlux", "HeatFluxES", "HeatFluxApar", "HeatFluxBpar"), "Q_gB"),
+    **_family(
+        (
+            "ParticleFlux",
+            "ParticleFluxES",
+            "ParticleFluxApar",
+            "ParticleFluxBpar",
+        ),
+        "Gamma_gB",
+    ),
+    **_family(("TurbulentHeating",), "W_gB v_ti/a"),
+    # moments of the final state (big.nc), per species s
+    **dict.fromkeys(
+        ("Density", "DensityXY", "ParticleDensity", "ParticleDensityXY"),
+        "rho_* n_s",
+    ),
+    **dict.fromkeys(
+        (
+            "Upar",
+            "UparXY",
+            "ParticleUpar",
+            "ParticleUparXY",
+            "ParticleUperp",
+            "ParticleUperpXY",
+        ),
+        "rho_* v_ts",
+    ),
+    **dict.fromkeys(
+        (
+            "Tpar",
+            "TparXY",
+            "Tperp",
+            "TperpXY",
+            "ParticleTemp",
+            "ParticleTempXY",
+        ),
+        "rho_* T_s",
+    ),
+}
+
+
+def write_netcdf_units(path: str | Path, dataset_class: Any) -> None:
+    """Set the ``units`` attribute of every variable of an existing file.
+
+    A variable the table does not name raises ``ValueError`` after the others
+    are set: a new output must add its unit to ``NETCDF_UNITS`` and to the
+    table of ``docs/outputs.rst``.
+    """
+
+    def walk(group: Any, prefix: str = ""):
+        for name, var in group.variables.items():
+            yield prefix + name, name, var
+        for gname, sub in group.groups.items():
+            yield from walk(sub, f"{prefix}{gname}/")
+
+    missing: list[str] = []
+    with dataset_class(path, "a") as root:
+        for full, name, var in walk(root):
+            unit = NETCDF_UNITS.get(name)
+            if unit is None:
+                missing.append(full)
+            else:
+                var.setncattr("units", unit)
+    if missing:
+        raise ValueError(f"{path}: no unit in NETCDF_UNITS for {sorted(missing)}")
 
 
 def _validate_netcdf_schema_version(root: Any) -> None:
@@ -470,6 +655,8 @@ def _condense_kykx_for_output(
 
 
 __all__ = [
+    "NETCDF_UNITS",
+    "write_netcdf_units",
     "KY_WEIGHTING_PAIR",
     "KY_WEIGHTING_PER_ROW",
     "_half_ky_publish_factor",

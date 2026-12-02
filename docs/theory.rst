@@ -93,7 +93,8 @@ Laguerre-Hermite pseudo-spectral form used in the gyrokinetic literature.
 
 The nonzonal field-system test in ``tests/unit/operators/test_terms_fields.py``
 assembles a separate dense :math:`3\times3` system from
-`GX (arXiv v3), (32)--(34) <https://arxiv.org/html/2209.06731v3>`_ at :math:`B=1`.
+`GX (published), (4.23)--(4.25)
+<https://www.cambridge.org/core/journals/journal-of-plasma-physics/article/gx-a-gpunative-gyrokinetic-turbulence-code-for-tokamak-and-stellarator-design/2C4BB81955E7E749B95B8B8141E997FA>`_ at :math:`B=1`.
 It uses two kinetic species with unequal temperatures/masses, finite FLR, and
 separate density/current/perpendicular-moment excitations; float32/64 values
 and normalized residuals must agree. Variable-:math:`B` cases test GKX's
@@ -103,8 +104,8 @@ independent physical-energy identification below supplies the additional field
 normalization check.  Zonal/gauge tests remain separate.
 
 The companion geometry-to-field test checks the constant-:math:`B`, nonzonal quadratic implied by
-`GX (arXiv v3), (12), (16), and (32)--(34)
-<https://arxiv.org/html/2209.06731v3>`_.  For the retained basis it independently
+`GX (published), (2.12), (4.6), and (4.23)--(4.25)
+<https://www.cambridge.org/core/journals/journal-of-plasma-physics/article/gx-a-gpunative-gyrokinetic-turbulence-code-for-tokamak-and-stellarator-design/2C4BB81955E7E749B95B8B8141E997FA>`_.  For the retained basis it independently
 forms
 
 .. math::
@@ -196,7 +197,7 @@ drift/mirror operator,
    \frac{\partial G_{\ell m}}{\partial t}
    + v_{\mathrm{th}}\,\mathcal{L}_m[H]
    + v_{\mathrm{th}}\,b^\prime(\theta)\,\mathcal{M}_{\ell m}[H]
-   = -i Z/T\,\bigl(c_v \mathcal{C}_m[H] + g_b \mathcal{G}_\ell[H]\bigr)
+   = -i (T_s/Z_s)\,\bigl(c_v \mathcal{C}_m[H] + g_b \mathcal{G}_\ell[H]\bigr)
    + i k_y \phi \,\mathcal{D}_{\ell m},
 
 where :math:`\mathcal{L}_m` is the Hermite streaming ladder and
@@ -260,7 +261,7 @@ through
 
 .. math::
 
-   \chi = J_\ell \phi + J_\ell^B B_\parallel,
+   \chi = J_\ell \phi + \frac{T_s}{Z_s} J_\ell^B B_\parallel,
 
 so the nonlinear operator naturally splits into :math:`E\times B`,
 :math:`B_\parallel`, and flutter contributions. The implementation in

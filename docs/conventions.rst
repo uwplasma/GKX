@@ -212,9 +212,9 @@ reproduces have :math:`\omega > 0` for ITG
 (``src/gkx/data/cyclone_reference_adiabatic.csv``) and KBM, and
 :math:`\omega < 0` for ETG (``src/gkx/data/etg_reference.csv``, e.g.
 :math:`\omega = -8.73` at :math:`k_y = 10`). The drive enters as
-:math:`i\,k_y` times the species factor ``tz`` :math:`= Z_s/T_s`
-(``_diamagnetic_scalar_factors`` in ``gkx.terms.linear_terms``), so the
-charge sign fixes the direction. No sign flip is needed between the codes for
+:math:`i\,k_y` times the gradients, and the species factor ``tz``
+:math:`= T_s/Z_s` multiplies only the :math:`B_\parallel` part
+(``_diamagnetic_scalar_factors`` in ``gkx.terms.linear_terms``). No sign flip is needed between the codes for
 ``omega``; compare signed frequencies, not :math:`|\omega|`.
 
 Fields
@@ -375,9 +375,7 @@ Measured growth rates, circular Miller, :math:`k_y\rho_i = 0.3`
      - 0.0887
      - 0.1255
    * - stella v1.0
-     - 0.1236
-     - 0.1748
+     - 0.0885
+     - 0.1252
 
-GS2 agrees with GKX to 0.3% after the :math:`\sqrt{2}`. stella is 1.4 times
-higher on this case; the record traces the gap to stella's mirror term, not
-to a unit conversion.
+GS2 and stella agree with GKX to 0.3% and 0.6% after the :math:`\sqrt{2}`.
