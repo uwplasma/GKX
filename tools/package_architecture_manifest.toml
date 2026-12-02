@@ -368,7 +368,8 @@ recursive = true
 # 61599 -> 61749: recorded CFL margins.
 # 61749 -> 62017: reference tables.
 # 62017 -> 62900: operator moment equations test.
-baseline = 62900
+# 62900 -> 63147: collision frequency test.
+baseline = 63147
 target = 35000
 
 [[line_budget_policy.counts]]
