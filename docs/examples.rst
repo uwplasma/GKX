@@ -11,8 +11,8 @@ Config-backed runtime cases
 ---------------------------
 
 These scripts are the closest match to the production benchmark workflows.
-They load the checked-in runtime TOMLs and expose only the most useful runtime
-overrides at the command line.
+They load the checked-in runtime TOMLs; the constants at the top of each
+``run.py`` are its only settings.
 
 Tokamak cases
 ^^^^^^^^^^^^^
@@ -33,7 +33,7 @@ VMEC-backed tokamak and stellarator cases
 
 .. code-block:: bash
 
-   pip install vmec-jax
+   pip install vmex
    cd examples/vmec
    ./generate_wouts.sh
    cd ../..
@@ -46,8 +46,8 @@ VMEC-backed tokamak and stellarator cases
    gkx benchmarks/cases/w7x_nonlinear_vmec_geometry.toml
    python examples/04_nonlinear_stellarator/run.py
 
-The stellarator tutorial decks run a fixed short window; for production
-runs use ``case_full.toml``, which keeps adaptive timesteps enabled.
+The linear stellarator decks (example 02) take a fixed ``rk4`` step; the
+nonlinear ones (example 04) name no stepper and take the adaptive default.
 
 The bundled VMEC decks are self-contained examples. Exact HSX or W7-X
 validation should use the same TOMLs with ``--vmec-file`` pointing to the
@@ -62,8 +62,6 @@ under ``tools_out/`` by default:
 - ``tools_out/hsx_nonlinear_vmec_runtime.diagnostics.csv``
 - ``tools_out/w7x_nonlinear_imported_runtime.diagnostics.csv``
 
-Those diagnostics and their matching ``*.summary.json`` files are the intended
-inputs for the parity helpers under ``tools/``.
 The Python runtime wrappers use the same artifact-aware nonlinear path as the
 executable, so long adaptive runs update that bundle as each
 chunk completes.
@@ -81,22 +79,21 @@ lanes:
 
    # CASE at the top of the script selects the deck
    python examples/12_restart_and_analysis/run.py
-   python scripts/benchmark.py linear_benchmark etg --outdir tools_out/etg
-   python scripts/benchmark.py linear_benchmark kbm --outdir tools_out
+   gkx benchmarks/cases/etg_linear_scan.toml
 
-   gkx run-runtime-linear \
+   gkx run \
      --config examples/08_quasilinear/case_full.toml \
      --out tools_out/cyclone_quasilinear
 
-   gkx run-runtime-linear \
+   gkx run \
      --config benchmarks/cases/w7x_linear_imported_geometry.toml
 
    gkx examples/01_linear_tokamak/case_full.toml
 
-``examples/06_electromagnetic/case_full.toml`` is retained as the canonical operator input for controlled
-comparison studies. Its experimental shift-invert path raises while the
-full-resolution physical residual exceeds the documented acceptance gate; use
-the reviewed comparison driver above for the promoted KBM result.
+``examples/06_electromagnetic/case_full.toml`` is the KBM comparison deck. Its
+Krylov path raises unless the eigenpair residual passes the certification gate;
+the research path of ``examples/06_electromagnetic/run.py`` solves it and
+compares the rates with GX (``src/gkx/data/kbm_reference.csv``).
 
 For a bounded runtime-configured independent ``k_y`` scan that uses
 ``[parallel] strategy = "batch"`` without changing the single-``k_y`` solver
@@ -164,7 +161,7 @@ To visualize nonlinear diagnostic histories from ``*.out.nc`` files:
 
 .. code-block:: bash
 
-   gkx --plot <output_file>
+   gkx plot <output_file>
    python examples/12_restart_and_analysis/run.py
 
 Geometry examples
@@ -182,7 +179,7 @@ One-shot nonlinear bundle write:
 
 .. code-block:: bash
 
-   gkx run-runtime-nonlinear \
+   gkx run \
      --config examples/03_nonlinear_tokamak/case_full.toml \
      --steps 200 \
      --out tools_out/cyclone_release.out.nc
@@ -224,6 +221,10 @@ stellarator (``case_stellarator.toml``, a VMEC flux tube at :math:`s=0.64`).
 
    python examples/05_kinetic_electrons/run.py
    gkx examples/05_kinetic_electrons/case.toml
+
+The decks name no stepper, so they run the adaptive ``imex-ark3`` default
+(:doc:`inputs`): streaming and the field response are implicit and the step
+follows the ion drift. The rest of this section applies to explicit steppers.
 
 Choosing dt. Leave ``fixed_dt = false``: the CFL controller takes the
 largest linear frequency on the grid. With kinetic electrons that is electron
@@ -370,49 +371,13 @@ scan, not from this deck.
 For linear growth rates use ``solver = "krylov"``: the eigen solve has no time
 step, so the electron-streaming CFL does not apply.
 
-Lightweight turbulence movies
------------------------------
+Turbulence movies
+-----------------
 
-First persist the production state and its saturation verdict:
-
-.. code-block:: bash
-
-   python scripts/campaigns/nonlinear_saturated_state.py \
-     --toml CASE.toml --state-out saturated_state.npz \
-     --output saturation.json
-
-Then run a short production-policy continuation and render it off-device:
-
-.. code-block:: bash
-
-   python scripts/artifacts/build_turbulence_movie.py CASE.toml \
-     --initial-state saturated_state.npz --frames 60 \
-     --steps-per-frame 40 --snapshots movie_cuts.npz
-   python scripts/artifacts/build_turbulence_movie.py \
-     --render-from movie_cuts.npz --output turbulence.mp4 --fps 10
-
-Each chunk uses the deck's explicit method and timestep policy,
-:math:`\Delta t_n=P_{\rm CFL}(\phi_n;\Delta t_{\min},\Delta t_{\max},c_{\rm CFL})`.
-Frame times remain absolute,
-:math:`t_k=t_{\rm state}+\sum_{n=1}^{kN_f}\Delta t_n`.
-The snapshot stores only
-
-.. math::
-
-   \phi(x,y,z_{\rm mid}),\qquad \phi(x_{\rm mid},y,z),
-
-so its per-frame payload is :math:`N_xN_y+N_yN_z`, rather than
-:math:`N_xN_yN_z`. At ``96x96x48`` this is a 32-fold reduction. Schema 3 also
-records the source path and saturation flag, method, fixed/adaptive policy,
-resolution, VMEC field-line coordinates, and physical perpendicular extent.
-Imported-geometry movies require finite ``R(z)``, ``Z(z)``, and
-``zeta(z)`` profiles and fail instead of drawing an analytic torus when they
-are absent. A finite stellarator flux-tube segment is generally open in
-three-dimensional space: its endpoints need not coincide. The linked boundary
-identifies the gyrokinetic fields through twist-and-shift, not by closing the
-centreline in Cartesian coordinates.
-Rendering never holds a GPU allocation. A seed-only movie is allowed but is
-labelled ``seeded continuation`` and is not saturation evidence.
+``docs/figures/turbulence_movies.py`` draws the README movies from two runs, a
+Miller Cyclone deck and the example 04 stellarator deck. Each run advances in
+legs: after a leg the potential is kept, the state is written as a restart file
+and the next leg starts from it, as in example 12.
 
 Geometry generation workflows
 -----------------------------
@@ -455,18 +420,8 @@ derivatives through VMEX and GKX:
    python examples/10_vmex_optimization/run.py
 
 It prints a finite-difference check of one Jacobian column and the objective
-before and after, in about a minute on a laptop CPU. A growth rate is a linear
+before and after, in about 30 s on a laptop CPU. A growth rate is a linear
 proxy, not transport; see :doc:`stellarator_optimization`.
-
-The production bridge exposes the same portfolio layout for real
-``vmex -> booz_xform_jax -> GKX`` rows:
-``stellarator_itg_vmec_boozer_sample_objective_table_from_state`` returns a
-``(surface, alpha, ky, objective)`` table and
-``stellarator_itg_vmec_boozer_portfolio_objective_from_state`` reduces it with
-the same weights as the cheap gate. Promotion still requires held-out
-surface/field-line artifacts and matched baseline/optimized long
-post-transient nonlinear windows, not startup traces or reduced-window
-estimators.
 
 ``examples/09_autodiff/run.py`` writes a summary JSON, sweeps included, beside the
 figure. One observed mode does not identify both gradients; two modes do,
@@ -488,14 +443,9 @@ Secondary slab workflow
 
 .. code-block:: bash
 
-   gkx run-runtime-linear \
-     --config benchmarks/cases/secondary_slab.toml
+   gkx run --config benchmarks/cases/secondary_slab.toml
 
-   python scripts/benchmarks/secondary_slab_workflow.py
-
-The staged helper runs the linear seed, writes a restart state in the runtime
-binary layout, and then launches the nonlinear follow-up with the matching
-restart and fixed-mode controls used in the tracked secondary benchmark.
+The deck is the linear seed of the secondary-instability benchmark.
 
 Full-GK ETG nonlinear pilot
 ---------------------------

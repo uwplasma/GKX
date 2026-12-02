@@ -56,8 +56,10 @@ seconds per unit of simulated time, Cyclone kinetic electrons at
 
 With adiabatic electrons at 64x64x24 (4, 8), ``rk4`` + CFL takes 0.35 s per
 unit time against 0.77 for ``rk3`` + CFL; on the 16x16 tutorial grids every
-explicit choice is launch-bound and within noise.  So the default stays
-``rk4`` + CFL.  ``imex-ars3`` is 6-14 times faster per unit time at 32x32
+explicit choice is launch-bound and within noise.  So ``rk4`` is preferred
+over ``rk3``; the nonlinear default is its error-controlled form ``rk4-pi``
+(below), and kinetic electrons at :math:`\beta \le 3\times10^{-4}` default to
+the adaptive ``imex-ark3`` (:doc:`inputs`).  ``imex-ars3`` is 6-14 times faster per unit time at 32x32
 and above, but is not selected automatically: its fixed step has no safe a
 priori value (0.05 is stable at 32x32 and non-finite at t = 15 at 64x64;
 0.1 fails at 32x32), its factor build doubles the cold start, and on the
