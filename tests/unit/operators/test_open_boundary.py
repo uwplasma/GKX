@@ -9,6 +9,7 @@ cell centres between walls half a cell outside them: ``L = Nz dz``.
 from __future__ import annotations
 
 from dataclasses import replace
+from types import SimpleNamespace
 
 import jax
 import jax.numpy as jnp
@@ -18,6 +19,7 @@ from numpy.polynomial.hermite_e import hermegauss
 from scipy.optimize import newton
 from scipy.special import erf, wofz
 
+from gkx.artifacts.io import _write_runtime_linear_wall_flux
 from gkx.config import GridConfig, RuntimeConfig, RuntimeParallelConfig, TimeConfig
 from gkx.core_grid import build_spectral_grid
 from gkx.geometry import SlabGeometry, effective_boundary
@@ -230,7 +232,7 @@ def test_pulse_leaves_and_does_not_come_back() -> None:
     assert np.abs(profiles["periodic", 1] - profiles["open", 3]).max() > 0.05
 
 
-def test_recorded_wall_flux_accounts_for_the_particles_that_leave() -> None:
+def test_recorded_wall_flux_accounts_for_the_particles_that_leave(tmp_path) -> None:
     """``dN/dt = -(Gamma(z_max) + Gamma(z_min))`` for a free-streaming pulse.
 
     The per-sample wall-flux record of the linear diagnostics, integrated in
@@ -253,6 +255,15 @@ def test_recorded_wall_flux_accounts_for_the_particles_that_leave() -> None:
     crossed = np.cumsum(0.5 * dt * (outflow[1:] + outflow[:-1]))
     assert left[-1] > 0.4 * number[0]  # the fast nodes have gone
     assert np.abs(left[1:] - crossed).max() < 5e-4 * number[0]
+
+    run = SimpleNamespace(wall_flux=out[3], t=np.arange(len(number)) * dt)
+    run.selection = SimpleNamespace(ky_index=0, kx_index=0)
+    table = np.genfromtxt(
+        _write_runtime_linear_wall_flux(tmp_path / "r", run), names=True, delimiter=","
+    )
+    np.testing.assert_allclose(
+        table["particle_zmax_s0"], np.asarray(out[3])[:, 0, 0, 0, 0, 0].real
+    )
 
 
 def test_ion_acoustic_pulse_travels_at_the_kinetic_sound_speed_and_reflects() -> None:
