@@ -293,8 +293,8 @@ def test_write_runtime_linear_artifacts_writes_bundle(tmp_path: Path) -> None:
         },
     )
 
-    paths = write_runtime_linear_artifacts(tmp_path / "linear_run", result)
-
+    paths = write_runtime_linear_artifacts(tmp_path / "linear_run.out.nc", result)
+    assert Path(paths["summary"]) == tmp_path / "linear_run.summary.json"
     summary = _summary(paths)
     assert summary["kind"] == "linear"
     assert summary["gamma"] == 0.3
@@ -379,8 +379,8 @@ def test_write_runtime_linear_scan_artifacts_with_quasilinear_spectrum(
         ),
     )
 
-    paths = write_runtime_linear_scan_artifacts(tmp_path / "scan_bundle", result)
-
+    paths = write_runtime_linear_scan_artifacts(tmp_path / "scan_bundle.out.nc", result)
+    assert Path(paths["summary"]) == tmp_path / "scan_bundle.summary.json"
     assert Path(paths["summary"]).exists()
     summary = json.loads(Path(paths["summary"]).read_text(encoding="utf-8"))
     assert summary["parallel"]["requested_workers"] == 2
@@ -440,7 +440,7 @@ def test_runtime_artifact_helper_paths_and_flattening(tmp_path: Path) -> None:
     ):
         stem = suffix.split(".")[0]
         assert _artifact_base(tmp_path / f"case.{suffix}") == tmp_path / f"case.{stem}"
-    assert _artifact_base(tmp_path / "case.out.nc") == tmp_path / "case.out.nc"
+    assert _artifact_base(tmp_path / "case.out.nc") == tmp_path / "case"
     for name in ("case.nc", "case.restart.nc", "case.big.nc"):
         assert _netcdf_bundle_base(tmp_path / name) == tmp_path / "case"
     assert _is_netcdf_output_target(tmp_path / "case.out.nc") is True
@@ -2853,8 +2853,9 @@ def test_physical_output_cadence_preserves_checkpointed_solver_result(tmp_path):
     np.testing.assert_allclose(saved.t, [0.005, 0.008], atol=1e-14)
     np.testing.assert_allclose(saved.dt_t, coarse.diagnostics.dt_t[[1, 2]])
     native_summary, coarse_summary = _summary(native_paths), _summary(coarse_paths)
-    native_summary.pop("timestep_cost", None)
-    coarse_summary.pop("timestep_cost", None)
+    for summary in (native_summary, coarse_summary):
+        summary.pop("timestep_cost", None)
+        summary.pop("provenance", None)
     assert coarse_summary == native_summary
     assert (
         Path(coarse_paths["restart"]).read_bytes()

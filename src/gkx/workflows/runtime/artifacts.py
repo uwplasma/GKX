@@ -18,7 +18,9 @@ from gkx.artifacts.io import (
     _resolve_restart_path,
     _write_json,
     load_nonlinear_netcdf_diagnostics,
+    run_provenance,
     validate_finite_runtime_result,
+    write_provenance_attributes,
     write_quasilinear_artifacts as write_quasilinear_artifacts,
     write_runtime_linear_artifacts as write_runtime_linear_artifacts,
     write_runtime_linear_scan_artifacts as write_runtime_linear_scan_artifacts,
@@ -798,6 +800,10 @@ def write_runtime_nonlinear_artifacts(
             else replace(result, diagnostics=saved_diag, t=np.asarray(saved_diag.t))
         )
         paths = _write_nonlinear_netcdf_outputs(out_path, saved_result, cfg)
+        if "out" in paths:
+            write_provenance_attributes(
+                paths["out"], run_provenance(getattr(result, "wall_seconds", None))
+            )
         # The sidecar records the saturation window, mean and uncertainty.
         summary_path = Path(f"{_netcdf_bundle_base(out_path)}.summary.json")
         _write_json(summary_path, _nonlinear_summary(result))
