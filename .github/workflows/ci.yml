@@ -22,6 +22,9 @@ permissions:
 
 env:
   FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: "true"
+  # Every pytest run lists its skipped tests with the reason; a later -r on
+  # the command line replaces this, so those steps name "s" themselves.
+  PYTEST_ADDOPTS: "-rs"
 
 concurrency:
   # Pull-request pushes supersede each other. Main pushes and the nightly run
@@ -125,7 +128,7 @@ jobs:
           JAX_ENABLE_X64: "false"
           GKX_X64: "0"
         run: |
-          pytest -q -rx tests/unit/nonlinear/test_nonlinear.py \
+          pytest -q -rxs tests/unit/nonlinear/test_nonlinear.py \
             -k compressed_real_fft_heat_flux_window_gradient_matches_finite_difference
 
       - name: Default-f32 nonlinear window-gradient matrix
@@ -139,7 +142,7 @@ jobs:
           JAX_ENABLE_X64: "false"
           GKX_X64: "0"
         run: |
-          pytest -q -rf --maxfail=20 tests/unit/nonlinear/test_nonlinear.py \
+          pytest -q -rfs --maxfail=20 tests/unit/nonlinear/test_nonlinear.py \
             -k "window_gradient_matches_centered_finite_difference or block_checkpointed_window_matches_plain_reverse_pass"
 
       - name: Portability gates
@@ -339,6 +342,32 @@ jobs:
       - uses: ./.github/actions/setup
         with:
           jax-cache: wide-${{ matrix.shard }}-of-7
+
+      # The QHS and QI cases of the adaptive-eigensolver gate read their wouts
+      # from examples/vmec, which ships only the vmex inputs. Solve them once
+      # per input change, in a separate environment so this shard keeps the
+      # tested dependency set, and restore them from the cache after that.
+      - name: Restore the QHS and QI wouts
+        if: matrix.shard == 5
+        id: wouts
+        uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25  # v5
+        with:
+          path: |
+            examples/vmec/wout_NuhrenbergZille_1988_QHS.nc
+            examples/vmec/wout_nfp3_QI_fixed_resolution_final.nc
+          key: wouts-vmex-0.15.0-${{ hashFiles('examples/vmec/input.NuhrenbergZille_1988_QHS', 'examples/vmec/input.nfp3_QI_fixed_resolution_final') }}
+
+      - name: Solve the QHS and QI wouts with vmex
+        if: matrix.shard == 5 && steps.wouts.outputs.cache-hit != 'true'
+        timeout-minutes: 10
+        working-directory: examples/vmec
+        run: |
+          uv venv "$RUNNER_TEMP/vmex"
+          uv pip install --python "$RUNNER_TEMP/vmex" vmex==0.15.0
+          for name in NuhrenbergZille_1988_QHS nfp3_QI_fixed_resolution_final; do
+            "$RUNNER_TEMP/vmex/bin/vmex" "input.$name"
+          done
+          ls -l wout_*.nc
 
       - name: Wide package coverage shard ${{ matrix.shard }}/7
         # Fails the step, not the job, so the log and the stack dumps survive.

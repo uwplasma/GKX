@@ -1012,7 +1012,9 @@ def _write_minimal_eik_cache(path: Path) -> None:
         ds.createVariable("shat", "f8").assignValue(0.8)
 
 
-def test_build_vmec_geometry_request_creates_expected_request(tmp_path: Path) -> None:
+def test_build_vmec_geometry_request_creates_expected_request(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     cfg = _vmec_runtime_cfg(tmp_path)
     request = build_vmec_geometry_request(cfg)
 
@@ -1023,6 +1025,24 @@ def test_build_vmec_geometry_request_creates_expected_request(tmp_path: Path) ->
     assert request.alpha == 0.1
     assert request.y0 == pytest.approx(10.0)
     assert request.z == (1.0, -1.0)  # Ion + adiabatic electron
+
+    # npol defaults to the 2 nperiod - 1 poloidal turns of the GX deck; a relative
+    # wout path resolves against the working directory.
+    monkeypatch.chdir(tmp_path)
+    cfg = replace(cfg, geometry=replace(cfg.geometry, npol=None, vmec_file="w.nc"))
+    cfg = replace(cfg, grid=replace(cfg.grid, nperiod=2))
+    request = build_vmec_geometry_request(cfg)
+    assert (request.npol, request.vmec_file) == (3.0, str(tmp_path / "w.nc"))
+
+    for change, match in (
+        (dict(geometry=replace(cfg.geometry, model="miller")), "model must be 'vmec'"),
+        (dict(geometry=replace(cfg.geometry, vmec_file=None)), "vmec_file must be set"),
+        (dict(geometry=replace(cfg.geometry, torflux=None)), "torflux must be set"),
+        (dict(species=()), "at least one species"),
+        (dict(grid=replace(cfg.grid, ntheta=1)), "ntheta >= 2"),
+    ):
+        with pytest.raises(ValueError, match=match):
+            build_vmec_geometry_request(replace(cfg, **change))
 
 
 @pytest.mark.integration

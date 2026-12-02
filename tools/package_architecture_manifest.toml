@@ -390,7 +390,8 @@ recursive = true
 # 61749 -> 61753: example 15 nonlinear deck in the default-stepper, run_to and CFL deck audits.
 # 60298 -> 60679: test_open_boundary.py, exact outflow, convergence, ion-acoustic exit, refusals, interior RHS at variable |B|; ion-acoustic reflection measured against a three-times longer line; example 17 smoke entry.
 # 61483 -> 61757: sheath checks: floating drop and partial node, cut-Maxwellian current (Shi E.23), electron reflection, sheath interchange, conducting-wall mode, refusals and wall fluxes; open mirror trapped fraction; example 18 smoke.
-baseline = 64955
+# 61749 -> 61769: VMEC geometry-request refusals and npol/relative-path defaults.
+baseline = 64975
 target = 35000
 
 [[line_budget_policy.counts]]
