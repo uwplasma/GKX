@@ -54,6 +54,7 @@ from gkx.core_ky_layout import (
     to_half,
 )
 from gkx.operators.linear.cache_arrays import keep_moments
+from gkx.operators.linear.open_boundary import sheath_drop
 from gkx.operators.linear.cache_builder import build_linear_cache, mask_off_chain_rows
 
 
@@ -532,6 +533,7 @@ def build_runtime_linear_params(
         damp_ends_rate=_runtime_damp_ends_rate(cfg),
         mu_vperp_max=cfg.run.mu_vperp_max,
         collision_model=model,
+        sheath_lambda=sheath_drop(cfg.grid, species),
     )
 
 
@@ -562,8 +564,8 @@ def _runtime_damp_ends_rate(cfg: RuntimeConfig) -> float | None:
 def end_damping_status(params: LinearParams, grid: Any, boundary: str) -> str:
     """Describe the end-damping rate a run uses, for the run's status line."""
 
-    if boundary == "periodic":
-        return "end damping: off (periodic boundary)"
+    if boundary in ("periodic", "open"):
+        return f"end damping: off ({boundary} boundary)"
     z = np.asarray(grid.z, dtype=float)
     z_extent = float(z.size * (z[1] - z[0])) if z.size > 1 else 0.0
     rate = float(params.end_damping_rate(z_extent, jnp.float32))

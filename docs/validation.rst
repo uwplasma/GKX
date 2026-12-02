@@ -193,7 +193,8 @@ which starts from the collisionless residual :math:`1/(1+q^2\Theta/\epsilon^2)`
 operator agree with that. The rate depends on what :math:`\nu_{ii}` is.
 The extracted text of the source defines :math:`1/\tau_{ii}` as
 :math:`4\pi e^4 n\ln\Lambda/(m^{1/2}(2T)^{3/2})`, which is GKX's ``nu``
-(:math:`C=4.443`, the first convention in the warning of :doc:`operators`). [Frei21]_ use
+(:math:`C=4.443`, the first convention in the warning of :doc:`operators`;
+fixed at operator level by ``test_test_particle_flow_rate_is_the_deflection_plus_slowing_frequency``). [Frei21]_ use
 :math:`C=4\sqrt\pi/3=2.363` (Braginskii), 0.532 times that, and agree with GENE
 and with the formula. The first convention gives a decay twice as fast as GKX
 at every resolution (mean :math:`|\ln(\mathrm{GKX}/\mathrm{formula})|` 0.61 at
@@ -445,6 +446,14 @@ of the converged GKX ``landau`` value 0.2587 and 3% below GS2. Its field part wi
 ``exact_conservation_tp`` aborts at start-up on two ranks in this build (``free(): invalid
 pointer``); the field part alone runs.
 
+.. figure:: _static/collision_operators.png
+   :alt: Collisional trapped-electron mode growth rate against collisionality for the GKX landau, sugama, improved_sugama and lenard_bernstein operators, GS2 and stella
+   :width: 100%
+
+   Growth rate at :math:`k_y\rho_i=0.3` against :math:`\nu` for the four GKX
+   operators at :math:`(N_l,N_m)=(4,16)`, GS2 and stella
+   (``python docs/figures/collision_operators.py``).
+
 What the comparison supports. Collisions lower the growth rate in all three
 codes by the same order, and with the Landau-like models the absolute
 collisional rate agrees across codes to 3% (GKX 0.2587, stella's Fokker-Planck
@@ -575,8 +584,8 @@ the published model and analysis protocol before interpreting agreement.
 Comparison with GX, GS2 and stella
 ----------------------------------
 
-The three comparison figures in the README plot GKX, GX, GS2 and stella on the
-same flux-tube problems.
+The README's linear and speed figures and the heat-flux traces below plot GKX,
+GX, GS2 and stella on the same flux-tube problems.
 ``docs/figures/four_code_comparison.json`` holds every plotted value, and
 ``python docs/figures/four_code_comparison.py`` redraws the figures from it.
 The raw runs are not scripted in the repository. The GKX decks are in
@@ -631,14 +640,14 @@ runs). The GPU and the CPU were shared with other jobs throughout.
      - RTX A4000
      - 55,296
      - 4.2 s (10 s with compilation)
-     - 523 s
+     - 523 s (shared card; 315 s on a free card)
      - 6.9 +- 0.2
      - 0.1255
    * - GX
      - RTX A4000
      - 55,296
      - 47 s
-     - 1610 s (from the step rate)
+     - 1614 s (from the step rate)
      - 6.6 +- 0.3
      - 0.1255
    * - GS2
@@ -670,7 +679,7 @@ Nonlinear Cyclone. The deck of the GX paper uses
 * GS2 halves its time step to 0.01 (code units) at the first peak under its
   default CFL control; stella keeps 0.02.
 
-GKX reaches ``t v_ti/a = 400`` in 523 s (``Q_i = 6.9 +- 0.2``) and GX in 1610 s
+GKX reaches ``t v_ti/a = 400`` in 523 s on a shared card (315 s on a free one; ``Q_i = 6.9 +- 0.2``) and GX in 1614 s
 (``6.6 +- 0.3``; the paper gives 7.2 +- 0.8). The GKX run pinned the end damping
 at 0.1; the default rate gives ``6.8 +- 0.2`` over two seeds
 (:ref:`common-deck`). GS2 and stella take 2.3 and 2.0 s
@@ -681,6 +690,12 @@ not measurements. Both codes reproduce the first peak and the relaxation that
 follows. The stella mean over ``t = 104 .. 140`` is 6.1 +- 0.8 (GKX 7.3, GX 6.7
 over the same interval) but spans five autocorrelation times, and GS2 has not
 left the relaxation. The heat flux uses the same estimator for every code.
+
+.. figure:: _static/four_code_traces.png
+   :alt: Nonlinear Cyclone heat flux against time for GKX, GX, GS2 and stella
+   :width: 100%
+
+   Nonlinear Cyclone ion heat flux against time for the four codes.
 
 Speed benchmark deck. ``benchmarks/cases/cyclone_nonlinear_t400.toml``
 (64x64x24, ``(Nl, Nm) = (4, 8)``) measures speed; it is not a converged

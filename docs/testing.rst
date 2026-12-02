@@ -32,18 +32,15 @@ prefer one parametrized module per physical or workflow contract.
    * - ``unit/``
      - Fast contracts for package code, by domain: ``core``, ``geometry``,
        ``linear``, ``nonlinear``, ``operators``, ``solvers``, ``diagnostics``,
-       ``objectives``, ``parallel``, ``quasilinear``, ``api``.
+       ``objectives``, ``parallel``, ``quasilinear``.
    * - ``integration/``
      - Executable behavior: runtime TOML loading and runs
        (``runtime/test_runtime_config.py``, ``runtime/test_runtime_runner.py``),
        CLI, saved artifacts, shipped examples (``examples/test_examples.py``, which runs every gallery ``run.py``),
        adaptive eigenmodes.
    * - ``validation/``
-     - Literature-anchored physics gates (``physics_gates/``), benchmark
-       contracts, nonlinear transport windows, quasilinear calibration and
-       guardrails, stellarator/VMEC policy.
-   * - ``tools/``
-     - Tests for ``tools/comparison`` and ``scripts/profiling`` scripts.
+     - Literature-anchored physics gates (``physics_gates/``) and benchmark
+       contracts (``benchmarks/``).
    * - ``release/``
      - Source, package, CI and repository-policy gates
        (``test_release_gates.py``).
@@ -54,7 +51,6 @@ Representative contracts and where they live:
 
 - Hermite/Laguerre ladder identities, quasineutrality, and streaming
   (``gkx.operators.linear.moments``): ``tests/unit/linear/test_linear.py``,
-  ``tests/unit/linear/test_linear.py``,
   ``tests/unit/operators/test_terms_fields.py``.
 - Term-wise RHS equivalence (``gkx.terms.assemble_rhs_cached`` against
   ``gkx.operators.linear.rhs.linear_rhs_cached``):
