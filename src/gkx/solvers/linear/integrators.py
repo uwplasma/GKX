@@ -860,13 +860,16 @@ def _diagnostic_sample(
 ) -> tuple[jnp.ndarray, ...]:
     _dG, phi = _rhs(G, cache, params, terms, collision_operator)
     density = _density_from_state(G, cache, species_index)
-    extra = (_hl_energy_from_state(G),) if record_hl_energy else ()
+    extra: tuple[jnp.ndarray, ...] = (
+        (_hl_energy_from_state(G),) if record_hl_energy else ()
+    )
     if getattr(cache, "open_ends", False):  # static: periodic/linked trace no more
         G6 = G if G.ndim == 6 else G[None]
-        H = build_H(G6, cache.Jl, phi, params.tz, vth=params.vth)
+        tz, vth_s = jnp.asarray(params.tz), jnp.asarray(params.vth)
+        H = build_H(G6, cache.Jl, phi, tz, vth=vth_s)
         charge = SimpleNamespace(charge=params.charge_sign)
         flux = wall_fluxes(H, G6, cache, charge, params.kpar_scale)
-        vth = jnp.reshape(params.vth, (1, -1, 1, 1))  # wall_fluxes is per k_par v_ts
+        vth = jnp.reshape(vth_s, (1, -1, 1, 1))  # wall_fluxes is per k_par v_ts
         rows = ("particle", "energy", "free_energy")  # (quantity, wall, s, ky, kx)
         extra += (jnp.stack([flux[k] * vth for k in rows]),)
     return phi, density, *extra
