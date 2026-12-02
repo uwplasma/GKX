@@ -27,6 +27,7 @@ from gkx.operators.linear.params import LinearTerms, linear_params_for_geometry
 from gkx.operators.linear.rhs import linear_rhs_cached
 from gkx.terms.linear_terms import hermite_closure_coefficient
 from gkx.workflows.runtime.toml import load_runtime_from_toml
+from support.literature import theta_xc06
 from gkx.operators.linear.params import (
     LinearParams,
 )
@@ -2549,6 +2550,28 @@ def xiao_catto(
     return 1.0 / (1.0 + s * q**2 / np.sqrt(eps))
 
 
+def xiao_catto_short_wavelength(q: float, eps: float, k_rho_p: float) -> float:
+    """Xiao & Catto, PoP 13, 102311 (2006), Eqs. (13)-(16), collisionless residual.
+
+    ``1 / (1 + q^2 Theta / eps^2)`` with ``Theta`` from
+    ``support.literature.theta_xc06``; ``k_rho_p = k_x rho_i q / eps`` is the
+    wavenumber times the poloidal gyroradius. Concentric circles, accurate to
+    O(eps^(7/2)) and requiring ``(k_rho_p)^4 << 1``. The paper checks it
+    against its own numerical polarization up to ``k_rho_p`` about 0.7 and
+    ``eps`` 0.3, and the helper refuses anything outside ``eps <= 0.3`` and
+    ``k_rho_p <= 1``. The ``k_rho_p`` term of ``Theta`` changes sign of
+    ``Theta`` at ``k_rho_p`` = 2.7, 2.1, 1.6 for ``eps`` = 0.1, 0.18, 0.3, so
+    inside that range ``Theta`` stays positive; ``k_rho_p -> 0`` gives the
+    long-wavelength polarization of the same paper (Eq. (13)), which differs
+    from ``xiao_catto`` (PoP 13, 082307) by 1.6% at ``q = 1.4``, ``eps`` 0.18.
+    """
+    if not 0.0 < eps <= 0.3:
+        raise ValueError(f"eps={eps} outside the range 0 < eps <= 0.3 of the formula")
+    if not 0.0 <= k_rho_p <= 1.0:
+        raise ValueError(f"k_rho_p={k_rho_p} outside 0 <= k_rho_p <= 1 of the formula")
+    return 1.0 / (1.0 + q**2 * theta_xc06(eps, k_rho_p) / eps**2)
+
+
 def _zfun(z: complex) -> complex:
     return 1j * np.sqrt(np.pi) * wofz(z)
 
@@ -2687,6 +2710,7 @@ def zonal_run(
     t_max_R0: float = 22.0,
     dt: float = 2.5e-3,
     hyper: bool = False,
+    Nl: int = 4,
 ) -> dict:
     """ky = 0, Boltzmann electrons with the zonal correction, rhoc = 0.5 a.
 
@@ -2718,7 +2742,7 @@ def zonal_run(
         cfg,
         ky_target=0.0,
         kx_target=kx,
-        Nl=4,
+        Nl=Nl,
         Nm=Nm,
         solver="time",
         dt=dt,

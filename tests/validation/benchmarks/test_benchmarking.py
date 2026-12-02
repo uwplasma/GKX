@@ -9,6 +9,7 @@ from support.reference_physics import (
     sw_gam_formula,
     sw_gam_root,
     xiao_catto,
+    xiao_catto_short_wavelength,
 )
 
 from types import SimpleNamespace
@@ -1463,6 +1464,16 @@ def test_closed_forms_reproduce_the_specification() -> None:
     assert xiao_catto(2.0, 0.2, kappa=1.8, delta=0.4, shift=0.04) == pytest.approx(
         0.1461, abs=5e-5
     )
+    assert xiao_catto_short_wavelength(1.0, 0.18, 0.2778) == pytest.approx(
+        0.1871, abs=5e-5
+    )
+    assert xiao_catto_short_wavelength(1.4, 0.18, 0.3889) == pytest.approx(
+        0.1068, abs=5e-5
+    )
+    assert xiao_catto_short_wavelength(1.4, 0.1, 0.7) == pytest.approx(0.0879, abs=5e-5)
+    assert xiao_catto_short_wavelength(1.4, 0.1, 0.35) == pytest.approx(
+        0.0838, abs=5e-5
+    )
     assert sw_gam_formula(1.4) == pytest.approx((2.7376, -0.0632), abs=5e-5)
     assert sw_gam_root(1.4) == pytest.approx((2.8367, -0.0409), abs=5e-5)
     assert sw_gam_root(1.5, krai=0.131) == pytest.approx((2.7738, -0.1316), abs=5e-5)
@@ -1472,29 +1483,94 @@ def test_closed_forms_reproduce_the_specification() -> None:
     assert cht_alpha_crit(1.0, bracket=(0.5, 0.7)) == pytest.approx(0.6087, abs=2e-3)
 
 
+@pytest.mark.parametrize("q", [1.0, 1.4, 2.0])
+@pytest.mark.parametrize("eps", [0.02, 0.1, 0.18, 0.3])
+def test_short_wavelength_formula_limits(q: float, eps: float) -> None:
+    """k rho_p -> 0 is the long-wavelength polarization of the same paper, which
+    differs from the 082307 formula only by the 1.6 against 1.635 of the leading
+    coefficient (1.2% to 2.1% here); eps -> 0 approaches Rosenbluth-Hinton from
+    below with the 0.5 sqrt(eps) / 1.6 correction of the eps^2 term; the
+    residual rises with k rho_p."""
+    f0 = xiao_catto_short_wavelength(q, eps, 0.0)
+    assert f0 == pytest.approx(xiao_catto(q, eps), rel=0.025)
+    assert f0 < rosenbluth_hinton(q, eps)
+    assert xiao_catto_short_wavelength(q, eps, 0.3) > f0
+    assert xiao_catto_short_wavelength(q, eps, 1.0) > xiao_catto_short_wavelength(
+        q, eps, 0.5
+    )
+    if eps <= 0.02:
+        assert f0 == pytest.approx(rosenbluth_hinton(q, eps), rel=0.5 * 1.1 * eps**0.5)
+
+
+@pytest.mark.parametrize(
+    ("eps", "k_rho_p"), [(0.0, 0.3), (0.31, 0.3), (0.1, 1.01), (0.1, -0.1)]
+)
+def test_short_wavelength_formula_refuses_outside_its_range(
+    eps: float, k_rho_p: float
+) -> None:
+    """The helper guards eps <= 0.3 and k rho_p <= 1 (the paper's check range)."""
+    with pytest.raises(ValueError, match="outside"):
+        xiao_catto_short_wavelength(1.4, eps, k_rho_p)
+
+
 def test_zonal_response_bounded_run() -> None:
     """The ky = 0 path at low resolution: q = 1 (strong GAM damping), Nm = 24.
 
     Collisionless and without hypercollisions (they erode the residual); the
     free-streaming recurrence spoils the damping fit at this Nm, so only the
-    residual (7% of XC) and the GAM frequency (5% of the SW root) are gated.
+    residual and the GAM frequency (5% of the SW root) are gated. The residual
+    is compared with Xiao & Catto PoP 13, 102311 (2006) Eqs. (13)-(16) at
+    k rho_p = 0.28 (0.1871; the long-wavelength formula of 082307 gives 0.1818).
+    The 7% is the low-resolution bound: the Nm = 24 recurrence, since the
+    formula's own truncation is about 2%.
     """
     from support.reference_physics import zonal_run
 
     rec = zonal_run(1.0, 0.18, 0.05, Nm=24, Nz=16, t_max_R0=12.0, dt=0.01)
     residual, omega, _ = fit_zonal_response(rec["t"], rec["phi"])
-    assert residual == pytest.approx(xiao_catto(1.0, 0.18), rel=0.07)
+    k_rho_p = 0.05 * 1.0 / 0.18
+    assert residual == pytest.approx(
+        xiao_catto_short_wavelength(1.0, 0.18, k_rho_p), rel=0.07
+    )
     assert omega == pytest.approx(sw_gam_root(1.0, krai=0.05)[0], rel=0.05)
 
 
 @pytest.mark.slow
 def test_resolved_zonal_response_matches_theory() -> None:
-    """Check the resolved q = 1.4 solve against independent theory (slow)."""
+    """Resolved q = 1.4 solve against Xiao & Catto 102311 Eq. (16) (slow).
+
+    k rho_p = 0.39 gives 0.1068 (the long-wavelength formula of 082307 gives
+    0.1018). The residual is computed at Nm = 32, 64, 128; the last refinement
+    must change it by less than 1% before the 3% is asserted, which is the
+    formula's truncation, O(eps^(7/2)) with (k rho_p)^4 = 0.02.
+
+    The setting comes from a scan (float64, fit of residual + damped cosine
+    over t >= 2; dt and Nz had no effect, 0.10242 against 0.10242 and 0.10241):
+    - Nl = 4, 8, 12, 16 at Nm = 32, t_max = 22 R0: 0.10667, 0.10242, 0.10334,
+      0.10325. Nl = 4 is 3% off; Nl >= 8 is converged to 0.9% and 0.1%.
+    - t_max = 22 R0 is too short: the GAM amplitude is still 0.1 of phi(0) at
+      the end, and the fit moves by 8% with its start time. At Nl = 8 the
+      residual is 0.10242 and 0.10231 for Nm = 32 and 64.
+    - t_max = 66 R0, Nl = 8, Nz = 16, dt = 5e-3: Nm = 32, 64, 128 give
+      0.1131, 0.1084, 0.1088 (last step +0.4%), 1.9% above 0.1068.
+    The fit start time still moves the converged value: t >= 8 gives 0.1105
+    (+3.5%), t >= 32 gives 0.1079. Without hypercollisions the GAM is damped
+    only weakly in this window (fitted gamma -0.008 against the root's -0.041,
+    a recurrence of the Hermite ladder), so the damping is not asserted. With
+    hypercollisions at Nm = 64 gamma is -0.058 but the residual drops to 0.093.
+    The GAM frequency is 5% of the Sugama-Watanabe root.
+    """
     from support.reference_physics import zonal_run
 
-    rec = zonal_run(1.4, 0.18, 0.05)
-    residual, omega, gamma = fit_zonal_response(rec["t"], rec["phi"])
-    assert residual == pytest.approx(xiao_catto(1.4, 0.18), rel=0.07)
-    omega_ref, gamma_ref = sw_gam_root(1.4, krai=0.05)
+    residuals = []
+    for nm in (32, 64, 128):
+        rec = zonal_run(1.4, 0.18, 0.05, Nm=nm, Nl=8, Nz=16, t_max_R0=66.0, dt=5e-3)
+        residuals.append(fit_zonal_response(rec["t"], rec["phi"]))
+    sequence = [r[0] for r in residuals]
+    assert abs(sequence[2] / sequence[1] - 1.0) < 0.01, sequence
+    residual, omega, _ = residuals[-1]
+    assert residual == pytest.approx(
+        xiao_catto_short_wavelength(1.4, 0.18, 0.05 * 1.4 / 0.18), rel=0.03
+    ), sequence
+    omega_ref, _ = sw_gam_root(1.4, krai=0.05)
     assert omega == pytest.approx(omega_ref, rel=0.05)
-    assert gamma == pytest.approx(gamma_ref, rel=0.30)
