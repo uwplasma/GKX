@@ -3,6 +3,11 @@ schema_version = 1
 # Runtime benchmark example.
 # Use JAX_ENABLE_X64=1 when reproducing tracked parity-sensitive outputs.
 # Leave it unset for faster exploratory runs with the default precision policy.
+#
+# Kinetic Alfven wave, beta_hat = beta / (2 m_e/m_i) = 10, k_perp rho_i = 0.01. The result is
+# tested against the linear gyrokinetic dispersion relation of Howes et al., ApJ 651, 590 (2006)
+# in tests/validation/physics_gates/test_kinetic_alfven_wave.py, which states the conversion
+# from this deck's variables to the paper's.
 
 [[species]]
 name = "ion"

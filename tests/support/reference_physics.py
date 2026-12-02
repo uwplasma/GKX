@@ -17,7 +17,7 @@ import jax.numpy as jnp
 from concurrent.futures import ProcessPoolExecutor
 from dataclasses import replace
 from scipy.integrate import solve_ivp
-from scipy.special import wofz
+from scipy.special import ive, wofz
 from scipy.optimize import curve_fit, fsolve
 from gkx.config import GeometryConfig, GridConfig
 from gkx.core_grid import build_spectral_grid
@@ -3846,3 +3846,140 @@ def drift_kinetic_sugama_six_moment_contribution(
             -1187.0 * sqrt_two / 525.0,
         ),
     )
+
+
+# --- Linear kinetic Alfven wave: Howes et al., ApJ 651, 590 (2006) ---
+# Equations (41)-(46) and the matrix form (C15) (read from the page images of
+# arXiv:astro-ph/0511812v2, pp. 6 and 20). Their variables, not GKX's:
+#   v_th,s = sqrt(2 T_s / m_s), rho_s = v_th,s / |Omega_s|, alpha_s = k_perp^2 rho_s^2 / 2,
+#   xi_s = omega / (|k_par| v_th,s), wbar = omega / (|k_par| v_A), beta_i = 8 pi n_i T_i / B^2,
+#   hydrogen plasma, n_i = n_e, q_i = -q_e, time dependence exp(-i omega t).
+# The relation depends on |k_par| only; the conversion to a GKX deck is in
+# tests/validation/physics_gates/test_kinetic_alfven_wave.py.
+def _kaw_coefficients(
+    wbar: complex,
+    kperp_rho_i: float,
+    beta_i: float,
+    ti_over_te: float,
+    mass_ratio: float,
+) -> tuple[complex, complex, complex, complex, complex, float]:
+    """The coefficients A, B, C, D, E of Howes et al. (42)-(46) and alpha_i."""
+
+    alpha_i = 0.5 * kperp_rho_i**2
+    alpha_e = (
+        alpha_i * mass_ratio / ti_over_te
+    )  # rho_e^2 / rho_i^2 = (m_e T_e)/(m_i T_i)
+    xi_i = wbar / math.sqrt(beta_i)
+    xi_e = xi_i * math.sqrt(ti_over_te * mass_ratio)  # v_th,i / v_th,e
+    g0i, g0e = ive(0, alpha_i), ive(0, alpha_e)
+    g1i, g1e = g0i - ive(1, alpha_i), g0e - ive(1, alpha_e)
+    zi = xi_i * plasma_dispersion(xi_i)
+    ze = xi_e * plasma_dispersion(xi_e)
+    a = 1 + g0i * zi + ti_over_te * (1 + g0e * ze)
+    b = 1 - g0i + ti_over_te * (1 - g0e)
+    c = g1i * zi - g1e * ze
+    d = 2 * g1i * zi + 2 / ti_over_te * g1e * ze
+    e = g1i - g1e
+    return a, b, c, d, e, alpha_i
+
+
+def kaw_matrix(
+    wbar: complex,
+    kperp_rho_i: float,
+    beta_i: float,
+    ti_over_te: float = 1.0,
+    mass_ratio: float = 5.447e-4,
+    *,
+    apar: bool = True,
+    bpar: bool = True,
+) -> np.ndarray:
+    """Matrix (C15) of Howes et al. restricted to the fields that are kept.
+
+    Rows and columns are (phi, A_par, delta B_par); ``apar=False`` or
+    ``bpar=False`` removes that row and column, so with both off the matrix is
+    the 1x1 electrostatic quasineutrality ``A``.
+    """
+
+    a, b, c, d, e, alpha_i = _kaw_coefficients(
+        wbar, kperp_rho_i, beta_i, ti_over_te, mass_ratio
+    )
+    full = np.array(
+        [
+            [a, a - b, c],
+            [a - b, a - b - (alpha_i / wbar**2 if apar else 0.0), c + e],
+            [c, c + e, d - 2 / beta_i],
+        ],
+        dtype=complex,
+    )
+    keep = [0] + [1] * apar + [2] * bpar
+    return full[np.ix_(keep, keep)]
+
+
+def kaw_determinant(wbar: complex, *args: Any, **kwargs: Any) -> complex:
+    """Determinant of :func:`kaw_matrix`.
+
+    Its zeros are the dispersion relation. Howes et al. (41) and (C16) are
+    ``A`` times this determinant (checked in the tests), so (41) also vanishes
+    where ``A = 0``, the electrostatic roots, which are not roots of the
+    electromagnetic system (C15).
+    """
+
+    return complex(np.linalg.det(kaw_matrix(wbar, *args, **kwargs)))
+
+
+def kaw_polish(wbar0: complex, *args: Any, **kwargs: Any) -> complex:
+    """Secant iteration for a zero of :func:`kaw_determinant` starting at ``wbar0``."""
+
+    x0, x1 = complex(wbar0), complex(wbar0) * (1 + 1e-4) + 1e-6j
+    f0, f1 = kaw_determinant(x0, *args, **kwargs), kaw_determinant(x1, *args, **kwargs)
+    for _ in range(80):
+        if f1 == f0:
+            return x1
+        x2 = x1 - f1 * (x1 - x0) / (f1 - f0)
+        x0, f0 = x1, f1
+        x1, f1 = x2, kaw_determinant(x2, *args, **kwargs)
+        if abs(x1 - x0) < 1e-12 * max(1.0, abs(x1)):
+            return x1
+    if abs(x1 - x0) < 1e-9:  # stalled at the rounding floor of the determinant
+        return x1
+    raise RuntimeError(f"kaw_polish did not converge from {wbar0}: last {x1}")
+
+
+def kaw_alfven_root(
+    kperp_rho_i: float,
+    beta_i: float,
+    ti_over_te: float = 1.0,
+    mass_ratio: float = 5.447e-4,
+    *,
+    apar: bool = True,
+    bpar: bool = True,
+    start: float = 1e-2,
+    max_step: float = 0.1,
+) -> complex:
+    """Alfven-branch root ``wbar = omega/(|k_par| v_A)`` with Re > 0, by continuation.
+
+    The relation has several roots (the other Alfven sign, the slow-wave
+    roots, electron-scale roots). The branch is the one that equals 1 at
+    ``k_perp rho_i -> 0`` (Howes et al. 52); it is followed from ``start`` to
+    ``kperp_rho_i`` in steps of 15 % and a step that moves the root by more than
+    ``max_step`` (relative) raises, so the iteration cannot jump to another root.
+    """
+
+    ks = (
+        [kperp_rho_i]
+        if kperp_rho_i <= start
+        else list(
+            np.geomspace(
+                start, kperp_rho_i, int(np.ceil(np.log(kperp_rho_i / start) / 0.14)) + 1
+            )
+        )
+    )
+    root = complex(1.0, 0.0)
+    for k in ks:
+        new = kaw_polish(root, k, beta_i, ti_over_te, mass_ratio, apar=apar, bpar=bpar)
+        if new.real <= 0 or abs(new - root) > max_step * abs(root):
+            raise RuntimeError(
+                f"Alfven branch lost at k_perp rho_i={k}: {root} -> {new}"
+            )
+        root = new
+    return root

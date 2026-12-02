@@ -21,6 +21,20 @@ factor is applied in the test, not in the stored file, so that a unit slip fails
 - Licence: MIT (the licence of this repository); the numbers are the owner's own runs.
 - Date: runs 2026-11-09/10, copied 2026-12-01.
 
+### `gx_kaw_betahat10_kp0.01.json`
+
+- Source: the GX output `benchmarks/linear/KAW/kaw_betahat10.0_kp0.01_correct.out.nc` of the GX repository (the file
+  listed in `tools/comparison/fixtures/gx_goldens/README.md`, sha256 `4c98bdc4ef63b2a388f800c473f19568caf9f29f3bf68e144d8b2a7726be8238`,
+  checked on the owner's workstation, in the evidence folder `half/ref/KAW`, 411 samples, GX single precision). The output
+  is not copied into the repository.
+- Made by: fitting `A exp(2 gamma t) cos^2(omega t + phase)` to the variable `Diagnostics/Phi2_kyt[:, 1]` (the ky = 0.01
+  mode) over the whole record with `scipy.optimize.curve_fit`; the file stores the fitted `omega` and `gamma`, their formal
+  errors, and the spread of `gamma` over the windows t >= 0, 0.1 and 0.3. The shipped GX check (`check.py`) compares
+  `Phi2_kyt` in time, not these numbers, so the two numbers are this fit, not a GX print-out. No script is kept.
+- Units: GX units, the same as GKX (plan 6.1); `omega` is the magnitude (a standing wave has both signs).
+- Licence: the GX repository is MIT licensed; the file holds two derived numbers.
+- Date: file dated 2026-10-19 on the workstation, numbers extracted 2026-12-01.
+
 ## Data requested, not present
 
 ### `gonzalez_jerez_2022.json` (not added)
