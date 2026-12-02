@@ -34,6 +34,7 @@ def _cache_for_richer_state(**overrides):
         b=jnp.ones((2, 1, 4), dtype=jnp.float32),
         mask0=None,
         bgrad=jnp.ones((4,), dtype=jnp.float32),
+        bmag=jnp.ones((4,), dtype=jnp.float32),
         l=jnp.arange(2, dtype=jnp.float32),
         l4=jnp.arange(2, dtype=jnp.float32).reshape((2, 1, 1, 1)),
         m=jnp.arange(3, dtype=jnp.float32),

@@ -90,6 +90,36 @@ The Hermite ladder streaming term is
 where :math:`X` is either :math:`H` or the benchmark-compatible streamed
 variable, depending on the solver path.
 
+On the grid, :math:`k_\parallel` is applied in skew-symmetric form,
+
+.. math::
+
+   \nabla_\parallel X \;\to\; \nabla_\parallel z\,
+   \mathcal{J}^{-1/2}\,\partial_z\!\left(\mathcal{J}^{1/2} X\right)
+   = \nabla_\parallel X - \tfrac{1}{2}\,b'(z)\,X,
+   \qquad \mathcal{J}\propto 1/B,
+
+and the mirror term below carries the compensating :math:`+\tfrac12 b'(z)`
+streaming ladder (its same-:math:`\ell` coefficients read
+:math:`\ell+\tfrac12`), so the continuous equations are those of Mandell et
+al., J. Plasma Phys. 90, 905900402 (2024). The spectral derivative has no
+discrete product rule, so the plain form leaves a grid-scale, non-conservative
+remainder of the streaming--mirror cancellation (undriven eigenvalues off the
+imaginary axis for :math:`N_\ell\ge2`). The split form is the mean of the
+advective form and the conservative form :math:`B\nabla_\parallel(X/B)` of the
+free-energy proof of Mandell et al., J. Plasma Phys. 84, 905840108 (2018),
+eq. (4.6); each term is then anti-symmetric in the
+:math:`\mathcal{J}`-weighted free-energy norm, as in the skew-symmetric
+discretizations of Morinishi et al., J. Comput. Phys. 143, 90 (1998) and the
+square-root form of Morinishi, J. Comput. Phys. 229, 276 (2010). The
+continuous operator is unchanged when ``kpar_scale`` is the geometry's
+``gradpar``. The streaming kernel is :math:`B^{1/2}`, not a constant: a
+:math:`z`-constant state (the decoupled :math:`k_x=k_y=0` row) is stationary
+only to the accuracy of the derivative of :math:`B` (spectral on a periodic
+:math:`|B|`, algebraic where :math:`|B|` is not periodic over a VMEC line).
+Switching off only one of ``streaming`` and ``mirror`` at variable
+:math:`|B|` also removes half of the :math:`\tfrac12 b'` ladder.
+
 Controls:
 
 - ``LinearParams.kpar_scale``
@@ -127,9 +157,9 @@ indices:
    =
    -w_{mirror}\,v_{th,s}\,b'(z)\,
    \Big[
-   -\sqrt{m+1}(\ell+1)H_{\ell,m+1}
+   -\sqrt{m+1}(\ell+\tfrac12)H_{\ell,m+1}
    -\sqrt{m+1}\ell H_{\ell-1,m+1}
-   +\sqrt{m}\ell H_{\ell,m-1}
+   +\sqrt{m}(\ell+\tfrac12)H_{\ell,m-1}
    +\sqrt{m}(\ell+1)H_{\ell+1,m-1}
    \Big].
 

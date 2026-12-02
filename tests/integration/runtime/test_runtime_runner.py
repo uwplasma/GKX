@@ -1830,7 +1830,9 @@ def test_runtime_linear_accepts_gx_netcdf_geometry(tmp_path) -> None:
             cfg.geometry, model="imported-netcdf", geometry_file=str(path)
         ),
     )
-    out = run_runtime_linear(cfg_nc, ky_target=0.2, Nl=4, Nm=6, solver="krylov")
+    # ky = 1 is the first finite row of this grid; 0.2 would select the
+    # undriven (0, 0) mode, whose spectrum is all neutral.
+    out = run_runtime_linear(cfg_nc, ky_target=1.0, Nl=4, Nm=6, solver="krylov")
 
     assert np.isfinite(out.gamma)
     assert np.isfinite(out.omega)
@@ -1872,7 +1874,10 @@ def test_runtime_linear_accepts_root_level_gx_eik_geometry(
             cfg.geometry, model="imported-netcdf", geometry_file=str(path)
         ),
     )
-    out = run_runtime_linear(cfg_nc, ky_target=0.2, Nl=4, Nm=6, solver=solver)
+    # The eigensolver needs a finite row (ky = 1): ky = 0.2 selects the all-neutral
+    # (0, 0) mode; the time run keeps it, inside its CFL step.
+    ky = 1.0 if solver == "krylov" else 0.2
+    out = run_runtime_linear(cfg_nc, ky_target=ky, Nl=4, Nm=6, solver=solver)
 
     assert np.isfinite(out.gamma)
     assert np.isfinite(out.omega)
@@ -3342,7 +3347,7 @@ def _restart_base_cfg() -> RuntimeConfig:
             model="s-alpha", q=1.4, s_hat=0.8, epsilon=0.18, R0=2.77778
         ),
         init=InitializationConfig(
-            init_field="density", init_amp=1.0e-8, init_single=True, gaussian_init=False
+            init_field="density", init_amp=1e-8, init_single=False, gaussian_init=False
         ),
         species=(ion,),
         physics=RuntimePhysicsConfig(
@@ -3439,10 +3444,9 @@ def test_restart_gate_nonlinear_matches_continuous(tmp_path: Path) -> None:
     # A raw restart carries no header, so its size is what tells GKX's own
     # state order from the packed interchange order; ny_full is what keeps a
     # half-spectrum state out of the size the interchange form already owns.
+    # Written in the run's own precision: bitwise only if the file is lossless.
     write_netcdf_restart_state(
-        restart_path,
-        np.asarray(part1.state, dtype=np.complex64),
-        ny_full=int(cfg.grid.Ny),
+        restart_path, np.asarray(part1.state), ny_full=int(cfg.grid.Ny)
     )
 
     np.testing.assert_array_equal(
@@ -3559,6 +3563,7 @@ def test_resume_with_same_deck_stops_at_absolute_t_max(
     cfg = _restart_base_cfg()
     cfg = replace(
         cfg,
+        init=replace(cfg.init, init_single=True),  # the (0, 0) row: dt = 0.1 is stable
         time=replace(
             cfg.time,
             t_max=5.0,

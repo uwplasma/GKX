@@ -2201,6 +2201,57 @@ def test_set_overrides_replace_deck_values(tmp_path):
     assert load_toml(deck)["run"]["Nl"] == 4
 
 
+def _physics_values(summary: dict) -> dict:
+    """Summary minus what differs between two runs: wall time, load, command."""
+
+    out = {k: v for k, v in summary.items() if k != "provenance"}
+    cost = dict(out.get("timestep_cost", {}))
+    out["timestep_cost"] = {k: v for k, v in cost.items() if "wall" not in k}
+    return out
+
+
+def test_run_writes_provenance_and_reruns_from_its_resolved_deck(
+    monkeypatch, tmp_path: Path
+) -> None:
+    """A 16x16 run is rerun from its own resolved deck, bit for bit."""
+
+    deck = runtime_deck(t_max=0.1, nonlinear=True, tail=_RUN_NL).replace(
+        "Nx = 1\nNy = 6", "Nx = 16\nNy = 16"
+    )
+    path = tmp_path / "case.toml"
+    path.write_text(deck, encoding="utf-8")
+    first, second = tmp_path / "a" / "run.out.nc", tmp_path / "b" / "run.out.nc"
+
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        ["gkx", "run", "--config", str(path), "--steps", "3", "--out", str(first)],
+    )
+    assert main() == 0
+    resolved = first.parent / "run.resolved.toml"
+    assert resolved.is_file()
+    monkeypatch.setattr(
+        sys, "argv", ["gkx", "run", "--config", str(resolved), "--out", str(second)]
+    )
+    assert main() == 0
+
+    summaries = [
+        json.loads((p.parent / "run.summary.json").read_text("utf-8"))
+        for p in (first, second)
+    ]
+    assert _physics_values(summaries[0]) == _physics_values(summaries[1])
+    keys = {
+        "gkx_version", "jax_version", "jaxlib_version", "solvax_version",
+        "jax_enable_x64", "device_kind", "device_count", "command",
+        "wall_seconds", "loadavg",
+    }  # fmt: skip
+    assert keys == set(summaries[0]["provenance"])
+    netcdf4 = pytest.importorskip("netCDF4")
+    with netcdf4.Dataset(first) as root:
+        assert keys <= set(root.ncattrs())
+    assert str(Path.home()) not in json.dumps(summaries[0]["provenance"])
+
+
 def _restart_cli(
     deck: Path,
     out: Path,
