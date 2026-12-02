@@ -378,8 +378,9 @@ recursive = true
 # 61102 -> 61434: run provenance.
 # 61434 -> 61599: NetCDF units.
 # 61599 -> 61749: recorded CFL margins.
+# 61749 -> 62017: reference tables.
 # 60298 -> 60679: test_open_boundary.py, exact outflow, convergence, ion-acoustic exit, refusals, interior RHS at variable |B|; ion-acoustic reflection measured against a three-times longer line; example 17 smoke entry.
-baseline = 62130
+baseline = 62398
 target = 35000
 
 [[line_budget_policy.counts]]
