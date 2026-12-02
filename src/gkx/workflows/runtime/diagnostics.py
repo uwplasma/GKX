@@ -576,7 +576,7 @@ def fit_runtime_linear_diagnostics(
         options=options,
     )
     t_w, t_half = inputs.t, 0.5 * float(inputs.t[0] + inputs.t[-1])
-    rising = auto_window and fit.gamma > 0.0
+    rising = auto_window and fit.gamma > 0.0 and np.sum(inputs.t >= t_half) > 2
     late = fit_growth_rate(t_w, fit.signal, tmin=t_half) if rising else (0.0, 0.0)
     beat = late[0] * (float(t_w[-1]) - t_half) < -0.1  # falls >10% in its second half
     if beat:  # report the rate at the end of the run, where the slowest mode leads
