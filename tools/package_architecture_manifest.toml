@@ -192,7 +192,8 @@ path = "solvers/nonlinear/diagnostics.py"
 # 2848 -> 2921: time.compact_modes, the kept-mode explicit step; the Landau refusal names the operator.
 # 2921 -> 2933: the kept block for every operator and stepper; eligibility replaces the refusals.
 # 2933 -> 2937: rejected steps and chain residual.
-baseline_lines = 2937
+# 2937 -> 2945: collision-only update.
+baseline_lines = 2945
 target_lines = 1200
 reason = "The explicit and IMEX diagnostic drivers, the state integrators and the cached RHS share one set of kernels and options; the split modules only forwarded names to each other."
 
@@ -324,7 +325,8 @@ recursive = true
 # 71252 -> 71285: skew-symmetric streaming derivative in every streaming path; chain-layout post factor.
 # 71684 -> 71817: run provenance.
 # 71817 -> 72008: NetCDF units.
-baseline = 72008
+# 72008 -> 72052: collision-only update.
+baseline = 72052
 target = 45000
 
 [[line_budget_policy.counts]]
@@ -371,7 +373,8 @@ recursive = true
 # 62900 -> 63147: collision frequency test.
 # 63147 -> 63424: ETG-ITG isomorphism test.
 # 63424 -> 63915: stepper order test.
-baseline = 63915
+# 63915 -> 63991: collision-only update.
+baseline = 63991
 target = 35000
 
 [[line_budget_policy.counts]]
