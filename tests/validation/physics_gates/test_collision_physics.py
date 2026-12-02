@@ -2737,9 +2737,16 @@ def test_lenard_bernstein_refuses_a_deck_that_drops_its_damping() -> None:
     )
 
 
-def _zonal_trace(operator: str, nu: float, t_max: float, Nl: int = 6, Nm: int = 16):
+def _zonal_trace(
+    operator: str,
+    nu: float,
+    t_max: float,
+    Nl: int = 6,
+    Nm: int = 16,
+    kx: float = 0.05,
+):
     """``<phi>(t) / <phi>(0)`` of the Rosenbluth-Hinton deck (q = 1.4, eps = 0.1,
-    k_x rho_i = 0.05, adiabatic electrons) for one collision operator."""
+    k_x rho_i = ``kx``, adiabatic electrons) for one collision operator."""
 
     import gkx
     from gkx.diagnostics.modes import zonal_response
@@ -2754,6 +2761,7 @@ def _zonal_trace(operator: str, nu: float, t_max: float, Nl: int = 6, Nm: int = 
     case = case.replace(
         species=tuple(dataclasses.replace(s, nu=nu) for s in case.species),
         physics=dataclasses.replace(case.physics, collisions=nu > 0),
+        grid=dataclasses.replace(case.grid, Lx=2.0 * np.pi / kx),
         time=dataclasses.replace(
             case.time, collision_operator=operator, t_max=t_max, progress_bar=False
         ),
@@ -2766,7 +2774,7 @@ def _zonal_trace(operator: str, nu: float, t_max: float, Nl: int = 6, Nm: int = 
     run = gkx.solve(
         case,
         ky_target=0.0,
-        kx_target=0.05,
+        kx_target=kx,
         Nl=Nl,
         Nm=Nm,
         solver="time",
@@ -2822,6 +2830,11 @@ def test_collisions_relax_the_zonal_flow_to_the_same_residual(operator) -> None:
     """At ``nu = 0.05`` every operator takes the 0.096 residual to 0.006 (a
     sixteenth) by ``t = 150``, and the level does not depend on the operator.
 
+    The 0.0063 is a pin of GKX's own value at ``k_x rho_i = 0.05``, where
+    ``k rho_p = k_x rho_i q / eps = 0.70``: it is 24% above the long-wavelength
+    level of the next test because of the finite ``k rho_p``, not because of the
+    operator or the geometry.
+
     Regression: residual 0.0063 from commit b5cc9d744 (pull request #465);
     no independent reference.
     """
@@ -2829,6 +2842,25 @@ def test_collisions_relax_the_zonal_flow_to_the_same_residual(operator) -> None:
     t, x = _zonal_trace(operator, 0.05, 200.0)
     _, residual = _gam_period_and_mean(t, x, 150.0, 200.0)
     assert residual == pytest.approx(0.0063, abs=0.0010)
+
+
+@pytest.mark.slow
+def test_collisional_zonal_level_matches_hinton_rosenbluth() -> None:
+    """Hinton and Rosenbluth (1999) Eq. (30), Xiao, Catto and Molvig (2007)
+    Eq. (94): the potential of a zonal perturbation relaxes to
+    ``(eps/q)^2 / (1 + (eps/q)^2) = 0.00508`` (the Miller circle's exact
+    ``<B_p^2/B^2>`` gives 0.00513, because ``B_p/B_t`` is constant on the surface).
+
+    Both papers assume ``k rho_p << 1``, so the test runs at ``k_x rho_i = 0.01``
+    (``k rho_p = 0.14``). The level measured at ``(8, 24)``, ``nu = 0.05`` over
+    whole GAM periods of ``[150, 200]`` is 0.00682, 0.00551, 0.00506 at ``k_x =
+    0.05, 0.025, 0.01``: the excess over 0.00508 is 34%, 8.5%, -0.4%, falling as
+    ``(k rho_p)^2``. That is the 24% of the previous test.
+    """
+
+    t, x = _zonal_trace("landau", 0.05, 200.0, Nl=8, Nm=24, kx=0.01)
+    _, level = _gam_period_and_mean(t, x, 150.0, 200.0)
+    assert level == pytest.approx(0.00508, rel=0.05)
 
 
 @pytest.mark.slow
