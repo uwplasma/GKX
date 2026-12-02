@@ -1,7 +1,7 @@
 Tutorial
 ========
 
-Fourteen steps, from a first run to a stellarator optimization. Step *N* is
+Fifteen steps, from a first run to a magnetic mirror. Step *N* is
 the directory ``examples/NN_*``. Each has one ``run.py`` with the same layout: a docstring, editable
 constants, a fast path (the deck run with no tuning: ``ky``, ``kx``, ``Nl``, ``Nm`` and ``solver`` come from the deck's ``[run]`` block), a research path where one
 exists (convergence, eigensolver, autodiff and stepper checks) and the outputs
@@ -131,10 +131,12 @@ production resolution (``case_full.toml``).
 Electrons become a second kinetic species (:math:`m_e/m_i=2.7\times10^{-4}`,
 :math:`\beta=10^{-4}` with :math:`A_\parallel`). Trapped-electron physics
 enters and both species carry heat flux. Electrons stream
-:math:`\sqrt{m_i/m_e}\approx60` times faster than ions, so the CFL step is set
-by electron streaming. The script plots :math:`Q_i`, :math:`Q_e` and
-:math:`\Delta t(t)`, and runs the tokamak again with the implicit ``imex-ars3``
-step, which removes that limit. The deck gives each species its own velocity
+:math:`\sqrt{m_i/m_e}\approx60` times faster than ions, so an explicit step is
+set by electron streaming. The decks name no stepper and run the adaptive
+``imex-ark3`` default, which treats streaming implicitly so the step follows the
+ion drift. The script plots :math:`Q_i`, :math:`Q_e` and :math:`\Delta t(t)`;
+its research path pins explicit ``rk4-pi`` and fixed-step ``imex-ars3`` to
+compare the steps. The deck gives each species its own velocity
 resolution: ions (4, 8), because they stream slowly and their Larmor radius
 needs Laguerre moments, not Hermite; electrons (4, 48), because their fast
 streaming and trapped orbits need the Hermite moments. The script prints the
@@ -206,7 +208,7 @@ parameter path, and autodiff against finite-difference Jacobians
 
 Lowers the summed linear ITG growth rate of a QA equilibrium over a few
 boundary coefficients at fixed aspect ratio and mean iota, after checking one
-Jacobian column against finite differences. About a minute on a laptop CPU;
+Jacobian column against finite differences. About 30 s on a laptop CPU;
 see :doc:`stellarator_optimization`.
 
 11. Parallel scans
@@ -260,7 +262,7 @@ The Rosenbluth-Hinton protocol: a density perturbation at :math:`k_y=0`,
 adiabatic electrons. The flux-surface average :math:`\langle\phi\rangle(t)/\langle\phi\rangle(0)`
 oscillates at the geodesic acoustic mode (:math:`\omega_{\rm GAM}\approx1.007\,v_{ti}/a`)
 and settles to the residual :math:`1/(1+1.6\,q^2/\sqrt\epsilon)=0.0916`; the script prints
-the GAM-averaged residual next to it (0.099 at :math:`(N_l,N_m)=(6,16)`, which falls
+the GAM-averaged residual next to it (0.100 at :math:`(N_l,N_m)=(6,16)`, which falls
 towards the formula as velocity space is resolved). The research path adds collisions:
 every operator relaxes the residual to about 0.006 at :math:`\nu a/v_{ti}=0.05`
 (:doc:`validation`).
@@ -272,6 +274,7 @@ every operator relaxes the residual to about 0.006 at :math:`\nu a/v_{ti}=0.05`
 
    gkx examples/15_mirror/case.toml
    python examples/15_mirror/run.py
+   gkx examples/15_mirror/case_nonlinear.toml
 
 A paraxial mirror cell with mirror ratio 4 (:ref:`mirror-geometry`) and an ion
 temperature gradient. The growth rate follows the interchange estimate
@@ -279,7 +282,12 @@ temperature gradient. The growth rate follows the interchange estimate
 :math:`k_y\rho_i\le0.15` (0.057 at 0.1); with a uniform field or the gradient
 reversed it is at most 0.006. The mode peaks at the midplane, where the curvature
 is unfavourable; the script draws it growing in the :math:`(z, y)` plane as
-``mirror.webp``.
+``mirror.webp``. ``gkx examples/15_mirror/case_nonlinear.toml`` runs the same cell
+nonlinearly, with ion collisions at :math:`\nu a/v_{ti}=0.05` damping the zonal
+flow, to :math:`t=400` (about 7 minutes). The heat flux saturates at
+:math:`Q_i\approx16` over :math:`t=200`-400, independent of the radial box and the
+time step, but about half that at :math:`(N_l,N_m)=(6,12)`: an illustrative
+resolution, not a converged one.
 
 16. Stellarator-mirror hybrid
 -----------------------------
