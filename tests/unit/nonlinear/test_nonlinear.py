@@ -4757,6 +4757,122 @@ def test_fixed_step_growth_guard_on_the_tutorial_deck():
     assert np.isfinite(wg).all() and wg[-1] < 1e-4
 
 
+_FIXED_STEP_NONLINEAR_DECKS = (
+    "kbm_nonlinear",
+    "kbm_nonlinear_seed",
+    "kbm_nonlinear_short",
+    "kbm_nonlinear_short_lockin",
+    "kbm_nonlinear_t100",
+    "kbm_nonlinear_t100_nx4ny8_dt9e4",
+    "cyclone_nonlinear_short",
+)
+
+
+def test_every_fixed_step_nonlinear_deck_is_in_the_growth_guard_list():
+    import gkx
+
+    found = set()
+    for path in sorted(REPO_ROOT.glob("examples/*/*.toml")) + sorted(
+        REPO_ROOT.glob("benchmarks/cases/*.toml")
+    ):
+        try:
+            case = gkx.load(path)
+        except Exception:  # a deck whose equilibrium file is not in the checkout
+            continue
+        if case.physics.nonlinear and case.time.fixed_dt:
+            found.add(path.stem)
+    assert found == set(_FIXED_STEP_NONLINEAR_DECKS)
+
+
+@pytest.mark.parametrize("name", _FIXED_STEP_NONLINEAR_DECKS)
+def test_fixed_step_growth_guard_passes_the_start_up_of_the_shipped_decks(name):
+    """The first 16 steps of each shipped fixed-step deck do not trip the guard.
+
+    The two KBM replay decks start from a seed in the electrons only, and Wg
+    doubles per step over the first steps while the fields and the ions
+    respond: 0.36 of gamma_max dt, above the per-sample limit, at the deck step
+    and at a quarter of it. Sampling every step in 16-step chunks is the
+    strictest way the guard sees a deck (sample spacing = dt).
+    """
+    import gkx
+
+    deck = gkx.load(REPO_ROOT / f"benchmarks/cases/{name}.toml")
+    time = replace(
+        deck.time,
+        t_max=16.5 * deck.time.dt,
+        sample_stride=1,
+        diagnostics_stride=1,
+        chunk_steps=16,
+        run_to="t_max",
+    )
+    wg = np.asarray(gkx.solve(deck.replace(time=time)).diagnostics.Wg_t)
+    assert wg.size >= 16 and np.isfinite(wg).all()
+
+
+def _growth_diag(wg, dt=1.0):
+    wg = np.asarray(wg, dtype=float)
+    return SimpleNamespace(t=dt * np.arange(wg.size), Wg_t=wg)
+
+
+def test_growth_guard_judges_persistence_not_a_single_sample():
+    from gkx.workflows.runtime.diagnostic_arrays import validate_runtime_growth
+
+    gamma_max = 1.0  # limit: exp(0.25) per unit time
+    start_up = [1.0, 2.0, 3.6, 5.0, 6.0, 6.5] + [6.8] * 10  # algebraic, then flat
+    validate_runtime_growth(_growth_diag(start_up), gamma_max)
+    # factor 4 per sample sustained: the raise names the first sample over the limit
+    with pytest.raises(
+        RuntimeError, match=r"factor 2 from sample 0 to sample 1 at t=1"
+    ):
+        validate_runtime_growth(
+            _growth_diag([1.0, 2.0] + list(2.0 * 4.0 ** np.arange(1, 9))), gamma_max
+        )
+    # a dip below the limit between two bursts does not reset the sum
+    burst = [1.0, 1e2, 90.0, 9e3, 8.1e3, 8.1e5, 7.3e5, 7.3e7]
+    with pytest.raises(RuntimeError, match="stayed above it"):
+        validate_runtime_growth(_growth_diag(burst), gamma_max)
+
+
+@pytest.mark.parametrize(
+    "wg",
+    [
+        pytest.param([0.0, 0.0, 0.0, 0.0], id="zero everywhere"),
+        pytest.param([0.0, 1e-30, 2e-30, 3e-30], id="starts from zero"),
+        pytest.param([1.0], id="one sample"),
+        pytest.param([1.0, 1.0, np.nan], id="not a number"),
+    ],
+)
+def test_growth_guard_does_not_judge_a_ratio_without_a_finite_ratio(wg):
+    from gkx.workflows.runtime.diagnostic_arrays import validate_runtime_growth
+
+    import warnings
+
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")  # no divide-by-zero warning either
+        validate_runtime_growth(_growth_diag(wg), 1.0)
+
+
+def test_growth_guard_is_off_without_a_frequency():
+    from gkx.workflows.runtime.diagnostic_arrays import validate_runtime_growth
+
+    runaway = _growth_diag(10.0 ** np.arange(8))
+    for gamma_max in (None, 0.0, np.nan):
+        validate_runtime_growth(runaway, gamma_max)
+    with pytest.raises(RuntimeError, match="stayed above it"):
+        validate_runtime_growth(runaway, 1.0)
+
+
+@pytest.mark.parametrize("dtype", [np.float32, np.float64])
+@pytest.mark.parametrize("stride", [1, 7])
+def test_growth_guard_catches_unstable_growth_at_any_sample_spacing(dtype, stride):
+    from gkx.workflows.runtime.diagnostic_arrays import validate_runtime_growth
+
+    # e^3.7 per step of dt = 0.1 and gamma_max = 4: ln growth / (gamma_max dt) = 9
+    wg = (1e-20 * np.exp(3.7 * stride * np.arange(5))).astype(dtype)
+    with pytest.raises(RuntimeError, match="the fixed step is unstable"):
+        validate_runtime_growth(_growth_diag(wg, dt=0.1 * stride), 4.0)
+
+
 # ``[time] compact_modes`` carries only the kept 2/3 (ky, kx) block inside the
 # compiled explicit step and zero-pads it for the bracket transforms. Same
 # operators on the same modes, so the two code paths agree to round-off; the
@@ -4912,16 +5028,8 @@ def test_compact_modes_step_is_identical_across_steppers_and_grids(case):
     _assert_same_run(full, compact, tol=1e-10 if "electrons" in case else 1e-12)
 
 
-def test_compact_modes_step_is_identical_electromagnetic(monkeypatch):
-    """KBM deck (kinetic electrons, A_parallel, beta 0.015) at 12 x 12 x 8.
-
-    At three Hermite moments the deck's start-up transient grows Wg at a rate
-    above the fixed-step growth guard (the rate is the same at half the step,
-    so it is not a step instability); the guard is lifted for this identity.
-    """
-    from gkx.workflows.runtime import diagnostic_arrays
-
-    monkeypatch.setattr(diagnostic_arrays, "WG_GROWTH_LIMIT", np.inf)
+def test_compact_modes_step_is_identical_electromagnetic():
+    """KBM deck (kinetic electrons, A_parallel, beta 0.015) at 12 x 12 x 8."""
     cfg = load(REPO_ROOT / "benchmarks/cases/kbm_nonlinear_short.toml")
     cfg = replace(
         cfg,

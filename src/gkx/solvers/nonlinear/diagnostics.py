@@ -375,6 +375,7 @@ class PreparedExplicitNonlinearDiagnostics:
             resolved_diagnostics=self.resolved_diagnostics,
             cfl_scales=self.cfl_scales,
         )
+        diag_out = replace(diag_out, chain_residual=getattr(self.chain, "_resid", None))
         return jnp.asarray(diag_out.t), diag_out, G_final, fields_final
 
 
@@ -745,6 +746,9 @@ def _run_explicit_diagnostic_scan_and_finalize(
         sampled_scan=sampled_scan,
         resolved_diagnostics=resolved_diagnostics,
         cfl_scales=getattr(policies.time_step_policy, "cfl_scales", None),
+    )
+    diag_out = replace(
+        diag_out, chain_residual=getattr(_chain_operand(step), "_resid", None)
     )
     return jnp.asarray(diag_out.t), diag_out, G_final, fields_final
 
