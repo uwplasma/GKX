@@ -211,6 +211,8 @@ def _electrostatic_phi(
     axis_name: str | None = None,
 ) -> jnp.ndarray:
     denom_safe = jnp.where(moments.qphi == 0.0, jnp.inf, moments.qphi)
+    if getattr(cache, "open_ends", False):  # an open line has no flux surface: no <phi>
+        return jnp.where(cache.mask0, 0.0, moments.nbar / denom_safe)
     phi_es = jax.lax.cond(
         jnp.any(coeffs.tau_e > 0.0) & _boltzmann_electrons(coeffs.charge, axis_name),
         lambda _: _solve_electrostatic_from_moments(
@@ -302,7 +304,7 @@ def _solve_phi_bpar(
         avg_denom = total - weight
         avg_denom_safe = jnp.where(avg_denom == 0.0, jnp.inf, avg_denom)
         ratio = numerator / avg_denom_safe
-        ky0_mask = (cache.ky == 0.0)[:, None]
+        ky0_mask = (cache.ky == 0.0)[:, None] & (not getattr(cache, "open_ends", False))
         kx_mask = (jnp.arange(numerator.shape[-1]) > 0)[None, :]
         phi_avg = jnp.where(ky0_mask & kx_mask, ratio, 0.0)
 

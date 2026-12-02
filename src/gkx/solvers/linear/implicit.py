@@ -19,6 +19,7 @@ from gkx.operators.linear.cache_arrays import (
     hypercollision_kz_coefficient,
 )
 from gkx.operators.linear.cache_model import LinearCache
+from gkx.operators.linear.open_boundary import refuse_open
 from gkx.operators.linear.params import (
     LinearParams,
     LinearTerms,
@@ -265,6 +266,7 @@ def _build_implicit_preconditioner_data(
     params: LinearParams,
     state: _ImplicitState,
 ) -> _ImplicitPreconditionerData:
+    refuse_open(cache, "the implicit streaming preconditioner")
     real_dtype = state.real_dtype
     hyper_damp = state.terms.hypercollisions * hypercollision_damping(
         cache, params, real_dtype

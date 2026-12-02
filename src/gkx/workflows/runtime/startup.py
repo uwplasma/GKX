@@ -562,8 +562,8 @@ def _runtime_damp_ends_rate(cfg: RuntimeConfig) -> float | None:
 def end_damping_status(params: LinearParams, grid: Any, boundary: str) -> str:
     """Describe the end-damping rate a run uses, for the run's status line."""
 
-    if boundary == "periodic":
-        return "end damping: off (periodic boundary)"
+    if boundary in ("periodic", "open"):
+        return f"end damping: off ({boundary} boundary)"
     z = np.asarray(grid.z, dtype=float)
     z_extent = float(z.size * (z[1] - z[0])) if z.size > 1 else 0.0
     rate = float(params.end_damping_rate(z_extent, jnp.float32))

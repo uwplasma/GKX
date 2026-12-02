@@ -533,7 +533,7 @@ rates and departures from the stepper carry a comment (:ref:`common-deck`).
    "``Nz``","int","``64``","Points along the field line when ``ntheta`` is unset."
    "``Lx``","float","``62.8``","Radial box length in rho_i; sets the kx spacing ``2 pi / Lx``."
    "``Ly``","float","``62.8``","Binormal box length in rho_i; used for the ky spacing when ``y0`` is unset."
-   "``boundary``","str","``""periodic""``","Parallel boundary: ``periodic``, ``linked`` (twist and shift), or for VMEC ``fix aspect``, ``exact periodic``, ``continuous drifts``."
+   "``boundary``","str","``""periodic""``","Parallel boundary: ``periodic``, ``linked`` (twist and shift), or for VMEC ``fix aspect``, ``exact periodic``, ``continuous drifts``; ``open`` ends a zero-shear line at absorbing walls (:ref:`open-boundary`). Other values are refused."
    "``jtwist``","int","unset","Twist-and-shift integer linking kx modes; taken from the geometry when unset."
    "``non_twist``","bool","``false``","Use the non-twisting flux-tube boundary with local-shear drift terms."
    "``kxfac``","float","``1.0``","Factor on the twist-shift kx shift, ``2 pi zp kxfac s_hat``."

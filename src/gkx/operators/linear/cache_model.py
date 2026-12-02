@@ -109,6 +109,9 @@ class LinearCache:
     linked_indices: tuple[jnp.ndarray, ...] = ()
     linked_kz: tuple[jnp.ndarray, ...] = ()
     use_twist_shift: bool = False
+    #: ``grid.boundary = "open"``: walls at the line ends
+    #: (:mod:`gkx.operators.linear.open_boundary`).
+    open_ends: bool = False
     jtwist: int = 0
     #: Length of the two-sided ``ky`` axis behind ``ky``, or ``None`` when the
     #: cached rows are not a complete axis.  Carried from the grid because a
@@ -212,6 +215,7 @@ class LinearCache:
             self.ny_full,
             self.mu_grid,
             self.nx_full,
+            self.open_ends,
         )
         return children, aux_data
 
@@ -228,6 +232,7 @@ class LinearCache:
             ny_full,
             mu_grid,
             nx_full,
+            open_ends,
         ) = aux_data
         base_count = 50
         base_children = list(children[:base_count])
@@ -249,6 +254,7 @@ class LinearCache:
             ny_full=ny_full,
             mu_grid=mu_grid,
             nx_full=nx_full,
+            open_ends=open_ends,
             ky_cut=children[-5],
             ntft_m0=children[-4],
             landau_pairs=children[-3],

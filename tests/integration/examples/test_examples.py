@@ -65,6 +65,7 @@ SMOKE_OUTPUTS: dict[str, tuple[str, str]] = {
     "14_zonal_flows/run.py": ("summary.json", "zonal_flows.png"),
     "15_mirror/run.py": ("summary.json", "mirror.png"),
     "16_mirror_hybrid/run.py": ("summary.json", "mirror_hybrid.png"),
+    "17_open_field_line/run.py": ("summary.json", "open_field_line.png"),
 }
 
 # Editable constants turned down for the smoke run (name -> Python expression).
@@ -276,6 +277,7 @@ def test_gallery_layout_matches_the_numbered_groups():
         "14_zonal_flows",
         "15_mirror",
         "16_mirror_hybrid",
+        "17_open_field_line",
     ]
     extra = {p.name for p in EXAMPLES.iterdir() if p.is_dir()} - set(GROUPS)
     # vmec/ holds the shared VMEC input decks, reference_inputs/ the every-key decks;
