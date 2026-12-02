@@ -2046,6 +2046,8 @@ _RUN_TO_REQUIRED = {
     "examples/04_nonlinear_stellarator/case.toml": "t_max",
     "examples/05_kinetic_electrons/case.toml": "t_max",
     "examples/05_kinetic_electrons/case_stellarator.toml": "t_max",
+    # Fixed horizon: the heat flux is averaged over t = 200-400 by the reader.
+    "examples/15_mirror/case_nonlinear.toml": "t_max",
 }
 
 # Decks cleared to run under the default, with the measurement that cleared
@@ -2281,6 +2283,7 @@ _CFL_MARGIN_NOT_APPLICABLE: dict[str, str] = dict.fromkeys(
         "examples/04_nonlinear_stellarator/case.toml",
         "examples/05_kinetic_electrons/case.toml",
         "examples/05_kinetic_electrons/case_stellarator.toml",
+        "examples/15_mirror/case_nonlinear.toml",
         "benchmarks/cases/circular_vmec_nonlinear.toml",
         "benchmarks/cases/etg_nonlinear.toml",
         "examples/03_nonlinear_tokamak/case_full.toml",

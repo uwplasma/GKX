@@ -274,6 +274,7 @@ every operator relaxes the residual to about 0.006 at :math:`\nu a/v_{ti}=0.05`
 
    gkx examples/15_mirror/case.toml
    python examples/15_mirror/run.py
+   gkx examples/15_mirror/case_nonlinear.toml
 
 A paraxial mirror cell with mirror ratio 4 (:ref:`mirror-geometry`) and an ion
 temperature gradient. The growth rate follows the interchange estimate
@@ -281,7 +282,12 @@ temperature gradient. The growth rate follows the interchange estimate
 :math:`k_y\rho_i\le0.15` (0.057 at 0.1); with a uniform field or the gradient
 reversed it is at most 0.006. The mode peaks at the midplane, where the curvature
 is unfavourable; the script draws it growing in the :math:`(z, y)` plane as
-``mirror.webp``.
+``mirror.webp``. ``gkx examples/15_mirror/case_nonlinear.toml`` runs the same cell
+nonlinearly, with ion collisions at :math:`\nu a/v_{ti}=0.05` damping the zonal
+flow, to :math:`t=400` (about 7 minutes). The heat flux saturates at
+:math:`Q_i\approx16` over :math:`t=200`-400, independent of the radial box and the
+time step, but about half that at :math:`(N_l,N_m)=(6,12)`: an illustrative
+resolution, not a converged one.
 
 16. Stellarator-mirror hybrid
 -----------------------------
