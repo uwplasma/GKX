@@ -1006,13 +1006,15 @@ def _vmec_runtime_cfg(
 def _write_minimal_eik_cache(path: Path) -> None:
     with nc.Dataset(path, "w") as ds:
         ds.createDimension("z", 1)
-        for name in ("theta", "bmag", "gradpar"):
+        for name in ("theta", "bmag", "gradpar", "zeta_plot"):
             ds.createVariable(name, "f8", ("z",))[:] = [1.0]
         ds.createVariable("q", "f8").assignValue(1.4)
         ds.createVariable("shat", "f8").assignValue(0.8)
 
 
-def test_build_vmec_geometry_request_creates_expected_request(tmp_path: Path) -> None:
+def test_build_vmec_geometry_request_creates_expected_request(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     cfg = _vmec_runtime_cfg(tmp_path)
     request = build_vmec_geometry_request(cfg)
 
@@ -1023,6 +1025,24 @@ def test_build_vmec_geometry_request_creates_expected_request(tmp_path: Path) ->
     assert request.alpha == 0.1
     assert request.y0 == pytest.approx(10.0)
     assert request.z == (1.0, -1.0)  # Ion + adiabatic electron
+
+    # npol defaults to the 2 nperiod - 1 poloidal turns of the GX deck; a relative
+    # wout path resolves against the working directory.
+    monkeypatch.chdir(tmp_path)
+    cfg = replace(cfg, geometry=replace(cfg.geometry, npol=None, vmec_file="w.nc"))
+    cfg = replace(cfg, grid=replace(cfg.grid, nperiod=2))
+    request = build_vmec_geometry_request(cfg)
+    assert (request.npol, request.vmec_file) == (3.0, str(tmp_path / "w.nc"))
+
+    for change, match in (
+        (dict(geometry=replace(cfg.geometry, model="miller")), "model must be 'vmec'"),
+        (dict(geometry=replace(cfg.geometry, vmec_file=None)), "vmec_file must be set"),
+        (dict(geometry=replace(cfg.geometry, torflux=None)), "torflux must be set"),
+        (dict(species=()), "at least one species"),
+        (dict(grid=replace(cfg.grid, ntheta=1)), "ntheta >= 2"),
+    ):
+        with pytest.raises(ValueError, match=match):
+            build_vmec_geometry_request(replace(cfg, **change))
 
 
 @pytest.mark.integration
@@ -1429,6 +1449,7 @@ def test_equal_arc_remap_returns_constant_gradpar() -> None:
         "grho": np.linspace(0.8, 1.2, theta.size),
         "Rplot": np.linspace(5.0, 6.0, theta.size),
         "Zplot": np.linspace(-1.0, 1.0, theta.size),
+        "zeta_plot": np.linspace(0.0, 1.0, theta.size),
         "grad_x": _rows(theta.size, 1.0, 2.0, 3.0),
         "grad_y": _rows(theta.size, 4.0, 5.0, 6.0),
     }
@@ -1466,6 +1487,7 @@ def _mock_geo_for_cut(
         grho=base[None, None, :],
         R_b=(base + 3.0)[None, None, :],
         Z_b=(base - 1.0)[None, None, :],
+        phi_cyl=base[None, None, :],
         grad_x=np.stack([base, base + 1.0, base + 2.0])[:, None, None, :],
         grad_y=np.stack([base + 3.0, base + 4.0, base + 5.0])[:, None, None, :],
         s_hat_input=0.5,
@@ -2736,12 +2758,18 @@ def test_gvec_signs_follow_vmec_convention(converted) -> None:
         assert 1.0 / float(w["iotas"][8]) == pytest.approx(REF["0.5"]["q"], rel=5e-2)
 
 
+@pytest.mark.parametrize("iota", [0.5, -0.5])
 def test_write_wout_of_a_circular_tokamak_gives_the_analytic_flux_tube(
-    tmp_path: Path,
+    tmp_path: Path, iota: float
 ) -> None:
-    """Large-aspect circular tokamak (R0 = 6, a = 1, iota = 0.5): q = 1/iota, B ~ 1/R."""
+    """Large-aspect circular tokamak (R0 = 6, a = 1, |iota| = 0.5): q = 1/|iota|, B ~ 1/R.
 
-    r0, a, iota = 6.0, 1.0, 0.5
+    The stored 3-D line (Rplot, Zplot, zeta_plot) lies on the field line of the wout:
+    lambda = 0, so theta = atan2(Z, R - R0) and theta - iota * zeta is constant along it
+    (to the radial-spline accuracy of the Boozer transform at ns = 12).
+    """
+
+    r0, a = 6.0, 1.0
 
     def sample(fields, s, th, ze):
         r = a * np.sqrt(s)[:, None, None] * np.ones((1, len(th), len(ze)))
@@ -2765,12 +2793,16 @@ def test_write_wout_of_a_circular_tokamak_gives_the_analytic_flux_tube(
         raxis=r0,
     )
     with _tube(wout, 0.5, tmp_path) as got:
-        assert float(got["q"][:]) == pytest.approx(1 / iota, rel=1e-6)
+        assert float(got["q"][:]) == pytest.approx(1 / abs(iota), rel=1e-6)
         bmag = np.asarray(got["bmag"][:])
         rr = a * np.sqrt(0.5)
         assert np.max(bmag) / np.min(bmag) == pytest.approx(
             (r0 + rr) / (r0 - rr), rel=1e-3
         )
+        R, Z, zeta = (np.asarray(got[k][:]) for k in ("Rplot", "Zplot", "zeta_plot"))
+    assert np.allclose(np.hypot(R - r0, Z), rr, rtol=1e-2)
+    label = np.unwrap(np.arctan2(Z, R - r0)) - iota * zeta
+    assert np.ptp(label) < 1e-3  # 2.4e-4 rad measured over a 4 pi line
 
 
 def test_conversion_is_cached_by_file_content(

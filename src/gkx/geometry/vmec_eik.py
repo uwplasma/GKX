@@ -22,7 +22,7 @@ from gkx.geometry.imported_vmec import (
 from gkx.compilation_cache import user_cache_directory
 from gkx.config import RuntimeConfig
 
-_REQUIRED_EIK_VARIABLES = ("theta", "bmag", "gradpar", "q", "shat")
+_REQUIRED_EIK_VARIABLES = ("theta", "bmag", "gradpar", "q", "shat", "zeta_plot")
 
 
 @dataclass(frozen=True)
