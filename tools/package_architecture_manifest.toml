@@ -319,7 +319,8 @@ recursive = true
 # 71528 -> 71598: restart controller state.
 # 71598 -> 71600: a NetCDF target checks for netCDF4 before the run.
 # 71600 -> 71621: checkpoints in memory.
-baseline = 71621
+# 71439 -> 71469: write_geometry_netcdf, a sampled line for geometry_file.
+baseline = 71651
 target = 45000
 
 [[line_budget_policy.counts]]
@@ -356,7 +357,8 @@ recursive = true
 # 60597 -> 60769: restart controller state.
 # 60769 -> 60781: a NetCDF target checks for netCDF4 before the run.
 # 60781 -> 60940: checkpoints in memory.
-baseline = 60940
+# 60298 -> 60375: a written mirror line run from geometry_file; example 16 smoke, its drive-free spectrum and deck list; deck hypercollision exponent in the mirror tests.
+baseline = 61017
 target = 35000
 
 [[line_budget_policy.counts]]
