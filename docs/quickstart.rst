@@ -14,7 +14,10 @@ or install the development checkout:
 
    git clone https://github.com/uwplasma/GKX
    cd GKX
-   pip install -e .
+   pip install -e .            # or -e ".[dev]" for the test, lint and docs tools
+
+GKX needs Python 3.10 or later. The extras ``desc`` and ``gvec`` add the DESC
+and GVEC equilibrium readers (:doc:`geometry`).
 
 First run
 ---------
@@ -54,7 +57,7 @@ of either output:
 
 .. code-block:: bash
 
-   gkx run-runtime-nonlinear --config examples/03_nonlinear_tokamak/case_full.toml --steps 50 --out tools_out/cyclone_nonlinear.out.nc
+   gkx run --config examples/03_nonlinear_tokamak/case_full.toml --steps 50 --out tools_out/cyclone_nonlinear.out.nc
    gkx plot tools_out/cyclone_nonlinear.out.nc
    gkx plot gkx_default_linear.summary.json
 
@@ -64,15 +67,15 @@ The nonlinear command already draws its figures beside the output;
 Full Cyclone benchmark deck
 ---------------------------
 
-``examples/01_linear_tokamak/case_full.toml`` is a production-length linear
-run, not a demo: ``t_max = 150`` at ``dt = 0.004663`` (32168 ``rk4`` steps)
-with ``Nl = 16``, ``Nm = 48``. On a CI runner it takes about 16 minutes. Both
-commands below run that deck:
+``examples/01_linear_tokamak/case_full.toml`` is the literature deck: the
+Krylov eigensolver (``[run] solver = "krylov"``) at ``Nl = 16``, ``Nm = 48``.
+Its ``[time]`` block (``t_max = 150``, ``dt = 0.004663``, 32168 ``rk4`` steps)
+applies only with ``--solver time``. Both commands below run that deck:
 
 .. code-block:: bash
 
    gkx examples/01_linear_tokamak/case_full.toml
-   gkx run-runtime-linear --config examples/01_linear_tokamak/case_full.toml --out cyclone_runtime
+   gkx run --config examples/01_linear_tokamak/case_full.toml --out cyclone_runtime
 
 Progress and output files
 -------------------------
@@ -154,7 +157,7 @@ files. Generate the needed equilibria locally, then run the TOMLs directly:
 
 .. code-block:: bash
 
-   pip install vmec-jax
+   pip install vmex
    cd examples/vmec
    vmex input.circular_tokamak
    vmex input.NuhrenbergZille_1988_QHS
@@ -223,8 +226,8 @@ Python demo
 
    print(result.gamma, result.omega)  # gamma about 0.093
 
-``run_runtime_linear`` does not read the deck's ``[run]`` table; pass ``Nl``,
-``Nm`` and ``solver`` explicitly. With no ``Nl``/``Nm`` it falls back to
+Arguments left out of ``run_runtime_linear`` come from the deck's ``[run]``
+table; with no ``Nl``/``Nm`` there either it falls back to
 ``(Nl, Nm) = (12, 24)``.
 
 Tracked comparison tables are available through :mod:`gkx.benchmarking_shared`.
@@ -240,13 +243,15 @@ Run from TOML
 Both take about fifteen seconds per ``k_y`` and reproduce the reference growth rate
 and frequency to 2%, and the next larger ``Nm`` to 2%, at ``k_y = 0.2``, 0.3 and 0.4
 (:math:`\gamma` 0.0750, 0.0927 and 0.0803; the reference is 0.0750, 0.0930 and
-0.0809). ``case_full.toml``
-beside them is the production-length literature deck.
+0.0809). ``case_full.toml`` beside them is the literature-resolution deck.
 
 Figure generation
 -----------------
 
+The scripts in ``docs/figures/`` draw the README figures; these two redraw
+theirs from the JSON data beside them:
+
 .. code-block:: bash
 
-   # make_benchmark_atlas.py was removed from scripts/; recover it with
-   git show df2953026:scripts/artifacts/make_benchmark_atlas.py > make_benchmark_atlas.py
+   python docs/figures/four_code_comparison.py
+   python docs/figures/collision_operators.py

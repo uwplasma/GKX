@@ -57,7 +57,8 @@ recursive = true
 # transport drivers leave solvers/nonlinear/diagnostics.py for solvers/nonlinear/transport_window.py;
 # 129 -> 130: gkx.case_paths (deck-relative overrides, field-line length checks).
 # 130 -> 131: gkx/__main__.py so that python -m gkx runs the CLI.
-baseline = 131
+# 131 -> 132: operators/linear/open_boundary.py, characteristic streaming between open-line walls.
+baseline = 132
 target = 45
 
 [[topology_policy.counts]]
@@ -67,7 +68,8 @@ pattern = "*.py"
 recursive = true
 # 30 -> 29: test_reference_comparison_tools.py removed with the portfolio and holdout gate it tested.
 # 29 -> 40: one test file per verification step of the plan's packages 1 and 2 (target raised by the owner).
-baseline = 40
+# 40 -> 41: test_open_boundary.py, exact-outflow checks of boundary = "open".
+baseline = 41
 target = 40
 
 [[topology_policy.counts]]
@@ -160,9 +162,17 @@ path = "config.py"
 # 1214 -> 1224: geometry values checked at load.
 # 1224 -> 1225: time.compact_modes.
 # 1225 -> 1229: geometry.mirror_ratio and its load-time check.
-baseline_lines = 1229
+# 1229 -> 1241: grid.boundary validated; boundary = "open" refusals at load.
+baseline_lines = 1241
 target_lines = 1200
 reason = "Each deck dataclass checks its own values at construction, so the load-time checks sit beside the fields they check."
+
+[[complexity_policy.exceptions]]
+path = "operators/linear/cache_builder.py"
+# 1200 -> 1201: the open-line cache mark and its refusals (open_boundary.open_cache).
+baseline_lines = 1201
+target_lines = 1200
+reason = "The cache builder resolves the parallel boundary once, so the open-line mark sits beside the twist-shift policy."
 
 [[complexity_policy.exceptions]]
 path = "workflows/runtime/startup.py"
@@ -198,7 +208,8 @@ reason = "The explicit and IMEX diagnostic drivers, the state integrators and th
 
 [[complexity_policy.exceptions]]
 path = "solvers/time_explicit.py"
-baseline_lines = 1701
+# 1701 -> 1703: open lines take the upwind stencil's CFL bound.
+baseline_lines = 1703
 target_lines = 1200
 reason = "The CFL estimate, the one-step kernels and the linear explicit drivers are one integrator; the offcuts had a single consumer."
 
@@ -324,8 +335,9 @@ recursive = true
 # 71252 -> 71285: skew-symmetric streaming derivative in every streaming path; chain-layout post factor.
 # 71684 -> 71817: run provenance.
 # 71817 -> 72008: NetCDF units.
+# 71439 -> 71623: boundary = "open", characteristic streaming between absorbing walls; open-line CFL bound.
 # 72008 -> 72038: mirror coefficient from the streaming derivative; Nyquist projection before the B^(1/2) factor.
-baseline = 72038
+baseline = 72223
 target = 45000
 
 [[line_budget_policy.counts]]
@@ -367,8 +379,15 @@ recursive = true
 # 61102 -> 61434: run provenance.
 # 61434 -> 61599: NetCDF units.
 # 61599 -> 61749: recorded CFL margins.
+# 61749 -> 62017: reference tables.
+# 62017 -> 62900: operator moment equations test.
+# 62900 -> 63147: collision frequency test.
+# 63147 -> 63424: ETG-ITG isomorphism test.
+# 63424 -> 63915: stepper order test.
+# 61749 -> 61753: example 15 nonlinear deck in the default-stepper, run_to and CFL deck audits.
+# 60298 -> 60679: test_open_boundary.py, exact outflow, convergence, ion-acoustic exit, refusals, interior RHS at variable |B|; ion-acoustic reflection measured against a three-times longer line; example 17 smoke entry.
 # 61749 -> 61793: z-constant stationarity and linked zonal-row spectrum test; summed-ky FD step.
-baseline = 61793
+baseline = 64344
 target = 35000
 
 [[line_budget_policy.counts]]

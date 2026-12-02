@@ -504,10 +504,8 @@ def _cmd_inspect(args: argparse.Namespace) -> int:
     else:
         from gkx.artifacts.plotting import _artifact_base, _sidecar
 
-        # The writers append their suffix to the output path, so a run whose
-        # [output] path is foo.out.nc writes foo.out.nc.summary.json. Try that
-        # first; fall back to the stripped base for a path already carrying a
-        # sidecar suffix.
+        # A run whose output path is foo.out.nc writes foo.summary.json; older
+        # linear runs wrote foo.out.nc.summary.json, so try that first.
         candidates = (
             _sidecar(target, ".summary.json"),
             _sidecar(_artifact_base(target), ".summary.json"),

@@ -441,9 +441,9 @@ The ``ky`` layout contract
 --------------------------
 
 :mod:`gkx.core_ky_layout` owns every conversion between two layouts of the
-``ky`` axis. ``full`` is the two-sided ``fftfreq`` order with ``Nky = Ny``; the
-runtime evolves it. ``half`` is the non-negative ``rfftfreq`` rows,
-``Nyc = 1 + Ny // 2``; GX, stella and GS2 evolve it, and GKX uses it for
+``ky`` axis. ``full`` is the two-sided ``fftfreq`` order with ``Nky = Ny``, the
+opt-out. ``half`` is the non-negative ``rfftfreq`` rows,
+``Nyc = 1 + Ny // 2``; GKX evolves it by default, as GX, stella and GS2 do, and uses it for
 restarts, NetCDF output, spectra and snapshots. A real field obeys
 :math:`F(-k_y, -k_x, z) = F^{*}(k_y, k_x, z)`. Three rules:
 
@@ -608,6 +608,74 @@ separated from collisional and collisionless damping.
 .. [KRT95] M. Kotschenreuther, G. Rewoldt, W. M. Tang, Comput. Phys. Commun. 88, 128 (1995).
 .. [BPL19] M. Barnes, F. I. Parra, M. Landreman, J. Comput. Phys. 391, 365 (2019).
 .. [PDJ10] M. J. Pueschel, T. Dannert, F. Jenko, Comput. Phys. Commun. 181, 1428 (2010).
+
+.. _open-boundary:
+
+Open field-line ends
+--------------------
+
+``boundary = "open"`` ends a zero-shear field line at two absorbing walls. A
+Fourier :math:`z` cannot represent an end, and an absorbing layer is not one: its
+loss time is set by the layer, not by the transit. GKX instead streams along
+characteristics. With :math:`H` the non-adiabatic moments (:math:`G` plus the
+gyroaveraged field terms on :math:`m = 0, 1`), streaming is
+:math:`\partial_t G = -k_\parallel v_t A\,\partial_z H` with :math:`A` the
+truncated Hermite ladder, :math:`A_{m,m+1} = \sqrt{m+1}`. :math:`A` is the
+Jacobi matrix of the Hermite polynomials, so :math:`A = V\,\mathrm{diag}(x_k)\,V^T`
+with :math:`x_k` the :math:`N_m` Gauss-Hermite nodes [GW69]_, and
+:math:`W = V^T H` is :math:`h` at the discrete velocities :math:`x_k`, each moving
+at :math:`k_\parallel v_t x_k`. Each :math:`W_k` gets the third-order
+upwind-biased difference; ghost cells on its inflow side hold :math:`h = 0`,
+on its outflow side a quadratic extrapolation (second-order one-sided upwind at
+the last point). Incoming :math:`h = 0` is GS2's default end condition
+(``nonad_zero``): particles enter in Boltzmann equilibrium with the wall
+potential, :math:`g = -Ze J_0\phi F_0/T`, and nothing enters where
+:math:`\phi = 0`; stella zeroes the incoming :math:`g` instead [BPL19]_. The :math:`N_z` points are cell centres; the walls are
+half a cell outside, :math:`L = N_z\,\Delta z`. Laguerre index and species are
+spectators. No end damping is applied.
+
+What it is. For free streaming the result is exact outflow up to the
+discretization: a uniform Maxwellian keeps
+:math:`N(t)/N_0 = \mathrm{erf}(a) - (1 - e^{-a^2})/(a\sqrt\pi)`,
+:math:`a = L/(\sqrt 2\,k_\parallel v_t t)`, which :math:`N_m` moments reproduce
+as the :math:`N_m`-point Gauss-Hermite rule (error :math:`\propto 1/N_m`, from the
+kink of :math:`|v|`); a smooth pulse crossing the wall converges at third
+order in :math:`\Delta z`, a jump at the wall at first order; nothing returns.
+The free energy :math:`\sum|G|^2/2 + \sum Q|\phi|^2/2` of the continuous
+problem can only decrease, by the wall flux
+:math:`-\tfrac12 k_\parallel v_t \sum_k x_k |W_k|^2` over the outgoing nodes.
+The discrete operator has every eigenvalue in the left half-plane but is not a
+contraction in the plain grid norm (numerical abscissa :math:`0.04/\Delta z`,
+on the last outflow points); the tests see the free energy fall at every step.
+The CFL controller takes the peak of the stencil's symbol,
+:math:`1.5/\Delta z`, in place of the spectral :math:`\pi/\Delta z`.
+
+What it is not. The wall keeps :math:`h` of the incoming velocities zero; there
+is no sheath potential yet, and the background is a Maxwellian (:math:`\delta f`).
+That is the linear response of an open flux tube in the collisional,
+gas-dynamic regime: no Pastukhov potential, no loss-cone modes. The condition is
+not transparent to collective waves: against the same run on a three-times
+longer line, an ion-acoustic pulse with Boltzmann electrons
+(:math:`T_i/T_e = 0.1`) returns 0.26 to 0.34 of its amplitude, converged in
+:math:`N_z` and :math:`N_m`. Zeroing the incoming :math:`g` instead returns the
+same to 0.01, so this is the wall, not the discretization: a :math:`\delta f`
+Maxwellian at rest with Boltzmann electrons has no presheath flow and no Bohm
+condition, and the wall is not a sheath. The flux-surface average :math:`\langle\phi\rangle` of
+Boltzmann electrons is not applied (an open line has no flux surface).
+Refused on ``open``: nonzero shear and non-twisting tubes, :math:`|k_z|`
+hypercollisions and the reflectionless Hermite closure, implicit and IMEX
+streaming and their preconditioners, sharded and parallel routes; a deck is
+also refused electromagnetic fields. Conducting-sheath walls follow the
+logical-sheath idea [PPBC93]_ as used in gyrokinetic open-field-line codes
+[SHSH17]_, gyromoment sheath conditions [FMR24]_ and moment-basis kinetic
+boundary conditions [ODHU15]_; the wall closure
+(:func:`gkx.operators.linear.open_boundary.wall_inflow`) is where they plug in.
+
+.. [GW69] G. H. Golub, J. H. Welsch, Math. Comp. 23, 221 (1969).
+.. [PPBC93] S. E. Parker, R. J. Procassini, C. K. Birdsall, B. I. Cohen, J. Comput. Phys. 104, 41 (1993), doi:10.1006/jcph.1993.1005.
+.. [SHSH17] E. L. Shi, G. W. Hammett, T. Stoltzfus-Dueck, A. Hakim, J. Plasma Phys. 83, 905830304 (2017), doi:10.1017/S002237781700037X; arXiv:1702.03052.
+.. [FMR24] B. J. Frei, J. Mencke, P. Ricci, Phys. Plasmas 31, 012301 (2024), doi:10.1063/5.0167997; arXiv:2307.04562.
+.. [ODHU15] J. T. Omotani, B. D. Dudson, E. Havlickova, M. Umansky, J. Nucl. Mater., doi:10.1016/j.jnucmat.2014.10.040 (2015); arXiv:1405.6236.
 
 De-aliasing and hyperdiffusion
 ------------------------------

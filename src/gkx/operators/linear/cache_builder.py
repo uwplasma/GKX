@@ -25,6 +25,7 @@ from gkx.operators.linear.cache_arrays import (
     _build_low_rank_moment_cache_arrays,
 )
 from gkx.operators.linear.cache_model import LinearCache
+from gkx.operators.linear.open_boundary import open_cache
 from gkx.operators.linear.linked import (
     _build_linked_end_damping_profile,
     _build_linked_fft_maps,
@@ -1122,6 +1123,7 @@ def build_linear_cache(
         moment_cache=moment_cache,
         linked_cache=linked_cache,
     )
+    cache = open_cache(cache, twist.boundary, grid, geom_arrays.geom_data, params)
     cache = with_mu_grid(cache, params)
     from gkx.operators.linear.collision_tables import landau_blocks_for
 

@@ -6,20 +6,17 @@ green than on whether it makes the code's claims more checkable.
 
 ## Set up an environment that will not lie to you
 
-Use a fresh virtual environment. GKX requires **jax >= 0.10.1**, because
-`gkx.objectives.core` opts into `eig(..., enable_eigvec_derivs=True)`, which
-older jax rejects.
+Use a fresh virtual environment. `pyproject.toml` sets the JAX floor:
+**jax >= 0.10.1** on Python 3.11 and later, jax >= 0.6.2 on Python 3.10 (the
+last jax release with Python 3.10 wheels).
 
 ```bash
 python -m venv env
 env/bin/pip install -e ".[dev]"
 ```
 
-Running against an older jax does not fail with a version message. It fails
-with a `TypeError` deep inside the objective vector and four Hermite-hierarchy
-physics gates going red, which reads as "the physics is broken". A measurement
-was recorded in the project plan on that basis and had to be withdrawn.
-`tests/unit/core/test_core_numerics.py` now checks the floor and says what to do.
+`tests/unit/core/test_core_numerics.py` checks the installed jax against that
+floor and says what to do.
 
 Run tests the way the nightly job does:
 
@@ -60,24 +57,16 @@ should say:
   never failed has not been shown to test anything. Break the thing on purpose,
   record that the test catches it and that nothing else does;
 - measured accuracy, runtime, memory and size deltas;
-- which evidence-ledger rows it touches;
 - adopt, reject or unresolved, and the next question.
 
-### Numbers live in the ledger
+### Numbers need a source
 
-`tools/evidence_ledger.toml` holds one row per public number: the artifact it is
-computed from, the generator that rebuilds that artifact, the reference it is
-compared against, and that reference's rank — analytic, published,
-reference-code golden, open dataset, or self-run. `tests/release/` recomputes
-every README number from its artifact.
-
-Publishing a number means adding a row, not editing a test. A number in the
-README or docs without a ledger row is a defect.
-
-Prefer the highest-ranked reference available. A self-run comparison is rank 5
-and is never described as published. If a reference is known to be flawed, the
-row stays `provisional` and says why: a defective reference makes a comparison
-uninformative, it does not make our side right.
+A number in the README or docs names the deck or data it comes from and the
+reference it is compared against. Prefer the highest-ranked reference
+available: analytic, published, reference-code golden, open dataset, then
+self-run. A self-run comparison is never described as published. If a
+reference is known to be flawed, say so next to the number: a defective
+reference makes a comparison uninformative, it does not make our side right.
 
 ### Budgets move deliberately
 
