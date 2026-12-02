@@ -257,7 +257,8 @@ deck develops an exponentially growing mode of rate about 0.08 at
 :math:`t=1400` is clean. The rate depends on what :math:`\nu_{ii}` is.
 The extracted text of the source defines :math:`1/\tau_{ii}` as
 :math:`4\pi e^4 n\ln\Lambda/(m^{1/2}(2T)^{3/2})`, which is GKX's ``nu``
-(:math:`C=4.443`, the first convention in the warning of :doc:`operators`). [Frei21]_ use
+(:math:`C=4.443`, the first convention in the warning of :doc:`operators`;
+fixed at operator level by ``test_test_particle_flow_rate_is_the_deflection_plus_slowing_frequency``). [Frei21]_ use
 :math:`C=4\sqrt\pi/3=2.363` (Braginskii), 0.532 times that, and agree with GENE
 and with the formula. The first convention gives a decay twice as fast as GKX
 at every resolution (mean :math:`|\ln(\mathrm{GKX}/\mathrm{formula})|` 0.61 at
@@ -695,14 +696,14 @@ runs). The GPU and the CPU were shared with other jobs throughout.
      - RTX A4000
      - 55,296
      - 4.2 s (10 s with compilation)
-     - 523 s
+     - 523 s (shared card; 315 s on a free card)
      - 6.9 +- 0.2
      - 0.1255
    * - GX
      - RTX A4000
      - 55,296
      - 47 s
-     - 1610 s (from the step rate)
+     - 1614 s (from the step rate)
      - 6.6 +- 0.3
      - 0.1255
    * - GS2
@@ -734,7 +735,7 @@ Nonlinear Cyclone. The deck of the GX paper uses
 * GS2 halves its time step to 0.01 (code units) at the first peak under its
   default CFL control; stella keeps 0.02.
 
-GKX reaches ``t v_ti/a = 400`` in 523 s (``Q_i = 6.9 +- 0.2``) and GX in 1610 s
+GKX reaches ``t v_ti/a = 400`` in 523 s on a shared card (315 s on a free one; ``Q_i = 6.9 +- 0.2``) and GX in 1614 s
 (``6.6 +- 0.3``; the paper gives 7.2 +- 0.8). The GKX run pinned the end damping
 at 0.1; the default rate gives ``6.8 +- 0.2`` over two seeds
 (:ref:`common-deck`). GS2 and stella take 2.3 and 2.0 s

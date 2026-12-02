@@ -10,6 +10,7 @@ import numpy as np
 
 from gkx.config import GeometryConfig, GridConfig
 from gkx.geometry.analytic import (
+    MirrorGeometry,
     SAlphaGeometry,
     SlabGeometry,
     ZERO_SHAT_THRESHOLD,
@@ -29,6 +30,7 @@ __all__ = [
     "FluxTubeGeometryLike",
     "GeometryConfig",
     "GridConfig",
+    "MirrorGeometry",
     "SAlphaGeometry",
     "SlabGeometry",
     "ZERO_SHAT_THRESHOLD",
@@ -45,7 +47,9 @@ __all__ = [
     "zero_shear_enabled",
 ]
 
-FluxTubeGeometryLike = SAlphaGeometry | SlabGeometry | FluxTubeGeometryData
+FluxTubeGeometryLike = (
+    SAlphaGeometry | SlabGeometry | MirrorGeometry | FluxTubeGeometryData
+)
 
 
 def build_flux_tube_geometry(cfg: GeometryConfig) -> FluxTubeGeometryLike:
@@ -56,6 +60,8 @@ def build_flux_tube_geometry(cfg: GeometryConfig) -> FluxTubeGeometryLike:
         return SAlphaGeometry.from_config(cfg)
     if model in {"slab"}:
         return SlabGeometry.from_config(cfg)
+    if model == "mirror":
+        return MirrorGeometry.from_config(cfg)
     if model in {
         "imported-netcdf",
         "imported-nc",
@@ -73,7 +79,7 @@ def build_flux_tube_geometry(cfg: GeometryConfig) -> FluxTubeGeometryLike:
         return load_imported_geometry_netcdf(cfg.geometry_file)
     raise ValueError(
         "geometry.model must be one of "
-        "{'s-alpha', 'slab', 'imported-netcdf', 'imported-eik', 'vmec-eik', 'desc-eik'}"
+        "{'s-alpha', 'slab', 'mirror', 'imported-netcdf', 'imported-eik', 'vmec-eik', 'desc-eik'}"
     )
 
 
@@ -130,9 +136,7 @@ def twist_shift_params(
             gds21_val = -shat * shear
             gds22_val = 1.0 if shat == 0.0 else shat * shat
         else:
-            _gds2, gds21, gds22 = geom.metric_coeffs(
-                np.asarray([theta_min_f], dtype=float)
-            )
+            _gds2, gds21, gds22 = geom.metric_coeffs(jnp.asarray([theta_min_f]))
             gds21_val = float(np.asarray(gds21, dtype=float).reshape(-1)[0])
             gds22_arr = np.asarray(gds22, dtype=float)
             gds22_val = (
