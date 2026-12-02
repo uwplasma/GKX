@@ -217,6 +217,8 @@ def slice_runtime_diagnostics(
         phi_mode_t=_slice_optional(diag.phi_mode_t),
         # Run-constant, so it survives slicing/striding untouched.
         cfl_scales=diag.cfl_scales,
+        rejected_steps=diag.rejected_steps,
+        chain_residual=diag.chain_residual,
         resolved=_slice_resolved(diag.resolved),
     )
 
@@ -357,8 +359,26 @@ def _take_runtime_diagnostics(
         turbulent_heating_species_t=_stride_optional(diag.turbulent_heating_species_t),
         phi_mode_t=_stride_optional(diag.phi_mode_t),
         cfl_scales=diag.cfl_scales,
+        rejected_steps=diag.rejected_steps,
+        chain_residual=diag.chain_residual,
         resolved=_stride_resolved(diag.resolved),
     )
+
+
+def _total_rejected(diags: Sequence[SimulationDiagnostics]) -> int | None:
+    counts = [
+        int(np.asarray(d.rejected_steps)) for d in diags if d.rejected_steps is not None
+    ]
+    return sum(counts) if counts else None
+
+
+def _worst_residual(diags: Sequence[SimulationDiagnostics]) -> np.ndarray | None:
+    """Largest chain-factor residual of the chunks, in their precision (NaN stays NaN)."""
+
+    values = [
+        np.asarray(d.chain_residual) for d in diags if d.chain_residual is not None
+    ]
+    return np.max(np.stack(values)) if values else None
 
 
 def concat_runtime_diagnostics(
@@ -440,6 +460,9 @@ def concat_runtime_diagnostics(
         cfl_scales=next(
             (d.cfl_scales for d in diags if d.cfl_scales is not None), None
         ),
+        # Checkpoint chunks of one run: the counts add, the worst residual stands.
+        rejected_steps=_total_rejected(diags),
+        chain_residual=_worst_residual(diags),
         resolved=_concat_resolved(),
     )
 

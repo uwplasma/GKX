@@ -12,7 +12,7 @@ import jax.numpy as jnp
 from gkx.operators.collision import CollisionOperator
 from gkx.operators.linear.cache_model import HermiteWindow, LinearCache
 from gkx.operators.linear.moments import build_H
-from gkx.operators.linear.params import LinearParams, _as_species_array
+from gkx.operators.linear.params import LinearParams, _as_species_array, _check_positive
 from gkx.terms.config import FieldState, TermConfig
 from gkx.terms.fields import _solve_fields_impl, solve_fields
 from gkx.operators.linear.collisions import apply_linearized_landau
@@ -28,9 +28,8 @@ from gkx.operators.linear.dissipation import (
     hyperdiffusion_contribution,
     terms_without_builtin_collisions,
 )
-from gkx.operators.linear.params import _check_positive
 from gkx.operators.linear.streaming import _linked_fft_apply
-from gkx.operators.linear.open_boundary import open_streaming
+from gkx.operators.linear.open_boundary import open_stream
 from gkx.terms.linear_terms import (
     diamagnetic_contribution,
     drift_contributions,
@@ -424,9 +423,7 @@ def _streaming_contribution(
     hermite_window: HermiteWindow | None = None,
 ) -> jnp.ndarray:
     if getattr(cache, "open_ends", False):
-        return open_streaming(
-            rhs_fields.H, cache, species, scalars, weights, hermite_window, G
-        )
+        return open_stream(rhs_fields, cache, species, scalars, weights, hermite_window)
     return linked_streaming_contribution(
         G,
         phi=rhs_fields.fields.phi,
@@ -453,6 +450,7 @@ def _streaming_contribution(
         ntft_m0=getattr(cache, "ntft_m0", None),
         use_twist_shift=cache.use_twist_shift,
         hermite_window=hermite_window,
+        bmag=cache.bmag,
     )
 
 
@@ -561,6 +559,7 @@ def _shared_linked_streaming_hypercollisions(
         or _is_static_zero(weights.streaming, real_dtype)
     ):
         return None
+    root_b = jnp.sqrt(cache.bmag)  # skew-symmetric streaming (linear_terms)
     operand = linked_streaming_operand(
         G,
         phi=rhs_fields.fields.phi,
@@ -572,7 +571,7 @@ def _shared_linked_streaming_hypercollisions(
         vth=species.vth,
         sqrt_p=cache.sqrt_p,
         sqrt_m=cache.sqrt_m_ladder,
-        kpar_scale=scalars.kpar_scale,
+        kpar_scale=scalars.kpar_scale / root_b,
         hermite_window=hermite_window,
     )
     kz_source = _hypercollision_kz_source(
@@ -603,6 +602,9 @@ def _shared_linked_streaming_hypercollisions(
         linked_use_gather=cache.linked_use_gather,
         ny_full=getattr(cache, "ny_full", None),
         ntft_m0=getattr(cache, "ntft_m0", None),
+        post=jnp.stack([root_b, jnp.ones_like(root_b)]).reshape(
+            2, *[1] * (G.ndim - 2), -1
+        ),
     )
     local = _constant_hypercollision_contribution(
         G,

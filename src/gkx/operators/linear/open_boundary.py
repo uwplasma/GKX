@@ -10,7 +10,10 @@ Jacobi matrix of the probabilists' Hermite polynomials, so
 ``A = V diag(x) V^T`` with ``x`` the ``Nm`` Gauss-Hermite nodes and ``V`` the
 normalized Hermite functions at the nodes (Golub & Welsch 1969).
 ``W = V^T H`` is ``h`` at the discrete parallel velocities ``x_k``, and each
-``W_k`` is advected at ``k_par v_th x_k``.
+``W_k`` is advected at ``k_par v_th x_k``. As on periodic and linked lines
+(:func:`gkx.terms.linear_terms.mirror_term`), ``d/dz`` is taken in the
+skew-symmetric form ``B^{1/2} d/dz (B^{-1/2} .)``: the mirror term carries the
+other ``b'/2`` ladder, and ``B^{-1/2} W_k`` is plain constant-speed advection.
 
 Each ``W_k`` is differentiated with the third-order upwind-biased stencil
 over two ghost cells per end. The ``Nz`` points are cell centres and the walls
@@ -122,7 +125,7 @@ def wall_inflow(
     the wall. A wall returns ``reflection`` times them plus ``offset``; ``0``
     and ``None`` is the absorbing wall (incoming ``h = 0``). The sheath's
     ``offset`` turns the reflection of ``h`` into one of ``g`` and adds the
-    cutoff source (:func:`open_streaming`).
+    cutoff source (:func:`open_stream`).
     """
 
     inflow = reflection * mirrored
@@ -174,8 +177,11 @@ def upwind_dz(
     return (centred + sign * fourth) / (12.0 * dz_val)
 
 
-def wall_closure(cache: Any, species: Any, H: jnp.ndarray, G: Any) -> tuple:
-    """``(reflection, offset)`` of :func:`upwind_dz`: absorbing, or the sheath."""
+def wall_closure(cache: Any, species: Any, H: jnp.ndarray, chi: Any) -> tuple:
+    """``(reflection, offset)`` of :func:`upwind_dz`: absorbing, or the sheath.
+
+    ``chi = Z J_l phi / T`` on ``m = 0`` (``H - G`` there), shaped like ``H[:, :, :1]``.
+    """
 
     lam = getattr(cache, "sheath_lambda", None)
     if lam is None:
@@ -189,7 +195,7 @@ def wall_closure(cache: Any, species: Any, H: jnp.ndarray, G: Any) -> tuple:
     root_w = root_w.reshape(-1, 1, 1, 1)
     electron = (jnp.asarray(species.charge) < 0.0).reshape(-1, 1, 1, 1, 1, 1)
     coef = jnp.where(electron, (1.0 - theta) * root_w - source, root_w)
-    return jnp.where(electron, theta, 0.0), (coef, (H - G)[:, :, :1])
+    return jnp.where(electron, theta, 0.0), (coef, chi)
 
 
 def wall_fluxes(
@@ -205,7 +211,7 @@ def wall_fluxes(
     ``energy = sum_k x_k sqrt(w_k) [(x_k^2/2 + 1) g_{0k} - g_{1k}]``
     (``m v_par^2/2 + mu B`` in the Laguerre basis) and
     ``free_energy = sum_{l,k} x_k |W_k|^2 / 2``, the wall term of
-    ``dW/dt`` of stage 1. Electrostatic, ``H`` and ``G`` as in :func:`open_streaming`.
+    ``dW/dt`` of stage 1. Electrostatic, ``H`` and ``G`` as in :func:`open_stream`.
     """
 
     real = jnp.real(H).dtype
@@ -213,8 +219,8 @@ def wall_fluxes(
     x = jnp.asarray(x_np, real).reshape(-1, 1, 1, 1)
     root_w = jnp.asarray(V_np[0], real).reshape(-1, 1, 1, 1)
     W = jnp.einsum("mk,slm...->slk...", jnp.asarray(V_np, real), H)
-    reflection, offset = wall_closure(cache, species, H, G)
     chi = (H - G)[:, :, :1]
+    reflection, offset = wall_closure(cache, species, H, chi)
     rows: dict[str, list] = {"particle": [], "energy": [], "free_energy": []}
     for (a, b, c), sign in (((-1, -2, -3), 1.0), ((0, 1, 2), -1.0)):
 
@@ -238,33 +244,34 @@ def wall_fluxes(
     return {key: jnp.stack(value) for key, value in rows.items()}
 
 
-def open_streaming(
-    H: jnp.ndarray,
-    cache: Any,
-    species: Any,
-    scalars: Any,
-    weights: Any,
-    window: Any,
-    G: jnp.ndarray | None = None,
+def open_stream(
+    fields: Any, cache: Any, species: Any, scalars: Any, weights: Any, window: Any
 ) -> jnp.ndarray:
-    """``-k_par v_th A dH/dz`` between walls, ``H`` shaped ``(s, l, m, ky, kx, z)``.
+    """``-k_par v_th A dH/dz`` between walls; ``fields.H`` is ``(s, l, m, ky, kx, z)``.
 
-    With the sheath, ``chi = (H - G)_{m=0} = Z J_l phi / T`` and the incoming
-    ``h = g + chi F_0`` follows from :func:`sheath_nodes`: electrons
-    (``Z < 0``, ``e delta phi / T_e = -chi``) get ``theta_k`` and
-    ``coef = (1 - theta) sqrt(w) - s``, the other species incoming ``g = 0``.
+    With the sheath, ``chi = Z J_l phi / T`` (the field part of ``H`` on
+    ``m = 0``) and the incoming ``h = g + chi F_0`` follows from
+    :func:`sheath_nodes`: electrons (``Z < 0``, ``e delta phi / T_e = -chi``)
+    get ``theta_k`` and ``coef = (1 - theta) sqrt(w) - s``, the other species
+    incoming ``g = 0``. ``chi`` is scaled by ``B^{-1/2}`` like ``H``.
     """
 
     if window is not None:
         raise NotImplementedError("boundary = 'open' runs unsharded in Hermite")
+    H = fields.H
     real = jnp.real(H).dtype
     nodes_np, V_np = hermite_characteristics(int(H.shape[NODE_AXIS]))
     nodes, V = jnp.asarray(nodes_np, real), jnp.asarray(V_np, real)
-    kpar = scalars.kpar_scale
-    W = jnp.einsum("mk,slm...->slk...", V, H)
+    kpar, root_b = scalars.kpar_scale, jnp.sqrt(jnp.asarray(cache.bmag, real))
+    W = jnp.einsum("mk,slm...->slk...", V, H / root_b)
     positive = (jnp.asarray(kpar, real) * nodes > 0.0).reshape(-1, 1, 1, 1)
-    reflection, offset = wall_closure(cache, species, H, G)
-    dW = upwind_dz(W, positive, cache.dz, reflection, offset)
+    chi = None
+    if getattr(cache, "sheath_lambda", None) is not None:
+        Jl = cache.Jl if cache.Jl.ndim == 5 else cache.Jl[None]
+        tz = jnp.asarray(species.tz).reshape(-1, 1, 1, 1, 1)
+        chi = (Jl * fields.fields.phi / tz)[:, :, None] / root_b
+    reflection, offset = wall_closure(cache, species, H, chi)
+    dW = root_b * upwind_dz(W, positive, cache.dz, reflection, offset)
     out = jnp.einsum("mk,k,slk...->slm...", V, nodes, dW)
     vth = jnp.asarray(species.vth, real).reshape(-1, 1, 1, 1, 1, 1)
     return -weights.streaming * kpar * vth * out

@@ -73,7 +73,7 @@ from gkx.operators.linear.cache_model import compact_cache
 from gkx.operators.linear.open_boundary import (
     floating_lambda,
     hermite_characteristics,
-    open_streaming,
+    open_stream,
     sheath_drop,
     sheath_nodes,
     upwind_dz,
@@ -3378,7 +3378,7 @@ def test_open_refuses_what_needs_a_periodic_or_linked_z() -> None:
             grid=GridConfig(boundary="open"), time=TimeConfig(method="imex")
         ).validate()
     with pytest.raises(NotImplementedError, match="unsharded in Hermite"):
-        open_streaming(G0, cache, None, None, None, window=object())
+        open_stream(G0, cache, None, None, None, window=object())
     assert (
         end_damping_status(_params(), grid, "open")
         == "end damping: off (open boundary)"
