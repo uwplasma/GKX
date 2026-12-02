@@ -258,9 +258,7 @@ __all__ = [
     "HERMITE_MESH_AXIS",
     "SPECIES_MESH_AXIS",
     "build_species_hermite_mesh",
-    "replicate_for_multiprocess",
     "resolve_species_hermite_sharding",
     "resolve_state_sharding",
-    "shard_chain_apply",
     "species_hermite_state_spec",
 ]
