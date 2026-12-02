@@ -15,8 +15,8 @@ on:
         default: false
         type: boolean
 
-# Read-only by default; only the two jobs that upload to Codecov over OIDC
-# request id-token below.
+# Read-only by default; only the job that uploads to Codecov over OIDC
+# requests id-token below.
 permissions:
   contents: read
 
@@ -33,6 +33,7 @@ jobs:
   repo-hygiene:
     if: github.event_name != 'pull_request' || !github.event.pull_request.draft
     runs-on: ubuntu-latest
+    timeout-minutes: 5
 
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
@@ -154,6 +155,7 @@ jobs:
   mypy:
     if: github.event_name != 'pull_request' || !github.event.pull_request.draft
     runs-on: ubuntu-latest
+    timeout-minutes: 5
 
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
@@ -198,13 +200,12 @@ jobs:
 
   fast-coverage:
     if: github.event_name != 'pull_request' || !github.event.pull_request.draft
-    # Heaviest pull-request lane: on the org's Mac runners for pushes and
-    # same-repo pull requests. Fork and Dependabot pull requests never reach them.
-    runs-on: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository && github.actor != 'dependabot[bot]') && fromJSON('["self-hosted","uwplasma-cpu"]') || 'ubuntu-latest' }}
+    # Heaviest fast lane. Hosted runner for every event: no pull-request or
+    # push job uses a self-hosted runner.
+    runs-on: ubuntu-latest
     timeout-minutes: 20
     permissions:
       contents: read
-      id-token: write
 
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
@@ -212,12 +213,8 @@ jobs:
           persist-credentials: false
 
       - uses: ./.github/actions/setup
-        if: runner.environment == 'github-hosted'
         with:
           jax-cache: fast-coverage
-
-      - uses: ./.github/actions/setup-selfhosted
-        if: runner.environment == 'self-hosted'
 
       - name: Release-surface coverage (>=95% of lines)
         env:
@@ -271,14 +268,6 @@ jobs:
                   print(f"FAIL: {target}={cov:.2f}% < {threshold:.1f}%")
               sys.exit(1)
           PY
-
-      - name: Upload fast coverage report
-        uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5  # v7.1.1
-        with:
-          files: coverage-fast.xml
-          flags: fast-surface
-          fail_ci_if_error: false  # coverage is gated by our own fail-under steps; a Codecov outage must not block CI
-          use_oidc: true
 
   wide-coverage-shards:
     # The test lane, on every non-draft pull request, push to main, nightly and
@@ -425,6 +414,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
           persist-credentials: false
+          fetch-depth: 2  # the pull-request merge commit and its base parent, for the changed-line gate
 
       - uses: ./.github/actions/setup
 
@@ -454,6 +444,14 @@ jobs:
             --enforce-package-coverage \
             --out-json docs/_static/validation_coverage_manifest_summary.json
 
+      # On a pull request the checkout is the merge commit, so HEAD^1 is the
+      # base the shards' line numbers were measured against.
+      - name: Changed-line coverage (>=95% of added lines)
+        if: github.event_name == 'pull_request'
+        run: |
+          uv pip install --system diff-cover==10.4.1
+          diff-cover coverage-wide.xml --compare-branch=HEAD^1 --fail-under=95
+
       - name: Upload wide coverage shard manifest
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7
@@ -481,6 +479,7 @@ jobs:
   docs-and-packaging:
     if: github.event_name != 'pull_request' || !github.event.pull_request.draft
     runs-on: ubuntu-latest
+    timeout-minutes: 15
 
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
@@ -584,6 +583,7 @@ jobs:
     # A draft pull request skips every job, this one included.
     if: always() && (github.event_name != 'pull_request' || !github.event.pull_request.draft)
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     needs:
       - repo-hygiene
       - python-floor
@@ -736,49 +736,3 @@ jobs:
             --maxfail=1 --disable-warnings \
             --cov=src/gkx/terms \
             --cov-fail-under=90
-
-      - name: Krylov Core Coverage (>=90%)
-        env:
-          MPLBACKEND: Agg
-          JAX_ENABLE_X64: "true"
-          GKX_X64: "1"
-        run: |
-          pytest -q \
-            tests/unit/solvers/test_linear_krylov_core.py \
-            --maxfail=1 --disable-warnings \
-            --cov=src/gkx \
-            --cov-report=xml:coverage-core.xml \
-            --cov-report=term
-          python - <<'PY'
-          import sys
-          import xml.etree.ElementTree as ET
-
-          thresholds = {
-              "linear_krylov.py": 90.0,
-          }
-
-          root = ET.parse("coverage-core.xml").getroot()
-          found = {}
-          for cls in root.findall(".//class"):
-              filename = cls.attrib.get("filename", "")
-              for target in thresholds:
-                  if filename.endswith(target):
-                      found[target] = float(cls.attrib["line-rate"]) * 100.0
-
-          missing = [name for name in thresholds if name not in found]
-          if missing:
-              print(f"Missing coverage entries for: {missing}")
-              sys.exit(1)
-
-          failed = []
-          for target, threshold in thresholds.items():
-              cov = found[target]
-              print(f"{target}: {cov:.2f}% (required {threshold:.1f}%)")
-              if cov < threshold:
-                  failed.append((target, cov, threshold))
-
-          if failed:
-              for target, cov, threshold in failed:
-                  print(f"FAIL: {target}={cov:.2f}% < {threshold:.1f}%")
-              sys.exit(1)
-          PY

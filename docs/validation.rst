@@ -631,14 +631,14 @@ runs). The GPU and the CPU were shared with other jobs throughout.
      - RTX A4000
      - 55,296
      - 4.2 s (10 s with compilation)
-     - 523 s
+     - 523 s (shared card; 315 s on a free card)
      - 6.9 +- 0.2
      - 0.1255
    * - GX
      - RTX A4000
      - 55,296
      - 47 s
-     - 1610 s (from the step rate)
+     - 1614 s (from the step rate)
      - 6.6 +- 0.3
      - 0.1255
    * - GS2
@@ -670,7 +670,7 @@ Nonlinear Cyclone. The deck of the GX paper uses
 * GS2 halves its time step to 0.01 (code units) at the first peak under its
   default CFL control; stella keeps 0.02.
 
-GKX reaches ``t v_ti/a = 400`` in 523 s (``Q_i = 6.9 +- 0.2``) and GX in 1610 s
+GKX reaches ``t v_ti/a = 400`` in 523 s on a shared card (315 s on a free one; ``Q_i = 6.9 +- 0.2``) and GX in 1614 s
 (``6.6 +- 0.3``; the paper gives 7.2 +- 0.8). The GKX run pinned the end damping
 at 0.1; the default rate gives ``6.8 +- 0.2`` over two seeds
 (:ref:`common-deck`). GS2 and stella take 2.3 and 2.0 s

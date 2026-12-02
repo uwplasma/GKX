@@ -441,9 +441,9 @@ The ``ky`` layout contract
 --------------------------
 
 :mod:`gkx.core_ky_layout` owns every conversion between two layouts of the
-``ky`` axis. ``full`` is the two-sided ``fftfreq`` order with ``Nky = Ny``; the
-runtime evolves it. ``half`` is the non-negative ``rfftfreq`` rows,
-``Nyc = 1 + Ny // 2``; GX, stella and GS2 evolve it, and GKX uses it for
+``ky`` axis. ``full`` is the two-sided ``fftfreq`` order with ``Nky = Ny``, the
+opt-out. ``half`` is the non-negative ``rfftfreq`` rows,
+``Nyc = 1 + Ny // 2``; GKX evolves it by default, as GX, stella and GS2 do, and uses it for
 restarts, NetCDF output, spectra and snapshots. A real field obeys
 :math:`F(-k_y, -k_x, z) = F^{*}(k_y, k_x, z)`. Three rules:
 
