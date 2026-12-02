@@ -10,7 +10,10 @@ Jacobi matrix of the probabilists' Hermite polynomials, so
 ``A = V diag(x) V^T`` with ``x`` the ``Nm`` Gauss-Hermite nodes and ``V`` the
 normalized Hermite functions at the nodes (Golub & Welsch 1969).
 ``W = V^T H`` is ``h`` at the discrete parallel velocities ``x_k``, and each
-``W_k`` is advected at ``k_par v_th x_k``.
+``W_k`` is advected at ``k_par v_th x_k``. As on periodic and linked lines
+(:func:`gkx.terms.linear_terms.mirror_term`), ``d/dz`` is taken in the
+skew-symmetric form ``B^{1/2} d/dz (B^{-1/2} .)``: the mirror term carries the
+other ``b'/2`` ladder, and ``B^{-1/2} W_k`` is plain constant-speed advection.
 
 Each ``W_k`` is differentiated with the third-order upwind-biased stencil
 over two ghost cells per end. The ``Nz`` points are cell centres and the walls
@@ -102,10 +105,10 @@ def open_streaming(
     real = jnp.real(H).dtype
     nodes_np, V_np = hermite_characteristics(int(H.shape[NODE_AXIS]))
     nodes, V = jnp.asarray(nodes_np, real), jnp.asarray(V_np, real)
-    kpar = scalars.kpar_scale
-    W = jnp.einsum("mk,slm...->slk...", V, H)
+    kpar, root_b = scalars.kpar_scale, jnp.sqrt(jnp.asarray(cache.bmag, real))
+    W = jnp.einsum("mk,slm...->slk...", V, H / root_b)
     positive = (jnp.asarray(kpar, real) * nodes > 0.0).reshape(-1, 1, 1, 1)
-    dW = upwind_dz(W, positive, cache.dz)
+    dW = root_b * upwind_dz(W, positive, cache.dz)
     out = jnp.einsum("mk,k,slk...->slm...", V, nodes, dW)
     vth = jnp.asarray(species.vth, real).reshape(-1, 1, 1, 1, 1, 1)
     return -weights.streaming * kpar * vth * out

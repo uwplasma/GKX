@@ -18,6 +18,7 @@ import importlib
 import importlib.util
 import json
 import math
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
@@ -63,6 +64,7 @@ SMOKE_OUTPUTS: dict[str, tuple[str, str]] = {
     "13_advanced_time_stepping/run.py": ("summary.json", "advanced_steppers.png"),
     "14_zonal_flows/run.py": ("summary.json", "zonal_flows.png"),
     "15_mirror/run.py": ("summary.json", "mirror.png"),
+    "16_mirror_hybrid/run.py": ("summary.json", "mirror_hybrid.png"),
     "17_open_field_line/run.py": ("summary.json", "open_field_line.png"),
 }
 
@@ -92,6 +94,7 @@ SMOKE_KNOBS: dict[str, dict[str, str]] = {
     "10_vmex_optimization/run.py": {"MPOL": "3", "NS": "7", "MAX_NFEV": "2"},
     "12_restart_and_analysis/run.py": {"STEPS_PER_LEG": "40"},
     "15_mirror/run.py": {"KY": "[0.1]"},
+    "16_mirror_hybrid/run.py": {"KY": "[0.524]"},
 }
 
 # Scripts that cannot run in a bounded CPU lane (reason, or a callable that
@@ -100,6 +103,7 @@ SMOKE_SKIPS: dict[str, object] = {
     "02_linear_stellarator/run.py": lambda: _needs_vmex_or_wout(QHS_WOUT, QA_WOUT),
     "04_nonlinear_stellarator/run.py": _needs_vmex_or_wout,
     "10_vmex_optimization/run.py": _needs_vmex,
+    "16_mirror_hybrid/run.py": _needs_vmex,
 }
 
 
@@ -164,8 +168,13 @@ def _headless_matplotlib():
             matplotlib.use(previous, force=True)
 
 
-#: Gallery runs over 60 s on a hosted runner; they run in the slow tier.
-SLOW_EXAMPLES = {"01_linear_tokamak/run.py", "05_kinetic_electrons/run.py"}
+#: Gallery runs over 60 s on a hosted runner (16: with its full drive-free
+#: spectrum); they run in the slow tier.
+SLOW_EXAMPLES = {
+    "01_linear_tokamak/run.py",
+    "05_kinetic_electrons/run.py",
+    "16_mirror_hybrid/run.py",
+}
 
 
 @pytest.mark.parametrize(
@@ -189,7 +198,8 @@ def test_gallery_example_runs_and_writes_outputs(relative, tmp_path, monkeypatch
     # The script finds case.toml and ../vmec through __file__, so the edited
     # source runs under its original path.
     code = compile(source, str(path), "exec")
-    exec(code, {"__name__": "__gallery_smoke__", "__file__": str(path)})
+    namespace = {"__name__": "__gallery_smoke__", "__file__": str(path)}
+    exec(code, namespace)
 
     summary_name, figure_name = SMOKE_OUTPUTS[relative]
     output = tmp_path / "outputs" / path.parent.name
@@ -206,6 +216,37 @@ def test_gallery_example_runs_and_writes_outputs(relative, tmp_path, monkeypatch
         # optimizer step lowers the growth rate.
         assert summary["fd_relative_error"] < 1.0e-5
         assert summary["growth_rate_sum"][1] < summary["growth_rate_sum"][0]
+    if relative == "16_mirror_hybrid/run.py":
+        _assert_drive_free_floor(namespace, summary)
+
+
+def _assert_drive_free_floor(namespace, summary):
+    """The same operator with no gradients has no mode above 1% of gamma.
+
+    A Krylov solve cannot certify a spectrum with nothing unstable in it, so the
+    floor is the largest real part of the full spectrum of the deck's operator.
+    """
+
+    import numpy as np
+
+    from gkx.objectives.core import solver_linear_operator_matrix_from_geometry
+    from gkx.runtime import build_runtime_linear_params, build_runtime_linear_terms
+
+    case, line = namespace["case"], namespace["line"]
+    free = case.replace(species=[replace(case.species[0], tprim=0.0, fprim=0.0)])
+    for ky, gamma in zip(summary["ky"], summary["gamma"]):
+        matrix = solver_linear_operator_matrix_from_geometry(
+            line,
+            selected_ky_index=round(ky * case.grid.y0),
+            n_laguerre=case.run.Nl,
+            n_hermite=case.run.Nm,
+            ny=case.grid.Ny,
+            ly=2 * np.pi * case.grid.y0,
+            params_linear=build_runtime_linear_params(free, Nm=case.run.Nm, geom=line),
+            terms=build_runtime_linear_terms(free),
+        )
+        floor = np.linalg.eigvals(np.asarray(matrix)).real.max()
+        assert floor < 0.01 * gamma, (ky, floor, gamma)
 
 
 def test_every_gallery_script_is_smoked_or_skipped_with_a_reason():
@@ -235,6 +276,7 @@ def test_gallery_layout_matches_the_numbered_groups():
         "13_advanced_time_stepping",
         "14_zonal_flows",
         "15_mirror",
+        "16_mirror_hybrid",
         "17_open_field_line",
     ]
     extra = {p.name for p in EXAMPLES.iterdir() if p.is_dir()} - set(GROUPS)

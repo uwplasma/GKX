@@ -1249,7 +1249,7 @@ def test_end_damping_rate_pytree_and_reverse_derivative():
 
 
 def test_streaming_zero_for_constant_z(cyclone_world, only_terms):
-    """Streaming should vanish for z-constant fields."""
+    """Streaming should vanish on ``B^{1/2}``, the kernel of the skew-symmetric form."""
     cfg, grid, geom = cyclone_world(Nx=8, Ny=6, Nz=8, Lx=6.0, Ly=6.0)
     params = LinearParams(
         omega_d_scale=0.0,
@@ -1264,7 +1264,7 @@ def test_streaming_zero_for_constant_z(cyclone_world, only_terms):
     )
 
     G = jnp.zeros((2, 3, grid.ky.size, cfg.grid.Nx, cfg.grid.Nz))
-    G = G.at[:, 1:, ...].set(1.0)
+    G = G.at[:, 1:, ...].set(jnp.sqrt(geom.bmag(grid.z)))
     terms = only_terms(streaming=1.0)
     dG, _phi = linear_rhs(G, grid, geom, params, terms=terms)
     assert jnp.allclose(dG, 0.0)
@@ -1673,7 +1673,9 @@ def test_shift_invert_nearest_pair_passes_physical_outer_residual(
         shift_maxiter=120,
         shift_restart=60,
         shift_solve_method="batched",
-        shift_preconditioner="damping",
+        # The streaming line solve converges the inner FGMRES (44 iterations);
+        # the damping diagonal leaves it at 0.19 after 480 on this undamped case.
+        shift_preconditioner="hermite-line",
         shift_selection="nearest",
         shift_outer_residual_tol=0.06,
         mode_family="none",

@@ -95,8 +95,8 @@ def test_below_minimum_resolution_warns_once_and_flags_the_eigenpair(
         check == "dead"
     ):  # measured 2.3e-19 (float64) against 0.0950; float32 rounding gives more
         assert abs(result.gamma) < 1e-6 < base
-    if check == "shifted":  # measured -6.2%
-        assert 0.05 < abs(result.gamma / base - 1) < 0.07
+    if check == "shifted":  # measured -5.0%
+        assert 0.04 < abs(result.gamma / base - 1) < 0.06
 
 
 @pytest.mark.parametrize(

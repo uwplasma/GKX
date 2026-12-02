@@ -173,7 +173,11 @@ The restart sidecar stores the nonlinear Hermite-Laguerre state in the packed
 restart layout together with the final time. ``G`` is stored as ``f8`` when
 the run is in float64 and as ``f4`` otherwise, so a fixed-step run split at a
 restart equals the uninterrupted run bit for bit in either precision; GX's
-``f4`` files still load. GKX can reload this file directly through either:
+``f4`` files still load. An adaptive ``rk4-pi`` run also stores the controller's
+next step as the scalar ``dt_next``, so legs counted in steps (``--steps``) take
+the steps of the uninterrupted run; a leg ended by ``t_max`` ends on a shortened
+step and does not. A file without ``dt_next``, or with one that is not a finite
+positive number, starts from the CFL limit, as before. GKX can reload this file directly through either:
 
 - the explicit ``[init] init_file`` path, or
 - the higher-level ``[output] restart*`` controls.
