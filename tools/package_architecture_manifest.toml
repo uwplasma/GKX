@@ -366,8 +366,9 @@ recursive = true
 # 59712 -> 59797: undriven spectrum, exact-propagator free energy and uniform-B gates of skew streaming; resume-clock test keeps its single-mode seed.
 # 61102 -> 61434: run provenance.
 # 61434 -> 61599: NetCDF units.
-# 61599 -> 61611: VMEC 3-D line checked against the wout field line for both signs of iota.
-baseline = 61611
+# 61599 -> 61749: recorded CFL margins.
+# 61749 -> 61761: VMEC 3-D line checked against the wout field line for both signs of iota.
+baseline = 61761
 target = 35000
 
 [[line_budget_policy.counts]]
