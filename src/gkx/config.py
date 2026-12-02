@@ -266,6 +266,7 @@ class GeometryConfig:
     drift_scale: float = 1.0
     kperp2_bmag: bool = True
     bessel_bmag_power: float = 0.0
+    mirror_ratio: float = 1.0
 
     def __init__(
         self,
@@ -299,6 +300,7 @@ class GeometryConfig:
         drift_scale: float = 1.0,
         kperp2_bmag: bool = True,
         bessel_bmag_power: float = 0.0,
+        mirror_ratio: float = 1.0,
     ) -> None:
         values = {
             "model": model,
@@ -331,6 +333,7 @@ class GeometryConfig:
             "drift_scale": drift_scale,
             "kperp2_bmag": kperp2_bmag,
             "bessel_bmag_power": bessel_bmag_power,
+            "mirror_ratio": mirror_ratio,
         }
         for name, value in values.items():
             object.__setattr__(self, name, value)
@@ -344,6 +347,8 @@ class GeometryConfig:
         analytic = str(model).strip().lower().replace("_", "-")
         if analytic in {"s-alpha", "salpha", "analytic"} and not 0.0 <= epsilon < 1.0:
             raise ValueError(f"geometry.epsilon must lie in [0, 1), got {epsilon}")
+        if analytic == "mirror" and not (mirror_ratio >= 1.0 and rhoc > 0.0):
+            raise ValueError("geometry.mirror_ratio must be >= 1 and rhoc > 0")
 
     def to_dict(self) -> Dict[str, Any]:
         return asdict(self)
