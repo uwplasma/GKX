@@ -131,6 +131,7 @@ owned_modules = [
   "gkx.operators.linear.dissipation",
   "gkx.terms.linear_terms",
   "gkx.operators.linear.streaming",
+  "gkx.operators.linear.open_boundary",
 ]
 owner_lane = "linear gyrokinetic operators, field solve, growth/frequency diagnostics"
 status = "active"

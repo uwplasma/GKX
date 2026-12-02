@@ -142,9 +142,10 @@ positive (unfavourable) around the midplane, negative near the throats
 (2011)). ``bgrad = gradpar d ln b/dz`` and ``cvdrift0 = gbdrift0 = 0``. At
 ``mirror_ratio = 1`` the arrays are those of the shear-free slab.
 
-The parallel boundary is periodic: the cell is one of a closed chain of
-identical mirrors. Open mirrors, with end losses, a loss-cone distribution and
-sheath or ambipolar boundaries, are not modelled (see below).
+The parallel boundary is periodic by default: the cell is one of a closed chain
+of identical mirrors. ``grid.boundary = "open"`` ends the line at absorbing or
+sheath walls instead (:ref:`open-boundary`); the background stays a Maxwellian,
+so a loss-cone equilibrium and its ambipolar potential are not modelled.
 ``tests/unit/geometry/test_mirror.py`` checks the coefficients against the
 field line :math:`r(z)` and the slab, and the growth rate of the ion
 temperature-gradient interchange against

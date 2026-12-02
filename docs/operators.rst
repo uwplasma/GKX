@@ -371,7 +371,7 @@ diagonal in :math:`l` and each block is a pair of radial integrals. GKX
 evaluates them by composite Gauss quadrature once per run, for the run's
 ``(Nl, Nm)`` and species mass and temperature ratios, and maps them to the
 Hermite-Laguerre box with an exact orthogonal transform
-(:func:`gkx.operators.linear.collisions.linearized_landau_pair_matrices`). The
+(:func:`gkx.operators.linear.collision_tables.linearized_landau_pair_matrices`). The
 result is a dense matrix per species pair; one RHS applies it as a moment-space
 matrix product.
 
@@ -505,6 +505,14 @@ collisionality axis as the built-in Lenard-Bernstein term.
    use :math:`C = 2.3633`, and Frei, Hoffmann & Ricci (2022) use
    :math:`C = 0.7523`. Any comparison against a published figure must fix the
    convention first; it is the most common source of apparent agreement.
+   GKX's ``nu`` is the first one, :math:`4\pi n e^4\ln\Lambda/(m^{1/2}(2T)^{3/2})`
+   of Xiao, Catto & Molvig (2007): at operator level the like-species test part
+   damps the parallel flow at :math:`2\sqrt2\,\nu/(3\sqrt\pi)` and the
+   Lorentz electron-ion limit gives :math:`4\nu/(3\sqrt\pi)`, Braginskii's
+   :math:`1/\tau_e` (``test_test_particle_flow_rate_is_the_deflection_plus_slowing_frequency``,
+   ``test_lorentz_electron_ion_momentum_relaxation_is_analytic``). The tables of
+   Frei, Ernst & Ricci (2022) carry exactly twice GKX's matrix elements
+   (``test_published_tables_carry_twice_the_flow_rate_of_gkx``).
 
 Baseline Lenard-Bernstein model
 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
@@ -680,11 +688,8 @@ Extrapolating the per-point matrices to a 32x64x32 grid gives:
      - converged resolution in the published study
 
 The published convergence resolutions are therefore not reachable in this
-form, and resolution should be scanned rather than assumed. Generate a further
-table resolution with::
-
-    python scripts/artifacts/build_finite_wavelength_coulomb_data.py \
-        --hermite 7 --laguerre 3 --digits 60 --workers 24 --check
+form, and resolution should be scanned rather than assumed. Only the shipped
+tables (``src/gkx/data/finite_wavelength_coulomb*.npz``) are available.
 
 Python collision protocol
 ^^^^^^^^^^^^^^^^^^^^^^^^^
