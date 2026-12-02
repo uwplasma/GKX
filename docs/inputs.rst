@@ -159,7 +159,7 @@ The validated output level is linear weights plus optional
 uncalibrated electrostatic saturation rules. Electromagnetic quasilinear
 channels are rejected. The runtime writes
 ``*.quasilinear.summary.json`` and ``*.quasilinear_species.csv`` when
-``[output].path`` or ``--out`` is set. Serial ``scan-runtime-linear`` runs also
+``[output].path`` or ``--out`` is set. Serial ``gkx scan`` runs also
 write ``*.quasilinear_spectrum.csv``; combined-``ky`` batched scans refuse
 quasilinear output. In scan spectra, the ``ky`` column is the requested scan coordinate and
 ``mode_ky`` records the signed selected grid-mode coordinate; they can differ
@@ -170,7 +170,7 @@ Equivalent executable flags are available for single-point runtime runs:
 
 .. code-block:: bash
 
-   gkx run-runtime-linear \
+   gkx run \
      --config examples/01_linear_tokamak/case_full.toml \
      --quasilinear \
      --ql-mode saturated \
@@ -377,7 +377,7 @@ The ``gkx`` executable accepts path overrides:
 
    gkx run --config case.toml --vmec-file examples/vmec/wout_circular_tokamak.nc  # built by generate_wouts.sh
    gkx run --config case.toml --geometry-file external_geometry.eik.nc
-   gkx run-runtime-nonlinear --config case.toml --init-file ~/restart.nc
+   gkx run --config case.toml --init-file ~/restart.nc
 
 These override paths expand ``~`` and environment variables and are resolved
 against the shell's current working directory. TOML paths still resolve against
@@ -413,11 +413,11 @@ The ``[run]`` and ``[scan]`` sections accept ``solver`` and ``fit_signal`` keys:
 * ``fit_signal = "phi"``: use the electrostatic potential time trace
 * ``fit_signal = "density"``: use the density moment time trace
 
-For large ky scans, ``scan-runtime-linear --batch-ky`` integrates all ky values
+For large ky scans, ``gkx scan --batch-ky`` integrates all ky values
 in a single time integration pass (time integrator only) and then extracts the
 growth rates from the per-ky traces.
 
-For quasilinear spectra, use ``scan-runtime-linear --workers N`` instead of
+For quasilinear spectra, use ``gkx scan --workers N`` instead of
 ``--batch-ky``. This runs independent per-``ky`` solves, computes the
 quasilinear state extraction for each mode, preserves serial spectrum ordering,
 and records the worker identity contract in the scan summary JSON.
@@ -430,18 +430,20 @@ Executable usage
 .. code-block:: bash
 
    gkx examples/01_linear_tokamak/case_full.toml    # same as: gkx run --config ...
-   gkx scan-runtime-linear --config benchmarks/cases/etg_linear_scan.toml --out tools_out/runtime_etg_scan
+   gkx scan --config benchmarks/cases/etg_linear_scan.toml --out tools_out/runtime_etg_scan
    gkx plot tools_out/runtime_etg_scan.scan.csv
-   gkx run-runtime-linear --config examples/01_linear_tokamak/case_full.toml --out tools_out/cyclone_runtime
-   gkx scan-runtime-linear --config benchmarks/cases/etg_linear_scan.toml --batch-ky
-   gkx run-runtime-nonlinear --config examples/03_nonlinear_tokamak/case_full.toml --sample-stride 5 --out tools_out/nonlinear_cyclone_diag.csv
+   gkx run --config examples/01_linear_tokamak/case_full.toml --out tools_out/cyclone_runtime
+   gkx scan --config benchmarks/cases/etg_linear_scan.toml --batch-ky
+   gkx run --config examples/03_nonlinear_tokamak/case_full.toml --sample-stride 5 --out tools_out/nonlinear_cyclone_diag.csv
 
-``examples/01_linear_tokamak/case_full.toml`` is a production-length run (32168 ``rk4`` steps at
-``Nl = 16``, ``Nm = 48``); see :doc:`quickstart` for a ten-second demo.
-``gkx CASE.toml`` dispatches to ``gkx run --config CASE.toml``, which picks the
-linear or nonlinear command from ``[physics]``.
+``examples/01_linear_tokamak/case_full.toml`` solves the eigenpair with the
+Krylov eigensolver at ``Nl = 16``, ``Nm = 48``; see :doc:`quickstart` for a
+fifteen-second demo. ``gkx CASE.toml`` dispatches to ``gkx run --config
+CASE.toml``, which picks the linear or nonlinear command from ``[physics]``.
+``run-runtime-linear``, ``scan-runtime-linear`` and ``run-runtime-nonlinear``
+are deprecated spellings of ``run`` and ``scan``.
 
-For ``run-runtime-nonlinear`` with ``fixed_dt = false``, omit ``--steps`` unless
+For a nonlinear ``gkx run`` with ``fixed_dt = false``, omit ``--steps`` unless
 you want a capped step count: the runtime then integrates in chunks until it
 reaches ``t_max`` (or saturates, below). With ``fixed_dt = true`` and no
 ``--steps``, the step count is ``round(t_max / dt)``.
@@ -531,7 +533,9 @@ rates and departures from the stepper carry a comment (:ref:`common-deck`).
    "``Nz``","int","``64``","Points along the field line when ``ntheta`` is unset."
    "``Lx``","float","``62.8``","Radial box length in rho_i; sets the kx spacing ``2 pi / Lx``."
    "``Ly``","float","``62.8``","Binormal box length in rho_i; used for the ky spacing when ``y0`` is unset."
-   "``boundary``","str","``""periodic""``","Parallel boundary: ``periodic``, ``linked`` (twist and shift), or for VMEC ``fix aspect``, ``exact periodic``, ``continuous drifts``."
+   "``boundary``","str","``""periodic""``","Parallel boundary: ``periodic``, ``linked`` (twist and shift), or for VMEC ``fix aspect``, ``exact periodic``, ``continuous drifts``; ``open`` ends a zero-shear line at walls (:ref:`open-boundary`). Other values are refused."
+   "``open_wall``","str","``""absorbing""``","Walls of ``boundary = ""open""``: ``absorbing`` (incoming ``h = 0``) or ``sheath``, the linearised conducting sheath (kinetic ions and electrons; :ref:`open-boundary`)."
+   "``sheath_lambda``","float","unset","Sheath drop ``e phi_sh / T_e``; unset takes the floating ``ln[m_i/(2 pi m_e (1 + T_i/T_e))]/2`` of the first ion and electron species."
    "``jtwist``","int","unset","Twist-and-shift integer linking kx modes; taken from the geometry when unset."
    "``non_twist``","bool","``false``","Use the non-twisting flux-tube boundary with local-shear drift terms."
    "``kxfac``","float","``1.0``","Factor on the twist-shift kx shift, ``2 pi zp kxfac s_hat``."
@@ -611,7 +615,7 @@ rates and departures from the stepper carry a comment (:ref:`common-deck`).
    "``betaprim``","float","unset","Pressure gradient ``d beta/d rho`` of the local equilibrium."
    "``q``","float","``1.4``","Safety factor of the analytic geometry."
    "``s_hat``","float","``0.8``","Magnetic shear of the analytic geometry."
-   "``z0``","float","unset","Slab length, or mirror cell length over 2 pi; sets ``gradpar = 1/z0``."
+   "``z0``","float","unset","Slab length, or mirror cell length over 2 pi (``mirror``: 1 when unset); sets ``gradpar = 1/z0``."
    "``zero_shat``","bool","``false``","Slab with zero shear."
    "``epsilon``","float","``0.18``","Inverse aspect ratio of the ``s-alpha`` model."
    "``R0``","float","``1.0``","Major radius over ``a``."
@@ -1261,7 +1265,7 @@ instead of rediscovering it from the analytic seed. How much that is worth
 depends entirely on the solver, and :doc:`performance` measures both cases
 before you decide.
 
-``gkx scan-runtime-linear`` therefore walks the requested ``ky`` list in
+With warm start on, ``gkx scan`` walks the requested ``ky`` list in
 monotone order -- so that neighbours follow neighbours regardless of the order
 you asked for -- and seeds each point from the previous point's final state.
 On the eigensolver paths that state is the converged eigenvector and becomes

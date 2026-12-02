@@ -22,18 +22,20 @@ python examples/01_linear_tokamak/run.py
 | [`02_linear_stellarator/`](02_linear_stellarator) | the same in an HSX-like VMEC stellarator, and one QA equilibrium from VMEC, DESC and GVEC files |
 | [`03_nonlinear_tokamak/`](03_nonlinear_tokamak) | nonlinear Cyclone ITG; a run to saturation with the saturation verdict and the window mean and standard error |
 | [`04_nonlinear_stellarator/`](04_nonlinear_stellarator) | nonlinear ITG in the stellarator flux tube |
-| [`05_kinetic_electrons/`](05_kinetic_electrons) | kinetic electrons, tokamak and QA stellarator, per-species `Nl`/`Nm`, explicit and `imex-ars3` |
-| [`06_electromagnetic/`](06_electromagnetic) | kinetic ballooning mode with A_parallel |
+| [`05_kinetic_electrons/`](05_kinetic_electrons) | kinetic electrons, tokamak and QA stellarator, per-species `Nl`/`Nm`; the adaptive `imex-ark3` default against pinned `rk4-pi` and `imex-ars3` |
+| [`06_electromagnetic/`](06_electromagnetic) | electromagnetic ITG with A_parallel; the kinetic ballooning mode against GX |
 | [`07_collisions/`](07_collisions) | every collision operator on one ITG case |
 | [`08_quasilinear/`](08_quasilinear) | quasilinear spectrum; implicit eigenpair derivatives of its observables |
 | [`09_autodiff/`](09_autodiff) | autodiff Jacobian of the growth rates, and a gradient inverse problem |
-| [`10_vmex_optimization/`](10_vmex_optimization) | VMEX boundary optimization of a linear growth rate at fixed aspect ratio and iota (laptop, ~1 min) |
+| [`10_vmex_optimization/`](10_vmex_optimization) | VMEX boundary optimization of a linear growth rate at fixed aspect ratio and iota (laptop, ~30 s) |
 | [`11_parallel_scan/`](11_parallel_scan) | parallel `k_y` scan, checked against serial |
 | [`12_restart_and_analysis/`](12_restart_and_analysis) | restart a nonlinear run, classify and average the joined trace |
 | [`13_advanced_time_stepping/`](13_advanced_time_stepping) | advanced: pin the nonlinear stepper (`rk4-pi`, `lawson-rk4-pi`, fixed step) against the default; `gkx.prepare` to compile once and solve repeatedly |
 | [`14_zonal_flows/`](14_zonal_flows) | Rosenbluth-Hinton residual and GAM against the formula; collisional zonal damping |
-| [`15_mirror/`](15_mirror) | interchange growth in a paraxial mirror cell against the estimate; uniform-field and reversed-gradient controls; a movie of the mode |
+| [`15_mirror/`](15_mirror) | interchange growth in a paraxial mirror cell against the estimate; uniform-field and reversed-gradient controls; a movie of the mode; `case_nonlinear.toml`, the same cell run to saturation (about 7 min) |
 | [`16_mirror_hybrid/`](16_mirror_hybrid) | ITG on a closed line of a VMEX stellarator-mirror hybrid, run from a deck through `geometry_file` (needs `vmex`) |
+| [`17_open_field_line/`](17_open_field_line) | `boundary = "open"`: ions leaving a line between absorbing walls against the exact free-streaming outflow; the ambipolar push at `T_i/T_e = 1`; a conducting-wall mode with `open_wall = "sheath"` |
+| [`18_open_mirror/`](18_open_mirror) | an open mirror cell: the trapped fraction kept against the mirror ratio, collisional loss, and electrons the sheath reflects (`absorbing.toml`, `sheath.toml`) |
 
 Steps 02, 04 and 05 (stellarator) need a VMEC `wout` from [`vmec/`](vmec). If
 it is missing, the script solves it once with `vmex` (`pip install vmex`) or stops with a message. `vmec/generate_wouts.sh` builds all

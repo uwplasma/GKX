@@ -1,7 +1,7 @@
 Tutorial
 ========
 
-Fourteen steps, from a first run to a stellarator optimization. Step *N* is
+Fifteen steps, from a first run to a magnetic mirror. Step *N* is
 the directory ``examples/NN_*``. Each has one ``run.py`` with the same layout: a docstring, editable
 constants, a fast path (the deck run with no tuning: ``ky``, ``kx``, ``Nl``, ``Nm`` and ``solver`` come from the deck's ``[run]`` block), a research path where one
 exists (convergence, eigensolver, autodiff and stepper checks) and the outputs
@@ -131,10 +131,12 @@ production resolution (``case_full.toml``).
 Electrons become a second kinetic species (:math:`m_e/m_i=2.7\times10^{-4}`,
 :math:`\beta=10^{-4}` with :math:`A_\parallel`). Trapped-electron physics
 enters and both species carry heat flux. Electrons stream
-:math:`\sqrt{m_i/m_e}\approx60` times faster than ions, so the CFL step is set
-by electron streaming. The script plots :math:`Q_i`, :math:`Q_e` and
-:math:`\Delta t(t)`, and runs the tokamak again with the implicit ``imex-ars3``
-step, which removes that limit. The deck gives each species its own velocity
+:math:`\sqrt{m_i/m_e}\approx60` times faster than ions, so an explicit step is
+set by electron streaming. The decks name no stepper and run the adaptive
+``imex-ark3`` default, which treats streaming implicitly so the step follows the
+ion drift. The script plots :math:`Q_i`, :math:`Q_e` and :math:`\Delta t(t)`;
+its research path pins explicit ``rk4-pi`` and fixed-step ``imex-ars3`` to
+compare the steps. The deck gives each species its own velocity
 resolution: ions (4, 8), because they stream slowly and their Larmor radius
 needs Laguerre moments, not Hermite; electrons (4, 48), because their fast
 streaming and trapped orbits need the Hermite moments. The script prints the
@@ -206,7 +208,7 @@ parameter path, and autodiff against finite-difference Jacobians
 
 Lowers the summed linear ITG growth rate of a QA equilibrium over a few
 boundary coefficients at fixed aspect ratio and mean iota, after checking one
-Jacobian column against finite differences. About a minute on a laptop CPU;
+Jacobian column against finite differences. About 30 s on a laptop CPU;
 see :doc:`stellarator_optimization`.
 
 11. Parallel scans
@@ -260,7 +262,7 @@ The Rosenbluth-Hinton protocol: a density perturbation at :math:`k_y=0`,
 adiabatic electrons. The flux-surface average :math:`\langle\phi\rangle(t)/\langle\phi\rangle(0)`
 oscillates at the geodesic acoustic mode (:math:`\omega_{\rm GAM}\approx1.007\,v_{ti}/a`)
 and settles to the residual :math:`1/(1+1.6\,q^2/\sqrt\epsilon)=0.0916`; the script prints
-the GAM-averaged residual next to it (0.099 at :math:`(N_l,N_m)=(6,16)`, which falls
+the GAM-averaged residual next to it (0.100 at :math:`(N_l,N_m)=(6,16)`, which falls
 towards the formula as velocity space is resolved). The research path adds collisions:
 every operator relaxes the residual to about 0.006 at :math:`\nu a/v_{ti}=0.05`
 (:doc:`validation`).
@@ -272,6 +274,7 @@ every operator relaxes the residual to about 0.006 at :math:`\nu a/v_{ti}=0.05`
 
    gkx examples/15_mirror/case.toml
    python examples/15_mirror/run.py
+   gkx examples/15_mirror/case_nonlinear.toml
 
 A paraxial mirror cell with mirror ratio 4 (:ref:`mirror-geometry`) and an ion
 temperature gradient. The growth rate follows the interchange estimate
@@ -279,7 +282,12 @@ temperature gradient. The growth rate follows the interchange estimate
 :math:`k_y\rho_i\le0.15` (0.057 at 0.1); with a uniform field or the gradient
 reversed it is at most 0.006. The mode peaks at the midplane, where the curvature
 is unfavourable; the script draws it growing in the :math:`(z, y)` plane as
-``mirror.webp``.
+``mirror.webp``. ``gkx examples/15_mirror/case_nonlinear.toml`` runs the same cell
+nonlinearly, with ion collisions at :math:`\nu a/v_{ti}=0.05` damping the zonal
+flow, to :math:`t=400` (about 7 minutes). The heat flux saturates at
+:math:`Q_i\approx16` over :math:`t=200`-400, independent of the radial box and the
+time step, but about half that at :math:`(N_l,N_m)=(6,12)`: an illustrative
+resolution, not a converged one.
 
 16. Stellarator-mirror hybrid
 -----------------------------
@@ -299,3 +307,38 @@ growth rate at :math:`a/L_T=6` is 0.10-0.21 :math:`v_{ti}/a` for
 :math:`(16,24)`; the drive-free floor of the same operator is below
 :math:`-10^{-5}` (:ref:`mirror-geometry` and the closed VMEX mirror section of
 :doc:`geometry`).
+
+17. Open field line
+-------------------
+
+.. code-block:: bash
+
+   python examples/17_open_field_line/run.py
+
+``grid.boundary = "open"`` (:ref:`open-boundary`): an ion density perturbation
+uniform along a shear-free line between two absorbing walls. At
+:math:`T_i/T_e=100` the ions stream out freely and :math:`N(t)/N_0` follows
+:math:`\mathrm{erf}(s)-(1-e^{-s^2})/(s\sqrt\pi)`, :math:`s=L/(\sqrt2\,v_{ti}t)`,
+as the :math:`N_m`-point Gauss-Hermite rule (to 2e-3 at :math:`N_z=64`; the rule
+is 1.3e-2 from the formula at :math:`N_m=32`). At :math:`T_i/T_e=1` the
+Boltzmann-electron potential pushes the ions out faster. The steps in
+:math:`n(z)` are the :math:`N_m` discrete parallel velocities. ``sheath.toml``
+adds kinetic electrons with a temperature gradient and
+``grid.open_wall = "sheath"``: the conducting-wall mode grows at about
+1.6 :math:`v_{ti}/a` with the sheath and decays between absorbing walls.
+
+18. Open mirror
+---------------
+
+.. code-block:: bash
+
+   python examples/18_open_mirror/run.py
+
+A paraxial mirror cell (``geometry.model = "mirror"``) on an open line whose
+walls sit beyond the throats, a density pulse at the midplane, :math:`k_\perp=0`.
+Without collisions the line keeps the trapped fraction of the launch,
+:math:`\sqrt{1-B(z)/B_{max}}` averaged over the pulse (0.704, 0.862, 0.932 at
+:math:`R = 2, 4, 8`; the run keeps 0.681, 0.868, 0.917 at :math:`t = 20`), and
+collisions empty it at a rate that grows with :math:`\nu`. ``sheath.toml`` adds
+kinetic electrons and the sheath: it also keeps the electrons it reflects, 0.947
+against 0.963 from the orbits, where absorbing walls keep the trapped 0.878.

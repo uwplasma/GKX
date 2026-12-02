@@ -8,6 +8,7 @@ from typing import Any
 import jax.numpy as jnp
 
 from gkx.operators.linear.cache_model import LinearCache
+from gkx.operators.linear.open_boundary import refuse_open
 from gkx.operators.linear.params import LinearParams, LinearTerms
 from gkx.solvers.linear.parallel_common import *  # noqa: F403
 from gkx.solvers.linear.parallel_common import (
@@ -219,6 +220,7 @@ def _velocity_parallel_rhs_cached(
     *,
     use_custom_vjp: bool,
 ) -> tuple[jnp.ndarray, jnp.ndarray]:
+    refuse_open(cache, "the velocity-parallel RHS")
     if getattr(cache, "mu_grid", False):
         raise NotImplementedError("velocity-parallel routes assume the Laguerre axis")
     route = _resolve_velocity_backend(route, terms, state_ndim=G.ndim)

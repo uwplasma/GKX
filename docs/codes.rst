@@ -31,7 +31,7 @@ GENE, ORB5, and XGC
 VMEC and Boozer-coordinate tools
   File-based VMEC geometry (``wout`` files) is the compatibility path. The
   differentiable path takes a ``vmex`` equilibrium state in memory
-  (``gkx.geometry.differentiable.vmex_flux_tube_mapping_from_state``) and maps
+  (``gkx.geometry.vmec_tensor_mapping.vmex_flux_tube_mapping_from_state``) and maps
   it to Boozer coordinates with ``booz_xform_jax``, a required dependency of the
   VMEC geometry path.
 

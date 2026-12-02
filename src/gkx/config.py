@@ -13,6 +13,8 @@ from typing import Mapping, Tuple
 
 REFERENCE_ELECTRON_MASS: float = 2.7e-4
 REFERENCE_MASS_RATIO: float = 1.0 / REFERENCE_ELECTRON_MASS
+BOUNDARIES: tuple[str, ...] = ("periodic", "linked", "open")
+BOUNDARIES += ("fix aspect", "continuous drifts", "exact periodic")  # VMEC cuts
 
 
 def explicit_method_default_cfl_fac(method: str) -> float:
@@ -133,6 +135,10 @@ class GridConfig:
     #: run. Both layouts represent the same physical state; half storage omits
     #: conjugate rows and reconstructs their contribution in diagnostics.
     ky_layout: str = "half"
+    #: Walls of ``boundary = "open"``: ``"absorbing"`` or ``"sheath"``; ``sheath_lambda``
+    #: overrides the floating ``e phi_sh / T_e`` (:mod:`gkx.operators.linear.open_boundary`).
+    open_wall: str = "absorbing"
+    sheath_lambda: float | None = None
 
     def __post_init__(self) -> None:
         layout = str(self.ky_layout).strip().lower()
@@ -142,6 +148,12 @@ class GridConfig:
             )
         if layout != self.ky_layout:
             object.__setattr__(self, "ky_layout", layout)
+        boundary = str(self.boundary).strip().lower()
+        if boundary not in BOUNDARIES:
+            raise ValueError(f"unknown [grid] boundary {self.boundary!r}: {BOUNDARIES}")
+        object.__setattr__(self, "boundary", boundary)
+        if self.open_wall not in ("absorbing", "sheath"):
+            raise ValueError("[grid] open_wall is 'absorbing' or 'sheath'")
 
     def to_dict(self) -> Dict[str, Any]:
         return asdict(self)
@@ -1129,6 +1141,12 @@ class RuntimeConfig:
                 f"model = '{self.geometry.model}' requires geometry.equilibrium_file"
             )
         errors.extend(field_line_errors(self))
+        if self.grid.boundary == "open" and (
+            self.physics.electromagnetic
+            or str(self.time.method).startswith(("imex", "implicit"))
+            or self.parallel.strategy != "serial"
+        ):
+            errors.append("boundary = 'open' runs electrostatic, explicit and serial")
         if errors:
             raise ValueError("invalid case: " + "; ".join(errors))
         warn_short_field_line(self)
