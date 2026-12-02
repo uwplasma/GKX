@@ -320,7 +320,8 @@ recursive = true
 # 71598 -> 71600: a NetCDF target checks for netCDF4 before the run.
 # 71600 -> 71621: checkpoints in memory.
 # 71439 -> 71469: write_geometry_netcdf, a sampled line for geometry_file.
-baseline = 71651
+# 71252 -> 71285: skew-symmetric streaming derivative in every streaming path; chain-layout post factor.
+baseline = 71684
 target = 45000
 
 [[line_budget_policy.counts]]
@@ -358,7 +359,8 @@ recursive = true
 # 60769 -> 60781: a NetCDF target checks for netCDF4 before the run.
 # 60781 -> 60940: checkpoints in memory.
 # 60298 -> 60375: a written mirror line run from geometry_file; example 16 smoke, its drive-free spectrum and deck list; deck hypercollision exponent in the mirror tests.
-baseline = 61017
+# 59712 -> 59797: undriven spectrum, exact-propagator free energy and uniform-B gates of skew streaming; resume-clock test keeps its single-mode seed.
+baseline = 61102
 target = 35000
 
 [[line_budget_policy.counts]]
