@@ -535,21 +535,15 @@ def plot_saved_output_command(
 ) -> int:
     """Render a saved runtime artifact from the top-level ``--plot`` command."""
 
-    if len(argv) < 2:
-        print(
-            "usage: gkx plot OUTPUT_FILE [--out FIGURE.png]; legacy usage: gkx --plot OUTPUT_FILE [--out FIGURE.png]"
-        )
+    usage = "usage: gkx plot OUTPUT_FILE [--out FIGURE.png]; legacy usage: gkx --plot OUTPUT_FILE [--out FIGURE.png]"
+    if {"-h", "--help"} & set(argv[1:]):
+        print(usage)
+        return 0
+    if len(argv) not in (2, 4) or (len(argv) == 4 and argv[2] != "--out"):
+        print(usage)
         return 1
     input_path = argv[1]
-    out_path = None
-    if len(argv) > 2:
-        if len(argv) == 4 and argv[2] == "--out":
-            out_path = argv[3]
-        else:
-            print(
-                "usage: gkx plot OUTPUT_FILE [--out FIGURE.png]; legacy usage: gkx --plot OUTPUT_FILE [--out FIGURE.png]"
-            )
-            return 1
+    out_path = argv[3] if len(argv) == 4 else None
     rendered = plot_saved_output(input_path, out=out_path)
     print(f"saved {rendered}")
     from gkx.artifacts.run_figures import replot_nonlinear_bundle
