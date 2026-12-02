@@ -33,7 +33,7 @@ boundary = "open"
 open_wall = "sheath"  # e phi_sh / T_e = ln[m_i / (2 pi m_e (1 + T_i/T_e))] / 2 = 1.34
 
 [time]
-damp_ends_rate = 0.0
+damp_ends_rate = 0.0  # open ends are walls, not absorbing layers
 t_max = 12.0  # in a / v_ti
 dt = 0.0008  # 0.2 of the electron streaming limit (dz / (1.5 v_te x_max))
 method = "rk4"

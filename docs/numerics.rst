@@ -726,7 +726,17 @@ an open flux tube about a floating wall on a Maxwellian background, with its
 loss balanced by an implicit source. No Pastukhov potential, no loss-cone
 modes, no Boltzmann-electron sheath current.
 :func:`gkx.operators.linear.open_boundary.wall_fluxes` gives the particle,
-energy and free-energy flux through each wall.
+energy and free-energy flux through each wall (a function of the state, not yet a
+run output).
+
+Open mirror. On the paraxial mirror with walls beyond the throats the line keeps
+the trapped fraction of a midplane launch, :math:`\sqrt{1-B(z)/B_{max}}`
+averaged over it: 0.857 at :math:`t=20` against 0.861 from the orbits
+(:math:`R=4`, :math:`(N_l,N_m)=(4,32)`). The mirror force acts through the
+Hermite-Laguerre coupling, so a truncated basis traps only approximately: the
+kept fraction then falls by about 0.2% per unit time (0.795 at :math:`t=20` with
+:math:`N_m=16`). With the sheath the electrons it reflects stay as well (0.948
+against 0.962 from the orbits).
 
 .. [GW69] G. H. Golub, J. H. Welsch, Math. Comp. 23, 221 (1969).
 .. [PPBC93] S. E. Parker, R. J. Procassini, C. K. Birdsall, B. I. Cohen, J. Comput. Phys. 104, 41 (1993), doi:10.1006/jcph.1993.1005.

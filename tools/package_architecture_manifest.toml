@@ -377,8 +377,8 @@ recursive = true
 # 60298 -> 60375: a written mirror line run from geometry_file; example 16 smoke, its drive-free spectrum and deck list; deck hypercollision exponent in the mirror tests.
 # 59712 -> 59797: undriven spectrum, exact-propagator free energy and uniform-B gates of skew streaming; resume-clock test keeps its single-mode seed.
 # 60298 -> 60679: test_open_boundary.py, exact outflow, convergence, ion-acoustic exit, refusals, interior RHS at variable |B|; ion-acoustic reflection measured against a three-times longer line; example 17 smoke entry.
-# 61483 -> 61693: sheath checks: floating drop and partial node, cut-Maxwellian current (Shi E.23), electron reflection, sheath interchange, conducting-wall mode, refusals and wall fluxes.
-baseline = 61693
+# 61483 -> 61757: sheath checks: floating drop and partial node, cut-Maxwellian current (Shi E.23), electron reflection, sheath interchange, conducting-wall mode, refusals and wall fluxes; open mirror trapped fraction; example 18 smoke.
+baseline = 61757
 target = 35000
 
 [[line_budget_policy.counts]]

@@ -43,6 +43,7 @@ from gkx.core_velocity import (
 )
 from gkx.diagnostics.analysis import fit_growth_rate
 from gkx.geometry import SAlphaGeometry, SlabGeometry, effective_boundary
+from gkx.geometry.analytic import MirrorGeometry
 from gkx.operators.linear.cache_builder import build_linear_cache
 from gkx.operators.linear.params import LinearParams, LinearTerms
 from gkx.operators.linear.rhs import linear_rhs_cached
@@ -3604,3 +3605,63 @@ def test_sheath_refusals_floating_drop_and_absorbing_wall_fluxes() -> None:
     assert np.allclose(out["particle"], np.sum((x * V[0] ** 2)[half]), rtol=1e-12)
     assert np.allclose(out["energy"], np.sum((x * V[0] ** 2 * (x * x / 2 + 1))[half]))
     assert np.allclose(out["free_energy"], np.sum((x * V[0] ** 2)[half]) / 2.0)
+
+
+def test_open_mirror_keeps_trapped_ions_and_sheath_reflected_electrons() -> None:
+    r"""An open paraxial mirror, ``R = 4``, walls at ``z = +-1.25 pi`` beyond the
+    throats, a pulse ``exp(-z^2 / 2 (0.25)^2)`` at the midplane, ``k_perp = 0``.
+
+    Orbits (``mu`` conserved, ``v_par^2 = v^2 - v_perp0^2 B / B0``) keep the
+    trapped ions, ``v_par^2 < v_perp^2 (R/b - 1)``: 0.8606 of this launch
+    (``sqrt(1 - 1/R) = 0.866`` for a point launch); the passing ones leave, so
+    ``N/N0`` = 0.8661 at ``t = 10`` and 0.8606 at 20. At ``(Nl, Nm) = (4, 32)``
+    the run keeps 0.875 and 0.857, then loses about 0.2% per unit time (0.83 at
+    40): the truncated Hermite-Laguerre basis traps only approximately
+    (0.795 at ``t = 20`` with ``Nm = 16``; 0.836 with ``Nm = 64``). Electrons
+    (``m_i/m_e = 100``, ``T_e = T_i``) at ``t = 1`` (ten electron times) keep the
+    same 0.875 between absorbing walls; the sheath (``Lambda = 1.037``) also
+    keeps those it reflects, ``v_par,wall^2 + ... < 2 Lambda``: 0.962 from the
+    orbits, 0.948 in the run (0.955 at ``Nm = 64``). Away from the walls the
+    sheath leaves the RHS untouched at variable ``|B|``.
+    """
+
+    geom = MirrorGeometry(mirror_ratio=4.0, z0=1.0, rhoc=0.2)
+    grid = build_spectral_grid(
+        GridConfig(
+            Nx=1, Ny=1, Nz=48, boundary="open", z_min=-1.25 * np.pi, z_max=1.25 * np.pi
+        )
+    )
+    z = np.asarray(grid.z)
+    kept = {}
+    for name, params, T in (
+        ("ions", _params(), 20.0),
+        ("sheath", _ions_and_electrons(tau=1.0), 1.0),
+        ("absorbing", _ions_and_electrons(False, tau=1.0), 1.0),
+    ):
+        ns = np.asarray(params.vth).size
+        cache = build_linear_cache(grid, geom, params, Nl=4, Nm=32)
+        J = jnp.asarray(np.asarray(cache.jacobian).reshape(-1) * np.ones(z.size))
+        G0 = np.zeros((ns, 4, 32, 1, 1, z.size), complex)
+        G0[:, 0, 0, 0, 0] = np.exp(-0.5 * (z / 0.25) ** 2)
+        record = lambda G, phi: jnp.sum(G[:, 0, 0, 0, 0].real * J, axis=-1)  # noqa: E731
+        _, N, dt = _run(cache, params, jnp.asarray(G0), T, 32, record, None)
+        kept[name] = N / np.sum(G0[:, 0, 0, 0, 0].real * np.asarray(J), axis=-1)
+        if name == "ions":
+            at = lambda t: kept[name][int(round(t / dt)) - 1, 0]  # noqa: E731
+            assert abs(at(10.0) - 0.8661) < 0.012 and abs(at(20.0) - 0.8606) < 0.006
+        if name == "sheath":
+            rng = np.random.default_rng(5)
+            G = jnp.asarray(rng.normal(size=G0.shape) + 1j * rng.normal(size=G0.shape))
+            absorbing = replace(cache, sheath_lambda=None)
+            rhs = [
+                linear_rhs_cached(G, c, params, use_jit=False)[0]
+                for c in (cache, absorbing)
+            ]
+            assert np.array_equal(
+                np.asarray(rhs[0])[..., 3:-3], np.asarray(rhs[1])[..., 3:-3]
+            )
+    assert (
+        0.94 < kept["sheath"][-1, 1] < 0.962
+        and abs(kept["absorbing"][-1, 1] - 0.875) < 0.01
+    )
+    assert abs(kept["sheath"][-1, 0] - 1.0) < 1e-3  # the ions barely move by t = 1

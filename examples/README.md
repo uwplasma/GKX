@@ -35,6 +35,7 @@ python examples/01_linear_tokamak/run.py
 | [`15_mirror/`](15_mirror) | interchange growth in a paraxial mirror cell against the estimate; uniform-field and reversed-gradient controls; a movie of the mode |
 | [`16_mirror_hybrid/`](16_mirror_hybrid) | ITG on a closed line of a VMEX stellarator-mirror hybrid, run from a deck through `geometry_file` (needs `vmex`) |
 | [`17_open_field_line/`](17_open_field_line) | `boundary = "open"`: ions leaving a line between absorbing walls against the exact free-streaming outflow; the ambipolar push at `T_i/T_e = 1`; a conducting-wall mode with `open_wall = "sheath"` |
+| [`18_open_mirror/`](18_open_mirror) | an open mirror cell: the trapped fraction kept against the mirror ratio, collisional loss, and electrons the sheath reflects (`absorbing.toml`, `sheath.toml`) |
 
 Steps 02, 04 and 05 (stellarator) need a VMEC `wout` from [`vmec/`](vmec). If
 it is missing, the script solves it once with `vmex` (`pip install vmex`) or stops with a message. `vmec/generate_wouts.sh` builds all
