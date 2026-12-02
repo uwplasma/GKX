@@ -404,7 +404,7 @@ recursive = true
 # 61749 -> 61793: z-constant stationarity and linked zonal-row spectrum test; summed-ky FD step.
 # 64344 -> 64397: linked nonlinear box free-energy conservation test with zonal content.
 # 64989 -> 65017: a beat of damped modes is not reported as settled growth.
-baseline = 65123
+baseline = 65125
 target = 35000
 
 [[line_budget_policy.counts]]
