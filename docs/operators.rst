@@ -113,10 +113,14 @@ eq. (4.6); each term is then anti-symmetric in the
 discretizations of Morinishi et al., J. Comput. Phys. 143, 90 (1998) and the
 square-root form of Morinishi, J. Comput. Phys. 229, 276 (2010). The
 continuous operator is unchanged when ``kpar_scale`` is the geometry's
-``gradpar``. The streaming kernel is :math:`B^{1/2}`, not a constant: a
-:math:`z`-constant state (the decoupled :math:`k_x=k_y=0` row) is stationary
-only to the accuracy of the derivative of :math:`B` (spectral on a periodic
-:math:`|B|`, algebraic where :math:`|B|` is not periodic over a VMEC line).
+``gradpar``. The streaming kernel is :math:`B^{1/2}`, not a constant, so
+:math:`b'` is formed with the same discrete derivative,
+:math:`b' = -2\,\nabla_\parallel z\,B^{1/2} D(B^{-1/2})` (the geometry's
+:math:`\nabla_\parallel\ln B` in the continuum): a :math:`z`-constant function
+of energy is then stationary to round-off, the discrete geometric conservation
+law of Thomas & Lombard, AIAA J. 17, 1030 (1979). Where :math:`|B|` is not
+smooth and periodic over the line (a VMEC line), this :math:`b'` and the
+stored one differ by the derivative's Gibbs error at the line ends.
 Switching off only one of ``streaming`` and ``mirror`` at variable
 :math:`|B|` also removes half of the :math:`\tfrac12 b'` ladder.
 

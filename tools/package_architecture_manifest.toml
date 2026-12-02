@@ -172,7 +172,8 @@ reason = "Each deck dataclass checks its own values at construction, so the load
 [[complexity_policy.exceptions]]
 path = "operators/linear/cache_builder.py"
 # 1200 -> 1201: the open-line cache mark and its refusals (open_boundary.open_cache).
-baseline_lines = 1201
+# 1201 -> 1202: the mirror coefficient comes from the streaming derivative (skew_mirror_bgrad).
+baseline_lines = 1202
 target_lines = 1200
 reason = "The cache builder resolves the parallel boundary once, so the open-line mark sits beside the twist-shift policy."
 
@@ -344,7 +345,8 @@ recursive = true
 # 72008 -> 72014: VMEC eik stores the cylindrical angle of the line (zeta_plot).
 # 72570 -> 72574: a process scan worker prints its own ky lines.
 # 72574 -> 72577: state_sharding with diagnostics is refused.
-baseline = 72577
+# 72008 -> 72038: mirror coefficient from the streaming derivative; Nyquist projection before the B^(1/2) factor.
+baseline = 72607
 target = 45000
 
 [[line_budget_policy.counts]]
@@ -399,8 +401,10 @@ recursive = true
 # 61749 -> 61751: gkx plot --help case in the CLI usage test.
 # 64989 -> 64994: process scan workers carry a printing status.
 # 64994 -> 64997: refused state_sharding test.
+# 61749 -> 61793: z-constant stationarity and linked zonal-row spectrum test; summed-ky FD step.
+# 64344 -> 64397: linked nonlinear box free-energy conservation test with zonal content.
 # 64987 -> 65251: DESC and GVEC converters through API stand-ins on an analytic tokamak; refusal tables; cumulative_trapezoid against SciPy; GX ky spectrum.
-baseline = 65261
+baseline = 65359
 target = 35000
 
 [[line_budget_policy.counts]]
