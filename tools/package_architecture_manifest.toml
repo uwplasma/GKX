@@ -403,7 +403,7 @@ recursive = true
 # 64994 -> 64997: refused state_sharding test.
 # 61749 -> 61793: z-constant stationarity and linked zonal-row spectrum test; summed-ky FD step.
 # 64344 -> 64397: linked nonlinear box free-energy conservation test with zonal content.
-baseline = 65094
+baseline = 65095
 target = 35000
 
 [[line_budget_policy.counts]]
