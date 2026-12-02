@@ -33,6 +33,7 @@ from gkx.operators.linear.linked import (
     project_to_linked_cover,
 )
 from gkx.operators.linear.params import LinearParams, _is_tracer, _x64_enabled
+from gkx.operators.linear.streaming import skew_mirror_bgrad
 
 
 def _array_namespace(*values: Any) -> Any:
@@ -243,7 +244,7 @@ def _build_geometry_cache_arrays(
         gds22_arr=gds22_arr,
         bmag_raw=bmag_raw,
         bmag=bmag_raw.astype(real_dtype),
-        bgrad=host(geom_data.bgrad(theta)).astype(real_dtype),
+        bgrad=skew_mirror_bgrad(xp, bmag_raw, geom_data.gradpar_value, theta),
         jacobian=host(geom_data.jacobian(theta)).astype(real_dtype),
         cv=host(cv),
         gb=host(gb),
