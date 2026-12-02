@@ -33,7 +33,7 @@ VMEC-backed tokamak and stellarator cases
 
 .. code-block:: bash
 
-   pip install vmec-jax
+   pip install vmex
    cd examples/vmec
    ./generate_wouts.sh
    cd ../..

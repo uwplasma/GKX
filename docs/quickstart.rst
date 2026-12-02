@@ -154,7 +154,7 @@ files. Generate the needed equilibria locally, then run the TOMLs directly:
 
 .. code-block:: bash
 
-   pip install vmec-jax
+   pip install vmex
    cd examples/vmec
    vmex input.circular_tokamak
    vmex input.NuhrenbergZille_1988_QHS

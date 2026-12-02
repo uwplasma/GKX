@@ -820,8 +820,8 @@ Solver Objective Core
 .. automodule:: gkx.objectives.core
    :members:
 
-VMEC-JAX Transport Objective
-----------------------------
+VMEX Transport Objective
+------------------------
 
 .. automodule:: gkx.objectives.vmec_transport
    :members:
