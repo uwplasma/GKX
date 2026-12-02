@@ -24,6 +24,19 @@ Conversions to the paper's units (the plan, sections 6 and 7):
 * ``i omega_* = i k_y``; ``1/L_n`` is ``fprim`` and ``1/L_T`` is ``tprim``.
 * ``bpar`` is ``delta B_par / B`` (local fraction) as in the paper.
 * ``nabla_par ln B`` is the ``bgrad`` array; ``b . grad z`` is ``gradpar``.
+
+Two forms of the parallel streaming and mirror terms are written out.  ``"paper"``
+is (4.9) as printed: streaming ``vth d_par(ladder)`` and the mirror coefficients
+``(ell+1), ell, ell, (ell+1)``.  ``"skew"`` is what the code discretises since the
+skew-symmetric streaming change: the parallel derivative is applied as
+``B^{1/2} d_par(B^{-1/2} .)`` (``J ~ 1/B``), which equals ``d_par - (1/2) b' .`` in
+the continuum, and the mirror term takes the compensating ``+ (1/2) b'`` times
+the streaming ladder, so its same-``ell`` coefficients read ``ell + 1/2``.  The sum
+of the two terms is the paper's operator in the continuum; on the grid, and term
+by term, it is not (``test_skew_form_is_the_papers_operator_in_the_continuum``).
+Where a test compares the whole operator it uses ``"skew"``; the paper's own
+printed form is compared where the two coincide (uniform ``|B|``) and is pinned
+to disagree where they do not.
 """
 
 from __future__ import annotations
@@ -96,6 +109,7 @@ def make_case(
     Nx: int = 7,
     Ny: int = 10,
     Nz: int = 8,
+    b_profile: str = "random",
 ) -> Case:
     rng = np.random.default_rng(seed)
     grid = build_spectral_grid(
@@ -109,11 +123,18 @@ def make_case(
     def positive() -> np.ndarray:
         return rng.uniform(0.6, 1.4, Nz)
 
+    bmag = positive()
+    bgrad = rng.normal(size=Nz)
+    if b_profile == "uniform":  # |B| constant: streaming and mirror need no split
+        bmag, bgrad = np.full(Nz, 1.15), np.zeros(Nz)
+    elif b_profile == "smooth":  # band-limited |B|, grad_par ln B consistent with it
+        bmag = 1.0 + 0.1 * np.cos(z) + 0.05 * np.sin(2 * z)
+        bgrad = gradpar * (-0.1 * np.sin(z) + 0.1 * np.cos(2 * z)) / bmag
     geom = FluxTubeGeometryData(
         theta=jnp.asarray(z),
         gradpar_value=gradpar,
-        bmag_profile=jnp.asarray(positive()),
-        bgrad_profile=jnp.asarray(rng.normal(size=Nz)),
+        bmag_profile=jnp.asarray(bmag),
+        bgrad_profile=jnp.asarray(bgrad),
         gds2_profile=jnp.asarray(positive()),
         gds21_profile=jnp.asarray(rng.normal(size=Nz) * 0.3),
         gds22_profile=jnp.asarray(positive()),
@@ -155,12 +176,17 @@ def make_case(
     def cplx(*s: int) -> np.ndarray:
         return rng.normal(size=s) + 1j * rng.normal(size=s)
 
+    def smooth_z(a: np.ndarray) -> np.ndarray:  # keep |k_z| <= 2: a smooth state
+        f = np.fft.fft(a, axis=-1)
+        k = np.abs(np.fft.fftfreq(Nz, 1.0 / Nz))
+        return np.fft.ifft(np.where(k <= 2, f, 0), axis=-1)
+
     return Case(
         grid=grid,
         geom=geom,
         params=params,
         cache=cache,
-        G=cplx(*shape),
+        G=smooth_z(cplx(*shape)) if b_profile == "smooth" else cplx(*shape),
         phi=cplx(nyc, nkx, Nz),
         apar=cplx(nyc, nkx, Nz) if em else np.zeros((nyc, nkx, Nz), complex),
         bpar=cplx(nyc, nkx, Nz) if em else np.zeros((nyc, nkx, Nz), complex),
@@ -270,6 +296,7 @@ def reference_rhs(
     pert: dict[str, float] | None = None,
     top: str = "paper",
     closure: str = "paper",
+    form: str = "skew",
 ) -> np.ndarray:
     """Right-hand side ``dG/dt`` of Eqs. (4.9) and (4.12) without ``C``.
 
@@ -280,7 +307,10 @@ def reference_rhs(
     the drive (the one place where GKX differs, see ``test_drive_top_row``).
     ``closure="field_beyond_Nm"`` keeps the ``A_par`` part of ``H_{ell,1}`` in the
     streaming term when ``N_m = 1`` (``H_{ell,1}`` is not an evolved moment there).
+    ``form`` is ``"skew"`` or ``"paper"``, see the module docstring.
     """
+
+    skew = form == "skew"
 
     pert = pert or {}
 
@@ -306,8 +336,21 @@ def reference_rhs(
     nz = case.grid.z.size
     kz = 2 * np.pi * np.fft.fftfreq(nz, d=float(case.grid.z[1] - case.grid.z[0]))
 
+    ik = np.broadcast_to(1j * kz, (ky.shape[0], 1, nz)).copy()
+    if skew and nz % 2 == 0:
+        # GKX drops the z-Nyquist derivative of the k_y = 0 row inside the
+        # derivative, before the B^{1/2} factor; ``view`` can only do it afterwards.
+        ik[0, :, nz // 2] = 0.0
+
+    def d_plain(h: np.ndarray) -> np.ndarray:
+        return case.gradpar * np.fft.ifft(ik * np.fft.fft(h, axis=-1), axis=-1)
+
     def d_par(h: np.ndarray) -> np.ndarray:
-        return case.gradpar * np.fft.ifft(1j * kz * np.fft.fft(h, axis=-1), axis=-1)
+        if skew:  # B^{1/2} d_par (B^{-1/2} h)
+            return np.sqrt(B) * d_plain(h / np.sqrt(B))
+        return d_plain(h)
+
+    half = 0.5 if skew else 0.0  # the (1/2) b' streaming ladder moved into the mirror
 
     out = np.zeros_like(case.G)
     for s in range(case.G.shape[0]):
@@ -362,14 +405,17 @@ def reference_rhs(
                 if "mirror" in on:  # (4.9) third term
                     lhs = lhs + vth * bgrad * (
                         -f("mirror_l_mp1")
-                        * (ell + 1)
+                        * (ell + 1 - half)
                         * math.sqrt(m + 1)
                         * h(ell, m + 1)
                         - f("mirror_lm1_mp1")
                         * ell
                         * math.sqrt(m + 1)
                         * h(ell - 1, m + 1)
-                        + f("mirror_l_mm1") * ell * math.sqrt(m) * h(ell, m - 1)
+                        + f("mirror_l_mm1")
+                        * (ell + half)
+                        * math.sqrt(m)
+                        * h(ell, m - 1)
                         + f("mirror_lp1_mm1")
                         * (ell + 1)
                         * math.sqrt(m)
@@ -537,12 +583,121 @@ def closure_of(case: Case) -> str:
     return "field_beyond_Nm" if case.Nm == 1 else "paper"
 
 
-@pytest.mark.parametrize("term", ["streaming", "mirror", "curvature", "gradb"])
+@pytest.mark.parametrize("term", ["curvature", "gradb"])
 def test_term_matches_the_paper(case: Case, term: str) -> None:
-    """(4.9): streaming, mirror, curvature and grad-B, term by term."""
+    """(4.9): curvature and grad-B, term by term (no ``|B|``-dependent split)."""
 
     ref = reference_rhs(case, (term,), closure=closure_of(case))
     assert rel_err(case, gkx_rhs(case, **{term: 1.0}), ref) < TOL
+
+
+@pytest.mark.parametrize("term", ["streaming", "mirror"])
+def test_term_follows_the_skew_symmetric_form(case: Case, term: str) -> None:
+    """(4.9) streaming and mirror as the code discretises them at variable ``|B|``."""
+
+    ref = reference_rhs(case, (term,), closure=closure_of(case), form="skew")
+    assert rel_err(case, gkx_rhs(case, **{term: 1.0}), ref) < TOL
+
+
+@pytest.mark.parametrize("name", sorted(CASES))
+@pytest.mark.parametrize("term", ["streaming", "mirror"])
+def test_term_matches_the_paper_at_uniform_b(name: str, term: str) -> None:
+    """At constant ``|B|`` (``b' = 0``) the split is the identity: the paper's form."""
+
+    case = make_case(**CASES[name], seed=11, b_profile="uniform")
+    ref = reference_rhs(case, (term,), closure=closure_of(case), form="paper")
+    assert rel_err(case, gkx_rhs(case, **{term: 1.0}), ref) < TOL
+
+
+@pytest.mark.parametrize("name", sorted(CASES))
+def test_all_terms_match_the_paper_at_uniform_b(name: str) -> None:
+    case = make_case(**CASES[name], seed=11, b_profile="uniform")
+    got = gkx_rhs(case, **dict.fromkeys(TERMS, 1.0))
+    ref = reference_rhs(
+        case, TERMS, top="analytic", closure=closure_of(case), form="paper"
+    )
+    assert rel_err(case, got, ref) < TOL
+
+
+@pytest.mark.xfail(
+    strict=True,
+    reason="at variable |B| GKX applies streaming as B^(1/2) d_par B^(-1/2) and the mirror "
+    "term with same-ell coefficients ell + 1/2: each term differs from (4.9) as printed "
+    "(only their sum agrees, in the continuum)",
+)
+@pytest.mark.parametrize("term", ["streaming", "mirror"])
+def test_term_at_variable_b_follows_the_paper_literally(term: str) -> None:
+    case = make_case(**CASES["full"], seed=11)
+    ref = reference_rhs(case, (term,), form="paper")
+    assert rel_err(case, gkx_rhs(case, **{term: 1.0}), ref) < TOL
+
+
+def test_skew_form_coefficients_are_the_derived_ones() -> None:
+    """The difference from the paper is exactly the half ladder, derived here.
+
+    Streaming: ``vth [B^{1/2} d (B^{-1/2} L) - d L]`` with ``L`` the Hermite ladder
+    of ``G``.  Mirror: ``-(+1/2) vth b' L`` on the left-hand side moved right,
+    i.e. ``+1/2 b'`` times the ladder is added to the mirror coefficients of
+    ``(ell, m+1)`` and ``(ell, m-1)`` (``ell + 1`` -> ``ell + 1/2`` and
+    ``ell`` -> ``ell + 1/2``).  Fields are zero so ``H = G``.
+    """
+
+    base = make_case(**CASES["nl3_nm4"], seed=17)
+    zero = np.zeros_like(base.phi)
+    case = replace(base, phi=zero, apar=zero, bpar=zero)
+    G = case.G
+    nm = case.Nm
+    Gp = np.concatenate([G[:, :, 1:], np.zeros_like(G[:, :, :1])], axis=2)
+    Gm = np.concatenate([np.zeros_like(G[:, :, :1]), G[:, :, :-1]], axis=2)
+    m = np.arange(nm)[None, None, :, None, None, None]
+    ladder = np.sqrt(m + 1) * Gp + np.sqrt(m) * Gm
+    vth = np.sqrt(case.temp / case.mass)[:, None, None, None, None, None]
+    B = np.asarray(case.geom.bmag_profile)
+    bgrad = np.asarray(case.geom.bgrad_profile)
+    kz = 2 * np.pi * np.fft.fftfreq(B.size, d=float(case.grid.z[1] - case.grid.z[0]))
+
+    ik = np.broadcast_to(1j * kz, (case.grid.ky.size, 1, B.size)).copy()
+    ik[0, :, B.size // 2] = 0.0  # GKX drops the k_y = 0 z-Nyquist derivative
+
+    def d(a: np.ndarray, mult: np.ndarray) -> np.ndarray:
+        return case.gradpar * np.fft.ifft(mult * np.fft.fft(a, axis=-1), axis=-1)
+
+    plain = d(ladder, 1j * kz)
+    d_stream = -vth * (np.sqrt(B) * d(ladder / np.sqrt(B), ik) - plain)
+    d_mirror = -0.5 * vth * bgrad * ladder
+    for term, want in (("streaming", d_stream), ("mirror", d_mirror)):
+        diff = gkx_rhs(case, **{term: 1.0}) - reference_rhs(case, (term,), form="paper")
+        assert float(np.abs(view(case, diff)).max()) > 1e-2  # not the paper's form
+        assert rel_err(case, diff, want) < TOL
+
+
+def test_skew_form_is_the_papers_operator_in_the_continuum() -> None:
+    """Streaming plus mirror agree with (4.9) as printed once ``|B|`` is smooth.
+
+    ``|B|`` is a two-harmonic profile, ``b' = gradpar d ln B / dz`` is consistent
+    with it, and the state has ``|k_z| <= 2`` (fields off).  Each term differs from the paper
+    by an O(1) amount; their sum differs by the aliasing of ``B^{+-1/2}`` only,
+    which falls geometrically with ``N_z`` (here to round-off).
+    """
+
+    spec = dict(Nl=3, Nm=4, species=1, em=False, seed=8, b_profile="smooth")
+    errs, single = {}, {}
+    for nz in (16, 32):
+        base = make_case(**spec, Nz=nz)
+        zero = np.zeros_like(
+            base.phi
+        )  # J_l(k_perp(z)) of random geometry is not smooth
+        case = replace(base, phi=zero, apar=zero, bpar=zero)
+        both = gkx_rhs(case, streaming=1.0, mirror=1.0)
+        ref = reference_rhs(case, ("streaming", "mirror"), form="paper")
+        errs[nz] = rel_err(case, both, ref)
+        alone = gkx_rhs(case, mirror=1.0)
+        single[nz] = rel_err(
+            case, alone, reference_rhs(case, ("mirror",), form="paper")
+        )
+    assert min(single.values()) > 1e-2
+    assert errs[32] < (1e-10 if X64 else 3e-6)  # float32 round-off floor
+    assert errs[16] > 1e-5  # N_z = 16 still shows the aliasing of B^(-1/2)
 
 
 @pytest.mark.xfail(
@@ -631,9 +786,9 @@ def test_ky0_nyquist() -> None:
     ``k_y`` row follows the paper's signed derivative.
     """
 
-    case = make_case(**CASES["full"], seed=9)
+    case = make_case(**CASES["full"], seed=9, b_profile="uniform")
     got = gkx_rhs(case, streaming=1.0)
-    ref = reference_rhs(case, ("streaming",))
+    ref = reference_rhs(case, ("streaming",), form="paper")
     mask = np.asarray(case.grid.dealias_mask)
     alt = (-1.0) ** np.arange(case.grid.z.size)
     nyq = np.mean(ref[..., 0, :, :] * alt, axis=-1, keepdims=True) * alt

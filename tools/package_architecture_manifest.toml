@@ -361,7 +361,8 @@ recursive = true
 # 60298 -> 60375: a written mirror line run from geometry_file; example 16 smoke, its drive-free spectrum and deck list; deck hypercollision exponent in the mirror tests.
 # 59712 -> 59797: undriven spectrum, exact-propagator free energy and uniform-B gates of skew streaming; resume-clock test keeps its single-mode seed.
 # 61102 -> 61830: operator moment equations test.
-baseline = 61830
+# 61830 -> 61985: operator moment equations test.
+baseline = 61985
 target = 35000
 
 [[line_budget_policy.counts]]
