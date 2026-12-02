@@ -394,8 +394,9 @@ recursive = true
 # 61483 -> 61757: sheath checks: floating drop and partial node, cut-Maxwellian current (Shi E.23), electron reflection, sheath interchange, conducting-wall mode, refusals and wall fluxes; open mirror trapped fraction; example 18 smoke.
 # 61749 -> 61769: VMEC geometry-request refusals and npol/relative-path defaults.
 # 61749 -> 61761: VMEC 3-D line checked against the wout field line for both signs of iota.
-# 64987 -> 65024: recorded wall flux against particle conservation, and its CSV sidecar.
-baseline = 65024
+# 61749 -> 61751: gkx plot --help case in the CLI usage test.
+# 64989 -> 65026: recorded wall flux against particle conservation, and its CSV sidecar.
+baseline = 65026
 target = 35000
 
 [[line_budget_policy.counts]]
