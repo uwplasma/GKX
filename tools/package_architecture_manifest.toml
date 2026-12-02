@@ -259,7 +259,8 @@ path = "workflows/nonlinear.py"
 # 1466 -> 1468: an unused state_sharding says so.
 # 1468 -> 1507: restart controller state.
 # 1507 -> 1516: checkpoints in memory.
-baseline_lines = 1516
+# 1516 -> 1519: state_sharding with diagnostics is refused.
+baseline_lines = 1519
 target_lines = 1000
 reason = "One nonlinear-runtime dispatcher keeps the solver branches reporting the same result contract; reduce the per-branch duplication rather than splitting the dispatcher."
 
@@ -341,7 +342,8 @@ recursive = true
 # 71439 -> 71623: boundary = "open", characteristic streaming between absorbing walls; open-line CFL bound.
 # 71869 -> 72055: grid.open_wall = "sheath", the linearised conducting sheath; wall_fluxes end-loss diagnostic.
 # 72008 -> 72014: VMEC eik stores the cylindrical angle of the line (zeta_plot).
-baseline = 72570
+# 72570 -> 72573: state_sharding with diagnostics is refused.
+baseline = 72573
 target = 45000
 
 [[line_budget_policy.counts]]
@@ -394,7 +396,8 @@ recursive = true
 # 61749 -> 61769: VMEC geometry-request refusals and npol/relative-path defaults.
 # 61749 -> 61761: VMEC 3-D line checked against the wout field line for both signs of iota.
 # 61749 -> 61751: gkx plot --help case in the CLI usage test.
-baseline = 64989
+# 64989 -> 64992: refused state_sharding test.
+baseline = 64992
 target = 35000
 
 [[line_budget_policy.counts]]
