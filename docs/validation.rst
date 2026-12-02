@@ -252,7 +252,8 @@ which starts from the collisionless residual :math:`1/(1+q^2\Theta/\epsilon^2)`
 operator agree with that. The rate depends on what :math:`\nu_{ii}` is.
 The extracted text of the source defines :math:`1/\tau_{ii}` as
 :math:`4\pi e^4 n\ln\Lambda/(m^{1/2}(2T)^{3/2})`, which is GKX's ``nu``
-(:math:`C=4.443`, the first convention in the warning of :doc:`operators`). [Frei21]_ use
+(:math:`C=4.443`, the first convention in the warning of :doc:`operators`;
+fixed at operator level by ``test_test_particle_flow_rate_is_the_deflection_plus_slowing_frequency``). [Frei21]_ use
 :math:`C=4\sqrt\pi/3=2.363` (Braginskii), 0.532 times that, and agree with GENE
 and with the formula. The first convention gives a decay twice as fast as GKX
 at every resolution (mean :math:`|\ln(\mathrm{GKX}/\mathrm{formula})|` 0.61 at
