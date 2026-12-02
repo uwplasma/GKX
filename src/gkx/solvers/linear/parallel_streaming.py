@@ -230,7 +230,8 @@ def linear_rhs_electrostatic_species_hermite_sharded(
             * local_jl
             * phi[None, None, ...]
         )
-        pre_derivative = ladder + m1 * field_drive[:, :, None, ...]
+        root_b = jnp.sqrt(cache.bmag)  # skew-symmetric streaming, see linear_terms
+        pre_derivative = (ladder + m1 * field_drive[:, :, None, ...]) / root_b
         if cache.use_twist_shift:
             parallel_derivative = grad_z_linked_fft(
                 pre_derivative,
@@ -244,9 +245,10 @@ def linear_rhs_electrostatic_species_hermite_sharded(
                 linked_use_gather=cache.linked_use_gather,
                 ny_full=getattr(cache, "ny_full", None),
                 ntft_m0=getattr(cache, "ntft_m0", None),
+                post=root_b,
             )
         else:
-            parallel_derivative = grad_z_periodic(
+            parallel_derivative = root_b * grad_z_periodic(
                 pre_derivative, kz=cache.kz, ny_full=getattr(cache, "ny_full", None)
             )
         streaming = (
@@ -266,9 +268,9 @@ def linear_rhs_electrostatic_species_hermite_sharded(
         sqrt_m = jnp.sqrt(m_real)
         sqrt_m_p1 = jnp.sqrt(m_real + 1.0)
         mirror_kernel = (
-            -sqrt_m_p1 * ell_p1 * h_m_p1
+            -sqrt_m_p1 * (ell + 0.5) * h_m_p1
             - sqrt_m_p1 * ell * shift_axis(h_m_p1, -1, axis=1)
-            + sqrt_m * ell * h_m_m1
+            + sqrt_m * (ell + 0.5) * h_m_m1
             + sqrt_m * ell_p1 * shift_axis(h_m_m1, 1, axis=1)
         )
         mirror = (
@@ -554,8 +556,9 @@ def linear_rhs_streaming_velocity_sharded(
     plan = build_velocity_sharding_plan(
         arr.shape, num_devices=len(device_list), axes=("hermite",)
     )
-    dG = -periodic_streaming_shard_map(
-        arr, plan, kz=cache.kz, vth=params.vth, devices=device_list
+    root_b = jnp.sqrt(cache.bmag)  # skew-symmetric streaming, see linear_terms
+    dG = -root_b * periodic_streaming_shard_map(
+        arr / root_b, plan, kz=cache.kz, vth=params.vth, devices=device_list
     )
     phi = jnp.zeros(arr.shape[-3:], dtype=arr.dtype)
     return dG, phi
@@ -580,8 +583,9 @@ def _streaming_electrostatic_from_phi_velocity_sharded(
     layout: dict[str, Any] = (
         {} if getattr(cache, "ny_full", None) is None else dict(ny_full=cache.ny_full)
     )
-    particle_streaming = -periodic_streaming_shard_map(
-        arr, plan, kz=cache.kz, vth=params.vth, devices=devices, **layout
+    root_b = jnp.sqrt(cache.bmag)  # skew-symmetric streaming, see linear_terms
+    particle_streaming = -root_b * periodic_streaming_shard_map(
+        arr / root_b, plan, kz=cache.kz, vth=params.vth, devices=devices, **layout
     )
     real_dtype = jnp.real(arr).dtype
     G6 = arr[None, ...]
@@ -590,9 +594,10 @@ def _streaming_electrostatic_from_phi_velocity_sharded(
     field_rhs = _electrostatic_streaming_field_rhs(
         G6, phi=phi, Jl=cache.Jl, tz=tz, vth=vth
     )
-    field_streaming = jnp.asarray(
-        params.kpar_scale, dtype=real_dtype
-    ) * operator_grad_z_periodic(field_rhs, kz=cache.kz, **layout)
+    kpar_b = jnp.asarray(params.kpar_scale, dtype=real_dtype) * root_b
+    field_streaming = kpar_b * operator_grad_z_periodic(
+        field_rhs / root_b, kz=cache.kz, **layout
+    )
     return particle_streaming + field_streaming[0]
 
 
