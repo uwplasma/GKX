@@ -1,0 +1,61 @@
+schema_version = 1
+
+# Ions leaving an open mirror cell (grid.boundary = "open", stage-1 absorbing walls).
+# The paraxial mirror B = B0 [1 + (R - 1) sin^2(z / 2 z0)], R = 4, throats at z = +-pi z0,
+# walls beyond them at z = +-1.25 pi z0 where B = 3.56 B0. A density perturbation at the
+# midplane, k_perp = 0 (no potential). Passing ions leave within a few transits; trapped
+# ions, sqrt(1 - B(z)/B_max) of those launched at z, bounce between the throats. At
+# (Nl, Nm) = (4, 32) N(20)/N0 = 0.857 against 0.861 from the orbits.
+
+[[species]]
+name = "ion"
+tprim = 0.0
+fprim = 0.0
+nu = 0.0
+
+[grid]
+Nx = 1
+Ny = 1  # the ky = 0 row only: k_perp = 0, phi = 0
+Nz = 48  # cell centres between the walls
+boundary = "open"
+open_wall = "absorbing"
+z_min = -3.9269908169872414  # -1.25 pi: the walls sit beyond the throats
+z_max = 3.9269908169872414
+
+[time]
+damp_ends_rate = 0.0  # open ends are walls, not absorbing layers
+t_max = 20.0  # in a / v_ti
+dt = 0.008  # about the RK4 limit of the fastest node, dz / (1.5 x_max) = 0.011
+method = "rk4"
+sample_stride = 50
+fixed_dt = true
+
+[geometry]
+model = "mirror"
+mirror_ratio = 4.0  # B(throat) / B(midplane)
+z0 = 1.0
+rhoc = 0.2
+
+[init]
+init_field = "density"
+init_amp = 1.0e-6
+gaussian_init = true  # a pulse at the midplane
+gaussian_width = 0.25
+init_single = true
+
+[physics]
+linear = true
+nonlinear = false
+adiabatic_electrons = true
+
+[collisions]
+hypercollisions_kz = 0.0
+
+[terms]
+hyperdiffusion = 0.0
+
+[run]
+ky = 0.0
+Nl = 4
+Nm = 32
+solver = "time"

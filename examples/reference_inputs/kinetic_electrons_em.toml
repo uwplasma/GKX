@@ -50,6 +50,8 @@ ntheta = 24  # case: Analytic geometry: points per 2 pi segment, so Nz = ntheta 
 nperiod = 1  # case: Poloidal turns kept on each side of the centre; gives zp = 2 nperiod - 1
 # zp = (unset)  Number of 2 pi segments along the field line; derived from nperiod when unset
 ky_layout = "half"  # half stores the non-negative ky rows, full the two-sided axis; results agree
+open_wall = "absorbing"  # walls of boundary = "open": absorbing or sheath (linearised conducting sheath, kinetic electrons)
+# sheath_lambda = (unset)  Sheath drop e phi_sh / T_e; the floating ln[m_i / (2 pi m_e (1 + T_i/T_e))] / 2 when unset
 
 [time]
 t_max = 100.0  # End time in a/v_ti; the hard cap when run_to = "saturation"

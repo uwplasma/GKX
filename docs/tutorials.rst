@@ -322,4 +322,23 @@ uniform along a shear-free line between two absorbing walls. At
 as the :math:`N_m`-point Gauss-Hermite rule (to 2e-3 at :math:`N_z=64`; the rule
 is 1.3e-2 from the formula at :math:`N_m=32`). At :math:`T_i/T_e=1` the
 Boltzmann-electron potential pushes the ions out faster. The steps in
-:math:`n(z)` are the :math:`N_m` discrete parallel velocities.
+:math:`n(z)` are the :math:`N_m` discrete parallel velocities. ``sheath.toml``
+adds kinetic electrons with a temperature gradient and
+``grid.open_wall = "sheath"``: the conducting-wall mode grows at about
+1.6 :math:`v_{ti}/a` with the sheath and decays between absorbing walls.
+
+18. Open mirror
+---------------
+
+.. code-block:: bash
+
+   python examples/18_open_mirror/run.py
+
+A paraxial mirror cell (``geometry.model = "mirror"``) on an open line whose
+walls sit beyond the throats, a density pulse at the midplane, :math:`k_\perp=0`.
+Without collisions the line keeps the trapped fraction of the launch,
+:math:`\sqrt{1-B(z)/B_{max}}` averaged over the pulse (0.704, 0.862, 0.932 at
+:math:`R = 2, 4, 8`; the run keeps 0.681, 0.868, 0.917 at :math:`t = 20`), and
+collisions empty it at a rate that grows with :math:`\nu`. ``sheath.toml`` adds
+kinetic electrons and the sheath: it also keeps the electrons it reflects, 0.947
+against 0.963 from the orbits, where absorbing walls keep the trapped 0.878.

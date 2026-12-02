@@ -1447,7 +1447,7 @@ def test_transport_admission_is_not_installable_public_api() -> None:
 
 # ---- test_vmex_transport_objective.py ----
 
-"""Tests for VMEC-JAX to GKX transport objective plumbing."""
+"""Tests for VMEX to GKX transport objective plumbing."""
 
 
 from types import ModuleType
@@ -1730,7 +1730,7 @@ def test_static_grid_options_rejects_invalid_ky_values(
 @pytest.mark.parametrize(
     ("kwargs", "message"),
     (
-        ({"kind": "invalid"}, "unknown VMEC-JAX transport objective kind"),
+        ({"kind": "invalid"}, "unknown VMEX transport objective kind"),
         ({"ntheta": 3}, "ntheta must be >= 4"),
         ({"n_laguerre": 0}, "n_laguerre and n_hermite must be positive"),
         ({"ny": 2}, "nx must be positive and ny must be at least 3"),
