@@ -43,6 +43,7 @@ from gkx.artifacts.spectral_layout import (
     _state_basis_moments,
     _write_runtime_root_metadata,
     NETCDF_SCHEMA_VERSION,
+    write_netcdf_units,
 )
 from gkx.core_grid import (
     build_spectral_grid,
@@ -1183,6 +1184,9 @@ def _write_nonlinear_netcdf_outputs(
             layout=layout,
         )
     )
+    for key in ("out", "big"):
+        if key in written:
+            write_netcdf_units(written[key], Dataset)
     return written
 
 

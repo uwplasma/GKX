@@ -2853,8 +2853,9 @@ def test_physical_output_cadence_preserves_checkpointed_solver_result(tmp_path):
     np.testing.assert_allclose(saved.t, [0.005, 0.008], atol=1e-14)
     np.testing.assert_allclose(saved.dt_t, coarse.diagnostics.dt_t[[1, 2]])
     native_summary, coarse_summary = _summary(native_paths), _summary(coarse_paths)
-    native_summary.pop("timestep_cost", None)
-    coarse_summary.pop("timestep_cost", None)
+    for summary in (native_summary, coarse_summary):
+        summary.pop("timestep_cost", None)
+        summary.pop("provenance", None)
     assert coarse_summary == native_summary
     assert (
         Path(coarse_paths["restart"]).read_bytes()

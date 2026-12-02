@@ -207,7 +207,8 @@ path = "artifacts/nonlinear_netcdf.py"
 # 1183 -> 1185: restart files keep the run's precision.
 # 1185 -> 1189: rejected steps and chain residual.
 # 1189 -> 1196: restart controller state.
-baseline_lines = 1196
+# 1196 -> 1200: NetCDF units.
+baseline_lines = 1200
 target_lines = 1000
 reason = "One NetCDF schema owner keeps dimensions, geometry, diagnostics, restart, and final-field variables consistent; reduce helper repetition without splitting the schema again."
 
@@ -321,8 +322,10 @@ recursive = true
 # 71600 -> 71621: checkpoints in memory.
 # 71439 -> 71469: write_geometry_netcdf, a sampled line for geometry_file.
 # 71252 -> 71285: skew-symmetric streaming derivative in every streaming path; chain-layout post factor.
-# 71684 -> 71714: mirror coefficient from the streaming derivative; Nyquist projection before the B^(1/2) factor.
-baseline = 71714
+# 71684 -> 71817: run provenance.
+# 71817 -> 72008: NetCDF units.
+# 72008 -> 72038: mirror coefficient from the streaming derivative; Nyquist projection before the B^(1/2) factor.
+baseline = 72038
 target = 45000
 
 [[line_budget_policy.counts]]
@@ -361,8 +364,11 @@ recursive = true
 # 60781 -> 60940: checkpoints in memory.
 # 60298 -> 60375: a written mirror line run from geometry_file; example 16 smoke, its drive-free spectrum and deck list; deck hypercollision exponent in the mirror tests.
 # 59712 -> 59797: undriven spectrum, exact-propagator free energy and uniform-B gates of skew streaming; resume-clock test keeps its single-mode seed.
-# 61102 -> 61146: z-constant stationarity and linked zonal-row spectrum test; summed-ky FD step.
-baseline = 61146
+# 61102 -> 61434: run provenance.
+# 61434 -> 61599: NetCDF units.
+# 61599 -> 61749: recorded CFL margins.
+# 61749 -> 61793: z-constant stationarity and linked zonal-row spectrum test; summed-ky FD step.
+baseline = 61793
 target = 35000
 
 [[line_budget_policy.counts]]
