@@ -370,8 +370,9 @@ recursive = true
 # 62017 -> 62900: operator moment equations test.
 # 62900 -> 63147: collision frequency test.
 # 63147 -> 63424: ETG-ITG isomorphism test.
+# 63424 -> 63915: stepper order test.
 # 61749 -> 61753: example 15 nonlinear deck in the default-stepper, run_to and CFL deck audits.
-baseline = 63428
+baseline = 63919
 target = 35000
 
 [[line_budget_policy.counts]]
