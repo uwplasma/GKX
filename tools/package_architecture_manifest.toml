@@ -395,8 +395,8 @@ recursive = true
 # 61749 -> 61769: VMEC geometry-request refusals and npol/relative-path defaults.
 # 61749 -> 61761: VMEC 3-D line checked against the wout field line for both signs of iota.
 # 61749 -> 61751: gkx plot --help case in the CLI usage test.
-# 64989 -> 64992: process scan workers carry a printing status.
-baseline = 64992
+# 64989 -> 64994: process scan workers carry a printing status.
+baseline = 64994
 target = 35000
 
 [[line_budget_policy.counts]]
