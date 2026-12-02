@@ -25,6 +25,7 @@ from gkx.geometry.flux_tube import (
     _periodic_spectral_derivative,
     load_imported_geometry_netcdf,
     sample_flux_tube_geometry,
+    write_geometry_netcdf,
 )
 from gkx.geometry.vmec_tensor_mapping import from_vmex, from_vmex_mirror, from_vmex_wout
 
@@ -50,5 +51,6 @@ __all__ = [
     "load_imported_geometry_netcdf",
     "sample_flux_tube_geometry",
     "twist_shift_params",
+    "write_geometry_netcdf",
     "zero_shear_enabled",
 ]
