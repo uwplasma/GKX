@@ -1,4 +1,4 @@
-# VMEC-JAX Geometry Inputs
+# VMEX Geometry Inputs
 
 This directory contains small VMEC input decks copied from the `vmex`
 example set so GKX examples can be run from a normal clone without
@@ -7,7 +7,7 @@ shipping large `wout_*.nc` files.
 Generate the needed equilibrium files with:
 
 ```bash
-pip install vmec-jax
+pip install vmex
 cd examples/vmec
 vmex input.circular_tokamak
 vmex input.NuhrenbergZille_1988_QHS

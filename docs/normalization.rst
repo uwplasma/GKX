@@ -68,7 +68,7 @@ gyrokinetic scaling:
 .. math::
 
    \tilde{\phi} = \frac{e \phi}{T_i}, \qquad
-   \tilde{\omega} = \frac{\omega}{v_{th}/R_0}.
+   \tilde{\omega} = \frac{\omega}{v_{th}/L_{ref}}.
 
 Here :math:`v_{th} = \sqrt{T/m}`, not :math:`\sqrt{2T/m}`, and correspondingly
 :math:`\rho = \sqrt{T m}/|q|` (``gkx.operators.linear.params``). GX uses the
@@ -100,7 +100,8 @@ Thus perpendicular Ampere's law uses the local beta
 :math:`\beta_{\rm ref}/\mathtt{bmag}^2`, while the magnetic Hamiltonian and
 fluxes use ``bpar`` directly because
 :math:`\mu\delta B_\parallel=(\mu B)(\delta B_\parallel/B)`.  `GX equations
-(15)--(16) <https://arxiv.org/html/2209.06731v3>`_ provide the magnetic
+(4.5)--(4.6)
+<https://www.cambridge.org/core/journals/journal-of-plasma-physics/article/gx-a-gpunative-gyrokinetic-turbulence-code-for-tokamak-and-stellarator-design/2C4BB81955E7E749B95B8B8141E997FA>`_ provide the magnetic
 Hamiltonian background, but the paper's reference-field normalization does not
 by itself disambiguate the stored field for variable :math:`B`.  The local
 convention is stated explicitly in the GX implementation correction

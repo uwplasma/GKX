@@ -73,8 +73,8 @@ References
    1904 (2000). `DOI <https://doi.org/10.1063/1.874014>`__.
 
 .. [GX] N. R. Mandell et al., "GX: a GPU-native gyrokinetic turbulence code for
-   tokamak and stellarator design," Journal of Plasma Physics (2022).
-   `DOI <https://doi.org/10.1017/S0022377822000617>`__.
+   tokamak and stellarator design," Journal of Plasma Physics 90, 905900402 (2024).
+   `DOI <https://doi.org/10.1017/S0022377824000631>`__.
 
 .. [GonzalezJerez22] A. González-Jerez et al., "Electrostatic gyrokinetic
    simulations in Wendelstein 7-X geometry: benchmark between the codes stella
@@ -105,8 +105,8 @@ References
    gyrokinetic simulations," Journal of Physics: Conference Series 775,
    012009 (2016). `DOI <https://doi.org/10.1088/1742-6596/775/1/012009>`__.
 
-.. [GENE] F. Jenko et al., "The GENE code," Journal of Computational Physics
-   230, 6979 (2011). `DOI <https://doi.org/10.1016/j.jcp.2011.05.034>`__.
+.. [GENE] T. Görler et al., "The global version of the gyrokinetic turbulence code
+   GENE," Journal of Computational Physics 230, 7053 (2011). `DOI <https://doi.org/10.1016/j.jcp.2011.05.034>`__.
 
 .. [Stephens21] C. D. Stephens et al., "Quasilinear gyrokinetic theory: A
    derivation of QuaLiKiz," Journal of Plasma Physics 87, 905870409 (2021).
