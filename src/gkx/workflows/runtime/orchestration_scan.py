@@ -197,6 +197,10 @@ class _RuntimeScanOptions(_RuntimeLinearFitOptions):
         return dict(vars(self))
 
 
+def _say(message: str) -> None:  # a worker process prints its own lines
+    print(f"scan: {message}", flush=True)
+
+
 def run_runtime_scan_ky_task(task: dict[str, Any]) -> RuntimeLinearResult:
     """Run one independent ky point for ordered scan-worker execution."""
 
@@ -455,7 +459,7 @@ def _run_independent_ky_scan(
         solver=solver,
         krylov_cfg=krylov_cfg,
         options=options,
-        status=None if parallel_plan.executor == "process" else status,
+        status=_say if status and parallel_plan.executor == "process" else status,
     )
     # The plan is resolved first because it can promote the worker count from
     # ``[parallel]``: warm start yields to any request for real independence
