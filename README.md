@@ -10,7 +10,7 @@
 
 GKX is a JAX gyrokinetic solver for tokamak and stellarator flux tubes. It
 reads a VMEC, VMEX, DESC or GVEC equilibrium or a GX-style `*.eik.nc`
-geometry file, or builds an analytic Miller, s-alpha or slab geometry, and
+geometry file, or builds an analytic Miller, s-alpha, slab or mirror geometry, and
 computes linear stability and nonlinear turbulence in a Hermite-Laguerre
 velocity basis. Linear growth rates and fixed-step nonlinear
 heat-flux windows are differentiable, equilibrium included, and the tests
@@ -150,6 +150,32 @@ Restart a sheared run from a saturated unsheared one (`[output] restart`): from
 noise it may not ignite. It also needs a wide kx range, Nx >= 128 for Cyclone.
 Both keys need `nonlinear = true` and refuse `[parallel]` sharding. There is no
 parallel-velocity-gradient drive, and an imposed flow is static.
+
+## Mirror geometry
+
+`geometry.model = "mirror"` builds a paraxial, axisymmetric mirror cell around a
+straight axis from `mirror_ratio`, `z0` (cell length over 2 pi) and `rhoc` (tube
+radius). The cell is periodic along the field, one of a closed chain of identical
+mirrors; end losses are not modelled ([geometry](docs/geometry.rst)).
+
+<img src="docs/_static/mirror_interchange.webp" width="860" alt="Animated: a mirror flux tube of ratio 4 coloured by field strength with the throats, midplane and unfavourable-curvature region marked; the potential of the k_y rho_i = 0.1 mode in the (z, y) plane localising at the midplane; its amplitude growing exponentially in time">
+
+At mirror ratio 4 and a/L_T = 6 the mode grows from a uniform start into one
+peaked where the curvature is unfavourable, at the rate the interchange estimate
+k_y sqrt(2 (a/L_T) <c_v>) gives to 4% for k_y rho_i = 0.05-0.2
+(`python examples/15_mirror/run.py`).
+
+`gkx.geometry.from_vmex_mirror` takes one closed field line of a VMEX
+stellarator-mirror hybrid, and `gkx.geometry.write_geometry_netcdf` stores it
+for a deck's `geometry_file` ([example 16](examples/16_mirror_hybrid/run.py),
+needs `vmex`).
+
+<img src="docs/_static/mirror_hybrid.webp" width="860" alt="Field strength and curvature drift along a closed line of a VMEX stellarator-mirror hybrid; ITG growth rate and frequency against k_y">
+
+On the zero-current racetrack (mirror ratio 1.038 along the line, favourable
+curvature everywhere) the ITG growth rate at a/L_T = 6 is 0.10-0.21 v_ti/a for
+k_y rho_i = 0.26-1.05, within 0.1% of twice the Laguerre and 1.5 times the
+Hermite moments; with no gradients the same operator has no growing mode.
 
 ## Derivatives and optimization
 

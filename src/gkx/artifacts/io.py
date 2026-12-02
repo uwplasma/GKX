@@ -3,7 +3,12 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, replace
+from importlib import metadata
 import json
+import math
+import os
+import shlex
+import sys
 from pathlib import Path
 from typing import Any
 
@@ -20,6 +25,7 @@ from gkx.artifacts.spectral_layout import (
     _require_netcdf4,
     _validate_netcdf_schema_version,
 )
+from gkx._version import __version__
 from gkx.core_ky_layout import (
     FULL,
     HALF,
@@ -39,6 +45,7 @@ from gkx.workflows.runtime.diagnostic_arrays import (
     timestep_cost_payload,
     validate_finite_runtime_diagnostics,
 )
+from gkx.diagnostics_contract import step_status_payload
 from gkx.solvers.linear.implicit import implicit_solve_payload
 from gkx.solvers.linear.krylov import eigen_status_payload
 
@@ -46,6 +53,8 @@ _RUNTIME_FIELD_NAMES = ("phi", "apar", "bpar")
 
 
 def _artifact_base(path: Path) -> Path:
+    if path.name.lower().endswith(".out.nc"):  # only a nonlinear run writes NetCDF
+        return path.with_name(path.name[:-7])
     if path.suffix.lower() in {".json", ".csv", ".npy", ".npz"}:
         return path.with_suffix("")
     return path
@@ -63,6 +72,96 @@ def _netcdf_bundle_base(path: Path) -> Path:
             return path.with_name(name[: -len(suffix)])
     if path.suffix.lower() == ".nc":
         return path.with_suffix("")
+    return path
+
+
+# Keys that differ between two runs of the same deck; an identity comparison
+# of the physics values leaves them out.
+VOLATILE_PROVENANCE_KEYS = ("command", "wall_seconds", "loadavg")
+
+
+def _package_version(name: str) -> str:
+    try:
+        return metadata.version(name)
+    except metadata.PackageNotFoundError:
+        return "not installed"
+
+
+def _loadavg() -> list[float] | None:
+    try:
+        return [float(v) for v in os.getloadavg()]
+    except (AttributeError, OSError):  # Windows has no load average
+        return None
+
+
+def run_provenance(wall_seconds: float | None = None) -> dict[str, Any]:
+    """Software, device and call record of one run.
+
+    No user name, host name or e-mail is recorded, and the home directory is
+    written ``~`` in the command line.
+    """
+
+    import jax
+
+    home = str(Path.home())
+    mask = home not in ("", "/")  # HOME=/ would turn every slash into "~"
+    argv = [
+        Path(sys.argv[0]).name,
+        *(a.replace(home, "~") if mask else a for a in sys.argv[1:]),
+    ]
+    devices = jax.devices()
+    return {
+        "gkx_version": __version__,
+        "jax_version": jax.__version__,
+        "jaxlib_version": _package_version("jaxlib"),
+        "solvax_version": _package_version("solvax"),
+        "jax_enable_x64": bool(jax.config.read("jax_enable_x64")),
+        "device_kind": str(devices[0].device_kind),
+        "device_count": len(devices),
+        "command": shlex.join(argv),
+        "wall_seconds": None if wall_seconds is None else float(wall_seconds),
+        "loadavg": _loadavg(),
+    }
+
+
+def write_provenance_attributes(
+    out_nc_path: str | Path, provenance: dict[str, Any]
+) -> None:
+    """Record the provenance block as root attributes of a NetCDF file."""
+
+    from netCDF4 import Dataset
+
+    with Dataset(out_nc_path, "a") as root:
+        for key, value in provenance.items():
+            if value is not None:
+                root.setncattr(key, int(value) if isinstance(value, bool) else value)
+
+
+def write_resolved_deck(
+    data: dict[str, Any], *, config: str | Path, base: Path
+) -> Path | None:
+    """Write the deck as run (flag overrides folded in) to ``<base>.resolved.toml``.
+
+    Returns ``None`` when ``config`` already is the resolved deck of the
+    equilibrium shorthand, which wrote it first.
+    """
+
+    from gkx.config import deck_text
+
+    if Path(config).resolve() == Path(f"{base}.toml").resolve():
+        return None
+    path = Path(f"{base}.resolved.toml")
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(
+        deck_text(
+            data,
+            header=(
+                "# Resolved GKX input of this run.",
+                "# Rerun with: gkx run --config <this file>",
+            ),
+        ),
+        encoding="utf-8",
+    )
     return path
 
 
@@ -585,6 +684,7 @@ def _nonlinear_summary(result: Any) -> dict[str, Any]:
                 "n_samples": int(np.asarray(diag.t).size),
                 "t_last": _last_or_zero(diag.t),
                 "dt_mean": float(np.asarray(diag.dt_mean)),
+                **step_status_payload(diag),
                 "gamma_last": _last_or_zero(diag.gamma_t),
                 "omega_last": _last_or_zero(diag.omega_t),
                 "Wg_last": _last_or_zero(diag.Wg_t),
@@ -611,6 +711,7 @@ def _nonlinear_summary(result: Any) -> dict[str, Any]:
     saturation = getattr(result, "saturation", None)
     if saturation is not None:
         payload["saturation"] = saturation
+    payload["provenance"] = run_provenance(getattr(result, "wall_seconds", None))
     return payload
 
 
@@ -789,6 +890,26 @@ def write_netcdf_restart_state(
     out.parent.mkdir(parents=True, exist_ok=True)
     arr.tofile(out)
     return out
+
+
+def load_netcdf_restart_dt(path: str | Path) -> float | None:
+    """Return the adaptive controller's next step stored in a restart file.
+
+    ``None`` for a file without it (written elsewhere or by an earlier version), which
+    resume from the deck's first step as before, and for a stored value that is not a
+    finite positive step (the resumed run's CFL limit then sets the first step).
+    A finite step above the CFL limit is kept: the controller takes the smaller.
+    """
+
+    if Path(path).suffix.lower() != ".nc":
+        return None
+    from netCDF4 import Dataset
+
+    with Dataset(Path(path), "r") as root:
+        if "dt_next" not in root.variables:
+            return None
+        dt = float(root.variables["dt_next"][...])
+    return dt if math.isfinite(dt) and dt > 0.0 else None
 
 
 def load_netcdf_restart_state(
@@ -997,6 +1118,7 @@ __all__ = [
     "_write_csv",
     "_write_json",
     "_write_state",
+    "load_netcdf_restart_dt",
     "load_netcdf_restart_state",
     "load_nonlinear_netcdf_diagnostics",
     "validate_finite_array",
