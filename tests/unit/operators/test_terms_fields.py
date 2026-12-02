@@ -15,7 +15,7 @@ from gkx.core_ky_layout import (
     symmetrize_self_conjugate_rows,
     transport_mode_weights,
 )
-from gkx.geometry import SAlphaGeometry, ensure_flux_tube_geometry_data
+from gkx.geometry import MirrorGeometry, SAlphaGeometry, ensure_flux_tube_geometry_data
 from gkx.core_grid import build_spectral_grid
 from scripts.checks._gates.validation_gates import (
     particle_flux_channel_species,
@@ -634,8 +634,12 @@ def test_variable_b_conservative_linear_weighted_exchange_is_exact():
     assert min(plain_forms) > 10 * tol
 
 
-def _undriven_operator(nl, *, linked, epsilon=0.18, nm=4, nz=8, iy=1):
-    """Dense undriven, collisionless RHS operator on one ``ky`` row (float64)."""
+def _undriven_operator(nl, *, linked, epsilon=0.18, nm=4, nz=8, iy=1, geom=None):
+    """Dense undriven, collisionless RHS operator on one ``ky`` row (float64).
+
+    The ``ky = 0`` rows are only real-linear (conjugate symmetry): ``L`` then
+    acts on real vectors.
+    """
 
     grid_cfg = (
         GridConfig(Nx=4, Ny=4, Nz=nz, Lx=62.8, Ly=2 * np.pi, boundary="linked", y0=1.0)
@@ -643,7 +647,7 @@ def _undriven_operator(nl, *, linked, epsilon=0.18, nm=4, nz=8, iy=1):
         else GridConfig(Nx=1, Ny=4, Nz=nz, Lx=6.0, Ly=6.0, boundary="periodic")
     )
     cfg = CycloneBaseCase(grid=grid_cfg)
-    geom = replace(SAlphaGeometry.from_config(cfg.geometry), epsilon=epsilon)
+    geom = geom or replace(SAlphaGeometry.from_config(cfg.geometry), epsilon=epsilon)
     grid = build_spectral_grid(cfg.grid)
     params = LinearParams(tprim=0.0, fprim=0.0, kpar_scale=float(geom.gradpar()))
     cache = build_linear_cache(grid, geom, params, Nl=nl, Nm=nm)
@@ -674,6 +678,43 @@ def test_undriven_collisionless_spectrum_is_on_the_imaginary_axis(linked):
         for nl in (2, 4, 8):
             L, *_ = _undriven_operator(nl, linked=linked)
             assert np.abs(np.linalg.eigvals(L).real).max() < 1e-10
+
+
+@pytest.mark.parametrize(
+    "linked, geom",
+    [(False, None), (True, None), (False, MirrorGeometry(mirror_ratio=4.0, z0=2.0))],
+)
+def test_z_constant_energy_functions_are_stationary(linked, geom):
+    """Free-stream preservation: ``f(v_par^2/2 + mu B)`` constant in z is steady.
+
+    The mirror coefficient is ``-2 gradpar B^{1/2} D(B^{-1/2})`` with the
+    streaming derivative ``D``, so the skew form's ``-(1/2) b'`` cancels on the
+    grid (discrete geometric conservation law, Thomas & Lombard 1979). Density
+    ``H_00`` and temperature ``H_02 + sqrt(2) H_10`` in the ``kx = ky = 0`` row;
+    the stored ``b'`` left 7e-7 (s-alpha) and 8e-3 (mirror) here. The linked
+    ``ky = 0`` row is anti-symmetric too: scaling by ``B^{1/2}`` before the
+    Nyquist projection put ``max Re(lambda)`` at 5e-2 (Nz = 8), rising with Nz.
+    """
+
+    with jax.enable_x64():
+        L, rhs, cache, _ = _undriven_operator(4, linked=linked, nm=6, iy=0, geom=geom)
+        nkx = cache.kx.size
+        for entries in ({(0, 0): 1.0}, {(0, 2): 1.0, (1, 0): np.sqrt(2.0)}):
+            v = np.zeros((4, 6, nkx, 8))
+            for (ell, m), value in entries.items():
+                v[ell, m, 0] = value
+            assert np.abs(np.asarray(rhs(jnp.asarray(v.ravel()))[0])).max() < 1e-14
+        if linked:  # real-linear on the self-conjugate row: [Re; Im] blocks
+            Li = np.asarray(
+                jax.lax.map(lambda v: rhs(v)[0], 1j * jnp.eye(L.shape[0]))
+            ).T
+            M = np.block([[L.real, Li.real], [L.imag, Li.imag]])
+            assert np.abs(np.linalg.eigvals(M).real).max() < 1e-10
+        geom = geom or SAlphaGeometry.from_config(CycloneBaseCase().geometry)
+        grid = build_spectral_grid(GridConfig(Nx=1, Ny=4, Nz=64, Lx=6.0, Ly=6.0))
+        fine = build_linear_cache(grid, geom, LinearParams(), Nl=1, Nm=2)
+        # spectrally the geometry's b' on a resolved grid
+        np.testing.assert_allclose(fine.bgrad, geom.bgrad(grid.z), atol=1e-11)
 
 
 def test_undriven_free_energy_is_conserved_by_the_exact_propagator():
