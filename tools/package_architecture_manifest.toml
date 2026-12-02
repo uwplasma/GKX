@@ -341,7 +341,8 @@ recursive = true
 # 71439 -> 71623: boundary = "open", characteristic streaming between absorbing walls; open-line CFL bound.
 # 71869 -> 72055: grid.open_wall = "sheath", the linearised conducting sheath; wall_fluxes end-loss diagnostic.
 # 72008 -> 72014: VMEC eik stores the cylindrical angle of the line (zeta_plot).
-baseline = 72570
+# 72570 -> 72574: a process scan worker prints its own ky lines.
+baseline = 72574
 target = 45000
 
 [[line_budget_policy.counts]]
@@ -394,8 +395,9 @@ recursive = true
 # 61749 -> 61769: VMEC geometry-request refusals and npol/relative-path defaults.
 # 61749 -> 61761: VMEC 3-D line checked against the wout field line for both signs of iota.
 # 61749 -> 61751: gkx plot --help case in the CLI usage test.
+# 64989 -> 64994: process scan workers carry a printing status.
 # 64989 -> 65017: a beat of damped modes is not reported as settled growth.
-baseline = 65017
+baseline = 65022
 target = 35000
 
 [[line_budget_policy.counts]]
