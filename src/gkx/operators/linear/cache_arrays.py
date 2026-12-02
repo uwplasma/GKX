@@ -119,7 +119,7 @@ def _build_end_damping_profile_array(
         right_mask, 1.0 - 2.0 * x_right * x_right / (1.0 + x_right**4), 0.0
     )
     damp_profile_np = np.maximum(nu_left, nu_right).astype(np_dtype)
-    if boundary == "periodic":
+    if boundary in ("periodic", "open"):  # open ends are walls, not absorbers
         damp_profile_np = np.zeros_like(damp_profile_np)
     return damp_profile_np.astype(real_dtype)
 

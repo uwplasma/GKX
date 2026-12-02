@@ -14,6 +14,7 @@ from gkx.core_grid import (
     _gyrokinetic_moment_shape,
 )
 from gkx.operators.linear.cache_model import LinearCache
+from gkx.operators.linear.open_boundary import refuse_open
 from gkx.operators.linear.cache_builder import build_linear_cache
 from gkx.operators.linear.cache_arrays import (
     collision_damping,
@@ -348,6 +349,7 @@ def _dispatch_parallel_linear(
 ) -> tuple[jnp.ndarray, jnp.ndarray]:
     """Route explicit non-serial linear integration."""
 
+    refuse_open(cache, "parallel linear integration")
     if donate:
         raise NotImplementedError(
             "parallel linear integration does not currently support donated input buffers"
