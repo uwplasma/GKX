@@ -2,7 +2,7 @@
 set -euo pipefail
 
 if ! command -v vmex >/dev/null 2>&1; then
-  echo "vmex is required. Install it with: pip install vmec-jax" >&2
+  echo "vmex is required. Install it with: pip install vmex" >&2
   exit 1
 fi
 

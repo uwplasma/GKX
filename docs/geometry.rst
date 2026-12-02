@@ -113,6 +113,53 @@ The slab overrides are:
 
 Unit tests lock this contract.
 
+.. _mirror-geometry:
+
+Mirror Model
+------------
+
+``geometry.model = "mirror"`` is a paraxial, axisymmetric vacuum mirror around
+a straight axis. One cell, throat to throat, spans :math:`z/z_0\in[-\pi,\pi)`
+with on-axis field and flux-conserving tube radius
+
+.. math::
+
+   b = \frac{B}{B_0} = 1 + (R-1)\sin^2\frac{z}{2z_0},\qquad
+   r = r_0\, b^{-1/2},
+
+where :math:`R` is ``mirror_ratio``, :math:`z_0` is ``z0`` (``gradpar = 1/z0``)
+and :math:`r_0` is ``rhoc``, all lengths in :math:`a`; :math:`r(z)` conserves
+the flux :math:`r^2B/2` (Kotelnikov & Zeng, arXiv:2011.14555, Eq. (2)). With :math:`x\propto\psi`
+and :math:`y=-r_0\varphi`, :math:`|\nabla x|^2=|\nabla y|^2=b` and
+:math:`\nabla x\cdot\nabla y=0`, so ``gds2 = gds22 = bmag``, ``gds21 = 0`` and
+``s_hat = 0``. The paraxial field :math:`B_r=-rB'/2`, :math:`B_z=B-r^2B''/4`
+gives the curvature of the line, :math:`\kappa_r = r[3(B'/B)^2/4-B''/(2B)]`,
+and, in vacuum, ``cvdrift = gbdrift``
+:math:`=r_0[b''/(2b^2)-3b'^2/(4b^3)]/z_0^2` (primes are :math:`d/d\theta`):
+positive (unfavourable) around the midplane, negative near the throats
+(Post, Nucl. Fusion 27, 1579 (1987); Ryutov et al., Phys. Plasmas 18, 092301
+(2011)). ``bgrad = gradpar d ln b/dz`` and ``cvdrift0 = gbdrift0 = 0``. At
+``mirror_ratio = 1`` the arrays are those of the shear-free slab.
+
+The parallel boundary is periodic: the cell is one of a closed chain of
+identical mirrors. Open mirrors, with end losses, a loss-cone distribution and
+sheath or ambipolar boundaries, are not modelled (see below).
+``tests/unit/geometry/test_mirror.py`` checks the coefficients against the
+field line :math:`r(z)` and the slab, and the growth rate of the ion
+temperature-gradient interchange against
+:math:`\gamma = k_y\sqrt{2(a/L_T)\langle c_v\rangle}`: the leading order of
+:math:`\gamma^2=\omega_T\langle\omega_D\rangle` in the fast-transit flute regime
+(:math:`k_\parallel v_{ti}\approx1\gg\gamma`) for adiabatic electrons with
+:math:`T_e=T_i`, with :math:`c_v` averaged over the flux-tube volume
+(:math:`dl/B`, the Rosenbluth-Longmire integral). GKX is 2-6% above it at
+:math:`R=2, 4`, and at :math:`R=4` the rate moves from 0.0572 at
+:math:`(N_l,N_m)=(4,12)` to 0.0589 at :math:`(8,32)`. Reversing the gradient or
+switching off the drifts leaves 8-10% of the growth rate. With no gradient the
+deck's :math:`|k_z|` hypercollisions (exponent :math:`N_m/2`) leave a growth
+rate of at most :math:`10^{-3}` (1.8% of the drive) from :math:`(4,12)` to
+:math:`(8,32)`; without them the grid-scale streaming-mirror mode described
+under the closed VMEX mirror below grows at 1.0-2.6 :math:`v_{ti}/a`.
+
 Geometry Data Contract
 ----------------------
 
@@ -349,6 +396,36 @@ formation, collisions that replenish the loss cone, and the non-Maxwellian
 background ordering those calculations require. The full derivation,
 normalizations, validation ladder, and open-lane literature are maintained in
 VMEX's ``mirror-gyrokinetics`` explanation page.
+
+A deck runs such a line through ``geometry_file``:
+``gkx.geometry.write_geometry_netcdf(geometry, path)`` writes the sampled
+profiles in the grouped layout ``load_imported_geometry_netcdf`` reads back
+unchanged, and ``model = "imported-netcdf"`` with ``boundary = "periodic"``
+runs them (``examples/16_mirror_hybrid``). ``test_mirror.py`` writes the
+analytic mirror this way and recovers the eigenvalue of the
+``model = "mirror"`` deck to 1e-6.
+
+On the zero-current racetrack of example 16 (mirror ratio 1.038 along the
+line, curvature drift negative everywhere) the ITG growth rate at
+:math:`a/L_T=6`, :math:`a/L_n=0.8` is 0.104, 0.195, 0.212 and 0.184
+:math:`v_{ti}/a` at :math:`k_y\rho_i` = 0.26, 0.52, 0.79, 1.05. At
+:math:`(N_l,N_m)=(8,16)` it is within 0.1% of :math:`(16,24)`, and 64 points
+along the line change it by at most :math:`10^{-4}`. With no gradient the
+largest real part of the full spectrum is below :math:`-10^{-5}`, and below
+:math:`2\times10^{-11}` with hypercollisions off as well. At
+:math:`a/L_T=2.49` the mode is weak (:math:`\gamma\lesssim0.04`) and is not
+converged at :math:`(24,24)`.
+
+The racetrack before the equilibrium solve (mirror ratio 1.78, sharp
+leg-to-return transitions) has a drive-free floor of 0.015-0.065 with
+hypercollisions off at :math:`(N_l,N_m)=(4,8)` to :math:`(4,12)`. It is the
+streaming-mirror discretization artifact of a modulated :math:`|B|`: it
+vanishes with the mirror term off, with a uniform :math:`|B|` or at
+:math:`N_l=1`, grows with :math:`N_l` and :math:`N_m`, and does not shrink
+with more points along the line; on the analytic mirror of the same ratio the
+growing mode sits at the grid's highest :math:`k_z`. The default
+:math:`|k_z|` hypercollisions damp it (floor :math:`-7\times10^{-4}` to
+:math:`-4\times10^{-3}`).
 
 .. image:: _static/vmex_mirror_gkx_showcase.webp
    :alt: Closed VMEX mirror field line on a solved equilibrium, its

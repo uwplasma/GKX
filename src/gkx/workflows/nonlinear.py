@@ -32,6 +32,7 @@ from gkx.solvers.time_explicit import (
     FIXED_DT_CFL_WARN_RATIO,
     _laguerre_velocity_max,
 )
+from gkx.case_paths import warn_below_minimum_resolution
 from gkx.config import (
     LAWSON_CAP_OVER_BOUND,
     LAWSON_DRIFT_SHARE,
@@ -72,6 +73,7 @@ from gkx.workflows.runtime.results import (
     checked_solve_summary,
     solve_stats_request,
 )
+from gkx.artifacts.io import load_netcdf_restart_dt
 from gkx.workflows.runtime.startup import (
     _build_initial_condition,
     _resolve_runtime_hl_dims,
@@ -273,6 +275,8 @@ class _RunContext:
     steps: int
     adaptive_chunked: bool
     progress: tuple[float, float] | None = None
+    # The controller's next step read from a restart file; None without one.
+    dt_restart: float | None = None
     gamma_max: float | None = None  # analytic CFL frequency of a fixed-step run
 
 
@@ -362,6 +366,11 @@ def _prepare_context(
         dt=dt_val,
         steps=int(_infer_runtime_nonlinear_steps(cfg, dt=dt_val, steps=steps)),
         adaptive_chunked=steps is None and not bool(cfg.time.fixed_dt),
+        dt_restart=(
+            None
+            if cfg.init.init_file is None
+            else load_netcdf_restart_dt(cfg.init.init_file)
+        ),
     )
     if cfg.time.method == "auto":
         pi = replace(cfg, time=replace(cfg.time, method="rk4-pi"))
@@ -645,6 +654,7 @@ def _run_chunked_diagnostics(
     stop_condition: Callable[[Any, Any, bool], dict[str, Any]] | None,
     rhs_factory: Callable[..., Any] | None = None,
     compile_cache: dict[Any, Any] | None = None,
+    controller: dict[str, Any] | None = None,
 ) -> tuple[Any, Any, Any, Any, dict[str, Any] | None]:
     """Run adaptive chunks or fixed-step saturation checks within the hard cap."""
 
@@ -656,9 +666,10 @@ def _run_chunked_diagnostics(
     compile_cache = {} if compile_cache is None else compile_cache
     # Chain IMEX retunes its fixed factor between chunks.
     imex = ctx.adaptive_chunked and (method or cfg.time.method) in IMEX_CHAIN_METHODS
-    control: dict[str, Any] = {
+    control = {} if controller is None else controller
+    control |= {
         "dt": min(ctx.dt, float(cfg.time.dt_max or ctx.dt)),
-        "next_dt": jnp.asarray(0.0, dtype=jnp.real(ctx.G0).dtype),
+        "next_dt": jnp.asarray(ctx.dt_restart or 0.0, dtype=jnp.real(ctx.G0).dtype),
         "cfl_scale": 1.0,
     }
     continue_pi = not cfg.time.fixed_dt and (method or cfg.time.method).endswith(
@@ -840,6 +851,7 @@ def _run_diagnostics(
     method: str | None,
     status: Callable[[str], None],
     rhs_factory: Callable[..., Any] | None = None,
+    controller: dict[str, Any] | None = None,
 ) -> tuple[Any, Any, Any, Any, dict[str, Any] | None]:
     status(
         f"integrator={method or cfg.time.method} sample_stride={policy.sample_stride} "
@@ -868,6 +880,7 @@ def _run_diagnostics(
             status=status,
             stop_condition=stop_condition,
             rhs_factory=rhs_factory,
+            controller=controller,
         )
     status(
         f"running nonlinear diagnostics integrator over {ctx.steps} steps with dt={ctx.dt:.6g}"
@@ -883,7 +896,25 @@ def _run_diagnostics(
         fixed_dt=bool(cfg.time.fixed_dt),
         show_progress=policy.show_progress,
     )
-    if rhs_factory is None:
+    if (
+        controller is not None
+        and rhs_factory is None
+        and (method or cfg.time.method).endswith("rk4-pi")
+    ):
+        (t, diag, G_final, fields_final), controller["next_dt"] = (
+            _continue_nonlinear_diagnostics(
+                ctx.G0,
+                ctx.grid,
+                ctx.geom,
+                ctx.params,
+                initial_dt=jnp.asarray(
+                    ctx.dt_restart or 0.0, dtype=jnp.real(ctx.G0).dtype
+                ),
+                compile_cache={},
+                **kwargs,
+            )
+        )
+    elif rhs_factory is None:
         t, diag, G_final, fields_final = integrate_nonlinear_explicit_diagnostics_state(
             ctx.G0,
             ctx.grid,
@@ -1109,11 +1140,20 @@ def _run_once(
         result, G_final = _run_final_state(cfg, ctx, policy, status=status)
         return replace(result, integrator=cfg.time.method), G_final
 
+    if cfg.time.state_sharding:
+        status("state_sharding unused: it needs a fixed step and diagnostics off")
     used, first = method or cfg.time.method, ctx
+    controller: dict[str, Any] = {}
     while True:
         try:
             t, diag, G_final, fields_final, saturation = _run_diagnostics(
-                cfg, first, policy, method=used, status=status, rhs_factory=rhs_factory
+                cfg,
+                first,
+                policy,
+                method=used,
+                status=status,
+                rhs_factory=rhs_factory,
+                controller=controller,
             )
             break
         except ValueError as exc:
@@ -1139,6 +1179,8 @@ def _run_once(
         saturation=saturation,
         status=status,
     )
+    if not cfg.time.fixed_dt and used.endswith("rk4-pi") and "next_dt" in controller:
+        result = replace(result, dt_next=float(controller["next_dt"]))
     return replace(result, integrator=used), G_final
 
 
@@ -1254,9 +1296,15 @@ def run_runtime_nonlinear(
     show_progress: bool = False,
     status_callback: Callable[[str], None] | None = None,
     prepare_only: bool = False,
+    initial_state: Any = None,
+    initial_dt: float | None = None,
     _progress: tuple[float, float] | None = None,
+    warn_resolution: bool = True,
 ) -> Any:
     """Run a nonlinear point using the unified runtime config path.
+
+    ``initial_state`` replaces the initial condition with a state held in
+    memory, as the checkpoint loop passes one chunk's end to the next.
 
     ``prepare_only`` returns the compiled prepared simulation instead (the
     :func:`prepare` path). ``ky_target``, ``kx_target``, ``Nl`` and ``Nm`` default to the deck's
@@ -1295,9 +1343,20 @@ def run_runtime_nonlinear(
         status=status,
         sharded=plan is not None or cfg.time.state_sharding is not None,
     )
+    if warn_resolution:
+        warn_below_minimum_resolution(
+            Nl=Nl,
+            Nm=Nm,
+            Nz=int(ctx.grid.z.size),
+            moments=getattr(ctx.params, "moments", None),
+        )
     if method == "auto":
         method = cfg.time.method
     ctx = replace(ctx, progress=_progress)
+    if initial_state is not None:
+        ctx = replace(ctx, G0=jnp.asarray(initial_state, dtype=ctx.G0.dtype))
+    if initial_dt is not None:
+        ctx = replace(ctx, dt_restart=initial_dt)
     policy = _diagnostic_policy(
         cfg,
         diagnostics=diagnostics,

@@ -299,6 +299,7 @@ LINEAR_SCAN_DT = 0.01
 _DECK_PATH_FIELDS = (
     ("geometry", "vmec_file"),
     ("geometry", "geometry_file"),
+    ("geometry", "equilibrium_file"),
     ("init", "init_file"),
     ("output", "path"),
     ("output", "restart_to_file"),

@@ -88,6 +88,7 @@ def _fused_electrostatic_constants(
     )
 
     real_dtype = jnp.real(arr).dtype
+    root_b, ny_full = jnp.sqrt(cache.bmag), getattr(cache, "ny_full", None)
     jl = jnp.asarray(cache.Jl)
     if jl.ndim == 5:
         jl = jl[0]
@@ -149,8 +150,9 @@ def _fused_electrostatic_constants(
         local_m_index=jnp.arange(local_m, dtype=jnp.int32).reshape(
             (1, local_m, 1, 1, 1)
         ),
-        grad_z=lambda value, **kw: operator_grad_z_periodic(
-            value, ny_full=getattr(cache, "ny_full", None), **kw
+        # Skew-symmetric streaming derivative, see gkx.terms.linear_terms.
+        grad_z=lambda value, **kw: (
+            root_b * operator_grad_z_periodic(value / root_b, ny_full=ny_full, **kw)
         ),
         shift_axis=operator_shift_axis,
         kz=cache.kz,
@@ -280,9 +282,9 @@ def _fused_mirror_term(
         next_pairs=route.next_pairs,
     )
     mirror_term = (
-        -jnp.sqrt(global_m_real + 1.0) * data.ell_p1 * h_m_p1
+        -jnp.sqrt(global_m_real + 1.0) * (data.ell + 0.5) * h_m_p1
         - jnp.sqrt(global_m_real + 1.0) * data.ell * data.shift_axis(h_m_p1, -1, axis=0)
-        + jnp.sqrt(global_m_real) * data.ell * h_m_m1
+        + jnp.sqrt(global_m_real) * (data.ell + 0.5) * h_m_m1
         + jnp.sqrt(global_m_real) * data.ell_p1 * data.shift_axis(h_m_m1, 1, axis=0)
     )
     return -data.vth_s * data.bgrad * mirror_term
