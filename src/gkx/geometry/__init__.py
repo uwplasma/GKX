@@ -1,9 +1,10 @@
-"""Analytic, slab, imported, and sampled flux-tube geometry contracts."""
+"""Analytic, slab, mirror, imported, and sampled flux-tube geometry contracts."""
 
 from __future__ import annotations
 
 from gkx.config import GeometryConfig, GridConfig
 from gkx.geometry.analytic import (
+    MirrorGeometry,
     SAlphaGeometry,
     SlabGeometry,
     ZERO_SHAT_THRESHOLD,
@@ -24,6 +25,7 @@ from gkx.geometry.flux_tube import (
     _periodic_spectral_derivative,
     load_imported_geometry_netcdf,
     sample_flux_tube_geometry,
+    write_geometry_netcdf,
 )
 from gkx.geometry.vmec_tensor_mapping import from_vmex, from_vmex_mirror, from_vmex_wout
 
@@ -32,6 +34,7 @@ __all__ = [
     "FluxTubeGeometryLike",
     "GeometryConfig",
     "GridConfig",
+    "MirrorGeometry",
     "SAlphaGeometry",
     "SlabGeometry",
     "ZERO_SHAT_THRESHOLD",
@@ -48,5 +51,6 @@ __all__ = [
     "load_imported_geometry_netcdf",
     "sample_flux_tube_geometry",
     "twist_shift_params",
+    "write_geometry_netcdf",
     "zero_shear_enabled",
 ]
