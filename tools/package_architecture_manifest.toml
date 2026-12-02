@@ -340,7 +340,9 @@ recursive = true
 # 71817 -> 72008: NetCDF units.
 # 71439 -> 71623: boundary = "open", characteristic streaming between absorbing walls; open-line CFL bound.
 # 71869 -> 72055: grid.open_wall = "sheath", the linearised conducting sheath; wall_fluxes end-loss diagnostic.
-baseline = 72564
+# 72008 -> 72014: VMEC eik stores the cylindrical angle of the line (zeta_plot).
+# 72570 -> 72574: a process scan worker prints its own ky lines.
+baseline = 72574
 target = 45000
 
 [[line_budget_policy.counts]]
@@ -390,8 +392,12 @@ recursive = true
 # 61749 -> 61753: example 15 nonlinear deck in the default-stepper, run_to and CFL deck audits.
 # 60298 -> 60679: test_open_boundary.py, exact outflow, convergence, ion-acoustic exit, refusals, interior RHS at variable |B|; ion-acoustic reflection measured against a three-times longer line; example 17 smoke entry.
 # 61483 -> 61757: sheath checks: floating drop and partial node, cut-Maxwellian current (Shi E.23), electron reflection, sheath interchange, conducting-wall mode, refusals and wall fluxes; open mirror trapped fraction; example 18 smoke.
+# 61749 -> 61769: VMEC geometry-request refusals and npol/relative-path defaults.
+# 61749 -> 61761: VMEC 3-D line checked against the wout field line for both signs of iota.
+# 61749 -> 61751: gkx plot --help case in the CLI usage test.
+# 64989 -> 64994: process scan workers carry a printing status.
 # 64955 -> 64982: absorbing walls damp every k_perp (operator spectrum).
-baseline = 64982
+baseline = 65021
 target = 35000
 
 [[line_budget_policy.counts]]
