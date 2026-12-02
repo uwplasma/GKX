@@ -230,13 +230,15 @@ def test_cli_global_plot_renders_linear_scan_bundle(
 
 
 def test_cli_plot_usage_errors(capsys, monkeypatch) -> None:
-    monkeypatch.setattr(sys, "argv", ["gkx", "plot"])
-    assert main() == 1
-    assert "usage: gkx plot" in capsys.readouterr().out
-
-    monkeypatch.setattr(sys, "argv", ["gkx", "--plot", "a", "--bad"])
-    assert main() == 1
-    assert "usage: gkx plot" in capsys.readouterr().out
+    for argv, code in (
+        (["plot"], 1),
+        (["--plot", "a", "--bad"], 1),
+        (["plot", "--help"], 0),
+        (["--plot", "a", "-h"], 0),
+    ):
+        monkeypatch.setattr(sys, "argv", ["gkx", *argv])
+        assert main() == code
+        assert "usage: gkx plot" in capsys.readouterr().out
 
 
 def test_cli_geometry_routes_vmec_and_miller_backends(
