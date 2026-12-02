@@ -68,11 +68,12 @@ flux-surface average and Boltzmann ions all of phi. Each panel is phi(x, y) at t
 outboard midplane over a third of the binormal box, one frame every 3 time units.
 Both grow the same radially elongated mode. In ITG zonal flows break it into
 eddies; this run is bursty, with a quiet spell dominated by the zonal flow at
-t = 145-175 and a burst after it, so its mean over t = 100-250, 8.6 +- 4.4, is not
-converged. ETG keeps radial streamers and its flux rises to about 470 in its own
-gyro-Bohm units by t = 230; it is not saturated in this box. Over t = 80-400 the
-deck gives Q_i = 6.9 +- 0.2, against 6.6 +- 0.3 from GX and 7.2 +- 0.8 in the GX
-paper [Mandell et al. 2024]. `python docs/figures/turbulence_movies.py` draws the
+t = 145-175 (an uninterrupted run of the deck shows the same spell) and a burst
+after it, so its mean over t = 100-250, 8.6 +- 4.4, is not converged. ETG keeps
+radial streamers and its flux rises to about 470 in its own gyro-Bohm units by
+t = 230; it is not saturated in this box. With the end damping pinned at 0.1 the
+deck gives Q_i = 6.9 +- 0.2 over t = 80-400, against 6.6 +- 0.3 from GX and
+7.2 +- 0.8 in the GX paper [Mandell et al. 2024]. `python docs/figures/turbulence_movies.py` draws the
 three movies.
 
 ### Stellarator turbulence: QA, QH and QI
