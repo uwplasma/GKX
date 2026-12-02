@@ -71,7 +71,7 @@ def warn_short_field_line(case: Any) -> None:
                 RuntimeWarning,
                 stacklevel=3,
             )
-    elif model != "imported-netcdf":
+    elif model not in {"imported-netcdf", "mirror"}:  # a mirror cell is periodic
         detail = (
             None if nperiod is None or nperiod >= 2 else f"grid.nperiod = {nperiod}"
         )
@@ -85,3 +85,65 @@ def warn_short_field_line(case: Any) -> None:
             RuntimeWarning,
             stacklevel=3,
         )
+
+
+class ResolutionWarning(RuntimeWarning):
+    """A run whose velocity or field-line resolution is below the stated minimum.
+
+    A subclass of ``RuntimeWarning``, so ``-W error::RuntimeWarning`` still sees it and
+    ``-W "ignore::gkx.case_paths.ResolutionWarning"`` silences it alone.
+    """
+
+
+def resolution_shortfalls(
+    *,
+    Nl: int,
+    Nm: int,
+    Nz: int,
+    moments: Any = None,
+    nodal: bool = False,
+) -> tuple[str, ...]:
+    """Name every resolution key below its minimum, with the value and the reason.
+
+    ``(Nl, Nm) = (2, 4)`` and ``Nz = 8`` are the smallest counts that keep the
+    Laguerre and Hermite couplings of the ITG drive and the parallel streaming
+    resolved; ``(1, 1)`` gives gamma ~ 0 where the converged value is 0.095, and
+    ``Nz = 2`` moves it by about 6%. ``moments`` is ``LinearParams.moments`` (a
+    species keeps its own counts); ``nodal`` skips the Laguerre minimum, because
+    the Laguerre axis then holds mu-grid nodes and the coupling argument does not apply.
+    """
+
+    counts = [(Nl, Nm)] if not moments else [(a or Nl, b or Nm) for a, b, _ in moments]
+    found = []
+    for index, (nl, nm) in enumerate(counts):
+        where = "[run]" if not moments else f"[[species]] {index + 1}"
+        if nl < 2 and not nodal:
+            found.append(
+                f"{where} Nl = {nl} < 2 (the Laguerre coupling of ITG needs 2)"
+            )
+        if nm < 4:
+            found.append(f"{where} Nm = {nm} < 4 (the Hermite coupling of ITG needs 4)")
+    if Nz < 8:
+        found.append(
+            f"the field line has {Nz} points < 8 (grid.Nz, or ntheta * (2 nperiod - 1) "
+            "when ntheta is set; fewer points shift gamma by several percent)"
+        )
+    return tuple(found)
+
+
+def warn_resolution_shortfalls(found: tuple[str, ...], *, stacklevel: int = 2) -> None:
+    """Emit one ``ResolutionWarning`` for the keys ``resolution_shortfalls`` named."""
+
+    if found:
+        warnings.warn(
+            "resolution below the minimum: " + "; ".join(found) + "; growth rates and "
+            "fluxes are not converged, repeat at a finer grid and compare",
+            ResolutionWarning,
+            stacklevel=stacklevel + 1,
+        )
+
+
+def warn_below_minimum_resolution(**counts: Any) -> None:
+    """Warn once for a run at ``resolution_shortfalls(**counts)``; silent at or above."""
+
+    warn_resolution_shortfalls(resolution_shortfalls(**counts), stacklevel=2)

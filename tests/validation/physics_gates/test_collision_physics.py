@@ -2814,12 +2814,17 @@ def test_collisionless_zonal_residual_and_gam_of_the_miller_deck() -> None:
 
 
 @pytest.mark.slow
+@pytest.mark.regression
 @pytest.mark.parametrize(
     "operator", ["landau", "sugama", "improved_sugama", "lenard_bernstein"]
 )
 def test_collisions_relax_the_zonal_flow_to_the_same_residual(operator) -> None:
     """At ``nu = 0.05`` every operator takes the 0.096 residual to 0.006 (a
-    sixteenth) by ``t = 150``, and the level does not depend on the operator."""
+    sixteenth) by ``t = 150``, and the level does not depend on the operator.
+
+    Regression: residual 0.0063 from commit b5cc9d744 (pull request #465);
+    no independent reference.
+    """
 
     t, x = _zonal_trace(operator, 0.05, 200.0)
     _, residual = _gam_period_and_mean(t, x, 150.0, 200.0)
@@ -2827,6 +2832,7 @@ def test_collisions_relax_the_zonal_flow_to_the_same_residual(operator) -> None:
 
 
 @pytest.mark.slow
+@pytest.mark.regression
 @pytest.mark.parametrize(
     ("operator", "gamma"),
     [
@@ -2843,7 +2849,11 @@ def test_collisional_tem_growth_rate_by_operator(operator, gamma) -> None:
     0.321 at ``(6, 16)``, ``(8, 24)``, ``(12, 32)`` -- but the reduction is stable:
     0.843 of the collisionless value at ``(6, 16)``, 0.872 at ``(4, 16)``.
     The references were made at (4, 16): until the requested resolution was
-    honoured, an explicit (4, 8) ran kinetic electrons at (4, 16), later (4, 48)."""
+    honoured, an explicit (4, 8) ran kinetic electrons at (4, 16), later (4, 48).
+
+    Regression: growth rates 0.2388, 0.2371, 0.2389 from commit b5cc9d744
+    (pull request #465); no independent reference.
+    """
 
     import gkx
 

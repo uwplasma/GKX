@@ -15,7 +15,7 @@ Linear methods run inside a JAX ``scan``:
    * - ``rk2``, ``rk4``, ``sspx3``
      - explicit
    * - ``imex``
-     - first-order diagonal IMEX: collision and hyper-diffusion damping
+     - first-order diagonal IMEX: collision and hypercollision damping
        implicit, drift and streaming explicit
    * - ``imex2``
      - the same diagonal split as ARS(2,2,2), second order
@@ -56,9 +56,13 @@ seconds per unit of simulated time, Cyclone kinetic electrons at
 
 With adiabatic electrons at 64x64x24 (4, 8), ``rk4`` + CFL takes 0.35 s per
 unit time against 0.77 for ``rk3`` + CFL; on the 16x16 tutorial grids every
-explicit choice is launch-bound and within noise.  So the default stays
-``rk4`` + CFL.  ``imex-ars3`` is 6-14 times faster per unit time at 32x32
-and above, but is not selected automatically: its fixed step has no safe a
+explicit choice is launch-bound and within noise.  So the default of a bare
+``TimeConfig()`` stays ``rk4`` + CFL; a nonlinear deck without ``dt`` gets
+``auto``, or ``imex-ark3`` for kinetic electrons at
+:math:`\beta \le 3\times10^{-4}` (:doc:`guidance`).  ``imex-ars3`` is 6-14
+times faster per unit time at 32x32 and above at low beta (at
+:math:`\beta \ge 10^{-3}` the adaptive ``imex-ark3`` measured 1.7 to 3.7
+times slower than ``rk4-pi`` at 32x32x16), but is not selected automatically: its fixed step has no safe a
 priori value (0.05 is stable at 32x32 and non-finite at t = 15 at 64x64;
 0.1 fails at 32x32), its factor build doubles the cold start, and on the
 tutorial grids it does not pay.  Choose it, with ``dt`` from the kinetic
@@ -123,7 +127,7 @@ jitted solve as an operand.
    the dense batched inverse.
 
 The Schur elimination is SOLVAX ``block_thomas_factor_ops`` (hence
-``solvax>=0.35.0``).  GKX keeps the Hermite-banded coupling action, an
+``solvax>=0.37.0``).  GKX keeps the Hermite-banded coupling action, an
 unrolled forward substitution pinned bitwise to SOLVAX
 ``block_thomas_solve_ops`` on the same factors, and the Sherman--Morrison
 correction.
@@ -324,7 +328,14 @@ Runtime results carry the status of the solve that produced them:
   iterations, tolerance and preconditioner) and is ``None`` for other routes.
   ``dominant_eigenpair(..., return_status=True)`` returns it as a third
   element.  Every gate raises, so ``certified`` is ``False`` only for a raw
-  route called with ``certify=False``.
+  route called with ``certify=False``.  ``resolution_below_minimum`` is
+  ``True`` when the run had ``Nl < 2``, ``Nm < 4`` (per species where a species
+  names its own counts) or fewer than 8 points on the field line; the run then
+  also raised one ``gkx.case_paths.ResolutionWarning`` (a ``RuntimeWarning``
+  subclass).  The pair is still certified: the residual says the eigenpair
+  solves the discretized operator, not that the grid resolves the physics.  A
+  mu-grid run (``mu_vperp_max``) skips the ``Nl`` minimum, because its Laguerre
+  axis holds nodes.
 * ``implicit_solve`` (``ImplicitSolveSummary``) on ``RuntimeLinearResult`` for
   ``method="implicit"`` and on ``RuntimeNonlinearResult`` for IMEX runs
   summarizes every GMRES solve of the run: the largest SOLVAX true relative
@@ -337,6 +348,20 @@ Runtime results carry the status of the solve that produced them:
   :func:`~gkx.solvers.linear.implicit.implicit_solve_payload` and
   ``gkx.solvers.linear.krylov.eigen_status_payload``, so they cannot drift
   apart.
+* ``summary()`` of a nonlinear run with diagnostics adds ``rejected_steps``,
+  ``chain_factor_residual`` and ``status`` (``step_status_payload``).
+  ``rejected_steps`` is an integer: the ``rk4-pi`` steps rejected during this
+  call (state kept, ``dt_t = 0``), counted before output striding, added over
+  the chunks of the run and 0 for a stepper that cannot reject. A resumed run
+  counts only its own leg.  ``chain_factor_residual`` is the largest residual
+  measured when the IMEX chain factor was built, ``None`` where no factor was
+  built or the residual is not finite.  ``status`` is ``"uncertified"`` when
+  that residual is not finite or above its gate, ``"ok"`` otherwise.  The gate
+  is ``CHAIN_RESIDUAL_GATE`` (1e-6) in float64 and
+  ``CHAIN_RESIDUAL_GATE_FLOAT32`` (1e-2) in float32: a float32 run accepts the
+  factor up to 5e-2, its round-off alone leaves 3e-4 to 5.5e-3 on the shipped
+  decks, and a structural error leaves 2.6e-2 or more.  The three also appear as attributes of the NetCDF
+  ``Diagnostics`` group and in ``*.summary.json``.
 
 The time scans carry ``ImplicitSolveStats``, four scalars, through
 ``lax.scan`` and ``fori_loop``; no host callback runs inside a traced scan.
