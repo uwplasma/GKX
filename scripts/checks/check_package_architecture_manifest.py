@@ -787,7 +787,6 @@ def _role_and_action(rel: Path) -> tuple[str, str, str]:
     parts = rel.parts
     name = rel.name
     stem = rel.stem
-    path = rel.as_posix()
 
     if parts[0] == "src" and len(parts) > 2 and parts[1] == "gkx":
         domain = parts[2] if len(parts) > 3 else "root"
@@ -928,10 +927,7 @@ def _role_and_action(rel: Path) -> tuple[str, str, str]:
             )
         return "documentation", "keep-current", "must match promoted claims and layout"
 
-    if parts[0] in {".github", "pyproject.toml", "uv.lock"} or path in {
-        "pyproject.toml",
-        "uv.lock",
-    }:
+    if parts[0] in {".github", "pyproject.toml"}:
         return "project infrastructure", "keep", "release/build/CI infrastructure"
 
     return "repository support", "keep-or-review", "classify during consolidation"

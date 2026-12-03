@@ -704,30 +704,72 @@ electron flux to a wall from a perturbed Maxwellian is then
 :math:`N_m=16`, 0.06% at 256). Reflection keeps the free energy; absorption
 removes it; the :math:`\delta\phi_{sh}` terms inject it, at a rate of order
 :math:`\Gamma_0|e\delta\phi_{sh}/T_e|^2` with :math:`\Gamma_0` the electron
-loss flux. With the background
-at rest the ions carry no Bohm flux :math:`c_s\,\delta n_i`: the sheath current
-keeps the electron :math:`\delta n_e` term of eq. E.23, which a Bohm ion flux
-would cancel (eq. E.26).
+loss flux.
+
+Ions come in with :math:`g = 0`. A Bohm closure, ions leaving at
+:math:`\delta\Gamma_i = c_s'\,\delta n_i` ([Shi17t]_ eq. E.24) so that the
+electron :math:`\delta n_e` term of eq. E.23 cancels (eq. E.26), does not fit
+this background: a Maxwellian at rest has no flow :math:`u_0 = c_s'`, so
+:math:`u_0\,\delta n_i` has no counterpart in the bulk and could only be imposed
+on the incoming nodes. As a reflection :math:`g_{in}(x) = r\,g_{out}(-x)` giving
+an outgoing Maxwellian the flux :math:`c_s'` times the wall density it needs
+:math:`r=-0.61` at :math:`T_i/T_e=0.1`, which drops the ion density at the wall
+to 0.19 of the bulk, so :math:`\delta n_i \ne \delta n_e` there and the
+cancellation fails; against the bulk density it needs :math:`r=-7.3`, which
+injects free energy (:math:`|r|>1`) and drives a wall instability. Both were
+run (derived and measured here, not committed): the first moves the
+sheath-interchange rates below further from eq. E.39, the second grows at a
+:math:`k`-independent rate. The Bohm flux belongs to a flowing, full-:math:`f`
+background, as in the logical-sheath codes [PPBC93]_ [SHSH17]_.
 
 Checks: electrons below the cutoff come back with their number and parallel
-energy (to 1e-4), faster ones leave. Flute modes close their current through
-the sheath: the interchange growth falls from its :math:`k_\parallel = 0`
-value 0.92 to 0.58 and 0.39 at :math:`k_y\rho_s = 1, 0.5`, the trend of the
-sheath-interchange relation [Shi17t]_ eq. E.39 (which gives 0.49 and 0.19), and
-the conducting-wall mode [BRT91]_ (electron temperature gradient, no curvature)
+energy (to 1e-4), faster ones leave. Flute interchange closes its current
+through the sheath and follows the sheath-interchange relation [Shi17t]_ eq.
+E.39, :math:`\gamma^2k_\perp^2\rho_s^2 + \gamma\omega_t - \gamma_I^2k_\perp^2\rho_s^2 = 0`,
+:math:`\omega_t = 2c_s'/L`, where its assumptions hold: Maxwellian electrons at
+the sheath (eq. E.19) and ions too slow to carry current (text above eq. E.32).
+On a line :math:`10\pi` long with :math:`m_i/m_e=1836` and electron collisions
+:math:`\nu_e=100` it grows at 0.553 and 0.253 against 0.606 and 0.250 at
+:math:`k_y\rho_s = 0.5, 0.25`, within 10% for :math:`N_m=8`-32 and
+:math:`N_z=8`-16. Collisionless electrons on a :math:`2\pi` line
+(:math:`m_i/m_e=100`, :math:`\omega_t = 1.06`, above the rate) grow 1.2-2 times
+faster than eq. E.39: their cut distribution is not the Maxwellian of eq. E.23.
+The conducting-wall mode [BRT91]_ (electron temperature gradient, no curvature)
 grows only with the sheath; absorbing walls damp both. These rates converge
 slowly in :math:`N_m` (the cut distribution; 1.58, 1.06, 0.99 at
 :math:`N_m=16, 24, 32` for the conducting-wall mode). Kinetic electrons make
-explicit steps :math:`v_{te}/v_{ti}` shorter, and the electrostatic
-:math:`\omega_H` mode shortens them further at low :math:`k_\perp\rho_s`
-(RK4 needs 0.2 of the streaming limit at :math:`k_y\rho_s = 0.5` and 0.08 at
-0.16). Not a sheath-resolved or full-:math:`f` model: the linear response of
+explicit steps :math:`v_{te}/v_{ti}` shorter, and at low :math:`k_\perp\rho_s`
+an open wall shorter still: it discharges the polarization charge of its last
+cell at :math:`C\sum_s n_sZ_s^2v_{ts}/T_s \big/ (\Delta z\,k_\perp^2\sum_i n_im_i)`
+(Arnoldi: :math:`C=1.05`-1.23 over :math:`m_i/m_e=25`-1836,
+:math:`T_i/T_e=0.03`-3; derived here as the cell-scale analogue of the sheath term of eq. E.39),
+which the CFL bound includes with :math:`C=1.3`, so open decks need no hand-set
+step. Not a sheath-resolved or full-:math:`f` model: the linear response of
 an open flux tube about a floating wall on a Maxwellian background, with its
 loss balanced by an implicit source. No Pastukhov potential, no loss-cone
 modes, no Boltzmann-electron sheath current.
 :func:`gkx.operators.linear.open_boundary.wall_fluxes` gives the particle,
 energy and free-energy flux through each wall (a function of the state, not yet a
 run output).
+
+Absorbing walls at low :math:`k_\perp`. With any number of kinetic species and
+the electrostatic field solve, quasineutrality makes
+:math:`dW/dt = \mathrm{Re}\sum_s T_s\int h_s^*\,\partial_t g_s/F_{0s}`, so the
+streaming part of :math:`dW/dt` is minus the outgoing flux of
+:math:`T|h|^2/2F_0` (derived here): incoming :math:`h = 0` injects nothing.
+On the conducting-wall deck (:math:`a/L_{Te} = 10`) between absorbing walls the
+rightmost eigenvalue of the operator is :math:`-0.141` to :math:`-0.140\,v_{ti}/a`
+from :math:`k_y\rho_s = 0.5` down to 0.02, with or without gradients, for
+:math:`m_i/m_e = 25` to 400 and :math:`N_l = 1` to 4. It is the outflow of the
+slowest ion node: it scales as :math:`1/L` and tends to zero as :math:`N_m`
+grows (:math:`-0.18, -0.14, -0.11` at :math:`N_m = 8, 16, 32`), the continuous
+outflow being algebraic. Zeroing the incoming :math:`g` instead injects
+:math:`T|\chi|^2F_0|v_\parallel|/2` and on this deck grows at 2.5, 9.4 and 41
+at :math:`k_y\rho_s = 0.5, 0.16, 0.02`. The stiff eigenvalue is the wall
+discharge, :math:`\approx -65\,v_{ti}/a\,(k_y\rho_s)^{-2}` below :math:`k_y\rho_s = 0.25` (:math:`N_z = 8`); it bounds
+explicit steps. A time-trace fit of these damped runs can report a positive
+rate (0.35 at :math:`k_y\rho_s = 0.16`, 0.51 at 0.079) from a rising stretch of
+a beat between the damped modes; the run then warns that the fit is not settled.
 
 Open mirror. On the paraxial mirror with walls beyond the throats the line keeps
 the trapped fraction of a midplane launch, :math:`\sqrt{1-B(z)/B_{max}}`
