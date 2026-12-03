@@ -77,7 +77,7 @@ Running tests
 
    JAX_ENABLE_X64=true GKX_X64=1 pytest
 
-``pytest.ini`` sets ``addopts = -q --maxfail=1 --disable-warnings -m "not
+``pyproject.toml`` sets ``addopts = -q --maxfail=1 --disable-warnings -m "not
 slow"``, so a bare ``pytest`` runs everything except tests marked ``slow``.
 CI sets ``JAX_ENABLE_X64=true`` and ``GKX_X64=1`` for every test step except the
 two float32 steps in ``python-floor``; set them locally when reproducing CI.
