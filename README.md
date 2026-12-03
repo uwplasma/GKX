@@ -250,7 +250,16 @@ pytest -n 4
 
 CI requires 95% combined line and branch coverage plus the physics, convergence, comparison,
 differentiability and performance gates ([CONTRIBUTING.md](CONTRIBUTING.md)).
-Cite GKX with [CITATION.cff](CITATION.cff). MIT license; see [LICENSE](LICENSE).
+MIT license; see [LICENSE](LICENSE). To cite GKX:
+
+```bibtex
+@software{gkx,
+  author = {Jorge, Rogerio},
+  title  = {{GKX}: gyrokinetic turbulence and sensitivities in {JAX}},
+  url    = {https://github.com/uwplasma/GKX},
+  year   = {2026}
+}
+```
 
 References: A. M. Dimits et al., Phys. Plasmas 7, 969 (2000);
 N. R. Mandell et al., J. Plasma Phys. (2024), arXiv:2209.06731;
