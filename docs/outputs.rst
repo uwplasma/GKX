@@ -71,7 +71,8 @@ When ``[output].path`` or ``--out`` is a plain prefix such as
 
 - linear point: ``*.summary.json`` and, when available,
   ``*.timeseries.csv`` (``t,signal_real,signal_imag,signal_abs``),
-  ``*.eigenfunction.csv`` (``z,eigen_real,eigen_imag,eigen_abs``), and
+  ``*.eigenfunction.csv`` (``z,eigen_real,eigen_imag,eigen_abs``),
+  ``*.wall_flux.csv`` on an open line (below), and
   ``*.state.npy`` when the final state is requested
 - linear ``ky`` scan: ``*.summary.json`` and ``*.scan.csv``
 - quasilinear diagnostics: ``*.quasilinear.summary.json``,
@@ -83,14 +84,23 @@ When ``[output].path`` or ``--out`` is a plain prefix such as
 A target that already ends in ``.json`` or ``.csv`` is used as that file's
 exact name, and the other sidecars take its stem.
 
-The nonlinear diagnostics CSV contains the base columns
-``t,dt,gamma,omega,Wg,Wphi,Wapar,energy,heat_flux,particle_flux`` plus any
-available species-resolved columns:
+On an open line (``grid.boundary = "open"``) the linear diagnostics record, every
+sample, the particle, energy and free-energy flux out through each wall
+(``RuntimeLinearResult.wall_flux``, shape ``(t, quantity, wall, s, ky, kx)``, wall 0
+at ``z_max``; :func:`gkx.operators.linear.open_boundary.wall_fluxes` times
+:math:`v_{ts}`). These are flux densities at the wall: with the flux-tube particle
+number :math:`N_s = \sum_z n_s\,\Delta z / B`,
+:math:`dN_s/dt = -\sum_\mathrm{walls} \Gamma_s / B_\mathrm{wall}`. ``*.wall_flux.csv``
+holds them at the fitted ``(ky, kx)``; ``q`` is ``zmax`` or ``zmin``, ``i`` the
+species.
 
-- ``heat_flux_s{i}``
-- ``particle_flux_s{i}``
-- ``turbulent_heating``
-- ``turbulent_heating_s{i}``
+.. csv-table:: ``*.wall_flux.csv`` columns
+   :header: "column", "units"
+
+   "``t``", ":math:`a/v_{ti}`"
+   "``particle_q_si``", ":math:`n_s v_{ti}/a`, per unit of :math:`z`"
+   "``energy_q_si``", ":math:`n_s T_s v_{ti}/a`, per unit of :math:`z`"
+   "``free_energy_q_si``", ":math:`\sum |W|^2/2` times :math:`v_{ti}/a`, per unit of :math:`z`"
 
 Nonlinear NetCDF bundle
 -----------------------

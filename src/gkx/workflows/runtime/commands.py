@@ -110,6 +110,12 @@ def _format_fitted_value(value: float, stderr: Any, precision: int) -> str:
     return text
 
 
+def _settled_note(result: Any) -> str:
+    """Mark a fitted rate the half-window probe found unsettled."""
+
+    return " (fit not settled)" if getattr(result, "fit_settled", None) is False else ""
+
+
 def _arg_or_section(args: Any, section: dict[str, Any], name: str, default: Any) -> Any:
     """Return an executable flag override or a TOML section value."""
 
@@ -601,7 +607,7 @@ def run_runtime_linear_command(args: Any) -> int:
         reporter.close()
     gamma_text = _format_fitted_value(res.gamma, getattr(res, "gamma_stderr", None), 6)
     omega_text = _format_fitted_value(res.omega, getattr(res, "omega_stderr", None), 6)
-    print(f"ky={res.ky:.4f} gamma={gamma_text} omega={omega_text}")
+    print(f"ky={res.ky:.4f} gamma={gamma_text} omega={omega_text}{_settled_note(res)}")
     written = _write_linear_runtime_command_outputs(args, cfg, res)
     auto_plot_runtime_outputs(
         "linear",
@@ -918,7 +924,9 @@ def run_linear_case(
     omega_text = _format_fitted_value(
         result.omega, getattr(result, "omega_stderr", None), 8
     )
-    print(f"ky={result.ky:.6f} gamma={gamma_text} omega={omega_text}")
+    print(
+        f"ky={result.ky:.6f} gamma={gamma_text} omega={omega_text}{_settled_note(result)}"
+    )
     return 0
 
 

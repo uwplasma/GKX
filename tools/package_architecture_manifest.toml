@@ -213,7 +213,8 @@ reason = "The explicit and IMEX diagnostic drivers, the state integrators and th
 [[complexity_policy.exceptions]]
 path = "solvers/time_explicit.py"
 # 1701 -> 1703: open lines take the upwind stencil's CFL bound.
-baseline_lines = 1703
+# 1703 -> 1712: open walls with kinetic electrons bound the step by the wall discharge.
+baseline_lines = 1712
 target_lines = 1200
 reason = "The CFL estimate, the one-step kernels and the linear explicit drivers are one integrator; the offcuts had a single consumer."
 
@@ -229,7 +230,8 @@ reason = "One NetCDF schema owner keeps dimensions, geometry, diagnostics, resta
 
 [[complexity_policy.exceptions]]
 path = "artifacts/io.py"
-baseline_lines = 1151
+# 1151 -> 1155: open-line wall-flux sidecar.
+baseline_lines = 1155
 target_lines = 1000
 reason = "One runtime I/O owner keeps summaries, tables, restart packing, and diagnostic reload consistent; reduce repeated serializers without restoring format-specific modules."
 
@@ -403,8 +405,12 @@ recursive = true
 # 64994 -> 64997: refused state_sharding test.
 # 61749 -> 61793: z-constant stationarity and linked zonal-row spectrum test; summed-ky FD step.
 # 64344 -> 64397: linked nonlinear box free-energy conservation test with zonal content.
+# 64955 -> 64982: absorbing walls damp every k_perp (operator spectrum).
+# 64987 -> 65008: sheath interchange against eq. E.39 where it holds; wall-discharge CFL bound test; sheath decks on the controller.
+# 64989 -> 65017: a beat of damped modes is not reported as settled growth.
+# 64989 -> 65026: recorded wall flux against particle conservation, and its CSV sidecar.
 # 64987 -> 65251: DESC and GVEC converters through API stand-ins on an analytic tokamak; refusal tables; cumulative_trapezoid against SciPy; GX ky spectrum.
-baseline = 65361
+baseline = 65484
 target = 35000
 
 [[line_budget_policy.counts]]

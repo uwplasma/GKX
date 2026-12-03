@@ -181,6 +181,8 @@ def wall_closure(cache: Any, species: Any, H: jnp.ndarray, chi: Any) -> tuple:
     """``(reflection, offset)`` of :func:`upwind_dz`: absorbing, or the sheath.
 
     ``chi = Z J_l phi / T`` on ``m = 0`` (``H - G`` there), shaped like ``H[:, :, :1]``.
+    Ions come in with ``g = 0``: a Bohm outflow ``c_s' dn_i`` needs a flowing
+    background, which a Maxwellian at rest does not have (docs, open-boundary).
     """
 
     lam = getattr(cache, "sheath_lambda", None)
