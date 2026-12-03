@@ -3,16 +3,23 @@
 "units": "GX/GKX: v_th = sqrt(T/m), lengths in a; GS2 and stella gamma, omega x sqrt(2), k_y / sqrt(2)",
 "problem": "circular Miller Cyclone (rhoc 0.5, q 1.4, shat 0.8, R/a 2.77778, a/LT 2.49, a/Ln 0.8); W7-X standard configuration (torflux 0.64, alpha 0, GX npol 6, a/LT 3, a/Ln 1)",
 "dof": "parallel points x velocity points of one kinetic species (kinetic electrons: both species); GS2 counts theta x lambda x energy x 2 signs",
-"hardware": "timing.linear and timing.nonlinear, nonlinear.cyclone_ad GKX/GX: NERSC Perlmutter GPU nodes (one AMD EPYC 7763, 64 cores; four NVIDIA A100-SXM4-80GB), one job per node; GKX and GX on one A100, fp32 (GKX also on the EPYC through the JAX CPU backend); GS2 and stella on MPI ranks of the EPYC: 4 ranks for the linear timings, 64 ranks for the nonlinear step rates. timing.linear_scan_grade, timing.linear_single_mode, nonlinear.cyclone_ad bench_t20 and the GS2/stella nonlinear runs: one NVIDIA RTX A4000 shared with other jobs (GKX, GX) and 8 MPI ranks of an Intel Xeon W-2295 shared with other jobs (GS2, stella), November 2026",
+"hardware": "timing.linear and timing.nonlinear, nonlinear.cyclone_ad GKX/GX: NERSC Perlmutter GPU nodes (one AMD EPYC 7763, 64 cores; four NVIDIA A100-SXM4-80GB), one job per node; GKX and GX on one A100, fp32 (GKX also on the EPYC through the JAX CPU backend); GS2 and stella on MPI ranks of the EPYC: 4 ranks for the linear timings, 64 ranks for the nonlinear step rates. linear, em, convergence, timing.linear_scan_grade, timing.linear_single_mode, nonlinear.cyclone_ad bench_t20 and the GS2/stella nonlinear runs (versions, date): one NVIDIA RTX A4000 shared with other jobs (GKX, GX) and 8 MPI ranks of an Intel Xeon W-2295 shared with other jobs (GS2, stella), November 2026",
 "versions": {
+"GKX": "main at c4e33e8b7 (jax 0.12.0.1, solvax 0.35.1)",
+"GX": "bitbucket gyrokinetics/gx 3865a537",
+"GS2": "8.2.1 (4d8c94bc)",
+"stella": "master 2b8e269f with the range-grid neigen fix"
+},
+"date": "2026-11-09/10",
+"timing_basis": "linear: one k_y, t v_ti/a = 60 (GS2/stella same physical time), minimum of 2-3 repeats; GKX warm call (compile excluded) and first call; GX wall time includes start-up, geometry and I/O. nonlinear: GKX and GX measured to t = 400 (GKX warm call and first call, compilation cache off); GS2 and stella: steady cost per step on 64 ranks from runs of 100 and 400 steps, times the step counts of the November runs to t = 400 (GS2 51,200, stella 28,300)",
+"nonlinear_units": "GS2/stella nonlinear: t_GX = t_code/sqrt(2), Q_GX = 2 sqrt(2) Q_code",
+"versions_timing": {
 "GKX": "main at be1a00e31 (jax 0.12.1, CUDA 13 wheels, solvax 0.37.1)",
 "GX": "bitbucket gyrokinetics/gx, built with its Makefile.perlmutter (nvidia 25.5, CUDA 12.9)",
 "GS2": "8.2.1, gfortran (PrgEnv-gnu), cray-fftw, cray-netcdf",
 "stella": "master 8fa139e8 (2026-12-03), gfortran (PrgEnv-gnu); the November runs used 2b8e269f with a range-grid patch"
 },
-"date": "2026-12-03 (Perlmutter timings); 2026-11-09/10 (A4000/Xeon runs)",
-"timing_basis": "linear: one k_y, t v_ti/a = 60 (GS2/stella same physical time), minimum of 2-3 repeats; GKX warm call (compile excluded) and first call; GX wall time includes start-up, geometry and I/O. nonlinear: GKX and GX measured to t = 400 (GKX warm call and first call, compilation cache off); GS2 and stella: steady cost per step on 64 ranks from runs of 100 and 400 steps, times the step counts of the November runs to t = 400 (GS2 51,200, stella 28,300)",
-"nonlinear_units": "GS2/stella nonlinear: t_GX = t_code/sqrt(2), Q_GX = 2 sqrt(2) Q_code"
+"date_timing": "2026-12-03"
 },
 "linear": {
 "cyclone_ad": {
