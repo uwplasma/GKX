@@ -153,6 +153,9 @@ class RuntimeLinearResult(_ResultArtifacts):
     # of a method="implicit" time run. None where no such solve ran.
     eigen_status: EigenSolveStatus | None = None
     implicit_solve: ImplicitSolveSummary | None = None
+    # Open lines: particle, energy and free-energy flux out through each wall per
+    # sample, (t, quantity, wall, s, ky, kx); see gkx.solvers.linear.integrators.
+    wall_flux: np.ndarray | None = None
 
     @staticmethod
     def _artifact_writer(io_module: Any) -> Any:

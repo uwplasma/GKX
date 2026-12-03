@@ -558,6 +558,27 @@ def _write_runtime_linear_timeseries(path: Path, result: Any) -> str | None:
     return str(path)
 
 
+def _write_runtime_linear_wall_flux(base: Path, result: Any) -> str | None:
+    """Open lines: flux out through each wall at the fitted (ky, kx), per sample."""
+
+    flux = getattr(result, "wall_flux", None)
+    if flux is None or result.t is None:
+        return None
+    sel = result.selection
+    flux = np.real(np.asarray(flux)[..., sel.ky_index, sel.kx_index])
+    names = [
+        f"{q}_{wall}_s{s}"
+        for q in ("particle", "energy", "free_energy")
+        for wall in ("zmax", "zmin")
+        for s in range(flux.shape[-1])
+    ]
+    path = Path(f"{base}.wall_flux.csv")
+    _write_csv(
+        path, ["t", *names], [np.asarray(result.t), *flux.reshape(len(flux), -1).T]
+    )
+    return str(path)
+
+
 def _write_runtime_linear_eigenfunction(base: Path, result: Any) -> str | None:
     if result.z is None or result.eigenfunction is None:
         return None
@@ -603,6 +624,9 @@ def _write_runtime_linear_optional_artifacts(
     timeseries = _write_runtime_linear_timeseries(targets.timeseries_path, result)
     if timeseries is not None:
         paths["timeseries"] = timeseries
+    wall_flux = _write_runtime_linear_wall_flux(targets.base, result)
+    if wall_flux is not None:
+        paths["wall_flux"] = wall_flux
     eigenfunction = _write_runtime_linear_eigenfunction(targets.base, result)
     if eigenfunction is not None:
         paths["eigenfunction"] = eigenfunction
