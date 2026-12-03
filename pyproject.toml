@@ -9,7 +9,7 @@ description = "JAX gyrokinetic solver with Hermite-Laguerre velocity space"
 readme = "README.md"
 requires-python = ">=3.10"
 license = "MIT"
-license-files = ["LICENSE", "PROVENANCE.md"]
+license-files = ["LICENSE"]
 authors = [{name = "GKX team"}]
 keywords = ["gyrokinetics", "jax", "plasma-physics", "tokamak", "stellarator", "turbulence"]
 classifiers = [
@@ -111,6 +111,12 @@ gkx = ["data/*.csv", "data/*.json", "data/*.npy", "data/*.npz", "data/*.toml"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+# The default deselection is ``slow``, not ``integration``: deselecting
+# ``integration`` dropped the gyro-moment hierarchy check, the collision
+# free-energy identities and the finite-difference gradient contracts from a bare
+# ``pytest``. ``slow`` is also the filter the wide coverage shards apply, so the
+# local default and the CI package-coverage lane select the same set.
+addopts = '-q --maxfail=1 --disable-warnings -m "not slow"'
 markers = [
   "gpu: tests that require or exercise GPU/device-specific execution paths",
   "integration: broader end-to-end or workflow tests",
