@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+from functools import partial
 from typing import Any
 
+import jax
 import jax.numpy as jnp
 import numpy as np
 
@@ -83,19 +85,9 @@ def linear_rhs_electrostatic_species_hermite_sharded(
     if getattr(params, "_nu_ei", None) is not None:
         raise NotImplementedError("electron_ion requires serial execution")
 
-    import jax
     from jax.sharding import NamedSharding, PartitionSpec
 
-    from gkx.core_velocity import laguerre_gyroaverage_neighbors
     from gkx.operators.linear.params import _as_species_array
-    from gkx.terms.fields import _boltzmann_electrons
-    from gkx.operators.linear.streaming import (
-        abs_z_linked_fft,
-        abs_z_periodic,
-        grad_z_linked_fft,
-        grad_z_periodic,
-        shift_axis,
-    )
 
     arr = jnp.asarray(G)
     if arr.ndim != 6:
@@ -152,6 +144,48 @@ def linear_rhs_electrostatic_species_hermite_sharded(
         raise ValueError(
             "mixed drift routing requires at least two modes per Hermite chunk"
         )
+    return _species_hermite_rhs(
+        jax.device_put(arr, state_sharding),
+        jax.device_put(cache.Jl, jl_sharding),
+        jax.device_put(cache.JlB, jl_sharding),
+        jax.device_put(cache.b, b_sharding),
+        jax.device_put(charge, species_sharding),
+        jax.device_put(density, species_sharding),
+        jax.device_put(tz, species_sharding),
+        jax.device_put(vth, species_sharding),
+        jax.device_put(tprim, species_sharding),
+        jax.device_put(fprim, species_sharding),
+        jax.device_put(nu, species_sharding),
+        cache,
+        params,
+        term_cfg,
+        mesh=mesh,
+        specs=(state_spec, jl_spec, b_spec, species_spec, phi_spec),
+    )
+
+
+# Module level, so repeated eager calls reuse one compiled program per mesh and
+# shapes; cache, params and terms are operands, not constants baked into it.
+@partial(jax.jit, static_argnames=("mesh", "specs"))
+def _species_hermite_rhs(arr, *operands, mesh, specs):
+    from jax.sharding import PartitionSpec
+
+    from gkx.core_velocity import laguerre_gyroaverage_neighbors
+    from gkx.terms.fields import _boltzmann_electrons
+    from gkx.operators.linear.streaming import (
+        abs_z_linked_fft,
+        abs_z_periodic,
+        grad_z_linked_fft,
+        grad_z_periodic,
+        shift_axis,
+    )
+
+    cache, params, term_cfg = operands[-3:]
+    state_spec, jl_spec, b_spec, species_spec, phi_spec = specs
+    real_dtype = jnp.real(arr).dtype
+    nm = int(arr.shape[2])
+    m_chunks = int(mesh.shape["m"])
+    local_m = nm // m_chunks
     lower_pairs = tuple((index, index + 1) for index in range(m_chunks - 1))
     upper_pairs = tuple((index, index - 1) for index in range(1, m_chunks))
 
@@ -167,6 +201,9 @@ def linear_rhs_electrostatic_species_hermite_sharded(
         tprim_s,
         fprim_s,
         nu_s,
+        cache,
+        params,
+        term_cfg,
     ):
         m_start = jax.lax.axis_index("m") * local_m
         global_m = m_start + jnp.arange(local_m, dtype=jnp.int32)
@@ -505,24 +542,14 @@ def linear_rhs_electrostatic_species_hermite_sharded(
             species_spec,
             species_spec,
             species_spec,
+            PartitionSpec(),
+            PartitionSpec(),
+            PartitionSpec(),
         ),
         out_specs=(state_spec, phi_spec),
         axis_names={"species", "m"},
     )
-    # Eager shard_map dispatches op by op, seconds per call; jit compiles once.
-    return jax.jit(mapped)(
-        jax.device_put(arr, state_sharding),
-        jax.device_put(cache.Jl, jl_sharding),
-        jax.device_put(cache.JlB, jl_sharding),
-        jax.device_put(cache.b, b_sharding),
-        jax.device_put(charge, species_sharding),
-        jax.device_put(density, species_sharding),
-        jax.device_put(tz, species_sharding),
-        jax.device_put(vth, species_sharding),
-        jax.device_put(tprim, species_sharding),
-        jax.device_put(fprim, species_sharding),
-        jax.device_put(nu, species_sharding),
-    )
+    return mapped(arr, *operands)
 
 
 def linear_rhs_streaming_velocity_sharded(
