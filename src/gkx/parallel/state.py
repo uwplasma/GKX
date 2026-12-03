@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import dataclasses
 from typing import Any, Iterable
 
 import jax
@@ -158,18 +159,6 @@ def _pad_axis(a: jnp.ndarray, axis: int, pad: int) -> jnp.ndarray:
     return jnp.pad(a, widths, mode="edge")
 
 
-def _pad_factor(fac: tuple, pad: int) -> tuple:
-    dinv, d, lo, up, el, eu = fac
-    return (
-        _pad_axis(dinv, 1, pad),
-        _pad_axis(d, 0, pad),
-        _pad_axis(lo, 1, pad),
-        _pad_axis(up, 1, pad),
-        el,
-        eu,
-    )
-
-
 def _factor_spec(fac: tuple) -> tuple:
     _, _, _, _, el, eu = fac
     return (
@@ -182,39 +171,22 @@ def _factor_spec(fac: tuple) -> tuple:
     )
 
 
-def shard_chain_apply(
-    local_apply: Any, g: Any, x: jnp.ndarray, devices: Any = None
-) -> jnp.ndarray:
-    """Apply ``local_apply`` over decoupled twist-shift chains across ``devices``.
+def shard_chain_apply(local_apply: Any, g: Any, x: jnp.ndarray) -> jnp.ndarray:
+    """Apply ``local_apply`` over decoupled twist-shift chains.
 
-    Without ``devices`` the chains are split only on a multi-process run, where
-    the factors already sit on every device. One process with several GPUs
-    keeps them on one: moving them per call cost 6 to 7 times the one-GPU
-    solve (A100, 144 and 272 chains).
+    A multi-process run splits the chains across the devices of every task,
+    where ``shard_chains_across_tasks`` has left each its share of the factors.
+    One process with several GPUs keeps them on one: moving them per call cost
+    6 to 7 times the one-GPU solve (A100, 144 and 272 chains).
     """
-    force = devices is not None
-    dev_list = list(devices) if force else list(jax.devices())
+    factors = (g.factors, g.bu, g.w, g.cap, g.dr, g.dc)
+    if jax.process_count() == 1:
+        return local_apply(*factors, x)
     n_chains = int(x.shape[0])
-    if not force and (jax.process_count() == 1 or n_chains < len(dev_list)):
-        return local_apply(g.factors, g.bu, g.w, g.cap, g.dr, g.dc, x)
-    pad = (-n_chains) % len(dev_list)
-    mesh = Mesh(np.asarray(dev_list, dtype=object), ("c",))
+    mesh = Mesh(np.asarray(jax.devices(), dtype=object), ("c",))
     rep = NamedSharding(mesh, PartitionSpec())
-    args = (
-        tuple(_pad_factor(f, pad) for f in g.factors),
-        tuple(_pad_axis(b, 0, pad) for b in g.bu),
-        tuple(_pad_axis(wg, 0, pad) for wg in g.w),
-        _pad_axis(g.cap, 0, pad),
-        _pad_axis(g.dr, 0, pad),
-        _pad_axis(g.dc, 0, pad),
-        _pad_axis(x, 0, pad),
-    )
-    args = jax.tree_util.tree_map(
-        lambda a: (
-            jax.lax.with_sharding_constraint(a, rep) if isinstance(a, jax.Array) else a
-        ),
-        args,
-    )
+    pad = (-n_chains) % len(jax.devices())
+    x = jax.lax.with_sharding_constraint(_pad_axis(x, 0, pad), rep)
     in_specs = (
         tuple(_factor_spec(f) for f in g.factors),
         tuple(PartitionSpec("c") for _ in g.bu),
@@ -231,29 +203,67 @@ def shard_chain_apply(
         in_specs=in_specs,
         out_specs=PartitionSpec("c"),
         check_vma=False,
-    )(*args)
+    )(*factors, x)
     out = jax.lax.with_sharding_constraint(out, rep)
     return out[:n_chains]
 
 
-def replicate_for_multiprocess(tree: Any) -> Any:
-    """Promote local arrays to replicated global arrays on multi-process runs."""
+def shard_chains_across_tasks(g: Any) -> Any:
+    """Leave each device of a multi-process run only the chains it solves.
+
+    Every task factors all the chains; each then keeps the slices of its own
+    devices (the chain count padded to a multiple of the device count by
+    repeating the last chain) and drops the rest, so the factors held per GPU
+    fall as ``1/devices`` instead of staying whole. ``u`` stays local: only a
+    refactor reads it. A one-process run returns ``g`` unchanged.
+    """
     if jax.process_count() <= 1:
-        return tree
-    n_dev = jax.device_count()
-    rep = NamedSharding(
-        Mesh(np.asarray(jax.devices(), dtype=object), ("c",)), PartitionSpec()
+        return g
+    mesh = Mesh(np.asarray(jax.devices(), dtype=object), ("c",))
+    n_chains, n_dev = int(g.cap.shape[0]), len(jax.devices())
+    padded = -(-n_chains // n_dev) * n_dev
+
+    def place(a: Any, spec: PartitionSpec | None) -> Any:
+        if a is None:
+            return None
+        sharding = NamedSharding(mesh, spec)
+        axis = next((i for i, s in enumerate(spec) if s == "c"), None)
+        shape = list(a.shape)
+        if axis is not None:
+            shape[axis] = padded
+        parts = []
+        for dev, index in sharding.addressable_devices_indices_map(
+            tuple(shape)
+        ).items():
+            part = a
+            if axis is not None:
+                rows = np.minimum(np.arange(padded)[index[axis]], n_chains - 1)
+                part = jnp.take(a, rows, axis=axis)
+            parts.append(jax.device_put(part, dev))
+        return jax.make_array_from_single_device_arrays(tuple(shape), sharding, parts)
+
+    c = PartitionSpec("c")
+    factors = tuple(
+        tuple(place(a, s) for a, s in zip(f, _factor_spec(f))) for f in g.factors
     )
-    return jax.tree_util.tree_map(
-        lambda a: (
-            jax.make_array_from_process_local_data(rep, np.asarray(a))
-            if isinstance(a, jax.Array)
-            and not isinstance(a, jax.core.Tracer)
-            and a.sharding.num_devices < n_dev
-            else a
-        ),
-        tree,
+    return dataclasses.replace(
+        g,
+        factors=factors,
+        bu=tuple(place(b, c) for b in g.bu),
+        w=tuple(place(w, c) for w in g.w),
+        cap=place(g.cap, c),
+        dr=place(g.dr, c),
+        dc=place(g.dc, c),
     )
+
+
+def gather_chains(a: Any, n_chains: int) -> Any:
+    """The first ``n_chains`` rows of a chain-sharded array, whole on this task."""
+    if a.is_fully_addressable:
+        return a
+    from jax.experimental.multihost_utils import process_allgather
+
+    return jnp.asarray(process_allgather(a, tiled=True)[:n_chains])
 
 
 __all__ = [
