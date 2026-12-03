@@ -58,81 +58,43 @@ and electromagnetic runs.
 
 ### Tokamak turbulence: ITG and ETG
 
-The movie above runs the Cyclone base case [Dimits et al. 2000] at the resolution
-of the GX paper, 192x64x24 and (Nl, Nm) = (4, 8), twice: ion-temperature-gradient
-(ITG) turbulence with Boltzmann electrons, and its electron image (ETG), the same
-deck with the kinetic species' charge reversed and Boltzmann ions (lengths in
-rho_e, times in a/v_te). The linear equations are the same [Jenko et al. 2000];
-only the zonal response differs, since Boltzmann electrons follow phi minus its
-flux-surface average and Boltzmann ions all of phi. Each panel is phi(x, y) at the
-outboard midplane over a third of the binormal box, one frame every 3 time units.
-Both grow the same radially elongated mode. In ITG zonal flows break it into
-eddies; this run is bursty, with a quiet spell dominated by the zonal flow at
-t = 145-175 (an uninterrupted run of the deck shows the same spell) and a burst
-after it, so its mean over t = 100-250, 8.6 +- 4.4, is not converged. ETG keeps
-radial streamers and its flux rises to about 470 in its own gyro-Bohm units by
-t = 230; it is not saturated in this box. With the end damping pinned at 0.1 the
-deck gives Q_i = 6.9 +- 0.2 over t = 80-400, against 6.6 +- 0.3 from GX and
-7.2 +- 0.8 in the GX paper [Mandell et al. 2024]. `python docs/figures/turbulence_movies.py` draws the
-three movies.
+The movie above is the Cyclone base case [Dimits et al. 2000] at the resolution
+of the GX paper, run twice: ion-temperature-gradient (ITG) turbulence with
+Boltzmann electrons, and its electron-scale image (ETG) with Boltzmann ions. Both
+grow the same linear mode [Jenko et al. 2000]. Zonal flows break the ITG mode
+into eddies; ETG keeps radial streamers and does not saturate in this box. The
+ITG heat flux is Q_i = 6.8 +- 0.2 gyro-Bohm units, against 6.6 +- 0.3 from GX
+and 7.2 +- 0.8 in the GX paper [Mandell et al. 2024]
+([validation](docs/validation.rst)).
 
 ### Stellarator turbulence: QA, QH and QI
 
 <img src="docs/_static/stellarator_turbulence.webp" width="760" alt="Animated: ITG on quasi-axisymmetric, quasi-helically symmetric and quasi-isodynamic stellarators from linear growth to saturation; the potential on each flux surface along the simulated line, above the ion heat flux of each">
 
-One deck, [example 04](examples/04_nonlinear_stellarator/case_full.toml) (ITG with
-Boltzmann electrons, a/L_T = 3, a/L_n = 1, s = 0.64, 96x96x48, (Nl, Nm) = (4, 8),
-one poloidal turn), on three equilibria of [examples/vmec](examples/vmec):
-quasi-axisymmetric (Landreman-Paul), quasi-helically symmetric
-(Nuhrenberg-Zille) and quasi-isodynamic (nfp = 3). The non-zonal potential is
-painted on each surface along the simulated line, at most one toroidal turn, the
-binormal box repeated twice around it; the rest of the surface is grey. All three
-grow from noise and saturate by t = 50. Over t = 100-200, Q_i = 8.0 +- 0.4 (QA),
-7.5 +- 0.2 (QH) and 6.2 +- 0.1 (QI) gyro-Bohm units; run to t = 300, the QH and
-QI decks give 7.17 +- 0.10 and 5.33 +- 0.20 ([guidance](docs/guidance.rst)). One
-poloidal turn is a speed choice and growth rates need three, so these runs are
-illustrative.
+One deck, [example 04](examples/04_nonlinear_stellarator/case_full.toml), on
+quasi-axisymmetric, quasi-helically symmetric and quasi-isodynamic equilibria
+from [examples/vmec](examples/vmec). All three saturate by t = 50, at Q_i = 8.0,
+7.5 and 6.2 gyro-Bohm units. These are short runs on one poloidal turn;
+[guidance](docs/guidance.rst) has the converged settings.
 
 ### Mirrors
 
 <img src="docs/_static/mirror_turbulence.webp" width="760" alt="Animated: left, ITG turbulence in a periodic mirror cell, the potential on the flux tube and at the midplane; right, a density pulse in an open mirror cell losing passing ions and electrons to absorbing and to sheath walls; below, the heat flux and the fraction of particles kept">
 
-`geometry.model = "mirror"` builds a paraxial, axisymmetric mirror cell around a
-straight axis from `mirror_ratio`, `z0` (cell length over 2 pi) and `rhoc` (tube
-radius). By default the cell is periodic along the field, one of a closed chain of
-identical mirrors ([geometry](docs/geometry.rst)). At mirror
-ratio 4 and a/L_T = 6 the linear mode peaks where the curvature is unfavourable
-and grows at the rate the interchange estimate k_y sqrt(2 (a/L_T) <c_v>) gives to
-4% for k_y rho_i = 0.05-0.2 (`python examples/15_mirror/run.py`).
+`geometry.model = "mirror"` builds an axisymmetric mirror cell from its mirror
+ratio, length and radius ([geometry](docs/geometry.rst)). The cell is periodic by
+default, one of a closed chain of mirrors: its linear mode grows at the
+interchange rate to 4% ([example 15](examples/15_mirror)), and the left of the
+movie is its turbulence, at an illustrative resolution.
 
-The left of the movie runs that cell nonlinearly
-([`case_nonlinear.toml`](examples/15_mirror/case_nonlinear.toml), 48x48x16,
-(Nl, Nm) = (4, 8), ion collisions at nu = 0.05), the tube radius drawn four times
-larger. Over t = 200-400 the run shown gives Q_i = 12.8 +- 1.5 and
-another realisation of the deck 16.5 +- 1.5; a doubled radial box gives 15 +- 1
-and a halved time step 14 +- 3, but at (Nl, Nm) = (6, 12) the flux is about half
-(10 against 19 over t = 150-300), so the run is illustrative, not converged.
-
-`grid.boundary = "open"` ends the line at two walls instead
-([numerics](docs/numerics.rst)). Absorbing walls take every particle that reaches
-them; `grid.open_wall = "sheath"` adds the linearised conducting sheath, which
-reflects electrons slower than the sheath drop. The background stays a Maxwellian,
-so this is the linear response of an open flux tube, not a confinement
-calculation: there is no ambipolar potential or loss-cone equilibrium. The right
-of the movie is that response
-([`sheath.toml`](examples/18_open_mirror/sheath.toml), mirror ratio 4, kinetic
-ions and electrons at m_i/m_e = 100, (Nl, Nm) = (4, 32)): a density pulse at the
-midplane, k_perp = 0, on a logarithmic clock of its own. Passing
-particles leave within a few transits and trapped ones stay: 0.87 of the ions at
-t = 20, against a trapped fraction of 0.86 from the orbits (0.68 and 0.92 at
-mirror ratio 2 and 8, against 0.70 and 0.93). The sheath also keeps the electrons
-it reflects, 0.95 at t = 1 against 0.96 from the orbits, where absorbing walls
-keep 0.88. The truncated Hermite basis traps only approximately and the electrons
-bounce ten times faster than the ions, so they keep leaking: 0.81 with the sheath
-and 0.70 without at t = 20 (`python examples/18_open_mirror/run.py`).
-Nonlinear runs on an open line are not shown: with Boltzmann electrons, which on
-an open line respond to all of phi, the heat flux in a 32x32 box rose past
-1000 gyro-Bohm units by t = 200 instead of saturating.
+`grid.boundary = "open"` ends the line at two walls. Absorbing walls take every
+particle that reaches them; `grid.open_wall = "sheath"` adds the linearised
+conducting sheath, which reflects slow electrons
+([numerics](docs/numerics.rst)). On the right of the movie a density pulse
+loses its passing particles and keeps the trapped ones: 0.87 of the ions against
+0.86 from the orbits, and 0.95 of the electrons with the sheath against 0.96
+([example 18](examples/18_open_mirror)). The background stays a Maxwellian, so
+this is the linear response of an open flux tube, not a confinement calculation.
 
 `gkx.geometry.from_vmex_mirror` takes a closed field line of a VMEX
 stellarator-mirror hybrid ([example 16](examples/16_mirror_hybrid/run.py)).
