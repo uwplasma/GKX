@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import os
 import sys
 from pathlib import Path
 from typing import Any, Sequence
@@ -691,7 +692,25 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
+def _start_distributed() -> None:
+    """Join the other tasks of an ``srun`` or ``mpirun`` step, one process per GPU.
+
+    A plain ``gkx`` in a batch script is one task whatever ``SLURM_NTASKS``
+    says and starts nothing. ``GKX_DISTRIBUTED=0`` opts out.
+    """
+    env = os.environ
+    tasks = env.get("SLURM_STEP_NUM_TASKS") or env.get("OMPI_COMM_WORLD_SIZE") or "1"
+    if env.get("GKX_DISTRIBUTED") != "0" and tasks.isdecimal() and int(tasks) > 1:
+        import jax
+
+        jax.config.update("jax_cpu_collectives_implementation", "gloo")
+        jax.distributed.initialize()
+        if jax.process_index():  # every task runs the solve; the first reports
+            sys.stdout = open(os.devnull, "w")
+
+
 def main() -> int:
+    _start_distributed()  # before any JAX computation
     argv = extract_set_overrides(sys.argv[1:])
     if not argv or argv == ["--plot"]:
         return run_default_linear_demo(show=bool(argv))

@@ -58,11 +58,15 @@ Diagnosed preparation uses the same backend with ``strict_identity = false``.
 Its fixed-step array interface supports matched model differentiation under the
 prepared topology constraints described in :doc:`api`.
 
-Active physical collisions, sources, fixed-mode restrictions, checkpointing,
-additional state sharding, unequal per-species moment counts and reflectionless
-closures use the ordinary solver with whole-state placement. IMEX policies also
-use that fallback. Status messages identify this placement; it does not establish
-distributed RHS work. Unsupported strategies or axes still raise.
+Active physical collisions when the Hermite axis is split (species-only meshes
+with ``nm_chunks == 1`` support local collisions), sources, fixed-mode
+restrictions, checkpointing, additional state sharding, unequal per-species
+moment counts and reflectionless closures use the ordinary solver with
+whole-state placement. For stiff kinetic-electron runs (``imex-ars3`` /
+``imex-ark3``), ``ChainImplicitLinear`` automatically shards decoupled
+twist-shift chains across all visible devices via ``jax.shard_map`` while
+caching ``B^-1 U`` to avoid a second block-Thomas solve per stage. Status
+messages identify placement; unsupported strategies or axes still raise.
 Adaptive chain IMEX and generic ``imex`` preparation are refused. Changing a
 method or collision model changes the numerical problem and requires its own
 validation.
@@ -90,9 +94,70 @@ physical CPU resources and cannot establish hardware scaling.
 Multiple processes
 ------------------
 
-Initialize JAX distributed execution externally and enter the solve on every
-rank. The selected mesh must contain devices from every initialized process.
-Auto selection balances the participating device count across processes before
+One process per GPU, launched as one ``srun`` or ``mpirun`` step, is how a
+run uses several nodes. ``gkx`` joins the step by itself: when the step has
+more than one task (``SLURM_STEP_NUM_TASKS`` or ``OMPI_COMM_WORLD_SIZE`` above
+1) it calls ``jax.distributed.initialize()`` before any JAX computation, the
+first task prints and writes the outputs, and the others stay silent. A plain
+``gkx`` in a batch script is one task whatever ``SLURM_NTASKS`` says, and runs
+on one process. ``GKX_DISTRIBUTED=0`` opts out. A Python script calls
+``jax.distributed.initialize()`` itself, first, and enters the solve on every
+task.
+
+.. code-block:: bash
+
+   #SBATCH -N 2 --ntasks-per-node=4 --gpus-per-node=4 -C gpu
+   #SBATCH --image=nvcr.io/nvidia/jax:26.10-py3 --module=gpu,nccl-cu13-plugin
+   export XLA_PYTHON_CLIENT_PREALLOCATE=false
+   srun -N 2 -n 8 --gpus-per-node=4 --gpu-bind=none shifter gkx case.toml --out run
+
+Each task takes the GPU whose index is its ``SLURM_LOCALID``, so
+``--gpu-bind=none`` is required. On Perlmutter the ``nccl-cu13-plugin`` Shifter
+module carries the collectives over Slingshot. CPU tasks use Gloo.
+
+What the tasks share today is the kinetic-electron IMEX chain solve
+(``imex-ark3``, ``imex-ars3``): the twist-shift chains are independent, each
+task solves its share, and every task holds the factors. The explicit right-hand
+side still runs whole on every task, unless ``[parallel]`` selects the
+species--Hermite mesh above. Measured on Perlmutter (A100, complex64, example
+05 geometry, uniform (4, 16) moments), time of one chain solve:
+
+.. list-table::
+   :header-rows: 1
+
+   * - Box, chains
+     - main, 1 GPU
+     - 1 GPU
+     - 8 tasks, 2 nodes
+     - stored factors
+   * - 16 x 16 x 48, 144
+     - 7.98 ms
+     - 5.50 ms
+     - 2.33 ms
+     - 1.00 to 1.67 GB
+   * - 16 x 32 x 48, 272
+     - 12.41 ms
+     - 8.87 ms
+     - 2.85 ms
+     - 1.88 to 3.16 GB
+
+The one-GPU gain comes from storing :math:`B^{-1}U`, which replaces the second
+block solve of each stage by a product and costs the extra memory in the last
+column. One process with several GPUs keeps the chains on one of them: moving
+the factors on every call made that 6 to 7 times slower than one GPU. At
+tutorial size a whole run is bound by compilation, and the eight-task run of
+example 05 took as long as the one-GPU run; its energies agree with it to
+:math:`5\times10^{-6}`. Use several tasks when the chain solve dominates the
+step.
+
+On a workstation, XLA already uses the cores through its thread pool, and
+``gkx scan --workers N`` runs independent :math:`k_y` points in N threads or
+processes. ``XLA_FLAGS="--xla_force_host_platform_device_count=N"`` exposes N
+logical CPU devices; they share one thread pool, so they test a mesh and do not
+speed a run up.
+
+The selected mesh must contain devices from every initialized process. Auto
+selection balances the participating device count across processes before
 factoring the species--Hermite mesh. The ``ky`` placement diagnostic accepts
 only one process.
 

@@ -2370,3 +2370,36 @@ def test_cli_split_adaptive_restart_equals_uninterrupted_run(tmp_path: Path) -> 
     files = [Dataset(tmp_path / leg / "run.restart.nc") for leg in ("one", "two")]
     np.testing.assert_array_equal(files[1]["G"][:], files[0]["G"][:])
     np.testing.assert_array_equal(files[1]["dt_next"][:], files[0]["dt_next"][:])
+
+
+def test_cli_distributed_startup_and_rank0_output_guard(monkeypatch) -> None:
+    import jax
+    from gkx.cli import _start_distributed
+    from gkx.workflows.runtime.artifacts import write_command_outputs
+
+    calls: list[int] = []
+    monkeypatch.setattr(jax.distributed, "initialize", lambda: calls.append(1))
+    monkeypatch.setattr(jax.config, "update", lambda *_a: None)
+    # A batch script's own gkx is one task, whatever the allocation holds.
+    monkeypatch.setenv("SLURM_NTASKS", "4")
+    monkeypatch.delenv("SLURM_STEP_NUM_TASKS", raising=False)
+    monkeypatch.delenv("OMPI_COMM_WORLD_SIZE", raising=False)
+    _start_distributed()
+    assert calls == []
+    monkeypatch.setenv("SLURM_STEP_NUM_TASKS", "4")  # srun -n 4
+    monkeypatch.setenv("GKX_DISTRIBUTED", "0")
+    _start_distributed()
+    assert calls == []
+    monkeypatch.delenv("GKX_DISTRIBUTED")
+    _start_distributed()
+    assert calls == [1]
+
+    written: list[object] = []
+    monkeypatch.setattr(jax, "process_index", lambda: 1)
+    got = write_command_outputs(
+        "ignored.out.nc",
+        object(),
+        writer=lambda p, d: written.append((p, d)) or {"out": str(p)},
+        display_keys=("out",),
+    )
+    assert got == {} and written == []
