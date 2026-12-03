@@ -195,6 +195,16 @@ Cyclone run to t = 400; GX takes 47 s and 1610 s on the same GPU. Hardware and
 the timing basis are in [validation](docs/validation.rst), multi-device runs in
 [parallelization](docs/parallelization.rst).
 
+For multi-GPU and multi-node HPC runs (Slurm / NERSC Perlmutter), `gkx`
+auto-initializes `jax.distributed` when `SLURM_NTASKS > 1` or
+`JAX_COORDINATOR_ADDRESS` is set (opt out with `GKX_DISTRIBUTED=0`) and guards
+output writes to rank 0. Set `[time] method = "imex-ars3"` with per-species
+`Nl`/`Nm` for sharded kinetic-electron IMEX chains, launch one process per GPU
+with `JAX_ENABLE_X64=1 GKX_X64=1 XLA_PYTHON_CLIENT_PREALLOCATE=false` and
+`--module=gpu,nccl-cu13-plugin`, or set
+`XLA_FLAGS="--xla_force_host_platform_device_count=N"` on multi-core CPUs; see
+[parallelization](docs/parallelization.rst) for all parameters and limits.
+
 ## Geometry
 
 GKX reads a VMEC, VMEX, DESC or GVEC equilibrium or a GX-style `*.eik.nc`

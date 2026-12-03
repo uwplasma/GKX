@@ -104,9 +104,52 @@ NERSC Perlmutter with 4 GPUs per node and the Slingshot NCCL plugin):
 
 .. code-block:: bash
 
+   export JAX_ENABLE_X64=1 GKX_X64=1 XLA_PYTHON_CLIENT_PREALLOCATE=false
    srun -N 2 -n 8 --gpus-per-node=4 --gpu-bind=none \
      shifter --module=gpu,nccl-cu13-plugin --image=nvcr.io/nvidia/jax:26.10-py3 \
      gkx run case.toml
+
+Key parameters and environment settings for HPC and multi-device runs:
+
+.. list-table::
+   :header-rows: 1
+
+   * - Parameter / Setting
+     - Default
+     - Use for HPC and parallelization
+   * - ``[time] method``
+     - explicit RK / Lawson
+     - Use ``"imex-ars3"`` (or ``"imex-ark3"``) for stiff kinetic electrons; ``ChainImplicitLinear`` caches ``B^-1 U`` and shards twist-shift chains across all visible devices
+   * - ``[[species]] Nl``, ``Nm``
+     - uniform across species
+     - Set smaller ion moment counts than electron moment counts so IMEX block factorizations shrink to each species' active moments
+   * - ``[grid] Ny``
+     - deck-specific
+     - Controls twist-shift chain count; keep ``n_chains >= n_devices`` so all GPUs receive chains (leaving ``jax_default_device`` unpinned)
+   * - ``[time] compact_modes``
+     - ``true``
+     - Keeps only active spectral modes in the step and IMEX chains
+   * - ``[parallel] state_sharding``, ``strict_identity``
+     - off / ``true``
+     - Species--Hermite mesh for supported multi-device runs; disable ``strict_identity`` after qualifying a new mesh
+   * - ``return_state``
+     - ``false``
+     - Keep ``false`` on multi-node runs to avoid gathering the full global state onto every host
+   * - ``GKX_X64=1``, ``JAX_ENABLE_X64=1``
+     - float32 default
+     - Set both for float64 precision across all ranks
+   * - ``XLA_PYTHON_CLIENT_PREALLOCATE=false``
+     - JAX preallocates
+     - Prevents OOM when sharing GPUs or running multi-rank Slurm jobs
+   * - ``GKX_DISTRIBUTED=0``
+     - auto on ``SLURM_NTASKS > 1`` or ``JAX_COORDINATOR_ADDRESS``
+     - Opts out of automatic ``jax.distributed`` bootstrap in ``gkx`` CLI
+   * - ``XLA_FLAGS="--xla_force_host_platform_device_count=N"``
+     - 1 host CPU device
+     - Exposes ``N`` logical host devices on multi-core CPU workstations
+   * - ``--module=gpu,nccl-cu13-plugin``
+     - off in base Shifter
+     - Required on Perlmutter so multi-node NCCL collectives use Slingshot-11 RDMA instead of TCP
 
 For multi-core CPU workstations without GPUs, XLA uses host threads
 automatically; to test or run multi-device sharding across CPU cores, expose
