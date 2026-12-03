@@ -34,10 +34,8 @@ z_max = 3.9269908169872414
 [time]
 damp_ends_rate = 0.0  # open ends are walls, not absorbing layers
 t_max = 1.0  # in a / v_ti: ten electron transits of the cell
-dt = 0.0008  # the electrons stream ten times faster than the ions
-method = "rk4"
+method = "rk4"  # no dt: the CFL controller sets the step from the electron streaming
 sample_stride = 250
-fixed_dt = true
 
 [geometry]
 model = "mirror"
