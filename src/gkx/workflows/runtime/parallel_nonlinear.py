@@ -422,8 +422,7 @@ def _supports_species_hermite_policy(cfg, ctx, policy, *, method, plan):
             if sp.kinetic
         )
         and (
-            plan.mesh_shape[1] == 1
-            or float(ctx.terms.collisions) == 0.0
+            float(ctx.terms.collisions) == 0.0
             or not np.any(np.asarray(ctx.params.nu) != 0.0)
         )
     )

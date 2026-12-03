@@ -2328,14 +2328,24 @@ def test_cli_split_adaptive_restart_equals_uninterrupted_run(tmp_path: Path) -> 
 
 def test_cli_distributed_startup_and_rank0_output_guard(monkeypatch) -> None:
     import jax
-    from gkx.cli import _initialize_distributed_if_needed
+    from gkx.cli import _start_distributed
     from gkx.workflows.runtime.artifacts import write_command_outputs
 
     calls: list[int] = []
-    monkeypatch.setenv("SLURM_NTASKS", "4")
-    monkeypatch.setattr(jax.distributed, "is_initialized", lambda: False, raising=False)
     monkeypatch.setattr(jax.distributed, "initialize", lambda: calls.append(1))
-    _initialize_distributed_if_needed()
+    monkeypatch.setattr(jax.config, "update", lambda *_a: None)
+    # A batch script's own gkx is one task, whatever the allocation holds.
+    monkeypatch.setenv("SLURM_NTASKS", "4")
+    monkeypatch.delenv("SLURM_STEP_NUM_TASKS", raising=False)
+    monkeypatch.delenv("OMPI_COMM_WORLD_SIZE", raising=False)
+    _start_distributed()
+    assert calls == []
+    monkeypatch.setenv("SLURM_STEP_NUM_TASKS", "4")  # srun -n 4
+    monkeypatch.setenv("GKX_DISTRIBUTED", "0")
+    _start_distributed()
+    assert calls == []
+    monkeypatch.delenv("GKX_DISTRIBUTED")
+    _start_distributed()
     assert calls == [1]
 
     written: list[object] = []

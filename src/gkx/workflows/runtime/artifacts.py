@@ -7,6 +7,7 @@ from pathlib import Path
 import time
 from typing import Any, Callable, Mapping, Sequence
 
+import jax
 import numpy as np
 
 from gkx.artifacts.io import (
@@ -75,9 +76,7 @@ def write_command_outputs(
 
     if out_path is None or payload is None:
         return {}
-    import jax
-
-    if jax.process_index() != 0:
+    if jax.process_index() != 0:  # one rank writes
         return {}
     paths = writer(out_path, payload)
     print_saved_paths(paths, display_keys)
@@ -579,7 +578,7 @@ def _write_nonlinear_artifacts_if_requested(
 ) -> dict[str, str]:
     """Write nonlinear artifacts when an output target was requested."""
 
-    if policy.out_path is None:
+    if policy.out_path is None or jax.process_index() != 0:  # one rank writes
         return {}
     return write_runtime_nonlinear_artifacts(policy.out_path, result_effective, cfg)
 

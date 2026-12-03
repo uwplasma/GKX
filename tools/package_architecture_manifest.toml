@@ -189,7 +189,8 @@ reason = "The runtime builds LinearParams and LinearTerms from the deck in one p
 path = "solvers/nonlinear/imex.py"
 # 1966 -> 1967: the host dt probe cuts a full-grid state to the kept block.
 # 1967 -> 1971: rejected steps and chain residual.
-baseline_lines = 1971
+# 1971 -> 1976: the solve docstring keeps its measured refinement numbers beside the cached B^-1 U.
+baseline_lines = 1976
 target_lines = 1200
 reason = "The chain factor, its probes and its solve share one block layout; splitting the mirror blocks out would leave a helper with one consumer."
 
@@ -404,7 +405,8 @@ recursive = true
 # 61749 -> 61793: z-constant stationarity and linked zonal-row spectrum test; summed-ky FD step.
 # 64344 -> 64397: linked nonlinear box free-energy conservation test with zonal content.
 # 65095 -> 65166: IMEX chain sharding, multiprocess replication, and SLURM distributed startup tests.
-baseline = 65166
+# 65166 -> 65176: the startup test covers a batch shell, srun and the opt-out.
+baseline = 65176
 target = 35000
 
 [[line_budget_policy.counts]]

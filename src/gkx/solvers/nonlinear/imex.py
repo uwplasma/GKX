@@ -754,21 +754,21 @@ IMEX_CHAIN_METHODS = frozenset(ARS_TABLEAUX)
 )
 @dataclass(frozen=True)
 class _ChainGroup:
-    ky: tuple
-    kx: tuple
-    factors: Any
-    u: Any
-    bu: Any
-    w: Any
-    cap: jnp.ndarray
-    dr: jnp.ndarray
-    dc: jnp.ndarray
+    ky: tuple  # (chains, L) row indices (tuples: static in the pytree)
+    kx: tuple  # (chains, L) column indices
+    factors: Any  # per species group: (dinv, D, ladder scalars, mirror) of I - gdt S
+    u: Any  # per species group: (chains, s, l, rows_m, N, nf*N), fields -> RHS rows
+    bu: Any  # per species group: (chains, s, l, m, N, nf*N), B^-1 U on every moment
+    w: Any  # per species group: (chains, nf, s, l, cols_m, N), moments -> fields
+    cap: jnp.ndarray  # (chains, nf*N, nf*N): (Dr (I - gamma dt Q B^-1 U) Dc)^-1
+    dr: jnp.ndarray  # (chains, nf*N) row equilibration
+    dc: jnp.ndarray  # (chains, nf*N) column equilibration
 
 
 @partial(
     jax.tree_util.register_dataclass,
     data_fields=["groups", "dt", "on", "cfac"],
-    meta_fields=(
+    meta_fields=[
         "shape",
         "scheme",
         "rows_m",
@@ -777,7 +777,7 @@ class _ChainGroup:
         "spec",
         "dims",
         "collisions",
-    ),
+    ],
 )
 @dataclass(frozen=True)
 class ChainImplicitLinear:
@@ -846,7 +846,12 @@ class ChainImplicitLinear:
         return shard_chain_apply(_local_apply, g, x)
 
     def solve(self, R: jnp.ndarray) -> jnp.ndarray:
-        """``(I - gamma dt L)^{-1} R`` on the chains, with optional refinement."""
+        """``(I - gamma dt L)^{-1} R`` on the chains (identity elsewhere).
+
+        With ``on`` set, one step of iterative refinement (set at build when
+        the check residual exceeds 1e-2; one step takes 3e-2 to 1e-5 and 0.8
+        to 4e-3 at dt 0.2 and 0.8, 32x32, (4, 8), complex64).
+        """
         y = self._solve(R)
         if self.on is None:
             return y

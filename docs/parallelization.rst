@@ -94,66 +94,68 @@ physical CPU resources and cannot establish hardware scaling.
 Multiple processes
 ------------------
 
-The ``gkx`` CLI automatically calls ``jax.distributed.initialize()`` when
-``SLURM_NTASKS > 1`` or ``JAX_COORDINATOR_ADDRESS`` is set, and restricts
-command artifact writes to process 0 so multi-node jobs do not race on shared
-filesystems. For Python scripts, call ``solvax.initialize_distributed()`` (or
-``jax.distributed.initialize()``) before any JAX computation and enter the
-solve on every rank. On multi-node GPU clusters with Slurm (for example,
-NERSC Perlmutter with 4 GPUs per node and the Slingshot NCCL plugin):
+One process per GPU, launched as one ``srun`` or ``mpirun`` step, is how a
+run uses several nodes. ``gkx`` joins the step by itself: when the step has
+more than one task (``SLURM_STEP_NUM_TASKS`` or ``OMPI_COMM_WORLD_SIZE`` above
+1) it calls ``jax.distributed.initialize()`` before any JAX computation, the
+first task prints and writes the outputs, and the others stay silent. A plain
+``gkx`` in a batch script is one task whatever ``SLURM_NTASKS`` says, and runs
+on one process. ``GKX_DISTRIBUTED=0`` opts out. A Python script calls
+``jax.distributed.initialize()`` itself, first, and enters the solve on every
+task.
 
 .. code-block:: bash
 
-   export JAX_ENABLE_X64=1 GKX_X64=1 XLA_PYTHON_CLIENT_PREALLOCATE=false
-   srun -N 2 -n 8 --gpus-per-node=4 --gpu-bind=none \
-     shifter --module=gpu,nccl-cu13-plugin --image=nvcr.io/nvidia/jax:26.10-py3 \
-     gkx run case.toml
+   #SBATCH -N 2 --ntasks-per-node=4 --gpus-per-node=4 -C gpu
+   #SBATCH --image=nvcr.io/nvidia/jax:26.10-py3 --module=gpu,nccl-cu13-plugin
+   export XLA_PYTHON_CLIENT_PREALLOCATE=false
+   srun -N 2 -n 8 --gpus-per-node=4 --gpu-bind=none shifter gkx case.toml --out run
 
-Key parameters and environment settings for HPC and multi-device runs:
+Each task takes the GPU whose index is its ``SLURM_LOCALID``, so
+``--gpu-bind=none`` is required. On Perlmutter the ``nccl-cu13-plugin`` Shifter
+module carries the collectives over Slingshot. CPU tasks use Gloo.
+
+What the tasks share today is the kinetic-electron IMEX chain solve
+(``imex-ark3``, ``imex-ars3``): the twist-shift chains are independent, each
+task solves its share, and every task holds the factors. The explicit right-hand
+side still runs whole on every task, unless ``[parallel]`` selects the
+species--Hermite mesh above. Measured on Perlmutter (A100, complex64, example
+05 geometry, uniform (4, 16) moments), time of one chain solve:
 
 .. list-table::
    :header-rows: 1
 
-   * - Parameter / Setting
-     - Default
-     - Use for HPC and parallelization
-   * - ``[time] method``
-     - explicit RK / Lawson
-     - Use ``"imex-ars3"`` (or ``"imex-ark3"``) for stiff kinetic electrons; ``ChainImplicitLinear`` caches ``B^-1 U`` and shards twist-shift chains across all visible devices
-   * - ``[[species]] Nl``, ``Nm``
-     - uniform across species
-     - Set smaller ion moment counts than electron moment counts so IMEX block factorizations shrink to each species' active moments
-   * - ``[grid] Ny``
-     - deck-specific
-     - Controls twist-shift chain count; keep ``n_chains >= n_devices`` so all GPUs receive chains (leaving ``jax_default_device`` unpinned)
-   * - ``[time] compact_modes``
-     - ``true``
-     - Keeps only active spectral modes in the step and IMEX chains
-   * - ``[parallel] state_sharding``, ``strict_identity``
-     - off / ``true``
-     - Species--Hermite mesh for supported multi-device runs; disable ``strict_identity`` after qualifying a new mesh
-   * - ``return_state``
-     - ``false``
-     - Keep ``false`` on multi-node runs to avoid gathering the full global state onto every host
-   * - ``GKX_X64=1``, ``JAX_ENABLE_X64=1``
-     - float32 default
-     - Set both for float64 precision across all ranks
-   * - ``XLA_PYTHON_CLIENT_PREALLOCATE=false``
-     - JAX preallocates
-     - Prevents OOM when sharing GPUs or running multi-rank Slurm jobs
-   * - ``GKX_DISTRIBUTED=0``
-     - auto on ``SLURM_NTASKS > 1`` or ``JAX_COORDINATOR_ADDRESS``
-     - Opts out of automatic ``jax.distributed`` bootstrap in ``gkx`` CLI
-   * - ``XLA_FLAGS="--xla_force_host_platform_device_count=N"``
-     - 1 host CPU device
-     - Exposes ``N`` logical host devices on multi-core CPU workstations
-   * - ``--module=gpu,nccl-cu13-plugin``
-     - off in base Shifter
-     - Required on Perlmutter so multi-node NCCL collectives use Slingshot-11 RDMA instead of TCP
+   * - Box, chains
+     - main, 1 GPU
+     - 1 GPU
+     - 8 tasks, 2 nodes
+     - stored factors
+   * - 16 x 16 x 48, 144
+     - 7.98 ms
+     - 5.50 ms
+     - 2.33 ms
+     - 1.00 to 1.67 GB
+   * - 16 x 32 x 48, 272
+     - 12.41 ms
+     - 8.87 ms
+     - 2.85 ms
+     - 1.88 to 3.16 GB
 
-For multi-core CPU workstations without GPUs, XLA uses host threads
-automatically; to test or run multi-device sharding across CPU cores, expose
-logical host devices with ``XLA_FLAGS="--xla_force_host_platform_device_count=4"``.
+The one-GPU gain comes from storing :math:`B^{-1}U`, which replaces the second
+block solve of each stage by a product and costs the extra memory in the last
+column. One process with several GPUs keeps the chains on one of them: moving
+the factors on every call made that 6 to 7 times slower than one GPU. At
+tutorial size a whole run is bound by compilation, and the eight-task run of
+example 05 took as long as the one-GPU run; its energies agree with it to
+:math:`5\times10^{-6}`. Use several tasks when the chain solve dominates the
+step.
+
+On a workstation, XLA already uses the cores through its thread pool, and
+``gkx scan --workers N`` runs independent :math:`k_y` points in N threads or
+processes. ``XLA_FLAGS="--xla_force_host_platform_device_count=N"`` exposes N
+logical CPU devices; they share one thread pool, so they test a mesh and do not
+speed a run up.
+
 The selected mesh must contain devices from every initialized process. Auto
 selection balances the participating device count across processes before
 factoring the species--Hermite mesh. The ``ky`` placement diagnostic accepts
