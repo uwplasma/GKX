@@ -1379,18 +1379,17 @@ def warn_if_fixed_dt_exceeds_cfl(
 ) -> float | None:
     """Warn at startup when a fixed linear dt exceeds the explicit CFL estimate.
 
-    The fixed-step linear paths advance the whole physical RHS explicitly (the
-    imex methods only treat damping implicitly), so the explicit-time frequency
-    bound applies to them too. An over-CFL dt overflows the trajectory, and the
-    growth fit then fails loudly; this names the cause before the run starts.
-    A fixed step over ``FIXED_DT_CFL_WARN_RATIO`` times the bound raises.
+    ``imex``/``imex2`` treat only the diagonal damping implicitly, so the explicit
+    bound applies to them; ``implicit`` (backward Euler on the whole linear
+    operator, A-stable) is never warned or refused, but a run without ``dt``
+    still takes the returned step. A fixed step over ``FIXED_DT_CFL_WARN_RATIO``
+    times the bound raises.
     Returns the CFL-stable step, or None when it cannot be bounded. ``measure``
     adds the Arnoldi radius (one cache build) for kinetic-electron decks.
 
     Geometry is conformed to this grid and any failure is swallowed: an
     imported equilibrium carries a closed theta interval one point longer than
-    the grid, which made this hint abort every ``gkx wout.nc --linear`` run. A
-    diagnostic that can stop a working run is worse than no diagnostic.
+    the grid, which made this hint abort every ``gkx wout.nc --linear`` run.
     """
 
     from gkx.config import resolve_cfl_fac
@@ -1412,7 +1411,7 @@ def warn_if_fixed_dt_exceeds_cfl(
     cfl_fac = resolve_cfl_fac(str(tcfg.method), tcfg.cfl_fac)
     dt_stable = cfl_fac * float(tcfg.cfl) / wmax
     ratio = float(tcfg.dt) / dt_stable
-    if ratio > 1.0:
+    if ratio > 1.0 and str(tcfg.method) != "implicit":
         msg = (
             f"requested dt={float(tcfg.dt):.4g} exceeds the estimated CFL-stable "
             f"step {dt_stable:.4g} (max linear frequency {wmax:.4g}, growing as "

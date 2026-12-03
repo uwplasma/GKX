@@ -4001,6 +4001,8 @@ def test_fixed_step_cfl_bound_counts_the_end_absorber():
     )  # fmt: skip
     bound, _ratio, omega = _nonlinear_cfl_margin(cfg, ctx, Nl=KE_NL, Nm=KE_NM)
     assert omega[2] > 600.0
+    imex = cfg.replace(time=replace(cfg.time, method="imex-ars3"))  # streaming implicit
+    assert _nonlinear_cfl_margin(imex, ctx, Nl=KE_NL, Nm=KE_NM)[2][2] == 0.0
     run = cfg.replace(time=replace(cfg.time, dt=bound, t_max=200 * bound))
     out = gkx.solve(run, ky_target=cfg.run.ky, Nl=KE_NL, Nm=KE_NM)
     wg = np.asarray(out.diagnostics.Wg_t)

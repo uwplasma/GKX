@@ -123,6 +123,9 @@ the field response) and :math:`R` the drifts, mirror, drive and collisions.
    * - ``imex``, ``imex2``
      - linear runs with stiff collisions or hypercollisions
      - diagonal damping only; streaming stays explicit
+   * - ``implicit`` (linear)
+     - kinetic electrons at a fixed ``dt`` past the electron-streaming limit
+     - backward Euler, first order in ``dt``; GMRES under the default preconditioner stops converging near 40 times that limit
    * - ``imex-ars3``
      - nonlinear kinetic electrons at 32x32 and up
      - fixed ``dt``, chosen by hand; factor memory and build time
