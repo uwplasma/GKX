@@ -83,7 +83,8 @@ deck = gkx.load(SHEATH)
 walls = {}
 for wall in ("sheath", "absorbing"):
     walls[wall] = gkx.solve(deck.replace(grid=replace(deck.grid, open_wall=wall)))
-    print(f"{wall} walls: gamma = {walls[wall].gamma:.3f} v_ti/a")
+    note = "" if walls[wall].fit_settled else " (fit not settled)"
+    print(f"{wall} walls: gamma = {walls[wall].gamma:.3f} v_ti/a{note}")
 
 # ---- Outputs ----
 OUTPUT.mkdir(parents=True, exist_ok=True)

@@ -582,7 +582,8 @@ def _fit_linear_time_series(
             rho_star=float(np.asarray(ctx.params.rho_star)),
             diagnostic_norm=ctx.cfg.normalization.diagnostic_norm,
         )
-    _status(status_callback, f"fit complete: gamma={gamma:.6f} omega={omega:.6f}")
+    note = " (fit not settled)" if fit_result.fit_settled is False else ""
+    _status(status_callback, f"fit complete: gamma={gamma:.6f} omega={omega:.6f}{note}")
     return RuntimeLinearResult(
         ky=float(ctx.grid.ky[ctx.selection.ky_index]),
         gamma=float(gamma),
