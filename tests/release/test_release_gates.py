@@ -2156,6 +2156,19 @@ def _deck_run_to(relative: str) -> str | None:
     return None if value is None else str(value).strip().lower()
 
 
+def test_deck_step_caps_reach_t_max() -> None:
+    """``[run] steps`` replaces ``t_max`` for ``gkx run`` only: it must reach ``t_max``."""
+
+    from gkx.workflows.runtime.toml import load_runtime_from_toml
+
+    for relative in sorted(set(_shipped_toml_paths()) - set(_NOT_A_GKX_RUNTIME_DECK)):
+        cfg, raw = load_runtime_from_toml(RUN_TO_REPO_ROOT / relative)
+        fixed = cfg.time.fixed_dt or cfg.time.dt_max is None
+        step = cfg.time.dt if fixed else cfg.time.dt_max
+        steps = raw.get("run", {}).get("steps", cfg.time.t_max / step)
+        assert steps * step == pytest.approx(cfg.time.t_max), relative
+
+
 def test_every_shipped_nonlinear_deck_is_covered_by_the_run_to_audit() -> None:
     """No deck reaches the nonlinear runtime without an audited stop policy."""
 

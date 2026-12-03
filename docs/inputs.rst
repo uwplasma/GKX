@@ -819,7 +819,7 @@ rates and departures from the stepper carry a comment (:ref:`common-deck`).
    "``mu_vperp_max``","float","unset","Nodal magnetic-moment grid with this velocity cutoff instead of Laguerre."
    "``sample_stride``","int","unset","Steps between stored samples; overrides ``[time] sample_stride``."
    "``solver``","str","unset","Linear solver: ``auto``, ``time``, ``krylov``, ``explicit_time``."
-   "``steps``","int","unset","Step count of ``gkx run`` (``--steps``). It replaces ``t_max``: the run stops after ``steps`` steps or at ``steps * dt``, whichever comes first. Unset, the run ends at ``t_max``."
+   "``steps``","int","unset","Step count of ``gkx run`` (``--steps``). It replaces ``t_max``: the run stops after ``steps`` steps or at ``steps * dt``, whichever comes first. The count is per invocation: a restart runs ``steps`` more. Unset, the run ends at ``t_max``."
 
 ``gkx.solve`` and ``gkx.scan`` take ``ky``, ``kx``, ``Nl``, ``Nm`` and ``solver`` from this
 table when the call does not pass them; an argument passed to the call wins.

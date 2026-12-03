@@ -3974,11 +3974,13 @@ def test_runtime_imex_chunks_share_one_scan_and_end_on_a_short_final_chunk() -> 
     assert short.summary()["rejected_steps"] == 0
 
 
-def test_chunked_nonlinear_run_ends_at_its_step_cap_or_at_t_max() -> None:
+def test_chunked_nonlinear_run_ends_at_its_step_cap_or_at_t_max(monkeypatch) -> None:
     # A capped adaptive run counts its horizon as steps * dt, but its CFL steps are
     # shorter: the budget ran out first and the next chunk, given no steps, raised
     # "produced no time samples" (the Cyclone deck's stale [run] steps did this
     # from the CLI, which reads it as --steps, at t = 16 of t_max = 400).
+    import gkx.workflows.nonlinear as nonlinear
+
     deck = REPO_ROOT / "benchmarks/cases/cyclone_nonlinear_miller.toml"
     cfg, data = load_runtime_from_toml(deck)
     assert "steps" not in data["run"]  # the CLI would stop short of t_max
@@ -3987,6 +3989,30 @@ def test_chunked_nonlinear_run_ends_at_its_step_cap_or_at_t_max() -> None:
     capped = run_runtime_nonlinear(cfg, Nl=2, Nm=4, steps=6, dt=1.0)
     assert 0.0 < capped.t[-1] < 1.0  # six CFL steps, far short of 6 * dt
     assert run_runtime_nonlinear(cfg, Nl=2, Nm=4).t[-1] == pytest.approx(1.0)
+
+    # A spent budget is not a saturation verdict; a detector stop before the
+    # budget still is. Stand-in detector: saturated once t >= t_sat.
+    def detector(t_sat):
+        return lambda t, q, final: {"saturated": t[-1] >= t_sat, "stop": t[-1] >= t_sat}
+
+    sat_cfg = replace(cfg, time=replace(time, run_to="saturation"))
+    for t_sat, saturated in ((99.0, False), (0.05, True)):
+        monkeypatch.setattr(
+            nonlinear, "_saturation_stop_condition", lambda *a: detector(t_sat)
+        )
+        out = run_runtime_nonlinear(sat_cfg, Nl=2, Nm=4, steps=12, dt=1.0)
+        assert bool(out.saturation["saturated"]) is saturated
+        assert bool(out.t[-1] < 0.1) is saturated  # the 12-step budget reaches t ~ 0.4
+    # Progress lines show the detector, but a t_max run never reports its verdict.
+    monkeypatch.undo()
+    monkeypatch.setattr(nonlinear, "_saturation_check", lambda *a: detector(0.0))
+    status = type(
+        "Status", (), {"__call__": lambda *a: None, "update": lambda *a: None}
+    )
+    out = run_runtime_nonlinear(
+        cfg, Nl=2, Nm=4, steps=12, dt=1.0, status_callback=status()
+    )
+    assert out.saturation is None and out.t[-1] > 0.1
 
 
 def test_chain_imex_accepted_above_the_float64_gate_is_reported_uncertified(
