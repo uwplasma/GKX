@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import sys
 from importlib import import_module
 from types import SimpleNamespace
 
@@ -1226,6 +1227,56 @@ def test_shard_map_nonlinear_run_matches_serial_diagnostics(
         fd = (model_loss(0.20, named) - model_loss(0.10, named)) / 0.10
         assert abs(float(model_gradients[1][1])) > 0
         np.testing.assert_allclose(model_gradients[1][1], fd, rtol=1e-3, atol=1e-10)
+
+
+@pytest.mark.parametrize("axis", [None, "species_hermite"])
+def test_a_chunked_run_compiles_one_chunk_scan(axis: str | None) -> None:
+    """Three chunks and a short last one run a single compiled scan.
+
+    The short chunk used to compile a scan of its own length and, on the mesh,
+    the second chunk compiled again for its sharded input. Lowerings inside
+    ``run_keyed`` (the scan's entry) are counted, which a persistent-cache hit
+    cannot hide. The serial chunked run is checked against one scan in
+    ``test_runtime_chunk_policy_preserves_state_and_fresh_physical_samples``;
+    the mesh run is checked against the serial one here.
+    """
+
+    cfg = _live_cfg()
+    cfg = replace(
+        cfg,
+        grid=replace(cfg.grid, Nz=8),
+        time=replace(cfg.time, fixed_dt=True, run_to="t_max", chunk_steps=3),
+    )
+    options = {**_RUN_KWARGS, "Nl": 2, "dt": 0.0125, "steps": 11, "return_state": True}
+    if axis is not None:
+        _require_devices(2)
+        serial = run_runtime_nonlinear(cfg, **options)
+        parallel = RuntimeParallelConfig(
+            strategy="shard_map", axis=axis, num_devices=2, strict_identity=False
+        )
+        cfg = replace(cfg, parallel=parallel)
+    lowered: list[str] = []
+    counting = [True]
+
+    def listen(event: str, _duration: float, **_kwargs: object) -> None:
+        frame = sys._getframe()
+        while frame is not None and frame.f_code.co_name != "run_keyed":
+            frame = frame.f_back
+        if counting and frame and event.endswith("jaxpr_to_mlir_module_duration"):
+            lowered.append(event)
+
+    jax.monitoring.register_event_duration_secs_listener(listen)
+    try:
+        chunked = run_runtime_nonlinear(cfg, **options)
+    finally:
+        unregister = getattr(jax.monitoring, "unregister_event_duration_listener", None)
+        if unregister is not None:  # jax < 0.7 has none; the listener then idles
+            unregister(listen)
+        counting.clear()
+    assert len(lowered) == 1
+    np.testing.assert_allclose(chunked.t, 0.0125 * np.arange(1, 12), atol=1.0e-12)
+    if axis is not None:
+        np.testing.assert_allclose(chunked.state, serial.state, rtol=0.0, atol=5.0e-6)
 
 
 def _inject_shard_perturbation(monkeypatch) -> None:
