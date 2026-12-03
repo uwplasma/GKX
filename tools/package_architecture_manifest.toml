@@ -213,7 +213,8 @@ reason = "The explicit and IMEX diagnostic drivers, the state integrators and th
 [[complexity_policy.exceptions]]
 path = "solvers/time_explicit.py"
 # 1701 -> 1703: open lines take the upwind stencil's CFL bound.
-baseline_lines = 1703
+# 1703 -> 1712: open walls with kinetic electrons bound the step by the wall discharge.
+baseline_lines = 1712
 target_lines = 1200
 reason = "The CFL estimate, the one-step kernels and the linear explicit drivers are one integrator; the offcuts had a single consumer."
 
@@ -404,8 +405,10 @@ recursive = true
 # 61749 -> 61793: z-constant stationarity and linked zonal-row spectrum test; summed-ky FD step.
 # 64344 -> 64397: linked nonlinear box free-energy conservation test with zonal content.
 # 64955 -> 64982: absorbing walls damp every k_perp (operator spectrum).
-# 65126 -> 65157: test processes clear JAX's caches above 3 GB resident.
-baseline = 65157
+# 64987 -> 65008: sheath interchange against eq. E.39 where it holds; wall-discharge CFL bound test; sheath decks on the controller.
+# 64989 -> 65017: a beat of damped modes is not reported as settled growth.
+# 65179 -> 65210: test processes clear JAX's caches above 3 GB resident.
+baseline = 65210
 target = 35000
 
 [[line_budget_policy.counts]]

@@ -100,7 +100,7 @@ for nu in NU:
 # ---- Sheath walls: reflected electrons stay too ----
 deck = gkx.load(HERE / "sheath.toml")
 lam = floating_lambda(1.0 / deck.species[1].mass, 1.0)
-e0, _ = solve(deck, t_max=10 * deck.time.dt, sample_stride=1)
+e0, _ = solve(deck, t_max=0.008, sample_stride=1)  # the launch
 electrons = {}
 for wall in ("sheath", "absorbing"):
     walls = deck.replace(grid=replace(deck.grid, open_wall=wall))
