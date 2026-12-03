@@ -411,7 +411,8 @@ recursive = true
 # 64989 -> 65026: recorded wall flux against particle conservation, and its CSV sidecar.
 # 64987 -> 65251: DESC and GVEC converters through API stand-ins on an analytic tokamak; refusal tables; cumulative_trapezoid against SciPy; GX ky spectrum.
 # 65095 -> 65107: implicit fixed step at 20x the electron-streaming limit; IMEX margin.
-baseline = 65496
+# 65496 -> 65517: least-residual GMRES start against the diverging fixed-point sweep.
+baseline = 65517
 target = 35000
 
 [[line_budget_policy.counts]]

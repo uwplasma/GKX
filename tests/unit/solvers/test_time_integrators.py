@@ -1070,17 +1070,13 @@ def test_implicit_scan_carries_unconverged_solves_to_the_host_gate(
         "linear_rhs_cached",
         lambda g, *_args, **_kwargs: (jnp.zeros_like(g), None),
     )
-    # The warm start is x0 = G_in, so r0 = (1 - lambda) b. Three distinct
-    # eigenvalues other than 1 keep all three components: GMRES needs exactly
-    # three iterations, and a budget of two is starved at every precision.
+    # G_in leaves (1 - lambda) b, larger than b, so the start is 0. Three distinct
+    # eigenvalues keep all three components: GMRES needs exactly three
+    # iterations, and a budget of two is starved at every precision.
     diagonal = jnp.repeat(jnp.asarray([2.0, 3.0, 7.0]), 22)[:64]
 
     def run(maxiter: int, tol: float):
         solve_step = implicit_linear._build_implicit_solve_step(
-            cache=None,
-            params=None,
-            terms=None,
-            dt_val=jnp.asarray(0.1),
             size=64,
             shape=(64,),
             matvec=lambda flat: diagonal * flat,

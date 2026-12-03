@@ -291,8 +291,8 @@ load-independent measurement (:ref:`q28-defaults`):
 - Step: a deck that sets ``[time] dt`` keeps ``rk2`` at that step; a deck
   without ``dt`` gets ``rk4`` with the CFL controller. Fixed-step linear paths
   warn when ``dt`` exceeds the CFL estimate and refuse a step over 1.5 times
-  it; ``implicit`` (backward Euler) has no step limit, and its error is first
-  order in ``dt``.
+  it; ``implicit`` (backward Euler) has no step limit, its error is first
+  order in ``dt``, and without ``dt`` it takes the CFL step.
 - Resolution: ``(Nl, Nm) = (12, 24)`` linear, ``(4, 8)`` nonlinear, a
   starting point and not a convergence statement.
 - Nonlinear horizon: diagnosed runs stop at saturation, with ``t_max`` as

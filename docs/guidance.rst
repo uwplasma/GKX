@@ -125,7 +125,7 @@ the field response) and :math:`R` the drifts, mirror, drive and collisions.
      - diagonal damping only; streaming stays explicit
    * - ``implicit`` (linear)
      - kinetic electrons at a fixed ``dt`` past the electron-streaming limit
-     - backward Euler, first order in ``dt``; GMRES under the default preconditioner stops converging near 40 times that limit
+     - backward Euler, first order in ``dt``; without ``dt`` it takes the explicit step. GMRES converges to 20 (kinetic electrons) and 40 (Cyclone) times the explicit step under the default preconditioner, and to 100 times with ``implicit_preconditioner = "hermite-line"`` on kinetic electrons
    * - ``imex-ars3``
      - nonlinear kinetic electrons at 32x32 and up
      - fixed ``dt``, chosen by hand; factor memory and build time
