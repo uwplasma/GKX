@@ -2448,3 +2448,18 @@ def test_chunk_diagnostics_split_across_two_processes_reach_the_host() -> None:
         for i in range(2)
     ]
     assert [p.wait(timeout=120) for p in procs] == [0, 0]
+
+
+def test_chunk_diagnostics_held_by_other_tasks_are_gathered(monkeypatch) -> None:
+    from jax.experimental import multihost_utils
+    from gkx.diagnostics_contract import ResolvedDiagnostics, SimulationDiagnostics
+    from gkx.workflows.runtime.chunks import _chunk_diagnostics_to_host
+
+    class Split:  # a global array of which this task holds a part
+        is_fully_addressable = False
+
+    full = np.arange(8.0)
+    monkeypatch.setattr(multihost_utils, "process_allgather", lambda v, tiled: full)
+    resolved = ResolvedDiagnostics(Wg_lmst=Split())
+    diag = SimulationDiagnostics(*[np.zeros(2)] * 11, resolved=resolved)
+    assert np.array_equal(_chunk_diagnostics_to_host(diag).resolved.Wg_lmst, full)

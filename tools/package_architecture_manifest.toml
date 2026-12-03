@@ -411,8 +411,8 @@ recursive = true
 # 64989 -> 65026: recorded wall flux against particle conservation, and its CSV sidecar.
 # 64987 -> 65251: DESC and GVEC converters through API stand-ins on an analytic tokamak; refusal tables; cumulative_trapezoid against SciPy; GX ky spectrum.
 # 65484 -> 65525: two real processes share one species-Hermite mesh and match the serial run.
-# 65525 -> 65561: chunk diagnostics split across two processes reach the host.
-baseline = 65561
+# 65525 -> 65576: chunk diagnostics split across two processes reach the host (real processes and in-process).
+baseline = 65576
 target = 35000
 
 [[line_budget_policy.counts]]
