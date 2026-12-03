@@ -3575,6 +3575,35 @@ def test_conducting_wall_mode_needs_the_sheath() -> None:
     assert _flute_growth("absorbing", 0.5, tprim_e=10.0) < 0.0
 
 
+def test_absorbing_walls_damp_every_k_perp() -> None:
+    """Rightmost eigenvalue of the linear operator of the conducting-wall deck
+    between absorbing walls: -0.141 to -0.140 at ``k_y rho_s = 0.5`` to 0.02,
+    the same without the gradient (the outflow of the slowest ion node, ``~1/L``).
+    Incoming ``h = 0`` adds only an outgoing ``|h|^2`` flux to ``dW/dt``;
+    incoming ``g = 0`` grows here, faster as ``k`` falls (9.4 at 0.16).
+    """
+
+    Nz, Nm, Nl = 8, 16, 2
+    rates = []
+    for kys, tprim_e in ((0.5, 10.0), (0.02, 10.0), (0.02, 0.0)):
+        params = _ions_and_electrons(False, tprim=jnp.asarray([0.0, tprim_e]))
+        ky = kys / np.sqrt(10.0)
+        grid = build_spectral_grid(
+            GridConfig(Nx=1, Ny=4, Nz=Nz, Ly=2 * np.pi / ky, boundary="open")
+        )
+        cache = build_linear_cache(grid, SlabGeometry(), params, Nl=Nl, Nm=Nm)
+
+        def column(v):
+            G = jnp.zeros((2, Nl, Nm, grid.ky.size, 1, Nz), complex)
+            G = G.at[:, :, :, 1, 0].set(v.reshape(2, Nl, Nm, Nz))
+            dG = linear_rhs_cached(G, cache, params, use_jit=False)[0]
+            return dG[:, :, :, 1, 0].reshape(-1)
+
+        M = jax.jit(jax.vmap(column))(jnp.eye(2 * Nl * Nm * Nz, dtype=complex))
+        rates.append(np.linalg.eigvals(np.asarray(M)).real.max())
+    assert np.allclose(rates, [-0.1414, -0.1403, -0.1403], atol=2e-4), rates
+
+
 def test_sheath_refusals_floating_drop_and_absorbing_wall_fluxes() -> None:
     with pytest.raises(ValueError, match="open_wall"):
         GridConfig(open_wall="logical")
