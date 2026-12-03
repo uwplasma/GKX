@@ -130,25 +130,37 @@ def pytest_collection_modifyitems(config, items) -> None:
 WORKER_RESIDENT_LIMIT = 3 * 2**30
 
 
+_CLEARED_AT = [0]  # resident size just after this process last cleared
+
+
+def _resident() -> int | None:
+    try:
+        with open("/proc/self/statm", encoding="ascii") as statm:
+            return int(statm.read().split()[1]) * os.sysconf("SC_PAGE_SIZE")
+    except (OSError, ValueError, IndexError):
+        return None
+
+
 def pytest_runtest_teardown(item, nextitem) -> None:
     """Clear JAX's caches once this process holds more than the limit.
 
     Reads ``/proc/self/statm``, so it acts on Linux only (CI); elsewhere it is
-    a no-op. ``malloc_trim`` returns the freed heap to the system; without it
-    the resident size stays above the limit and every later test clears again.
-    Tests compile again what they need, from the persistent cache when one is
-    configured.
+    a no-op. ``malloc_trim`` returns the freed heap to the system. When a clear
+    cannot bring the process under the limit (live arrays, fragmentation), the
+    next clear waits for another 1 GB of growth instead of following every test
+    (+38% suite time measured). Tests compile again what they need, from the
+    persistent cache when one is configured.
     """
 
-    try:
-        with open("/proc/self/statm", encoding="ascii") as statm:
-            resident = int(statm.read().split()[1]) * os.sysconf("SC_PAGE_SIZE")
-    except OSError:
+    resident = _resident()
+    if resident is None or resident <= max(
+        WORKER_RESIDENT_LIMIT, _CLEARED_AT[0] + 2**30
+    ):
         return
-    if resident > WORKER_RESIDENT_LIMIT:
-        jax.clear_caches()
-        gc.collect()
-        getattr(ctypes.CDLL(None), "malloc_trim", lambda pad: 0)(0)
+    jax.clear_caches()
+    gc.collect()
+    getattr(ctypes.CDLL(None), "malloc_trim", lambda pad: 0)(0)
+    _CLEARED_AT[0] = _resident() or 0
 
 
 def pytest_report_header(config) -> str:

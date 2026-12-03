@@ -156,9 +156,9 @@ def linear_rhs_electrostatic_species_hermite_sharded(
         jax.device_put(tprim, species_sharding),
         jax.device_put(fprim, species_sharding),
         jax.device_put(nu, species_sharding),
-        cache,
-        params,
-        term_cfg,
+        *jax.device_put(
+            (cache, params, term_cfg), NamedSharding(mesh, PartitionSpec())
+        ),
         mesh=mesh,
         specs=(state_spec, jl_spec, b_spec, species_spec, phi_spec),
     )
