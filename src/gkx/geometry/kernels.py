@@ -151,14 +151,6 @@ def _weighted_centered_difference_1d_l(
     return out.at[1:-1].set(center)
 
 
-def _weighted_centered_difference_1d_r(x: jnp.ndarray, g: jnp.ndarray) -> jnp.ndarray:
-    out = jnp.zeros_like(x)
-    out = out.at[0].set((2.0 * (x[1] - x[0])) / (2.0 * (g[1] - g[0])))
-    out = out.at[-1].set((2.0 * (x[-1] - x[-2])) / (2.0 * (g[-1] - g[-2])))
-    center = _weighted_center_stencil(x[:-2], x[1:-1], x[2:], g[:-2], g[1:-1], g[2:])
-    return out.at[1:-1].set(center)
-
-
 def _weighted_centered_difference_2d_l(
     x: jnp.ndarray, g: jnp.ndarray, *, parity: str
 ) -> jnp.ndarray:
@@ -184,23 +176,6 @@ def _weighted_centered_difference_2d_l(
     return out.at[:, 1:-1].set(center)
 
 
-def _weighted_centered_difference_2d_r(x: jnp.ndarray, g: jnp.ndarray) -> jnp.ndarray:
-    out = jnp.zeros_like(x)
-    out = out.at[0, :].set((2.0 * (x[1, :] - x[0, :])) / (2.0 * (g[1, :] - g[0, :])))
-    out = out.at[-1, :].set(
-        (2.0 * (x[-1, :] - x[-2, :])) / (2.0 * (g[-1, :] - g[-2, :]))
-    )
-    center = _weighted_center_stencil(
-        x[:-2, :],
-        x[1:-1, :],
-        x[2:, :],
-        g[:-2, :],
-        g[1:-1, :],
-        g[2:, :],
-    )
-    return out.at[1:-1, :].set(center)
-
-
 def weighted_centered_difference(
     arr: jnp.ndarray, grid: jnp.ndarray, *, axis: str, parity: str = "e"
 ) -> jnp.ndarray:
@@ -211,23 +186,13 @@ def weighted_centered_difference(
     if x.shape != g.shape:
         raise ValueError("arr and grid must have identical shapes")
 
+    if axis != "l":
+        raise ValueError("the weighted difference runs along the 'l' axis only")
     if x.ndim == 1:
-        if axis == "l":
-            return _weighted_centered_difference_1d_l(x, g, parity=parity)
-        if axis == "r":
-            return _weighted_centered_difference_1d_r(x, g)
-        raise ValueError("axis must be 'l' or 'r'")
-
+        return _weighted_centered_difference_1d_l(x, g, parity=parity)
     if x.ndim != 2:
         raise ValueError("weighted_centered_difference expects 1D or 2D arrays")
-
-    if axis == "l":
-        return _weighted_centered_difference_2d_l(x, g, parity=parity)
-
-    if axis == "r":
-        return _weighted_centered_difference_2d_r(x, g)
-
-    raise ValueError("axis must be 'l' or 'r'")
+    return _weighted_centered_difference_2d_l(x, g, parity=parity)
 
 
 def extend_nperiod_data(
@@ -292,10 +257,9 @@ def derm(arr: np.ndarray, ch: str, par: str = "e") -> np.ndarray:
 def dermv(arr: np.ndarray, brr: np.ndarray, ch: str, par: str = "e") -> np.ndarray:
     """NumPy wrapper around JAX-backed Miller ``dermv``."""
 
-    axis = "l" if ch == "l" else "r"
     return np.asarray(
         weighted_centered_difference(
-            jnp.asarray(arr), jnp.asarray(brr), axis=axis, parity=par
+            jnp.asarray(arr), jnp.asarray(brr), axis=ch, parity=par
         )
     )
 

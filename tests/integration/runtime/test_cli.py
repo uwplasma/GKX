@@ -85,8 +85,6 @@ import gkx.workflows.runtime.warm_start as warm_start
 import json
 import numpy as np
 import pytest
-import os
-import subprocess
 import sys
 import tomllib
 import warnings
@@ -856,6 +854,23 @@ def test_cli_global_plot_titles_gx_data_as_gx(tmp_path: Path) -> None:
         plt.close(fig)
 
 
+def test_gx_ky_spectrum_drops_what_it_cannot_draw() -> None:
+    """Second-half average; heat flux preferred, a size mismatch or no ky > 0 skipped."""
+
+    from gkx.artifacts.foreign_output import _ky_spectrum, _second_half_mask
+
+    t, ky = np.arange(4.0), np.array([0.0, 0.5, 1.0])
+    phi2 = np.tile([9.0, 2.0, 1.0], (4, 1)) * np.arange(1.0, 5.0)[:, None]
+    assert _second_half_mask(np.zeros(0)).size == 0
+    assert _ky_spectrum({"t": t}) is None
+    axis, values, label = _ky_spectrum({"t": t, "ky": ky, "Phi2_kyt": phi2})
+    np.testing.assert_allclose(values, [2.0 * 3.5, 3.5])  # mean of rows 2, 3
+    assert list(axis) == [0.5, 1.0] and "Phi" in label
+    flux = np.ones((4, 1, 2))  # one species, two ky: does not match the ky axis
+    assert _ky_spectrum({"t": t, "ky": ky, "HeatFlux_kyst": flux}) is None
+    assert _ky_spectrum({"t": t, "ky": -ky, "Phi2_kyt": phi2}) is None
+
+
 def test_compilation_cache_defaults_and_opt_outs(tmp_path: Path) -> None:
     import gkx.compilation_cache as cache
 
@@ -1109,14 +1124,13 @@ def test_run_takes_the_deck_as_a_positional(tmp_path, capsys, monkeypatch) -> No
     assert f"Error loading {deck}" in capsys.readouterr().out
 
 
-def test_python_dash_m_gkx_runs_the_cli(tmp_path) -> None:
-    done = subprocess.run(
-        [sys.executable, "-m", "gkx", "validate", str(tmp_path / "absent.toml")],
-        capture_output=True,
-        text=True,
-        env={**os.environ, "PYTHONPATH": str(REPO_ROOT / "src")},
-    )
-    assert done.returncode == 1 and "not runnable" in done.stderr
+def test_python_dash_m_gkx_runs_the_cli(tmp_path, capsys, monkeypatch) -> None:
+    import runpy
+
+    monkeypatch.setattr(sys, "argv", ["gkx", "validate", str(tmp_path / "x.toml")])
+    with pytest.raises(SystemExit) as done:
+        runpy.run_module("gkx", run_name="__main__")
+    assert done.value.code == 1 and "not runnable" in capsys.readouterr().err
 
 
 def test_cli_inspect_describes_a_case_without_running_it(
