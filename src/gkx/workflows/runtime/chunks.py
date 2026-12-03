@@ -204,6 +204,10 @@ def _chunk_diagnostics_to_host(diag: SimulationDiagnostics) -> SimulationDiagnos
     """Move a completed chunk to host so device residency stays bounded."""
 
     def _host(value):
+        if not getattr(value, "is_fully_addressable", True):  # a mesh across tasks
+            from jax.experimental.multihost_utils import process_allgather
+
+            value = process_allgather(value, tiled=True)
         return None if value is None else np.asarray(value)
 
     resolved = diag.resolved
