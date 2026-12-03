@@ -111,8 +111,12 @@ task.
    export XLA_PYTHON_CLIENT_PREALLOCATE=false
    srun -N 2 -n 8 --gpus-per-node=4 --gpu-bind=none shifter gkx case.toml --out run
 
-Each task takes the GPU whose index is its ``SLURM_LOCALID``, so
-``--gpu-bind=none`` is required. On Perlmutter the ``nccl-cu13-plugin`` Shifter
+With every GPU of the node visible (``--gpu-bind=none``) each task takes the
+GPU whose index is its ``SLURM_LOCALID``; with one visible GPU per task
+(``--gpus-per-task=1``) it takes that one and sets ``NCCL_P2P_DISABLE=1`` and
+``NCCL_SHM_DISABLE=1`` unless they are set, because NCCL cannot reach the
+hidden GPUs of the node directly (chain solve 2.94 ms against 2.68 ms with
+``--gpu-bind=none``, 4 tasks, one node). On Perlmutter the ``nccl-cu13-plugin`` Shifter
 module carries the collectives over Slingshot. CPU tasks use Gloo.
 
 What the tasks share today is the kinetic-electron IMEX chain solve
