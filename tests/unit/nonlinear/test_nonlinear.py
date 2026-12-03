@@ -3884,8 +3884,20 @@ def _ke_dense(op, shape, dtype):
     return np.asarray(jax.lax.map(op, eye)).reshape(n, n).T
 
 
-def test_measured_streaming_frequency_is_the_operator_spectral_radius():
+def test_measured_streaming_frequency_is_the_operator_spectral_radius(monkeypatch):
+    """The radius matches a dense eigensolve, and the Krylov basis is not kept on
+    the device: each operator call sees no more state-sized device arrays than
+    the first one (31 would make the startup peak ten times the state)."""
+    import gkx.operators.nonlinear.policies as policies
+
     _, params, cache, shape = _tiny_kinetic_electron_box()
+    held, apply = [], policies._streaming_operator
+
+    def counting(G, **kw):
+        held.append(sum(a.shape == G.shape for a in jax.live_arrays()))
+        return apply(G, **kw)
+
+    monkeypatch.setattr(policies, "_streaming_operator", counting)
     terms = TermConfig(
         **dict.fromkeys(
             "mirror curvature gradb diamagnetic collisions hypercollisions".split(), 0.0
@@ -3901,6 +3913,7 @@ def test_measured_streaming_frequency_is_the_operator_spectral_radius():
     measured = measured_streaming_frequency(params, cache, nl=KE_NL, nm=KE_NM)
     assert measured > 0.0
     np.testing.assert_allclose(measured, radius, rtol=1e-3)
+    assert len(held) == 30 and max(held) == held[0]
 
 
 def test_measured_streaming_frequency_skips_adiabatic_like_decks():

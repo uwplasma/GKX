@@ -288,23 +288,32 @@ def measured_streaming_frequency(
         shape=shape,
     )
     k = _STREAMING_ARNOLDI_STEPS
-    v = jax.random.normal(jax.random.PRNGKey(0), shape).astype(dtype) * keep
-    basis = [v / jnp.linalg.norm(v)]
+    v = np.asarray(jax.random.normal(jax.random.PRNGKey(0), shape).astype(dtype) * keep)
+    # Arnoldi (Saad, Numerical Methods for Large Eigenvalue Problems, 2nd ed.,
+    # 2011, Sec. 6.2) by classical Gram-Schmidt, repeated when the norm falls
+    # below 1/sqrt(2) of its value (Daniel, Gragg, Kaufman & Stewart, Math.
+    # Comp. 30, 772, 1976), as ARPACK does. The k + 1 basis rows stay in host
+    # memory: the device holds only the state being applied, not 31.
+    basis = np.empty((k + 1, v.size), dtype=v.dtype)
+    basis[0] = v.ravel() / np.linalg.norm(v)
     hess = np.zeros((k + 1, k), dtype=complex)
     for j in range(k):
-        w = op(basis[j])
-        for _ in range(2):  # classical Gram-Schmidt with one reorthogonalization
-            for i in range(j + 1):
-                c = complex(jnp.vdot(basis[i], w))
-                hess[i, j] += c
-                w = w - c * basis[i]
-        hess[j + 1, j] = float(jnp.linalg.norm(w))
+        w = np.asarray(op(jnp.asarray(basis[j].reshape(shape)))).ravel()
+        norm = float(np.linalg.norm(w))
+        for _ in range(2):
+            c = np.conj(basis[: j + 1] @ np.conj(w))
+            hess[: j + 1, j] += c
+            w = w - c @ basis[: j + 1]
+            norm, before = float(np.linalg.norm(w)), norm
+            if norm > before / np.sqrt(2.0):
+                break
+        hess[j + 1, j] = norm
         if hess[j + 1, j].real <= 1e-12 * max(
             float(np.abs(hess[: j + 1, j]).max()), 1e-300
         ):
             k = j + 1
             break
-        basis.append(w / hess[j + 1, j])
+        basis[j + 1] = w / hess[j + 1, j].real
     return float(np.max(np.abs(np.linalg.eigvals(hess[:k, :k]))))
 
 
