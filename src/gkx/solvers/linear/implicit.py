@@ -192,6 +192,7 @@ class _ImplicitPreconditionerData:
     sqrt_p_line: jnp.ndarray
     imag: jnp.ndarray
     hyper_kz: jnp.ndarray
+    line_wins: jnp.ndarray
 
 
 @dataclass(frozen=True)
@@ -204,7 +205,8 @@ class _ImplicitSolveOptions:
 
 
 _IMPLICIT_PRECONDITIONER_ALIASES = {
-    "full": frozenset({"auto", "diag", "diagonal", "physics", "block"}),
+    "auto": frozenset({"auto"}),
+    "full": frozenset({"diag", "diagonal", "physics", "block"}),
     "damping": frozenset({"damping", "collisional", "hyper"}),
     "pas": frozenset({"pas", "pas-line", "pas_line"}),
     "pas_coarse": frozenset(
@@ -325,6 +327,11 @@ def _build_implicit_preconditioner_data(
         sqrt_p_line=cache.sqrt_p.reshape(-1).astype(real_dtype),
         imag=imag,
         hyper_kz=jnp.broadcast_to(hyper_kz, (ns, 1, state.shape[2], 1, 1, 1)),
+        # "auto" takes the line when the streaming it adds outweighs the drift
+        # variation along z it averages away; the diagonal keeps the latter.
+        line_wins=jnp.max(jnp.abs(w_stream * vth_b * kpar_b))
+        * math.sqrt(2.0 * state.shape[2])
+        > jnp.max(jnp.abs(diag - jnp.mean(diag, axis=-1, keepdims=True))),
     )
 
 
@@ -595,6 +602,14 @@ def _build_implicit_preconditioner_callable(
     state: _ImplicitState,
     data: _ImplicitPreconditionerData,
 ) -> Callable[[jnp.ndarray], jnp.ndarray]:
+    if canonical == "auto":
+        line, full = (
+            _build_implicit_preconditioner_callable(
+                key, cache=cache, params=params, state=state, data=data
+            )
+            for key in ("hermite_line", "full")
+        )
+        return lambda x_flat: jax.lax.cond(data.line_wins, line, full, x_flat)
     if canonical == "full":
         return lambda x_flat: _apply_factor_preconditioner(
             x_flat, state=state, factor=data.precond_full
@@ -1125,7 +1140,7 @@ def _integrate_linear_implicit_cached(
     sample_stride: int = 1,
     return_solve_stats: bool = False,
 ) -> tuple[Any, ...]:
-    """Implicit linear integrator using GMRES with a diagonal preconditioner.
+    """Implicit linear integrator: GMRES preconditioned per ``implicit_preconditioner``.
 
     Returns ``(G_out, phi_t)``, or ``(G_out, phi_t, stats)`` with
     ``return_solve_stats=True``. The traced scan cannot raise on an unconverged

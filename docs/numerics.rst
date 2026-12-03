@@ -763,10 +763,17 @@ Linear solver options
 
 - Batched ``ky`` scans: ``ky_batch>1`` integrates several ``ky`` at once;
   ``fixed_batch_shape=True`` pads the last batch to avoid recompiling.
-- Implicit preconditioners (``implicit_preconditioner``): ``"auto"``/
+- Implicit preconditioners (``implicit_preconditioner``): ``"auto"``,
   ``"diag"``/``"physics"``/``"block"``, ``"damping"``, ``"pas"``,
   ``"pas-coarse"``, ``"hermite-line"``, ``"hermite-line-coarse"``,
-  ``"identity"``.
+  ``"identity"``. The diagonal inverts collisions and the *z*-local drift;
+  ``"hermite-line"`` inverts streaming exactly but the drift only through its
+  *z*-mean. ``"auto"`` takes the line when
+  :math:`\max v_{th} |k_\parallel| \sqrt{2 N_m} > \max_z |\omega_d - \langle
+  \omega_d\rangle_z|` (both per unit ``dt``) and the diagonal otherwise:
+  kinetic electrons and the mirror cell get the line, ion-scale tokamak runs
+  on a sheared ballooning line the diagonal, where the averaged drift stalls
+  the line at large ``dt``.
 - Shift-invert preconditioners (``KrylovConfig.shift_preconditioner``):
   ``"damping"``; ``"hermite-line"`` (FFT in :math:`z` plus a tridiagonal
   Hermite solve of the diagonal-plus-streaming symbol, :math:`O(n)`);

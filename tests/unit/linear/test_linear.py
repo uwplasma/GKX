@@ -1578,6 +1578,30 @@ def test_implicit_preconditioner_hermite_line_shape_and_finite(cyclone_world):
     assert jnp.all(jnp.isfinite(jnp.imag(y)))
 
 
+@pytest.mark.parametrize(("vth", "expected"), [(1.0, "diag"), (60.0, "hermite-line")])
+def test_implicit_preconditioner_auto_picks_by_streaming_vs_drift_spread(
+    cyclone_world, vth, expected
+):
+    """``auto`` is the diagonal for Cyclone ions (the drift varies along the
+    ballooning line more than ions stream) and the Hermite line at the
+    electron thermal speed sqrt(m_i/m_e) ~ 60 (streaming dominates)."""
+
+    _cfg, grid, geom = cyclone_world(  # example 01's three-turn linked line
+        Nx=1, Ny=8, y0=10.0, ntheta=8, nperiod=2, Lx=62.8, boundary="linked"
+    )
+    params = LinearParams(vth=vth, kpar_scale=float(geom.gradpar()))
+    Nl, Nm = 2, 8
+    cache = build_linear_cache(grid, geom, params, Nl, Nm)
+    dtype = jnp.complex128 if _x64_enabled() else jnp.complex64
+    G0 = jnp.zeros((1, Nl, Nm, grid.ky.size, 1, grid.z.size), dtype=dtype)
+    x = jax.random.normal(jax.random.PRNGKey(0), (G0.size,)).astype(dtype)
+    auto, chosen = (
+        _build_implicit_operator(G0, cache, params, 0.1, LinearTerms(), p)[4](x)
+        for p in ("auto", expected)
+    )
+    np.testing.assert_array_equal(np.asarray(auto), np.asarray(chosen))
+
+
 def test_implicit_preconditioner_linked_hermite_line_coarse_shape_and_finite(
     cyclone_world, only_terms
 ):

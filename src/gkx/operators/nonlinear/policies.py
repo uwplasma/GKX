@@ -772,7 +772,9 @@ def build_nonlinear_imex_operator(
             params,
             dt,
             linear_terms,
-            implicit_preconditioner,
+            # Unset stays diagonal here: the line choice of "auto" is measured
+            # on linear runs only.
+            implicit_preconditioner or "diag",
         )
     )
     return IMEXLinearOperator(
