@@ -139,7 +139,7 @@ def pytest_configure(config) -> None:
     its float32 adjoint against a float64 reference instead.
 
     This cannot go through ``pytest_report_header`` or a warning alone, because
-    ``pytest.ini`` passes ``-q --disable-warnings`` and a plain ``pytest`` run --
+    the pytest ``addopts`` pass ``-q --disable-warnings`` and a plain ``pytest`` run --
     exactly the one a newcomer types -- suppresses both. So it is written
     straight to stderr, and only when something is missing: a correctly
     configured run stays silent. Nothing is skipped or loosened.
