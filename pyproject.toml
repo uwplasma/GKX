@@ -78,6 +78,8 @@ dev = [
   "gmpy2",
   "pandas",
   "Pillow",
+  # tests/release reads the CI workflow with yaml.safe_load.
+  "pyyaml",
   "sphinx",
   "sphinx-rtd-theme",
   "build",
