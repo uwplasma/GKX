@@ -1470,6 +1470,9 @@ def test_check_device_memory_skips_backends_that_report_nothing() -> None:
     assert (
         check_device_memory(NS(memory_analysis=lambda: stats), [reporting], 112) == 100
     )
+    # Another process's device cannot report memory (JAX raises); it is skipped.
+    remote = NS(process_index=1, memory_stats=lambda: 1 / 0)
+    assert check_device_memory(NS(memory_analysis=lambda: stats), [remote]) == 100
 
 
 def _analysis(argument: int = 100, output: int = 50, temp: int = 50):

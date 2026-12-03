@@ -889,11 +889,17 @@ def test_closure_coefficient_matches_the_analytic_form() -> None:
             * math.gamma(order / 2.0)
             / math.gamma((order + 1.0) / 2.0)
         )
-        assert hermite_closure_coefficient(hermite_count) == expected
+        assert hermite_closure_coefficient(hermite_count) == pytest.approx(
+            expected, rel=1e-13
+        )
 
         # Strictly dissipative, and approaching the asymptotic 1 - 1/(4M).
         assert 0.0 < expected < 1.0
         assert abs(expected - (1.0 - 1.0 / (4.0 * order))) < 0.05
+
+    # Past M ~ 340 the Gamma functions overflow a double; their ratio does not.
+    for m in (639, 4095):
+        assert abs(hermite_closure_coefficient(m + 1) - (1 - 1 / (4 * m))) < 1e-5
 
     # The M = 2 member is exactly the Hammett-Perkins three-pole coefficient,
     # which is an independent check on the whole family.

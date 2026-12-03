@@ -542,12 +542,9 @@ def hermite_closure_coefficient(hermite_count: int) -> float:
     order = int(hermite_count) - 1
     if order < 1:
         return 0.0
-    return float(
-        order
-        / math.sqrt(2.0 * (order + 1.0))
-        * math.gamma(order / 2.0)
-        / math.gamma((order + 1.0) / 2.0)
-    )
+    # Gamma ratio through lgamma: math.gamma overflows past M ~ 340.
+    ratio = math.exp(math.lgamma(order / 2.0) - math.lgamma((order + 1.0) / 2.0))
+    return float(order / math.sqrt(2.0 * (order + 1.0)) * ratio)
 
 
 def hermite_closure_profile(
