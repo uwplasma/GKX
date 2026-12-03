@@ -2412,3 +2412,39 @@ def test_species_hermite_mesh_across_two_processes_matches_serial(tmp_path) -> N
     for got in mesh_rows:
         for key in ("t", "Wg", "Wphi", "heat_flux"):
             np.testing.assert_allclose(got[key], serial[key], rtol=1e-4)
+
+
+_HOST_TASK = """
+import jax, numpy as np
+jax.config.update("jax_cpu_collectives_implementation", "gloo")
+jax.distributed.initialize()
+from jax.sharding import Mesh, NamedSharding, PartitionSpec
+from gkx.diagnostics_contract import ResolvedDiagnostics, SimulationDiagnostics
+from gkx.workflows.runtime.chunks import _chunk_diagnostics_to_host
+full = np.arange(16.0).reshape(2, 1, 4, 2)  # (t, s, m, l), split on m like Wg_lmst
+mesh = Mesh(np.asarray(jax.devices()), ("m",))
+spec = NamedSharding(mesh, PartitionSpec(None, None, "m"))
+wg_lm = jax.make_array_from_callback(full.shape, spec, lambda index: full[index])
+diag = SimulationDiagnostics(*[np.zeros(2)] * 11, resolved=ResolvedDiagnostics(Wg_lmst=wg_lm))
+assert np.array_equal(_chunk_diagnostics_to_host(diag).resolved.Wg_lmst, full)
+"""
+
+
+def test_chunk_diagnostics_split_across_two_processes_reach_the_host() -> None:
+    import os
+    import subprocess
+    import sys
+
+    env = {**os.environ, "JAX_PLATFORMS": "cpu", "XLA_FLAGS": ""}
+    env = {k: v for k, v in env.items() if not k.startswith(("SLURM_", "OMPI_"))}
+    step = {"SLURM_JOB_ID": str(30000 + os.getpid() % 20000), "SLURM_NTASKS": "2"}
+    step |= {"SLURM_STEP_NUM_TASKS": "2", "SLURM_STEP_NUM_NODES": "1"}
+    step |= {"SLURM_STEP_NODELIST": "localhost"}
+    procs = [
+        subprocess.Popen(
+            [sys.executable, "-c", _HOST_TASK],
+            env={**env, **step, "SLURM_PROCID": str(i), "SLURM_LOCALID": str(i)},
+        )
+        for i in range(2)
+    ]
+    assert [p.wait(timeout=120) for p in procs] == [0, 0]
