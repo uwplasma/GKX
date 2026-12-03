@@ -2373,12 +2373,18 @@ def test_cli_split_adaptive_restart_equals_uninterrupted_run(tmp_path: Path) -> 
 
 
 def test_cli_distributed_startup_and_rank0_output_guard(monkeypatch) -> None:
+    import os
+
     import jax
     from gkx.cli import _start_distributed
     from gkx.workflows.runtime.artifacts import write_command_outputs
 
-    calls: list[int] = []
-    monkeypatch.setattr(jax.distributed, "initialize", lambda: calls.append(1))
+    calls: list[object] = []
+    monkeypatch.setattr(
+        jax.distributed, "initialize", lambda **kw: calls.append(kw["local_device_ids"])
+    )
+    monkeypatch.setattr(os, "environ", dict(os.environ))  # the NCCL defaults stay here
+    monkeypatch.delenv("CUDA_VISIBLE_DEVICES", raising=False)
     monkeypatch.setattr(jax.config, "update", lambda *_a: None)
     # A batch script's own gkx is one task, whatever the allocation holds.
     monkeypatch.setenv("SLURM_NTASKS", "4")
@@ -2391,8 +2397,18 @@ def test_cli_distributed_startup_and_rank0_output_guard(monkeypatch) -> None:
     _start_distributed()
     assert calls == []
     monkeypatch.delenv("GKX_DISTRIBUTED")
+    _start_distributed()  # every GPU visible: JAX binds task k to SLURM_LOCALID
+    monkeypatch.setenv("CUDA_VISIBLE_DEVICES", "0,1,2,3")
     _start_distributed()
-    assert calls == [1]
+    monkeypatch.delenv("NCCL_P2P_DISABLE", raising=False)
+    monkeypatch.setenv("NCCL_SHM_DISABLE", "0")  # a user's choice stays
+    monkeypatch.setenv("CUDA_VISIBLE_DEVICES", "2")  # srun --gpus-per-task=1
+    _start_distributed()
+    assert calls == [None, None, [0]]
+    assert (os.environ["NCCL_P2P_DISABLE"], os.environ["NCCL_SHM_DISABLE"]) == (
+        "1",
+        "0",
+    )
 
     written: list[object] = []
     monkeypatch.setattr(jax, "process_index", lambda: 1)
