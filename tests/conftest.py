@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import ctypes
+import gc
 import os
 import sys
 from pathlib import Path
@@ -117,6 +119,36 @@ def pytest_collection_modifyitems(config, items) -> None:
             items=[item for item in items if id(item) in dropped]
         )
         items[:] = [item for item in items if id(item) not in dropped]
+
+
+#: Resident size above which a test process drops JAX's compiled programs.
+#: A long-lived pytest-xdist worker otherwise keeps every program it compiled:
+#: three workers of the first wide-coverage group grew past 12 GB on a 4-CPU
+#: Linux host, and 16 GB hosted runners stopped responding mid-group.
+#: Cleared at this size, with the freed heap handed back, a worker peaks near
+#: 4 GB and the group stays under 10 GB.
+WORKER_RESIDENT_LIMIT = 3 * 2**30
+
+
+def pytest_runtest_teardown(item, nextitem) -> None:
+    """Clear JAX's caches once this process holds more than the limit.
+
+    Reads ``/proc/self/statm``, so it acts on Linux only (CI); elsewhere it is
+    a no-op. ``malloc_trim`` returns the freed heap to the system; without it
+    the resident size stays above the limit and every later test clears again.
+    Tests compile again what they need, from the persistent cache when one is
+    configured.
+    """
+
+    try:
+        with open("/proc/self/statm", encoding="ascii") as statm:
+            resident = int(statm.read().split()[1]) * os.sysconf("SC_PAGE_SIZE")
+    except OSError:
+        return
+    if resident > WORKER_RESIDENT_LIMIT:
+        jax.clear_caches()
+        gc.collect()
+        getattr(ctypes.CDLL(None), "malloc_trim", lambda pad: 0)(0)
 
 
 def pytest_report_header(config) -> str:
