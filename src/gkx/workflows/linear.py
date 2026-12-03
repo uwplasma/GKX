@@ -116,6 +116,7 @@ class _LinearTrajectory:
     density_t: Any | None
     t: Any | None = None
     implicit_solve: Any | None = None
+    wall_flux_t: Any | None = None  # open lines: (t, quantity, wall, s, ky, kx)
 
     def as_numpy(self, time_config: Any) -> _LinearTrajectory:
         """Materialize saved diagnostics and infer fixed-step sample times."""
@@ -131,6 +132,9 @@ class _LinearTrajectory:
             density_t=density_t,
             t=np.asarray(times, dtype=float),
             implicit_solve=self.implicit_solve,
+            wall_flux_t=None
+            if self.wall_flux_t is None
+            else np.asarray(self.wall_flux_t),
         )
 
 
@@ -438,6 +442,7 @@ def _integrate_linear_density_path(
         implicit_solve=checked_solve_summary(
             diag, request, label="linear implicit run"
         ),
+        wall_flux_t=diag[3] if len(diag) > 3 and not request else None,  # open lines
     )
 
 
@@ -606,6 +611,7 @@ def _fit_linear_time_series(
         fit_r2=fit_result.fit_r2,
         fit_settled=fit_result.fit_settled,
         implicit_solve=trajectory.implicit_solve,
+        wall_flux=trajectory.wall_flux_t,
     )
 
 
