@@ -30,7 +30,7 @@ backend crash cannot take the suite with it.
 
 ## Know what the test runner is actually doing
 
-Configuration lives in `pytest.ini`, not `pyproject.toml`:
+Configuration lives in `[tool.pytest.ini_options]` in `pyproject.toml`:
 
 ```
 addopts = -q --maxfail=1 --disable-warnings -m "not slow"
