@@ -266,7 +266,7 @@ def _build_implicit_preconditioner_data(
     params: LinearParams,
     state: _ImplicitState,
 ) -> _ImplicitPreconditionerData:
-    refuse_open(cache, "the implicit streaming preconditioner")
+    refuse_open(cache, "the implicit GMRES solve")
     real_dtype = state.real_dtype
     hyper_damp = state.terms.hypercollisions * hypercollision_damping(
         cache, params, real_dtype

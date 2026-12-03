@@ -41,6 +41,7 @@ from solvax import KrylovSolution
 from gkx.solvers.linear.implicit import (
     _build_implicit_operator,
     _implicit_fixed_point_guess,
+    _implicit_gmres_solution,
 )
 from gkx.terms.linear_terms import (
     collision_invariant_rates,
@@ -1789,6 +1790,31 @@ def test_implicit_gmres_start_never_exceeds_the_zero_guess(cyclone_world, only_t
         # Large dt: the start is the best of 0 and G_in, never the grown sweep.
         previous = jnp.linalg.norm(b - matvec(b))
         assert jnp.linalg.norm(r0) <= bound * min(previous, jnp.linalg.norm(b))
+
+
+def test_implicit_solution_on_neutral_modes_and_across_the_start_switch():
+    """A = I (no drive or damping): the previous state is exact and GMRES takes no
+    iteration, also for a zero state. A = 1 + p d: the start switches from the
+    sweeps to 0 between p = 0.07 and 0.1; forward mode stays d/dp (1 + p d)^-1 = -d (1 + p d)^-2."""
+
+    tol = 1e-10 if _x64_enabled() else 1e-5
+    kw = dict(precond_op=lambda v: v, implicit_iters=3, implicit_relax=0.7)
+    kw.update(implicit_tol=tol, implicit_maxiter=40, implicit_restart=20)
+    b = jnp.arange(1.0, 5.0)
+    for rhs in (b, 0 * b):
+        out = _implicit_gmres_solution(rhs, size=4, matvec=lambda x: x, **kw)
+        assert int(out.iterations) == 0 and bool(out.converged)
+        np.testing.assert_array_equal(out.x, rhs)
+    d = jnp.asarray([0.5, 3.0, 9.0, 20.0])
+
+    def solve(p):
+        return _implicit_gmres_solution(
+            b, size=4, matvec=lambda x: x + p * d * x, **kw
+        ).x
+
+    for p in (0.05, 0.1, 0.5):
+        tangent = jax.jvp(solve, (p,), (1.0,))[1]
+        np.testing.assert_allclose(tangent, -d * b / (1 + p * d) ** 2, rtol=1e3 * tol)
 
 
 def test_implicit_standard_and_diagnostic_routes_match(cyclone_world, only_terms):
