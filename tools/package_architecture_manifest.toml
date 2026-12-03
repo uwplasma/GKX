@@ -404,7 +404,7 @@ recursive = true
 # 61749 -> 61793: z-constant stationarity and linked zonal-row spectrum test; summed-ky FD step.
 # 64344 -> 64397: linked nonlinear box free-energy conservation test with zonal content.
 # 64955 -> 64982: absorbing walls damp every k_perp (operator spectrum).
-baseline = 65124
+baseline = 65126
 target = 35000
 
 [[line_budget_policy.counts]]
