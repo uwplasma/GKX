@@ -752,6 +752,25 @@ modes, no Boltzmann-electron sheath current.
 energy and free-energy flux through each wall (a function of the state, not yet a
 run output).
 
+Absorbing walls at low :math:`k_\perp`. With any number of kinetic species and
+the electrostatic field solve, quasineutrality makes
+:math:`dW/dt = \mathrm{Re}\sum_s T_s\int h_s^*\,\partial_t g_s/F_{0s}`, so the
+streaming part of :math:`dW/dt` is minus the outgoing flux of
+:math:`T|h|^2/2F_0` (derived here): incoming :math:`h = 0` injects nothing.
+On the conducting-wall deck (:math:`a/L_{Te} = 10`) between absorbing walls the
+rightmost eigenvalue of the operator is :math:`-0.141` to :math:`-0.140\,v_{ti}/a`
+from :math:`k_y\rho_s = 0.5` down to 0.02, with or without gradients, for
+:math:`m_i/m_e = 25` to 400 and :math:`N_l = 1` to 4. It is the outflow of the
+slowest ion node: it scales as :math:`1/L` and tends to zero as :math:`N_m`
+grows (:math:`-0.18, -0.14, -0.11` at :math:`N_m = 8, 16, 32`), the continuous
+outflow being algebraic. Zeroing the incoming :math:`g` instead injects
+:math:`T|\chi|^2F_0|v_\parallel|/2` and on this deck grows at 2.5, 9.4 and 41
+at :math:`k_y\rho_s = 0.5, 0.16, 0.02`. The stiff eigenvalue is the wall
+discharge, :math:`\approx -65\,v_{ti}/a\,(k_y\rho_s)^{-2}` below :math:`k_y\rho_s = 0.25` (:math:`N_z = 8`); it bounds
+explicit steps. A time-trace fit of these damped runs can report a positive
+rate (0.35 at :math:`k_y\rho_s = 0.16`, 0.51 at 0.079) from a rising stretch of
+a beat between the damped modes; the run then warns that the fit is not settled.
+
 Open mirror. On the paraxial mirror with walls beyond the throats the line keeps
 the trapped fraction of a midplane launch, :math:`\sqrt{1-B(z)/B_{max}}`
 averaged over it: 0.857 at :math:`t=20` against 0.861 from the orbits
