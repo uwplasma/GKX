@@ -104,10 +104,10 @@ on one process. ``GKX_DISTRIBUTED=0`` opts out. A Python script calls
 ``jax.distributed.initialize()`` itself, first, and enters the solve on every
 task.
 
-.. code-block:: bash
+The JAX image has no GKX: install it once into the user base, on a login node,
+with ``shifter --image=nvcr.io/nvidia/jax:26.10-py3 python -m pip install --user gkx``.
 
-   # once, on a login node: the image has JAX but not GKX
-   shifter --image=nvcr.io/nvidia/jax:26.10-py3 python -m pip install --user gkx
+.. code-block:: bash
 
    #SBATCH -N 2 --ntasks-per-node=4 --gpus-per-node=4 -C gpu
    #SBATCH --image=nvcr.io/nvidia/jax:26.10-py3 --module=gpu,nccl-cu13-plugin
@@ -180,9 +180,9 @@ species--Hermite mesh. Time per step:
 That is 1.7 and 2.2 times faster on four GPUs than on one, and 2.0 and 2.7
 times on sixteen. About 62% of the kinetic-electron step is the chain solve, so
 the step cannot run more than 2.6 times faster however many tasks share it;
-the rest (the explicit right-hand side) runs whole on every task. The Hermite mesh needs
-eight or more Hermite moments per GPU: at four per GPU (HSX, (8, 16) on four
-GPUs) the step was 85 ms against 54 ms on one GPU. One process with four GPUs
+the rest (the explicit right-hand side) runs whole on every task. The Hermite
+mesh needs eight or more Hermite moments per GPU: at four per GPU (HSX, (8, 16)
+on four GPUs) the step was 85 ms against 54 ms on one GPU. One process with four GPUs
 and the mesh runs as fast as four tasks (27.3 ms). Peak memory per GPU does not
 fall with the mesh: it is set before the first step by the streaming CFL
 estimate on the whole state (11.1 GB here; the steps hold 1.5 GB per GPU on
