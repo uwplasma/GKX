@@ -374,10 +374,55 @@ step, so the electron-streaming CFL does not apply.
 Turbulence movies
 -----------------
 
-``docs/figures/turbulence_movies.py`` draws the README movies from two runs, a
-Miller Cyclone deck and the example 04 stellarator deck. Each run advances in
-legs: after a leg the potential is kept, the state is written as a restart file
-and the next leg starts from it, as in example 12.
+``docs/figures/turbulence_movies.py`` draws the three README movies. Each puts
+runs on one flux tube side by side, one frame every 3 time units:
+
+* tokamak: Cyclone ITG with Boltzmann electrons
+  (``benchmarks/cases/cyclone_nonlinear_miller.toml``) and its ETG image, the
+  same deck with the kinetic species' charge reversed and Boltzmann ions;
+* stellarators: the deck of example 04 on the quasi-axisymmetric,
+  quasi-helically symmetric and quasi-isodynamic equilibria of ``examples/vmec``;
+* mirror: the periodic cell of ``examples/15_mirror/case_nonlinear.toml`` beside
+  the open line of ``examples/18_open_mirror/sheath.toml``, a density pulse with
+  absorbing and with sheath walls.
+
+Each nonlinear run advances in legs of one time unit: after a leg two slices of
+the potential are kept, the state is written as a restart file and the next leg
+starts from it, as in example 12.
+
+The runs behind the movies:
+
+* Tokamak, 192x64x24 and ``(Nl, Nm) = (4, 8)``. The panels show the potential at
+  the outboard midplane over a third of the binormal box; ETG lengths are in
+  ``rho_e`` and times in ``a/v_te``. Boltzmann electrons follow the potential
+  minus its flux-surface average and Boltzmann ions all of it, which is the only
+  difference between the two runs. The ITG run shown has a quiet spell
+  dominated by the zonal flow over ``t = 145-175``, which an uninterrupted run
+  of the deck reproduces, and a burst after it; its mean over ``t = 100-250``,
+  ``8.6 +- 4.4``, is not converged. The ETG flux reaches about 470 in its own
+  gyro-Bohm units by ``t = 230`` without saturating.
+* Stellarators, ``a/L_T = 3``, ``a/L_n = 1``, ``s = 0.64``, 96x96x48,
+  ``(4, 8)``, one poloidal turn. The non-zonal potential is drawn on each
+  surface along the simulated line, at most one toroidal turn. Over
+  ``t = 100-200``, ``Q_i = 8.0 +- 0.4`` (QA), ``7.5 +- 0.2`` (QH) and
+  ``6.2 +- 0.1`` (QI); run to ``t = 300`` the QH and QI decks give
+  ``7.17 +- 0.10`` and ``5.33 +- 0.20``. Growth rates need three poloidal
+  turns, so these runs are illustrative.
+* Mirror cell, 48x48x16, ``(4, 8)``, ion collisions at ``nu = 0.05``, the tube
+  radius drawn four times larger. Over ``t = 200-400`` the run shown gives
+  ``Q_i = 12.8 +- 1.5`` and another realisation ``16.5 +- 1.5``; a doubled
+  radial box gives ``15 +- 1`` and a halved time step ``14 +- 3``, but at
+  ``(6, 12)`` the flux is about half, so the run is not converged.
+* Open mirror line, mirror ratio 4, kinetic ions and electrons at
+  ``m_i/m_e = 100``, ``(4, 32)``, ``k_perp = 0``, on a logarithmic clock. The
+  ions keep 0.87 at ``t = 20`` against a trapped fraction of 0.86 (0.68 and
+  0.92 at mirror ratio 2 and 8, against 0.70 and 0.93). With the sheath the
+  electrons keep 0.95 at ``t = 1`` against 0.96 from the orbits, and 0.88 with
+  absorbing walls. The truncated Hermite basis traps only approximately, so the
+  electrons keep leaking: 0.81 with the sheath and 0.70 without at ``t = 20``.
+  A nonlinear run on the open line with Boltzmann electrons, which there
+  respond to all of the potential, does not saturate (the heat flux passes 1000
+  gyro-Bohm units by ``t = 200`` in a 32x32 box) and is not shown.
 
 Geometry generation workflows
 -----------------------------
