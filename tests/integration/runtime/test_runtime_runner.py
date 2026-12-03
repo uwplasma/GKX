@@ -3974,6 +3974,21 @@ def test_runtime_imex_chunks_share_one_scan_and_end_on_a_short_final_chunk() -> 
     assert short.summary()["rejected_steps"] == 0
 
 
+def test_chunked_nonlinear_run_ends_at_its_step_cap_or_at_t_max() -> None:
+    # A capped adaptive run counts its horizon as steps * dt, but its CFL steps are
+    # shorter: the budget ran out first and the next chunk, given no steps, raised
+    # "produced no time samples" (the Cyclone deck's stale [run] steps did this
+    # from the CLI, which reads it as --steps, at t = 16 of t_max = 400).
+    deck = REPO_ROOT / "benchmarks/cases/cyclone_nonlinear_miller.toml"
+    cfg, data = load_runtime_from_toml(deck)
+    assert "steps" not in data["run"]  # the CLI would stop short of t_max
+    time = replace(cfg.time, t_max=1.0, chunk_steps=4, run_to="t_max")
+    cfg = replace(cfg, grid=replace(cfg.grid, Nx=8, Ny=8, Nz=8, ntheta=8), time=time)
+    capped = run_runtime_nonlinear(cfg, Nl=2, Nm=4, steps=6, dt=1.0)
+    assert 0.0 < capped.t[-1] < 1.0  # six CFL steps, far short of 6 * dt
+    assert run_runtime_nonlinear(cfg, Nl=2, Nm=4).t[-1] == pytest.approx(1.0)
+
+
 def test_chain_imex_accepted_above_the_float64_gate_is_reported_uncertified(
     monkeypatch,
 ) -> None:

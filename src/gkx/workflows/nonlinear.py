@@ -793,15 +793,19 @@ def _run_chunked_diagnostics(
         steps_left -= steps_now
         return t_chunk, diag_chunk, G_next, fields_next
 
-    def loop_stop(t: Any, q: Any, final: bool) -> dict[str, Any]:
-        assert stop_condition is not None
-        # Exhausting the step budget ends the run at the cap.
-        final = final or (step_capped and steps_left <= 0)
-        decision = stop_condition(t, q, final)
-        stop = bool(decision.get("saturated")) or final
-        return {**decision, "stop": stop}
-
     progress = getattr(status, "update", None)
+    # Progress lines report the detector's verdict even when the run is not set
+    # to stop at saturation.
+    monitor = _saturation_check(cfg, ctx.progress) if progress else None
+    check = stop_condition or monitor
+
+    def loop_stop(t: Any, q: Any, final: bool) -> dict[str, Any]:
+        # Exhausting the step budget ends the run, short of step_bound * steps.
+        final = final or (step_capped and steps_left <= 0)
+        decision = {} if check is None else check(t, q, final)
+        saturated = stop_condition is not None and bool(decision.get("saturated"))
+        return {**decision, "stop": saturated or final}
+
     chunk_result = run_adaptive_runtime_chunk_loop(
         integrate_chunk=run_chunk,
         t_max=step_bound * ctx.steps if step_capped else float(cfg.time.t_max),
@@ -815,16 +819,12 @@ def _run_chunked_diagnostics(
         time_offset=0.0 if ctx.progress is None else ctx.progress[0],
         progress_t_max=None if ctx.progress is None else ctx.progress[1],
         progress=progress,
-        # Progress lines report the detector's verdict even when the run is
-        # not set to stop at saturation.
-        monitor=_saturation_check(cfg, ctx.progress)
-        if progress and stop_condition is None
-        else None,
+        monitor=monitor,
         # Opt-in disk spill for runs whose strided diagnostics still outgrow host
         # RAM. Off by default because it trades wall time for peak memory; set
         # GKX_CHUNK_SPILL_DIR to a path to turn it on.
         spill_dir=_chunk_spill_dir(),
-        stop_condition=None if stop_condition is None else loop_stop,
+        stop_condition=loop_stop if step_capped or stop_condition else None,
     )
     diag = chunk_result.diagnostics
     return (
@@ -832,7 +832,7 @@ def _run_chunked_diagnostics(
         diag,
         chunk_result.state,
         chunk_result.fields,
-        chunk_result.stop_decision,
+        chunk_result.stop_decision if stop_condition else None,
     )
 
 

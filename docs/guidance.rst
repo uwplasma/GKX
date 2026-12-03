@@ -1040,10 +1040,10 @@ the layer; the decks that pinned 0.1 leave it unset.
      - +4%
      -
    * - Cyclone Miller, 192x64x24
-     - 6.67 +- 0.11
-     - 6.81 +- 0.19
-     - +2%
-     -
+     - 6.79 +- 0.09
+     - 6.79 +- 0.14
+     - 0%
+     - five seeds, laptop CPU; standard error over seeds, seed-to-seed std 0.2 and 0.3
    * - HSX-like QHS, 96x96x48, ``t = 300``
      - 6.95 +- 0.10
      - 7.17 +- 0.10
