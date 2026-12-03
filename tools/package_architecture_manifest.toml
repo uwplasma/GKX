@@ -412,8 +412,8 @@ recursive = true
 # 64987 -> 65251: DESC and GVEC converters through API stand-ins on an analytic tokamak; refusal tables; cumulative_trapezoid against SciPy; GX ky spectrum.
 # 65484 -> 65525: two real processes share one species-Hermite mesh and match the serial run.
 # 65525 -> 65576: chunk diagnostics split across two processes reach the host (real processes and in-process).
-# 65576 -> 65599: missing, older and failing VMEX/DESC/GVEC imports each get their own error.
-baseline = 65599
+# 65576 -> 65605: missing, older and failing VMEX/DESC/GVEC imports each get their own error.
+baseline = 65605
 target = 35000
 
 [[line_budget_policy.counts]]

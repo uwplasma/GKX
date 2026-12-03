@@ -481,11 +481,12 @@ def test_from_vmex_preserves_geometry_vjp(monkeypatch) -> None:
 
 def test_vmex_adapters_name_the_install_when_vmex_is_absent(monkeypatch) -> None:
     class Missing:  # these imports fail as for modules that are not installed
-        names = {"vmex"}
+        names = {"vmex": "vmex"}  # import -> the module reported missing
 
         def find_spec(self, name, *args):
             if name in self.names:
-                raise ModuleNotFoundError(f"No module named {name!r}", name=name)
+                missing = self.names[name]
+                raise ModuleNotFoundError(f"No module named {missing!r}", name=missing)
 
     for name in [n for n in sys.modules if n == "vmex" or n.startswith("vmex.")]:
         monkeypatch.delitem(sys.modules, name)
@@ -498,11 +499,16 @@ def test_vmex_adapters_name_the_install_when_vmex_is_absent(monkeypatch) -> None
         with pytest.raises(ImportError, match="pip install vmex "):
             call()
     # VMEX present without the adapter modules, as an older release: upgrade.
-    Missing.names = {"vmex.core", "vmex.mirror"}
+    Missing.names = {"vmex.core": "vmex.core", "vmex.mirror": "vmex.mirror"}
     monkeypatch.setitem(sys.modules, "vmex", types.ModuleType("vmex"))
     sys.modules["vmex"].__path__ = []
     for call in calls:
         with pytest.raises(ImportError, match="pip install -U vmex"):
+            call()
+    # A dependency missing inside VMEX is reported as itself.
+    Missing.names = {"vmex.core": "vmex_dep", "vmex.mirror": "vmex_dep"}
+    for call in calls:
+        with pytest.raises(ImportError, match="^No module named 'vmex_dep'$"):
             call()
 
 
