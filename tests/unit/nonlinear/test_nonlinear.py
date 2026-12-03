@@ -39,6 +39,7 @@ from gkx.solvers.nonlinear.diagnostics import (
 )
 from gkx.solvers.nonlinear.transport_window import nonlinear_heat_flux_window
 from gkx.solvers.time_explicit import _linear_frequency_bound
+from solvax import KrylovSolution
 from gkx.terms.config import FieldState
 from gkx.terms.config import TermConfig
 from types import SimpleNamespace
@@ -3148,12 +3149,13 @@ def test_integrate_nonlinear_imex_cached_shape_mismatch_and_zero_nonlinear(
 
     gmres_calls: list[int] = []
     monkeypatch.setattr(
-        "gkx.solvers.nonlinear.imex.gmres",
-        lambda matvec, rhs, **kwargs: SimpleNamespace(
-            x=gmres_calls.append(rhs.size) or rhs,
-            converged=True,
-            residual_norm=jnp.zeros((), dtype=jnp.float32),
-            iterations=jnp.asarray(0, dtype=jnp.int32),
+        "gkx.solvers.linear.implicit.gmres",
+        lambda matvec, rhs, **kwargs: KrylovSolution(
+            gmres_calls.append(rhs.size) or rhs,
+            jnp.zeros((), dtype=jnp.float32),
+            jnp.asarray(0, dtype=jnp.int32),
+            True,
+            None,
         ),
     )
     patch_attrs(

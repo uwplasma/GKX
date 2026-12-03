@@ -568,8 +568,7 @@ def _nonlinear_cfl_margin(
 ) -> tuple[float, float, np.ndarray] | None:
     """Estimate the no-diamagnetic-drive CFL bound of the explicit terms.
 
-    Every IMEX method (``imex`` and the chain methods) steps streaming implicitly;
-    a fixed explicit step adds the measured end absorber.
+    Every IMEX method steps streaming implicitly; a fixed explicit step adds the end absorber.
     """
 
     from gkx.geometry import ensure_flux_tube_geometry_data

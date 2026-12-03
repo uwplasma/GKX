@@ -889,8 +889,11 @@ def _implicit_fixed_point_guess(
     matvec: Callable[[jnp.ndarray], jnp.ndarray],
     implicit_iters: int,
     implicit_relax: float,
+    start: jnp.ndarray | None = None,
 ) -> tuple[jnp.ndarray, jnp.ndarray]:
-    """Return the least-residual start ``x0`` (0, ``b`` or a sweep) and ``b - A x0``.
+    """Return the least-residual start ``x0`` (0, ``start`` or a sweep) and ``b - A x0``.
+
+    ``start`` defaults to ``b``, the previous state of a backward-Euler step.
 
     Sweep k steps ``g_k`` by ``relax`` times its residual ``b - A g_k``; with
     ``A = 1 - dt L`` that scales an eigencomponent by ``1 - relax + relax dt
@@ -912,7 +915,8 @@ def _implicit_fixed_point_guess(
             jnp.where(keep, norm, best_norm),
         )
 
-    carry = (b, jnp.zeros_like(b), b, jnp.linalg.norm(jax.lax.stop_gradient(b)))
+    g0 = b if start is None else start
+    carry = (g0, jnp.zeros_like(b), b, jnp.linalg.norm(jax.lax.stop_gradient(b)))
     sweeps = max(int(implicit_iters), 0) + 1
     _g, best, best_res, _norm = jax.lax.fori_loop(0, sweeps, body, carry)
     return best, best_res
@@ -950,21 +954,26 @@ def _implicit_gmres_solution(
     *,
     size: int,
     matvec: Callable[[jnp.ndarray], jnp.ndarray],
-    precond_op: Callable[[jnp.ndarray], jnp.ndarray],
+    precond_op: Callable[[jnp.ndarray], jnp.ndarray] | None,
     implicit_tol: float,
     implicit_maxiter: int,
     implicit_iters: int,
     implicit_relax: float,
     implicit_restart: int,
+    start: jnp.ndarray | None = None,
 ) -> KrylovSolution:
     """Return SOLVAX's flat solution with its true residual and converged flag.
 
-    The scan routes keep only ``x``: their ``(G, phi_t)`` result has no solver
-    status channel, and a host callback inside the traced scan is not added.
+    ``G_in`` is the right-hand side; nonlinear IMEX passes its previous state as
+    ``start``. The scan routes keep only ``x``: their ``(G, phi_t)`` result has
+    no solver status channel, and a host callback inside the traced scan is not
+    added.
     """
 
     b = G_in.reshape(size)
-    x0, r0 = _implicit_fixed_point_guess(b, matvec, implicit_iters, implicit_relax)
+    x0, r0 = _implicit_fixed_point_guess(
+        b, matvec, implicit_iters, implicit_relax, start
+    )
     restart, max_restarts = _gmres_iteration_budget(implicit_maxiter, implicit_restart)
     # GMRES on A dx = r0 from zero takes the iterates of a start at x0 without
     # re-forming r0; atol keeps the stop at implicit_tol * ||b||.

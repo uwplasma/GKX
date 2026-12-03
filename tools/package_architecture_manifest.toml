@@ -415,7 +415,8 @@ recursive = true
 # 65484 -> 65525: two real processes share one species-Hermite mesh and match the serial run.
 # 65525 -> 65576: chunk diagnostics split across two processes reach the host (real processes and in-process).
 # 65576 -> 65610: merge of main (#606) with the implicit step-limit and GMRES-start tests.
-baseline = 65610
+# 65610 -> 65661: implicit start on neutral modes and across its switch; nonlinear IMEX shares that start.
+baseline = 65661
 target = 35000
 
 [[line_budget_policy.counts]]
