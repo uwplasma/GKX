@@ -186,6 +186,16 @@ jobs:
         with:
           jax-cache: adaptive-eigensolver
 
+      # The QHS and QI wouts wide shard 5 solves and caches (same key); on a miss,
+      # the first run after an input change, those two cases skip with the reason.
+      - name: Restore the QHS and QI wouts
+        uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25  # v5
+        with:
+          path: |
+            examples/vmec/wout_NuhrenbergZille_1988_QHS.nc
+            examples/vmec/wout_nfp3_QI_fixed_resolution_final.nc
+          key: wouts-vmex-0.15.0-${{ hashFiles('examples/vmec/input.NuhrenbergZille_1988_QHS', 'examples/vmec/input.nfp3_QI_fixed_resolution_final') }}
+
       - name: Paired eigenmode and implicit-AD gates
         env:
           JAX_ENABLE_X64: "true"
