@@ -3181,8 +3181,9 @@ def test_missing_optional_package_names_the_extra(
     monkeypatch.setitem(sys.modules, model, None)
     src = tmp_path / "eq"
     src.write_text("x")
-    with pytest.raises(ImportError, match=rf"gkx\[{model}\]"):
+    with pytest.raises(ImportError) as error:
         convert_equilibrium(model, src, tmp_path)
+    assert str(error.value).endswith(f'pip install "gkx[{model}]"')
 
 
 def test_asymmetric_desc_equilibrium_is_refused(

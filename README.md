@@ -28,9 +28,8 @@ pip install gkx
 
 Python 3.10 or newer. The wheel installs CPU JAX; for GPUs add an accelerator
 JAX wheel ([JAX install guide](https://docs.jax.dev/en/latest/installation.html)).
-`pip install "gkx[desc]"` and `"gkx[gvec]"` add the DESC and GVEC readers;
-[VMEX](https://github.com/uwplasma/vmex) (`pip install vmex`) solves the VMEC
-equilibria the stellarator examples use.
+Every input except DESC, GVEC and in-memory VMEX states works out of the box;
+those need one more package each ([Geometry](#geometry)).
 
 ## Quickstart
 
@@ -97,74 +96,54 @@ loses its passing particles and keeps the trapped ones: 0.87 of the ions against
 this is the linear response of an open flux tube, not a confinement calculation.
 
 `gkx.geometry.from_vmex_mirror` takes a closed field line of a VMEX
-stellarator-mirror hybrid ([example 16](examples/16_mirror_hybrid/run.py)).
+stellarator-mirror hybrid, where ITG grows at 0.10-0.21 v_ti/a for
+k_y rho_i = 0.26-1.05 ([example 16](examples/16_mirror_hybrid/run.py)).
 
-<img src="docs/_static/mirror_hybrid.webp" width="860" alt="Field strength and curvature drift along a closed line of a VMEX stellarator-mirror hybrid; ITG growth rate and frequency against k_y">
-
-On its zero-current racetrack the ITG growth rate at a/L_T = 6 is
-0.10-0.21 v_ti/a for k_y rho_i = 0.26-1.05, converged to 0.1% in velocity space;
-with no gradients there is no growing mode.
-
-### Linear stability: kinetic electrons and electromagnetic modes
+### Linear stability against GX, GS2 and stella
 
 <img src="docs/_static/four_code_linear.png" width="860" alt="Growth rate, real frequency and growth-rate deviation from GKX for GKX, GX, GS2 and stella: Cyclone with adiabatic and kinetic electrons, a finite-beta scan, and W7-X">
 
-GKX, GX, GS2 and stella on the same flux tubes, each converged. The adiabatic
-Cyclone growth rate at k_y rho_i = 0.3 is 0.1255 (GKX, GX), 0.1254 (GS2) and
-0.1252 (stella). With kinetic electrons GS2 and stella stay within 6% of GKX;
-through the beta scan GS2 is within 1% up to beta = 0.01 and 5-6% lower on the
-kinetic ballooning branch.
-Settings and caveats are in [validation](docs/validation.rst).
+The adiabatic Cyclone growth rate at k_y rho_i = 0.3 is 0.1255 in GKX and GX,
+0.1254 in GS2 and 0.1252 in stella; kinetic-electron and finite-beta cases agree
+to within 6% ([validation](docs/validation.rst)).
 
 ### Zonal flows
 
 <img src="docs/_static/zonal_flows.webp" width="760" alt="Flux-surface-averaged potential of a zonal flow against time: the geodesic acoustic mode oscillation and the Rosenbluth-Hinton residual, collisionless and with collisions">
 
-The Rosenbluth-Hinton test [Rosenbluth and Hinton 1998]: a zonal potential
-rings at the geodesic acoustic mode and settles to a residual that converges
-from above, 0.117, 0.100, 0.095 and 0.093 at (Nl, Nm) = (4, 8) to (12, 36),
-against 0.0916 from the formula ([validation](docs/validation.rst)). The figure
-is `python examples/14_zonal_flows/run.py` at (6, 16).
+A zonal flow rings at the geodesic acoustic mode and settles to the
+Rosenbluth-Hinton residual [Rosenbluth and Hinton 1998], 0.093 against 0.0916
+from theory (`python examples/14_zonal_flows/run.py`, [validation](docs/validation.rst)).
 
 ### Collisions
 
 <img src="docs/_static/collision_validation.png" width="860" alt="Collisional trapped-electron mode growth rate against velocity resolution with GS2 and stella; zonal-flow damping of the GKX operators against theory">
 
-`collision_operator` selects linearized Landau (default), `sugama`,
-`improved_sugama`, `lenard_bernstein` (Dougherty) or the finite-k_perp
-`coulomb_finite_kperp` ([operators](docs/operators.rst)). On a collisional trapped-electron mode the
-`landau` growth rate converges to 0.2587 +- 0.0006, against 0.2666 from GS2 and
-0.2575 from stella. A zonal flow relaxes to 0.006 of its initial value for every
-operator, against 0.0051 from the Hinton-Rosenbluth formula
-([validation](docs/validation.rst)).
+GKX has five collision operators, linearized Landau by default ([operators](docs/operators.rst)).
+On a collisional trapped-electron mode Landau gives 0.2587 +- 0.0006 against
+0.2666 (GS2) and 0.2575 (stella), and every operator damps a zonal flow to 0.006
+against 0.0051 from theory ([validation](docs/validation.rst)).
 
 ### Flow shear
 
 <img src="docs/_static/flow_shear.png" width="760" alt="Cyclone ion heat flux against constant shearing rate for GKX and GX at nx = 192 and 64, and against the peak shear of a four-period zonal flow for two seeds">
 
-`[physics] exb_shear` imposes a constant ExB shearing rate and `zonal_flow` a
-static zonal potential. On Cyclone at nx = 192 the heat flux falls to 7% of its
-unsheared value at gamma_E = 0.2 v_t/a, against 6% in GX; a four-period zonal
-flow of peak shear 0.2 halves it. Details are in [numerics](docs/numerics.rst).
+`[physics] exb_shear` and `zonal_flow` impose a sheared ExB flow. At
+gamma_E = 0.2 v_t/a the Cyclone heat flux falls to 7% of its unsheared value,
+against 6% in GX ([numerics](docs/numerics.rst)).
 
 ### Derivatives and optimization
 
 <img src="docs/_static/nonlinear_autodiff_validation.png" width="760" alt="Nonlinear adjoint memory against checkpointing, and the window-averaged heat-flux derivative from the adjoint and from finite differences">
 
-Eigenvalue derivatives use `dλ/dp = wᴴ(dA/dp)v / (wᴴv)` with residual, overlap
-and conditioning checks. Nonlinear heat-flux derivatives use a checkpointed
-discrete adjoint over a finite post-saturation window, compared in the figure
-with centered finite differences on Cyclone. Compare these derivatives with finite
-differences across perturbation sizes and window lengths; assess a design
-change with independent long simulations
-([nonlinear autodiff](docs/nonlinear_autodiff.rst)).
-
-With [VMEX](https://github.com/uwplasma/vmex), the
+Nonlinear heat-flux derivatives use a checkpointed discrete adjoint over a finite
+post-saturation window, compared in the figure with centered finite differences on
+Cyclone. Compare these derivatives with finite differences across perturbation
+sizes and window lengths; assess a design change with independent long simulations
+([nonlinear autodiff](docs/nonlinear_autodiff.rst)). With [VMEX](https://github.com/uwplasma/vmex) the
 [optimization example](examples/10_vmex_optimization/run.py) lowers a linear
 growth rate at fixed aspect ratio and mean iota in about 30 s on a laptop
-([stellarator optimization](docs/stellarator_optimization.rst)). Quasilinear flux
-needs calibration against nonlinear runs before it predicts absolute transport
-([quasilinear](docs/quasilinear.rst)).
+([stellarator optimization](docs/stellarator_optimization.rst)).
 
 ### Performance
 
@@ -178,15 +157,14 @@ the timing basis are in [validation](docs/validation.rst), multi-device runs in
 
 ## Geometry
 
-| Input | How |
-|---|---|
-| VMEC or VMEX wout (`.nc`) | `[geometry] equilibrium_file` |
-| DESC output (`.h5`) | `equilibrium_file`; `pip install "gkx[desc]"` |
-| GVEC state (`GVEC_State_*.dat`, `parameter.ini` beside it) | `equilibrium_file`; `pip install "gkx[gvec]"` |
-| VMEX state in memory, differentiable | `gkx.geometry.from_vmex` |
-| VMEX stellarator-mirror, closed line | `gkx.geometry.from_vmex_mirror` |
-| GX-style geometry file (`*.eik.nc`) | `model = "eik"`, `geometry_file` |
-| Miller, s-alpha (default), slab, mirror cell | `model = "miller"`, `"s-alpha"`, `"slab"`, `"mirror"` |
+| Input | Selected by | Install |
+|---|---|---|
+| s-alpha (default), Miller, slab, mirror cell | `model = "s-alpha"`, `"miller"`, `"slab"`, `"mirror"` | `pip install gkx` |
+| VMEC or VMEX wout (`.nc`) | `[geometry] equilibrium_file` | `pip install gkx` |
+| GX-style geometry file (`*.eik.nc`) | `model = "eik"`, `geometry_file` | `pip install gkx` |
+| DESC equilibrium (`.h5`) | `equilibrium_file` | `pip install "gkx[desc]"` |
+| GVEC state (`GVEC_State_*.dat`, `parameter.ini` beside it) | `equilibrium_file` | `pip install "gkx[gvec]"` |
+| VMEX state in memory, differentiable; VMEX stellarator-mirror line | `gkx.geometry.from_vmex`, `from_vmex_mirror` | `pip install vmex` |
 
 DESC and GVEC files are converted once to a cached wout, so that path is not
 differentiable ([geometry](docs/geometry.rst)).

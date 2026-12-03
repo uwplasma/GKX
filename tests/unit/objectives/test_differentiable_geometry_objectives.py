@@ -479,6 +479,17 @@ def test_from_vmex_preserves_geometry_vjp(monkeypatch) -> None:
     assert derivative == pytest.approx(float(jnp.sum(jnp.cos(theta) ** 2)))
 
 
+def test_vmex_adapters_name_the_install_when_vmex_is_absent(monkeypatch) -> None:
+    for name in ("vmex", "vmex.core.turbulence", "vmex.mirror.turbulence"):
+        monkeypatch.setitem(sys.modules, name, None)
+    for call in (
+        lambda: vmec_tensor_mapping.from_vmex(object(), object()),
+        lambda: vmec_tensor_mapping.from_vmex_mirror(object(), object(), object()),
+    ):
+        with pytest.raises(ImportError, match="pip install vmex"):
+            call()
+
+
 def test_from_vmex_mirror_is_a_thin_lazy_adapter(monkeypatch) -> None:
     theta = jnp.linspace(-jnp.pi, jnp.pi, 16, endpoint=False)
     ones, zeros = jnp.ones_like(theta), jnp.zeros_like(theta)
@@ -525,18 +536,6 @@ def test_from_vmex_mirror_is_a_thin_lazy_adapter(monkeypatch) -> None:
         )
     ]
     np.testing.assert_allclose(geometry.bmag_profile, 1.0 + 0.2 * jnp.cos(theta))
-
-
-def test_from_vmex_mirror_missing_owner_is_actionable(monkeypatch) -> None:
-    monkeypatch.setattr(
-        vmec_tensor_mapping.importlib,
-        "import_module",
-        lambda _name: (_ for _ in ()).throw(ImportError("absent")),
-    )
-    with pytest.raises(RuntimeError, match="closed-mirror geometry"):
-        vmec_tensor_mapping.from_vmex_mirror(
-            object(), object(), object(), axial_flux_derivative=0.02
-        )
 
 
 def test_vmex_boozer_equal_arc_core_profiles_supports_surface_stencil(
