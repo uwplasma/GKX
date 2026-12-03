@@ -509,7 +509,8 @@ def linear_rhs_electrostatic_species_hermite_sharded(
         out_specs=(state_spec, phi_spec),
         axis_names={"species", "m"},
     )
-    return mapped(
+    # Eager shard_map dispatches op by op, seconds per call; jit compiles once.
+    return jax.jit(mapped)(
         jax.device_put(arr, state_sharding),
         jax.device_put(cache.Jl, jl_sharding),
         jax.device_put(cache.JlB, jl_sharding),
