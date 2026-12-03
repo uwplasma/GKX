@@ -28,6 +28,7 @@ from gkx.operators.linear.cache_builder import build_linear_cache
 from gkx.operators.linear.params import LinearParams
 import json
 from gkx.geometry.differentiable import observable_gradient_validation_report
+from gkx.geometry.autodiff_checks import _sensitivity_conditioning_metadata
 from gkx.geometry.kernels import (
     finite_diff_nonuniform,
     centered_reflected_difference,
@@ -602,6 +603,42 @@ def test_observable_gradient_validation_rejects_invalid_mode_policy() -> None:
         observable_gradient_validation_report(
             fn, params, jacobian_mode="reverse", jacobian_chunk_size=1
         )
+    for bad, match in (
+        (dict(params=jnp.ones((3, 1))), "one-dimensional"),
+        (dict(params=jnp.ones(0)), "at least one parameter"),
+        (dict(fd_step=0.0), "fd_step"),
+        (dict(rtol=-1.0), "non-negative"),
+        (dict(relative_floor=0.0), "relative_floor"),
+        (dict(condition_number_max=0.0), "condition_number_max"),
+        (dict(observable_fn=lambda x: x[:0]), "at least one observable"),
+        (dict(observable_names=("a", "b")), "observable_names length"),
+        (dict(param_names=("a",)), "param_names length"),
+        (dict(tangent=jnp.ones(2)), "tangent must have"),
+        (dict(min_rank=-1), "min_rank"),
+    ):
+        with pytest.raises(ValueError, match=match):
+            observable_gradient_validation_report(
+                **{"observable_fn": fn, "params": params, **bad}
+            )
+    one = jnp.ones((1, 3))
+    for jac_ad, jac_fd, p, match in (
+        (jnp.ones(3), jnp.ones(3), params, "two-dimensional"),
+        (one, jnp.ones((2, 3)), params, "matching shapes"),
+        (one, one, jnp.ones(2), "parameter length"),
+    ):
+        with pytest.raises(ValueError, match=match):
+            _sensitivity_conditioning_metadata(jac_ad, jac_fd, p, fd_step=1e-4)
+
+
+def test_complex_observable_is_checked_as_real_and_imaginary_rows() -> None:
+    """A complex observable z(x) is validated as the stacked rows (Re z, Im z)."""
+
+    params = jnp.asarray([0.3, -0.2])
+    report = observable_gradient_validation_report(
+        lambda x: jnp.exp(1j * x) * x, params, fd_step=1e-5, condition_number_max=None
+    )
+    assert report["conditioning"]["jacobian_shape"] == [4, 2]
+    assert report["derivative_tolerance_passed"] is True
 
 
 def test_observable_gradient_validation_report_fails_strict_json_on_nonfinite_data() -> (
@@ -699,16 +736,19 @@ def test_centered_reflected_difference_handles_1d_and_2d_axes() -> None:
 
 
 def test_weighted_centered_difference_handles_weighted_derivatives() -> None:
+    """The three-point nonuniform stencil is exact for a quadratic: d(g^2)/dg = 2g."""
+
     grid = np.array([0.0, 1.0, 2.0, 4.0])
     values = grid**2
     out_l = np.asarray(weighted_centered_difference(values, grid, axis="l", parity="o"))
-    assert out_l.shape == values.shape
-    assert np.isfinite(out_l).all()
+    np.testing.assert_allclose(out_l[1:-1], 2.0 * grid[1:-1])
+    even = np.asarray(weighted_centered_difference(values, grid, axis="l"))
+    assert even[0] == even[-1] == 0.0  # an even profile has zero slope at the ends
 
     arr2 = np.vstack([values, values + 1.0])
     grid2 = np.vstack([grid, grid])
-    out2 = np.asarray(weighted_centered_difference(arr2, grid2, axis="r"))
-    assert out2.shape == arr2.shape
+    out2 = np.asarray(weighted_centered_difference(arr2, grid2, axis="l"))
+    np.testing.assert_allclose(out2[:, 1:-1], 2.0 * grid2[:, 1:-1])
 
     with pytest.raises(ValueError):
         weighted_centered_difference(np.ones(3), np.ones(4), axis="l")
@@ -786,10 +826,21 @@ def test_cumulative_trapezoid_supports_1d_and_2d() -> None:
     np.testing.assert_allclose(out[0], [0.0, 0.5, 2.0])
     np.testing.assert_allclose(out[1], [0.0, 1.0, 4.0])
 
-    x2 = np.vstack([x, x + 0.5])
-    out2 = cumulative_trapezoid(y2, x2, axis=1)
-    assert out2.shape == y2.shape
+    from scipy.integrate import cumulative_trapezoid as scipy_cumtrapz
 
+    x2 = np.vstack([x, x**2 + 0.5])
+    np.testing.assert_allclose(
+        cumulative_trapezoid(y2, x2), scipy_cumtrapz(y2, x2, axis=1, initial=0.0)
+    )
+    assert cumulative_trapezoid(np.ones(1), np.ones(1)).tolist() == [0.0]
+    for y_bad, x_bad in (
+        (np.ones(2), np.ones(3)),
+        (y2, np.ones((2, 3, 1))),
+        (y2, np.ones(2)),
+        (y2, np.ones((2, 2))),
+    ):
+        with pytest.raises(ValueError):
+            cumulative_trapezoid(y_bad, x_bad, axis=-1)
     with pytest.raises(ValueError):
         cumulative_trapezoid(np.array([1.0, 2.0]), np.array([[0.0, 1.0]]))
     with pytest.raises(NotImplementedError):
@@ -2803,6 +2854,172 @@ def test_write_wout_of_a_circular_tokamak_gives_the_analytic_flux_tube(
     assert np.allclose(np.hypot(R - r0, Z), rr, rtol=1e-2)
     label = np.unwrap(np.arctan2(Z, R - r0)) - iota * zeta
     assert np.ptp(label) < 1e-3  # 2.4e-4 rad measured over a 4 pi line
+
+
+# Large-aspect circular tokamak (R0 = 6, a = 1, iota = 0.5): q = 1/iota, B ~ 1/R.
+R0, A, IOTA = 6.0, 1.0, 0.5
+
+
+def _circular(fields, s, th, ze):
+    """VMEC-convention fields on the (s, theta, zeta) tensor grid."""
+
+    r = A * np.sqrt(s)[:, None, None] * np.ones((1, len(th), len(ze)))
+    T = th[None, :, None]
+    R = R0 + r * np.cos(T)
+    full = dict(R=R, Z=r * np.sin(T), lam=0 * R, B=R0 / R, Bv=R0 + 0 * R)
+    full["Bu"] = r**2 * IOTA / R0  # B_theta = r^2 iota / R0
+    return {k: full[k] for k in fields}
+
+
+class _Field:
+    """Stand-in for the xarray values ``gvec`` returns; the last axis is xyz."""
+
+    def __init__(self, values):
+        self.values = np.asarray(values)
+
+    def __mul__(self, other):
+        return _Field(self.values * other.values)
+
+    def __float__(self):
+        return float(self.values)
+
+    def sum(self, dim):
+        return _Field(self.values.sum(-1))
+
+
+def _fake_desc(eq_sym: bool = True) -> SimpleNamespace:
+    """DESC's API over the circular tokamak; DESC orders grid nodes (zeta, rho, theta)."""
+
+    own = {
+        "R": "R",
+        "Z": "Z",
+        "lambda": "lam",
+        "|B|": "B",
+        "B_theta": "Bu",
+        "B_zeta": "Bv",
+    }
+
+    class LinearGrid:
+        def __init__(self, rho, theta=1, zeta=1, NFP=1, M=None, N=None):
+            self.rho, self.nth, self.nze, self.nfp = rho, theta, zeta, NFP
+
+    def compute(names, grid=None):
+        if names == "a":
+            return {"a": A}
+        if isinstance(names, str):  # a flux function on rho
+            return {names: IOTA + 0 * grid.rho if names == "iota" else 0 * grid.rho}
+        th = np.linspace(0.0, 2 * np.pi, grid.nth, endpoint=False)
+        ze = np.linspace(0.0, 2 * np.pi / grid.nfp, grid.nze, endpoint=False)
+        got = _circular([own[n] for n in names], grid.rho**2, th, ze)
+        return {n: got[own[n]].transpose(2, 0, 1).ravel() for n in names}
+
+    eq = SimpleNamespace(
+        sym=eq_sym,
+        NFP=1,
+        M=2,
+        N=0,
+        Psi=np.pi * A**2,
+        compute=compute,
+        axis=SimpleNamespace(R_n=np.array([R0])),
+    )
+    io = SimpleNamespace(load=lambda path: [None, eq])  # a family: the last is used
+    return SimpleNamespace(io=io, grid=SimpleNamespace(LinearGrid=LinearGrid))
+
+
+def _fake_gvec(symmetry=("_cos_", "_sin_", "_sin_")) -> SimpleNamespace:
+    """GVEC's API over the circular tokamak in GVEC's convention zeta = -phi."""
+
+    def evaluate(*names, rho, theta, zeta):
+        if theta is None:  # a flux function on rho: GVEC's iota is minus VMEC's
+            return {
+                n: _Field(-IOTA + 0 * rho if n == "iota" else 0 * rho) for n in names
+            }
+        phi = -np.asarray(zeta)
+        f = _circular(("R", "Z", "B", "Bu", "Bv"), rho**2, theta, phi)
+        r = A * rho[:, None, None] + 0 * f["R"]
+        T, P = theta[None, :, None], phi[None, None, :]
+        e_theta = np.stack(
+            [-r * np.sin(T) * np.cos(P), -r * np.sin(T) * np.sin(P), r * np.cos(T)], -1
+        )
+        R = f["R"]
+        e_zeta = np.stack([R * np.sin(P), -R * np.cos(P), 0 * R], -1)  # d x / d(-phi)
+        # B with covariant components B . e_theta = r^2 iota / R0 and B . e_zeta = -Bv.
+        B = IOTA / R0 * e_theta - (f["Bv"] / R**2)[..., None] * e_zeta
+        out = dict(
+            X1=R,
+            X2=f["Z"],
+            LA=0 * R,
+            mod_B=f["B"],
+            B=B,
+            e_theta=e_theta,
+            e_zeta=e_zeta,
+            dX1_dt=-r * np.sin(T) + 0 * R,
+            dX2_dt=r * np.cos(T) + 0 * R,
+            Phi_edge=np.array(-(A**2) / 2),
+        )
+        return _Dataset({n: _Field(v) for n, v in out.items()})
+
+    params = dict(zip(("X1_sin_cos", "X2_sin_cos", "LA_sin_cos"), symmetry))
+    state = SimpleNamespace(
+        parameters=params, nfp=1, evaluate=evaluate, get_mn_max=lambda name: (2, 0)
+    )
+    return SimpleNamespace(load_state=lambda params, state_file: state)
+
+
+class _Dataset(dict):
+    __getattr__ = dict.__getitem__
+
+
+@pytest.mark.parametrize("source", ["desc", "gvec"])
+def test_circular_tokamak_through_desc_and_gvec_gives_the_analytic_flux_tube(
+    source: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The analytic tokamak read through DESC's and GVEC's APIs (stand-ins that follow
+    each code's node order and angle convention) gives q = 1/iota and the 1/R ripple of
+    |B| on the s = 0.5 surface."""
+
+    wout = tmp_path / "wout.nc"
+    if source == "desc":
+        fake = _fake_desc()
+        monkeypatch.setitem(sys.modules, "desc", fake)
+        monkeypatch.setitem(sys.modules, "desc.io", fake.io)
+        monkeypatch.setitem(sys.modules, "desc.grid", fake.grid)
+        desc_to_wout(tmp_path / "eq.h5", wout, ns=12)
+    else:
+        monkeypatch.setitem(sys.modules, "gvec", _fake_gvec())
+        (tmp_path / "parameter.ini").write_text("")
+        gvec_to_wout(tmp_path / "GVEC_State_0.dat", wout, ns=12)
+    with nc.Dataset(wout) as w:
+        assert float(w["phi"][-1]) == pytest.approx(np.pi * A**2)
+        assert float(w["Aminor_p"][:]) == pytest.approx(A, rel=1e-6)
+        assert float(w["raxis_cc"][0]) == pytest.approx(R0)
+        # Half-grid flux functions and the (0, 0) harmonics of B_u and B_v.
+        s_half = (np.arange(1, 12) - 0.5) / 11
+        np.testing.assert_allclose(w["iotas"][1:], IOTA)
+        np.testing.assert_allclose(w["bsubvmnc"][1:, 0], R0)
+        np.testing.assert_allclose(w["bsubumnc"][1:, 0], A**2 * s_half * IOTA / R0)
+    with _tube(wout, 0.5, tmp_path) as got:
+        assert float(got["q"][:]) == pytest.approx(1 / IOTA, rel=1e-6)
+        bmag = np.asarray(got["bmag"][:])
+        rr = A * np.sqrt(0.5)
+        assert np.max(bmag) / np.min(bmag) == pytest.approx(
+            (R0 + rr) / (R0 - rr), rel=1e-3
+        )
+
+
+def test_desc_and_gvec_refuse_a_non_symmetric_equilibrium(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fake = _fake_desc(eq_sym=False)
+    monkeypatch.setitem(sys.modules, "desc", fake)
+    monkeypatch.setitem(sys.modules, "desc.io", fake.io)
+    monkeypatch.setitem(sys.modules, "desc.grid", fake.grid)
+    with pytest.raises(ValueError, match="stellarator-symmetric equilibrium"):
+        desc_to_wout(tmp_path / "eq.h5", tmp_path / "w.nc")
+    monkeypatch.setitem(sys.modules, "gvec", _fake_gvec(("_cos_", "_sincos_", "_sin_")))
+    (tmp_path / "parameter.ini").write_text("")
+    with pytest.raises(ValueError, match="stellarator-symmetric state"):
+        gvec_to_wout(tmp_path / "GVEC_State_0.dat", tmp_path / "w.nc")
 
 
 def test_conversion_is_cached_by_file_content(

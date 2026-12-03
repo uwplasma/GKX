@@ -973,6 +973,41 @@ def test_long_horizon_propagator_selects_growth_and_recovers_frequency(
     assert abs(complex(np.asarray(vector[0]))) > 1.0 - 1.0e-10
 
 
+def test_adaptive_propagator_rejects_invalid_budgets_before_any_solve() -> None:
+    v0 = jnp.ones(4, dtype=jnp.complex128)
+    for bad, match in (
+        (dict(chunk_horizon=0.0), "chunk_horizon must be positive"),
+        (dict(max_stability_retries=-1), "retries non-negative"),
+        (dict(krylov_dim=1), "at least two"),
+        (dict(candidate_count=0), "candidate_count"),
+        (dict(continuation_vector=jnp.ones(3)), "continuation_vector"),
+        (dict(continuation_covector=jnp.ones(3)), "continuation_covector"),
+        (dict(continuation_vector=v0), "at least two candidates"),
+        (dict(continuation_overlap_floor=-1.0), "overlap_floor"),
+        (dict(continuation_spectral_gap_floor=-1.0), "spectral_gap_floor"),
+    ):
+        with pytest.raises(ValueError, match=match):
+            adaptive_propagator_eigenpair(v0, None, None, **bad)
+    for kwargs, match in (
+        (dict(candidates=0), "candidates"),
+        (dict(propagator_steps=0), "propagator_steps"),
+    ):
+        with pytest.raises(ValueError, match=match):
+            ap.dominant_eigenpairs_propagator_cached(
+                v0,
+                None,
+                None,
+                None,
+                **{
+                    "krylov_dim": 4,
+                    "dt": 0.1,
+                    "propagator_steps": 1,
+                    "candidates": 1,
+                    **kwargs,
+                },
+            )
+
+
 @requires_solvax_eigen_api
 def test_adaptive_propagator_selects_stable_step_and_stops_on_residual(
     monkeypatch: pytest.MonkeyPatch,
