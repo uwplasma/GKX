@@ -1432,12 +1432,12 @@ def prepare_explicit_nonlinear_diagnostics_impl(
         if output_shardings is None
         else partial(jax.jit, out_shardings=output_shardings)
     )
-    run_exec = exe(
-        lambda state, horizon, chain, dt: run_raw(state, horizon, chain, dt, named_rhs)
-    )
+    # The named RHS is an argument: a multi-process mesh holds its operands
+    # across tasks, and jit may not close over such arrays.
+    run_exec = exe(run_raw)
 
     def run_keyed(initial_state, time_horizon=None, chain=None, initial_dt=None):
-        return run_exec(initial_state, time_horizon, chain, initial_dt)
+        return run_exec(initial_state, time_horizon, chain, initial_dt, named_rhs)
 
     return PreparedExplicitNonlinearDiagnostics(
         initial_state=components.prepared.G0,

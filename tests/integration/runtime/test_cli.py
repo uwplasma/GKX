@@ -2370,3 +2370,45 @@ def test_cli_split_adaptive_restart_equals_uninterrupted_run(tmp_path: Path) -> 
     files = [Dataset(tmp_path / leg / "run.restart.nc") for leg in ("one", "two")]
     np.testing.assert_array_equal(files[1]["G"][:], files[0]["G"][:])
     np.testing.assert_array_equal(files[1]["dt_next"][:], files[0]["dt_next"][:])
+
+
+_MESH_TASK = """
+import os, sys, jax
+jax.config.update("jax_cpu_collectives_implementation", "gloo")
+if os.environ.get("SLURM_STEP_NUM_TASKS"):
+    jax.distributed.initialize()
+from gkx.cli import main
+sys.argv = ["gkx", *sys.argv[1:]]
+sys.exit(main())
+"""
+
+
+def test_species_hermite_mesh_across_two_processes_matches_serial(tmp_path) -> None:
+    """Two real processes (Gloo on CPU) share one Hermite mesh and match the serial run."""
+    import os
+    import subprocess
+    import sys
+
+    env = {**os.environ, "JAX_PLATFORMS": "cpu", "XLA_FLAGS": "", "GKX_JAX_CACHE": "0"}
+    env = {k: v for k, v in env.items() if not k.startswith(("SLURM_", "OMPI_"))}
+    deck = str(REPO_ROOT / "examples/03_nonlinear_tokamak/case.toml")
+    cmd = [sys.executable, "-c", _MESH_TASK, deck, "--set", "time.t_max=2"]
+    sets = "strategy=shard_map axis=species_hermite num_devices=2 strict_identity=false"
+    mesh = [a for kv in sets.split() for a in ("--set", f"parallel.{kv}")]
+    step = {"SLURM_JOB_ID": str(20000 + os.getpid() % 20000), "SLURM_NTASKS": "2"}
+    step |= {"SLURM_STEP_NUM_TASKS": "2", "SLURM_STEP_NUM_NODES": "1"}
+    step |= {"SLURM_STEP_NODELIST": "localhost"}
+    procs = [subprocess.Popen([*cmd, "--out", str(tmp_path / "serial")], env=env)]
+    for i in range(2):
+        task = {**env, **step, "SLURM_PROCID": str(i), "SLURM_LOCALID": str(i)}
+        out = ["--out", str(tmp_path / f"mesh{i}")]
+        procs.append(subprocess.Popen([*cmd, *mesh, *out], env=task))
+    assert [p.wait(timeout=300) for p in procs] == [0, 0, 0]
+    csv = dict(delimiter=",", names=True)
+    serial, *mesh_rows = (
+        np.genfromtxt(tmp_path / f"{run}.diagnostics.csv", **csv)
+        for run in ("serial", "mesh0", "mesh1")
+    )
+    for got in mesh_rows:
+        for key in ("t", "Wg", "Wphi", "heat_flux"):
+            np.testing.assert_allclose(got[key], serial[key], rtol=1e-4)
