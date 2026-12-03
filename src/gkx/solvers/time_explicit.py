@@ -932,6 +932,7 @@ class _CFLGridBounds:
     ky_max: float
     kz_max: float
     kperp_min: float
+    open_ends: bool = False
 
 
 @dataclass(frozen=True)
@@ -1162,6 +1163,7 @@ def _grid_frequency_bounds(grid: SpectralGrid) -> _CFLGridBounds:
         ky_max=ky_max,
         kz_max=kz_max,
         kperp_min=kperp_min,
+        open_ends=grid.boundary == "open",
     )
 
 
@@ -1319,12 +1321,19 @@ def _parallel_streaming_frequency(
         guard = 1.0 / np.sqrt(denom) if denom > 0.0 else 0.0
     else:
         guard = 0.0
-    return (
-        species.vtmax
-        * grid_bounds.kz_max
-        * abs(geometry.gradpar)
-        * max(species.vpar_max, guard)
-    )
+    vpar = max(species.vpar_max, guard)
+    ions = species.charge > 0.0
+    if grid_bounds.open_ends and kperprho2 > 0.0 and ions.any() and not ions.all():
+        # A wall discharges its last cell's polarization charge at C / dz times
+        # sum_s n_s Z_s^2 v_ts / T_s over k_perp^2 sum_i n_i m_i. Arnoldi: C =
+        # 1.05-1.23 (sheath, absorbing; m_i/m_e 25-1836, T_i/T_e 0.03-3), 1.3 here.
+        n, m, v, t, tz = (
+            np.broadcast_to(_host_cfl_value(getattr(params, a), a), ions.shape)
+            for a in ("density", "mass", "vth", "temp", "tz")
+        )
+        wall = np.sum(n * np.abs(v) * t / tz**2) / np.sum((n * m)[ions])
+        vpar = max(vpar, 1.3 / 1.5 * wall / (species.vtmax * kperprho2))  # 1.5/dz
+    return species.vtmax * grid_bounds.kz_max * abs(geometry.gradpar) * vpar
 
 
 def _linear_frequency_bound(

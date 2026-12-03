@@ -18,7 +18,7 @@ Collisions scatter trapped ions into the loss cone; the loss rate grows with
 ``grid.open_wall = "sheath"``. Ions are unchanged; electrons are also kept when
 the sheath reflects them at the wall, ``v_par,wall^2 / 2 < Lambda`` in units of
 ``T_e / m_e``. The expected retained fraction is computed from the orbits below.
-``gkx.operators.linear.open_boundary.wall_fluxes`` gives the flux into each wall.
+``run.wall_flux`` records the flux into each wall at every sample.
 
 Writes ``summary.json`` and ``open_mirror.png`` to ``outputs/18_open_mirror``.
 About 40 s on a laptop CPU.
@@ -27,15 +27,13 @@ About 40 s on a laptop CPU.
 import json
 from dataclasses import replace
 from pathlib import Path
-from types import SimpleNamespace
 
-import jax.numpy as jnp
 import matplotlib.pyplot as plt
 import numpy as np
 from scipy.special import roots_laguerre
 
 import gkx
-from gkx.operators.linear.open_boundary import floating_lambda, wall_fluxes
+from gkx.operators.linear.open_boundary import floating_lambda
 
 HERE = Path(__file__).parent
 OUTPUT = Path("outputs/18_open_mirror")
@@ -100,19 +98,15 @@ for nu in NU:
 # ---- Sheath walls: reflected electrons stay too ----
 deck = gkx.load(HERE / "sheath.toml")
 lam = floating_lambda(1.0 / deck.species[1].mass, 1.0)
-e0, _ = solve(deck, t_max=10 * deck.time.dt, sample_stride=1)
+e0, _ = solve(deck, t_max=0.008, sample_stride=1)  # the launch
 electrons = {}
 for wall in ("sheath", "absorbing"):
     walls = deck.replace(grid=replace(deck.grid, open_wall=wall))
     run = gkx.solve(walls, return_state=True)
     g = run.state[:, 0, 0, 0, 0].real
     electrons[wall] = float(number(g, z, 4.0)[1] / number(e0, z, 4.0)[1])
-    state = jnp.asarray(run.state)  # phi = 0 at k_perp = 0, so H = G
-    sheath = SimpleNamespace(sheath_lambda=lam if wall == "sheath" else None)
-    flux = wall_fluxes(
-        state, state, sheath, SimpleNamespace(charge=jnp.asarray([1.0, -1.0]))
-    )
-    flux = np.asarray(flux["particle"])[:, :, 0, 0].real / number(e0, z, 4.0)
+    # Recorded every sample: (t, quantity, wall, species, ky, kx), wall 0 at z_max.
+    flux = run.wall_flux[-1, 0, :, :, 0, 0].real / number(e0, z, 4.0)
     print(
         f"{wall} walls: electrons N/N0 = {electrons[wall]:.3f}; particle flux to the"
         f" z_max wall per N0 (ions, electrons) = {flux[0, 0]:.4f}, {flux[0, 1]:.4f}"
