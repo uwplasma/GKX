@@ -197,9 +197,18 @@ the timing basis are in [validation](docs/validation.rst), multi-device runs in
 
 ## Geometry
 
-GKX reads a VMEC, VMEX, DESC or GVEC equilibrium or a GX-style `*.eik.nc`
-geometry file, or builds an analytic Miller, s-alpha, slab or mirror geometry
-([geometry](docs/geometry.rst)).
+| Input | How |
+|---|---|
+| VMEC or VMEX wout (`.nc`) | `[geometry] equilibrium_file` |
+| DESC output (`.h5`) | `equilibrium_file`; `pip install "gkx[desc]"` |
+| GVEC state (`GVEC_State_*.dat`, `parameter.ini` beside it) | `equilibrium_file`; `pip install "gkx[gvec]"` |
+| VMEX state in memory, differentiable | `gkx.geometry.from_vmex` |
+| VMEX stellarator-mirror, closed line | `gkx.geometry.from_vmex_mirror` |
+| GX-style geometry file (`*.eik.nc`) | `model = "eik"`, `geometry_file` |
+| Miller, s-alpha (default), slab, mirror cell | `model = "miller"`, `"s-alpha"`, `"slab"`, `"mirror"` |
+
+DESC and GVEC files are converted once to a cached wout, so that path is not
+differentiable ([geometry](docs/geometry.rst)).
 
 ## Examples
 
