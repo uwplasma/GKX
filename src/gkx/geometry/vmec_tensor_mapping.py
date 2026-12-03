@@ -15,10 +15,14 @@ def _import_vmex(name: str) -> Any:
     try:
         return importlib.import_module(name)
     except ImportError as exc:
-        raise ImportError(
-            "A VMEX equilibrium state needs VMEX: pip install vmex "
-            "(VMEC wout files need nothing extra)"
-        ) from exc
+        if exc.name == "vmex":
+            raise ImportError(
+                "A VMEX equilibrium state needs VMEX: pip install vmex "
+                "(VMEC wout files need nothing extra)"
+            ) from exc
+        if exc.name and name.startswith(exc.name):  # an older VMEX
+            raise ImportError(f"VMEX has no {exc.name}: pip install -U vmex") from exc
+        raise
 
 
 def _vmex_mapping(method: str, *args: Any, **selection: Any) -> dict[str, Any]:

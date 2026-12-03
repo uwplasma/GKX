@@ -3184,6 +3184,13 @@ def test_missing_optional_package_names_the_extra(
     with pytest.raises(ImportError) as error:
         convert_equilibrium(model, src, tmp_path)
     assert str(error.value).endswith(f'pip install "gkx[{model}]"')
+    # An ImportError inside an installed reader is its own, not a missing extra.
+    (tmp_path / model).mkdir()
+    (tmp_path / model / "__init__.py").write_text("import gkx_absent_dependency")
+    monkeypatch.delitem(sys.modules, model)
+    monkeypatch.syspath_prepend(str(tmp_path))
+    with pytest.raises(ImportError, match="gkx_absent_dependency"):
+        convert_equilibrium(model, src, tmp_path)
 
 
 def test_asymmetric_desc_equilibrium_is_refused(

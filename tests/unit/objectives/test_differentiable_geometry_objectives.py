@@ -480,13 +480,29 @@ def test_from_vmex_preserves_geometry_vjp(monkeypatch) -> None:
 
 
 def test_vmex_adapters_name_the_install_when_vmex_is_absent(monkeypatch) -> None:
-    for name in ("vmex", "vmex.core.turbulence", "vmex.mirror.turbulence"):
-        monkeypatch.setitem(sys.modules, name, None)
-    for call in (
+    class Missing:  # these imports fail as for modules that are not installed
+        names = {"vmex"}
+
+        def find_spec(self, name, *args):
+            if name in self.names:
+                raise ModuleNotFoundError(f"No module named {name!r}", name=name)
+
+    for name in [n for n in sys.modules if n == "vmex" or n.startswith("vmex.")]:
+        monkeypatch.delitem(sys.modules, name)
+    monkeypatch.setattr(sys, "meta_path", [Missing(), *sys.meta_path])
+    calls = (
         lambda: vmec_tensor_mapping.from_vmex(object(), object()),
         lambda: vmec_tensor_mapping.from_vmex_mirror(object(), object(), object()),
-    ):
-        with pytest.raises(ImportError, match="pip install vmex"):
+    )
+    for call in calls:
+        with pytest.raises(ImportError, match="pip install vmex "):
+            call()
+    # VMEX present without the adapter modules, as an older release: upgrade.
+    Missing.names = {"vmex.core", "vmex.mirror"}
+    monkeypatch.setitem(sys.modules, "vmex", types.ModuleType("vmex"))
+    sys.modules["vmex"].__path__ = []
+    for call in calls:
+        with pytest.raises(ImportError, match="pip install -U vmex"):
             call()
 
 

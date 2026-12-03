@@ -541,6 +541,8 @@ def _convert_equilibrium(
             try:
                 importlib.import_module(model)
             except ImportError as err:
+                if err.name != model:  # raised inside the installed reader
+                    raise
                 raise ImportError(
                     f"Reading {src.name} needs the {model.upper()} reader: "
                     f'pip install "gkx[{model}]"'
