@@ -230,7 +230,8 @@ reason = "One NetCDF schema owner keeps dimensions, geometry, diagnostics, resta
 
 [[complexity_policy.exceptions]]
 path = "artifacts/io.py"
-baseline_lines = 1151
+# 1151 -> 1155: open-line wall-flux sidecar.
+baseline_lines = 1155
 target_lines = 1000
 reason = "One runtime I/O owner keeps summaries, tables, restart packing, and diagnostic reload consistent; reduce repeated serializers without restoring format-specific modules."
 
@@ -407,7 +408,8 @@ recursive = true
 # 64955 -> 64982: absorbing walls damp every k_perp (operator spectrum).
 # 64987 -> 65008: sheath interchange against eq. E.39 where it holds; wall-discharge CFL bound test; sheath decks on the controller.
 # 64989 -> 65017: a beat of damped modes is not reported as settled growth.
-baseline = 65179
+# 64989 -> 65026: recorded wall flux against particle conservation, and its CSV sidecar.
+baseline = 65218
 target = 35000
 
 [[line_budget_policy.counts]]
