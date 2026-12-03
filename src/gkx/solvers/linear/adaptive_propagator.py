@@ -244,13 +244,8 @@ def adaptive_propagator_eigenpair(
     tightest residual single precision can actually deliver.
     """
 
-    try:
-        from solvax import (  # type: ignore
-            adaptive_eigenpair,
-            estimate_rk4_timestep,
-        )
-    except ImportError as error:
-        raise RuntimeError("SOLVAX adaptive propagator API is required") from error
+    from solvax import adaptive_eigenpair, estimate_rk4_timestep
+
     restart_dimension = (
         krylov_dim if restart_krylov_dim is None else int(restart_krylov_dim)
     )
@@ -289,12 +284,8 @@ def adaptive_propagator_eigenpair(
         return _apply_operator(state, cache, params, term_cfg)
 
     if exponential_krylov_dim is not None:
-        try:
-            from solvax import exponential_eigenpairs  # type: ignore
-        except ImportError as error:
-            raise RuntimeError(
-                "SOLVAX exponential propagator API is required"
-            ) from error
+        from solvax import exponential_eigenpairs
+
         if continued:
             raise ValueError(
                 "exponential cold discovery does not replace continuation selection"
