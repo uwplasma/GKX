@@ -414,7 +414,8 @@ recursive = true
 # 65576 -> 65457: tests of the removed deprecated commands and aliases migrated to gkx run / gkx scan / gkx plot (and #611).
 # 65457 -> 65474: removed-spelling messages, missing input and a command-named directory.
 # 65474 -> 65546: dt-invariant fit window, halfway k_y tie, jvp = grad through integrate_linear, removed strategy values.
-baseline = 65546
+# 65546 -> 65565: each xdist worker gets its share of OpenBLAS threads.
+baseline = 65565
 target = 35000
 
 [[line_budget_policy.counts]]
