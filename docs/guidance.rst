@@ -1018,7 +1018,9 @@ one A4000 (nonlinear, float32) and a laptop CPU (linear, float64), November
 
 End-damping rate. The common deck leaves ``damp_ends_rate`` unset, so the
 rate is 30 e-folds per thermal transit of the fastest kinetic species across
-the layer; the decks that pinned 0.1 leave it unset.
+the layer; the decks that pinned 0.1 leave it unset. Each ``+-`` below is a
+time-series (Sokal) error, except on the Cyclone Miller row, where it is the
+standard error of the mean over five seeds.
 
 .. list-table:: Nonlinear heat flux, ``damp_ends_rate = 0.1`` against the default rule
    :header-rows: 1
@@ -1040,10 +1042,10 @@ the layer; the decks that pinned 0.1 leave it unset.
      - +4%
      -
    * - Cyclone Miller, 192x64x24
-     - 6.79 +- 0.09
-     - 6.79 +- 0.14
+     - 6.79 +- 0.09 (5 seeds)
+     - 6.79 +- 0.14 (5 seeds)
      - 0%
-     - five seeds, laptop CPU; standard error over seeds, seed-to-seed std 0.2 and 0.3
+     - laptop CPU; seed-to-seed std 0.2 and 0.3
    * - HSX-like QHS, 96x96x48, ``t = 300``
      - 6.95 +- 0.10
      - 7.17 +- 0.10

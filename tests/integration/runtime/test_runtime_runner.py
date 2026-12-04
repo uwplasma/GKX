@@ -3980,15 +3980,34 @@ def test_chunked_nonlinear_run_ends_at_its_step_cap_or_at_t_max(monkeypatch) -> 
     # "produced no time samples" (the Cyclone deck's stale [run] steps did this
     # from the CLI, which reads it as --steps, at t = 16 of t_max = 400).
     import gkx.workflows.nonlinear as nonlinear
+    import gkx.workflows.runtime.chunks as chunks
 
     deck = REPO_ROOT / "benchmarks/cases/cyclone_nonlinear_miller.toml"
-    cfg, data = load_runtime_from_toml(deck)
-    assert "steps" not in data["run"]  # the CLI would stop short of t_max
+    cfg, _ = load_runtime_from_toml(deck)
     time = replace(cfg.time, t_max=1.0, chunk_steps=4, run_to="t_max")
     cfg = replace(cfg, grid=replace(cfg.grid, Nx=8, Ny=8, Nz=8, ntheta=8), time=time)
     capped = run_runtime_nonlinear(cfg, Nl=2, Nm=4, steps=6, dt=1.0)
     assert 0.0 < capped.t[-1] < 1.0  # six CFL steps, far short of 6 * dt
     assert run_runtime_nonlinear(cfg, Nl=2, Nm=4).t[-1] == pytest.approx(1.0)
+    # Steps longer than dt (rk4-pi without dt_max): the run ends at steps * dt.
+    short = run_runtime_nonlinear(cfg, Nl=2, Nm=4, steps=6, dt=1.0e-3)
+    assert short.t[-1] == pytest.approx(6.0e-3)
+    # One step, rejected: the run ends where it started, as the single scan does.
+    assert run_runtime_nonlinear(cfg, Nl=2, Nm=4, steps=1, dt=1.0).t[-1] == 0.0
+
+    # A budget spent by a chunk whose steps were all rejected ends the run there.
+    shift, calls = chunks._offset_chunk_diagnostics_time, []
+
+    def reject_second_chunk(diag, *, offset):
+        calls.append(offset)
+        if len(calls) == 2:  # every sample at the chunk's start time, dt 0
+            diag = replace(diag, t=0 * diag.t, dt_t=0 * diag.dt_t)
+        return shift(diag, offset=offset)
+
+    monkeypatch.setattr(chunks, "_offset_chunk_diagnostics_time", reject_second_chunk)
+    stalled = run_runtime_nonlinear(cfg, Nl=2, Nm=4, steps=8, dt=1.0)
+    assert len(calls) == 2 and stalled.t[-1] == pytest.approx(calls[1])
+    monkeypatch.undo()
 
     # A spent budget is not a saturation verdict; a detector stop before the
     # budget still is. Stand-in detector: saturated once t >= t_sat.
@@ -4002,7 +4021,7 @@ def test_chunked_nonlinear_run_ends_at_its_step_cap_or_at_t_max(monkeypatch) -> 
         )
         out = run_runtime_nonlinear(sat_cfg, Nl=2, Nm=4, steps=12, dt=1.0)
         assert bool(out.saturation["saturated"]) is saturated
-        assert bool(out.t[-1] < 0.1) is saturated  # the 12-step budget reaches t ~ 0.4
+        assert bool(out.t[-1] < 0.1) is saturated  # the 12-step budget reaches t ~ 0.8
     # Progress lines show the detector, but a t_max run never reports its verdict.
     monkeypatch.undo()
     monkeypatch.setattr(nonlinear, "_saturation_check", lambda *a: detector(0.0))

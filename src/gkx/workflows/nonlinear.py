@@ -737,8 +737,8 @@ def _run_chunked_diagnostics(
                 control["op"], control["dt"], free=True
             )
             kwargs["time_horizon"] = float("inf")  # the first chunk's scan again
-        else:  # horizon: inf until the last chunk
-            last = not step_capped or remaining_time <= steps_now * dt_cap
+        else:  # fixed steps: horizon inf until the last chunk
+            last = not cfg.time.fixed_dt or remaining_time <= steps_now * dt_cap
             kwargs["time_horizon"] = remaining_time if last else float("inf")
         kwargs["compile_cache"] = compile_cache
         kwargs["cfl_fac"] *= control["cfl_scale"]
