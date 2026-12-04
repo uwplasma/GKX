@@ -1067,7 +1067,8 @@ standard error of the mean over five seeds.
    * - Kinetic electrons, 16x16x16, ES, ``t = 20``
      - 2.3e4 +- 4e3 (4 min)
      - 2.5e-6, no runaway (one seed, 73 min, mean step 1e-5); layer on
-       :math:`g`: 1.9e-6, mean step 6.9e-4 (167 s on an RTX A4000)
+       :math:`g`: 1.9e-6, mean step 6.9e-4 (79 s on an A100); 0.1 on
+       :math:`g` still runs away (7.9e3)
      -
      - explicit ``rk4-pi``
    * - KBM :math:`\beta` = 0.015, 16x16x16, ``t = 60``
