@@ -131,7 +131,7 @@ the jitted solve as an operand.
    the dense batched inverse.
 
 An eager build checks the block model against the z-local operator on a random
-vector, to ``max(1e-8, 64 eps)``: a structured model that misses falls back to
+vector, to ``max(1e-8, sqrt(eps))`` (float32 GPU products default to TF32): a structured model that misses falls back to
 the dense blocks under ``"auto"``, and an operator that is not z-local (zonal
 rows under adiabatic electrons) is refused. Factors above
 ``PR3_MAX_FACTOR_BYTES`` (4 GiB) are refused.

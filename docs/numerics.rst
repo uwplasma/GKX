@@ -810,7 +810,8 @@ Linear solver options
 - Implicit preconditioners (``implicit_preconditioner``): ``"auto"``,
   ``"diag"``/``"physics"``/``"block"``, ``"damping"``, ``"pas"``,
   ``"pas-coarse"``, ``"hermite-line"``, ``"hermite-line-coarse"``,
-  ``"identity"``. The diagonal inverts collisions and the *z*-local drift;
+  ``"pr3-cm"``, ``"identity"``. The diagonal inverts collisions and the
+  *z*-local drift;
   ``"hermite-line"`` inverts streaming exactly but the rest of the diagonal
   (drift, collisions) only through its mean along the line, the whole chain on
   a linked boundary. ``"auto"`` is a heuristic: it takes the line when

@@ -93,7 +93,7 @@ PR3_SWEEPS: int = 3
 # Factor storage above which pr3-cm is refused (and never picked by "auto").
 PR3_MAX_FACTOR_BYTES: int = 4 * 2**30
 # The block model must reproduce the z-local operator to this relative error,
-# floored at 64 eps of the working precision.
+# floored at sqrt(eps): float32 GPU products default to TF32.
 _LOCALITY_DEFECT_TOL: float = 1.0e-8
 
 
@@ -499,7 +499,7 @@ def build_pr3_factors(
             else "block is l-tridiagonal plus the active fields"
         )
     )
-    tol = max(_LOCALITY_DEFECT_TOL, 64.0 * float(jnp.finfo(jnp.real(v0).dtype).eps))
+    tol = max(_LOCALITY_DEFECT_TOL, float(jnp.finfo(jnp.real(v0).dtype).eps) ** 0.5)
     while True:
         nbytes = pr3_factor_bytes(v0.shape, v0.dtype, dense)
         if nbytes > PR3_MAX_FACTOR_BYTES:
