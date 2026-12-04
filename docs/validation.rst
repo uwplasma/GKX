@@ -696,7 +696,11 @@ Nonlinear Cyclone. The deck of the GX paper uses
 
 GKX reaches ``t v_ti/a = 400`` in 35 s with the default end damping
 (``Q_i = 6.8 +- 0.2``) and GX in 136 s (``7.0 +- 0.2``; the paper gives
-7.2 +- 0.8). GKX takes about 5,040 steps of 7.0 ms (mean step 0.079), GX about
+7.2 +- 0.8). Over five seeds the default rate gives a mean of 6.8, with standard
+error 0.1 over seeds and seed-to-seed standard deviation 0.3; an end damping
+pinned at 0.1 gives the same mean (:ref:`common-deck`). The time-series error bar
+of one realisation does not cover the rare quiet, zonally dominated spells of a
+deck this close to the Dimits threshold [Dimits00]_. GKX takes about 5,040 steps of 7.0 ms (mean step 0.079), GX about
 15,500 of 8.3 ms (step 0.026). On 64 ranks
 GS2 and stella take 0.61 and 0.27 s per step, measured as the difference between
 runs of 100 and 400 steps; at the step counts of their earlier runs (51,200 and
