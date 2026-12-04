@@ -273,8 +273,8 @@ DESC and GVEC equilibria
 ~~~~~~~~~~~~~~~~~~~~~~~~
 
 One key takes all three equilibrium formats; the model follows from the suffix
-(``.nc`` VMEC wout, ``.h5`` DESC output, ``.dat`` GVEC state with its
-``parameter.ini`` beside it) unless ``geometry.model`` is set:
+(``.nc`` VMEC wout, ``.h5`` DESC output, ``.dat`` GVEC state) unless
+``geometry.model`` is set:
 
 .. code-block:: toml
 
@@ -289,13 +289,12 @@ One key takes all three equilibrium formats; the model follows from the suffix
    case = gkx.load("examples/02_linear_stellarator/case_desc.toml")
    scan = gkx.scan(case, [0.2, 0.4])
 
-``geometry.vmec_file`` with ``model = "desc"`` or ``"gvec"`` still works. A GVEC
-directory with no ``parameter.ini`` and several ``.ini`` files is an error. The
+``geometry.vmec_file`` with ``model = "desc"`` or ``"gvec"`` still works. The
 other ``[geometry]`` keys (``torflux``, ``alpha``, ``npol``) mean what they mean
 for VMEC. ``examples/02_linear_stellarator`` runs one QA equilibrium from all three
 files; at ``ky = 0.4`` the growth rates are 0.16762 (VMEC), 0.16712 (DESC, -0.3%)
-and 0.16710 (GVEC, -0.3%), the frequencies 0.08502, 0.08512 (+0.1%) and 0.08449
-(-0.6%). GKX samples the equilibrium on 16 flux surfaces in the code's own
+and 0.16710 (GVEC, -0.3%), the frequencies 0.08502, 0.08512 (+0.1%) and 0.08460
+(-0.5%). GKX samples the equilibrium on 16 flux surfaces in the code's own
 straight-field-line angles, Fourier analyses ``R``, ``Z``, ``lambda``, ``|B|`` and
 the covariant ``B`` components in the VMEC convention, and writes a
 stellarator-symmetric WOUT in the user cache (``$GKX_CACHE_DIR``, else
@@ -307,10 +306,29 @@ and the covariant ``B_zeta`` to match. Both packages are optional (see the
 table at the top of this page) and are imported only when such a file is read.
 Asymmetric equilibria are not supported.
 
+GKX reads a GVEC state itself (``gkx.geometry.gvec_state``); GVEC need not be
+installed. The state file holds the radial basis (B-splines of degree ``p`` and
+continuity ``p - 1``, or discontinuous Lagrange polynomials) and Fourier coefficients
+of ``X1 = R``, ``X2 = Z`` and ``lambda``, and the profiles at the interpolation points
+of the ``X1`` basis, in the one layout GVEC has written from release 0.1 to 1.5.
+``parameter.ini`` is not read, so the cache key (the state file) is the whole input.
+A run directory gives its last state; an in-memory ``gvec.State`` is converted with
+``gkx.geometry.vmec_eik.gvec_to_wout(state, "wout.nc")``, which reads its
+``statefile``. Only GVEC's default map (``which_hmap = 1``, ``X1 = R``, ``X2 = Z``) is
+read: the periodic-cylinder, knot, Frenet and axis-frame maps, non-symmetric states and
+a Jacobian that is not positive stop with a message. On GVEC 1.5.1 states of GVEC's own
+test cases (nfp 1, 2 and 4, degree 3 and 5, a discontinuous basis, a non-uniform radial
+grid, both VMEC handednesses) ``R``, ``Z``, ``lambda``, the metric and the Jacobian
+agree with GVEC's evaluation to 3e-10 and ``|B|`` to 4e-7. What remains is iota, which
+GVEC evaluates from ``parameter.ini`` and the state keeps only at the interpolation
+points, read back as GVEC's own post-processing reads it (2e-5 for a spline iota taken
+from a VMEC wout, 7e-8 for the QA state).
+
 Validated on the Landreman-Paul precise QA (nfp 2, s = 0.5) and a finite-beta
 D-shaped tokamak against the VMEC wout the DESC fit (L = 16) and the GVEC state
-were made from. Peak-normalised differences: GVEC 1e-3 to 2.5e-3 in ``bmag``,
-``gradpar``, the metric and the drifts for the QA, below 7e-4 for the tokamak;
+were made from. Peak-normalised differences: GVEC 9e-6 (``gradpar``) to 5e-4 in
+``bmag``, ``gradpar`` and the metric and 3.5e-3 in the drifts for the QA, below 7e-4
+for the tokamak;
 DESC 5e-4 to 1.5e-3 in ``bmag``, ``gradpar`` and the metric, but 9% (QA) and 3%
 (tokamak) in ``gbdrift`` and ``cvdrift``. The drifts carry the radial derivative
 of ``|B|``, which the DESC fit of the VMEC surfaces reproduces least well, so

@@ -2748,13 +2748,14 @@ adiabatic_electrons = true
 # Landreman-Paul QA wout with mpol = ntor = 5, nfp = 2. DESC fits (L = 16, M = N = 5)
 # and GVEC converts that wout. Peak-normalised tolerances; the drift terms carry the
 # radial derivative of B, which a DESC fit of the VMEC surfaces reproduces least well.
+# GVEC measured: bmag 4.5e-5, gradpar 8.7e-6, gds2/21/22 2.1e-4/4.8e-4/4.6e-4, gbdrift 3.5e-3.
 REF = json.loads((DATA / "qa_small_vmec.json").read_text())
 TOL = {
     "desc": dict(
         bmag=1e-3, gradpar=1e-3, gds2=3e-3, gds21=3e-3, gds22=3e-3, gbdrift=0.08
     ),
     "gvec": dict(
-        bmag=5e-3, gradpar=3e-3, gds2=5e-3, gds21=5e-3, gds22=5e-3, gbdrift=1e-2
+        bmag=2e-4, gradpar=5e-5, gds2=1e-3, gds21=1e-3, gds22=1e-3, gbdrift=5e-3
     ),
 }
 FILES = {"desc": "qa_small.desc.h5", "gvec": "gvec/GVEC_State_0000_00000000.dat"}

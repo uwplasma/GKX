@@ -140,7 +140,7 @@ def read_gvec_state(path: str | Path) -> GvecState:
     )
 
 
-def _radial(sp: np.ndarray, f: GvecField, rho: np.ndarray, nu: int = 0) -> np.ndarray:
+def _radial(sp: np.ndarray, f: GvecField, rho: Any, nu: int = 0) -> np.ndarray:
     """Radial basis functions (or their nu-th rho derivative) at rho: (rho, basis)."""
 
     rho = np.asarray(rho, float)

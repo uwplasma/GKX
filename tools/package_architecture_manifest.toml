@@ -58,7 +58,8 @@ recursive = true
 # 129 -> 130: gkx.case_paths (deck-relative overrides, field-line length checks).
 # 130 -> 131: gkx/__main__.py so that python -m gkx runs the CLI.
 # 131 -> 132: operators/linear/open_boundary.py, characteristic streaming between open-line walls.
-baseline = 132
+# 132 -> 133: geometry/gvec_state.py, GVEC state files read without GVEC.
+baseline = 133
 target = 45
 
 [[topology_policy.counts]]
@@ -348,7 +349,8 @@ recursive = true
 # 72570 -> 72574: a process scan worker prints its own ky lines.
 # 72574 -> 72577: state_sharding with diagnostics is refused.
 # 72008 -> 72038: mirror coefficient from the streaming derivative; Nyquist projection before the B^(1/2) factor.
-baseline = 72607
+# 72607 -> 72653: geometry/gvec_state.py reads GVEC states; the gvec-package converter is removed.
+baseline = 72653
 target = 45000
 
 [[line_budget_policy.counts]]
@@ -413,7 +415,8 @@ recursive = true
 # 65484 -> 65525: two real processes share one species-Hermite mesh and match the serial run.
 # 65525 -> 65576: chunk diagnostics split across two processes reach the host (real processes and in-process).
 # 65576 -> 65605: missing, older and failing VMEX/DESC/GVEC imports each get their own error.
-baseline = 65605
+# 65605 -> 65701: GVEC states read natively: GVEC's own values, an analytic tokamak state in three bases, refusals; the gvec API stand-ins are removed.
+baseline = 65701
 target = 35000
 
 [[line_budget_policy.counts]]
