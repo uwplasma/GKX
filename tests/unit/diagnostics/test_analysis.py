@@ -1668,6 +1668,28 @@ def test_spectrum_cutoff_warning_names_resolution_action(tmp_path):
     assert "Nx/Ny convergence" in warnings[0]
 
 
+@pytest.mark.parametrize("saturated", [True, False, None])
+def test_run_figures_give_ky_cutoff_advice_only_for_a_saturated_window(
+    saturated, tmp_path, capsys, monkeypatch
+):
+    """Before saturation the spectrum is the initial condition: no resolution advice."""
+
+    from gkx.artifacts.run_figures import write_nonlinear_run_figures
+
+    path = _write_synthetic_out_nc(tmp_path / "case.out.nc", nky=9)
+    netcdf4 = pytest.importorskip("netCDF4")
+    with netcdf4.Dataset(path, "a") as root:
+        heat = root.groups["Diagnostics"].variables["HeatFlux_kyst"]
+        heat[:, :, :] = np.arange(9, dtype=float)[None, None, :]
+    monkeypatch.setattr("gkx.artifacts.run_figures._render", lambda *_a: None)
+
+    window = None if saturated is None else (3.0, 12.0)
+    write_nonlinear_run_figures(path, window=window, saturated=saturated)
+
+    warned = "ky cutoff is unresolved" in capsys.readouterr().err
+    assert warned is (saturated is True)
+
+
 def test_flux_spectrum_marks_unresolved_ky_cutoff():
     diag, ky, kx = _memory_nonlinear_diag(nky=9)
     heat = np.broadcast_to(

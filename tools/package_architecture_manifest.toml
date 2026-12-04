@@ -413,8 +413,8 @@ recursive = true
 # 65484 -> 65525: two real processes share one species-Hermite mesh and match the serial run.
 # 65525 -> 65576: chunk diagnostics split across two processes reach the host (real processes and in-process).
 # 65576 -> 65619: test processes clear JAX's caches above 3 GB resident, once per GB of growth; the species-Hermite jit is reused (re-measured after merging main).
-# 65619 -> 65666: missing-input and one-line input-error CLI tests; x64-off banded refinement dtype test.
-baseline = 65666
+# 65619 -> 65688: missing-input and one-line input-error CLI tests; x64-off banded refinement dtype test; ky-cutoff advice only for a saturated window.
+baseline = 65688
 target = 35000
 
 [[line_budget_policy.counts]]

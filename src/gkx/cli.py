@@ -708,9 +708,7 @@ def main() -> int:
         argv = ["run", "--config", *argv[1:]]  # gkx run case.toml
     try:
         args = build_parser().parse_args(_direct_config_shorthand_args(argv) or argv)
-        if args.cmd is None:
-            return run_default_linear_demo()
-        return args.func(args)
+        return args.func(args) if args.cmd else run_default_linear_demo()
     except (ValueError, OSError) as exc:  # an input mistake: one line, no traceback
         print(f"gkx: error: {exc}", file=sys.stderr)
         return 2
