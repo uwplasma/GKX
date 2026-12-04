@@ -580,7 +580,11 @@ damp_ends_rate`` sets it. The default is
    \nu_{end} = C\,\frac{\max_s v_{ts}\,|\hat b\cdot\nabla z|}{w\,L_z},\qquad C = 30,
 
 that is, 30 e-folds per thermal transit of the fastest kinetic species across a
-layer of one segment (:math:`L_z` is the stored :math:`z` extent). Each run
+layer of one segment (:math:`L_z` is the stored :math:`z` extent). On a chain of
+:math:`n` links the layer is :math:`n` times longer and holds :math:`30n`
+e-folds per transit; a rate divided by :math:`n` per chain moved the nonlinear
+Cyclone heat flux by less than its seed scatter, and the single-link chains,
+which set the explicit step, are the same either way. Each run
 prints the rate it uses (``end damping: rate ...``). A deck that sets only the
 legacy ``damp_ends_amp`` is refused.
 

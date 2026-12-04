@@ -618,6 +618,19 @@ and 5-6% lower on the ballooning branch above it. On W7-X, stella is 2-4% below
 for ``k_y rho_i >= 1``; for ``k_y rho_i <= 0.6`` near-degenerate modes make the
 fitted branch depend on the code.
 
+These GKX columns were run with the end layer on :math:`h`, as GX does. With
+the layer on :math:`g` (:ref:`end-damping`) at the same resolution
+(``nperiod`` 2), the kinetic-electron rates change by -3% at
+``k_y rho_i = 0.1`` and by +0.9%, +0.5%, 0.0% and -0.5% at 0.3 to 0.6
+(0.2356, 0.2681, 0.2593, 0.2225); the adiabatic rates by less than 0.01%. The
+``A_parallel`` scan at ``k_y rho_i = 0.3`` gives 0.2177, 0.1677, 0.2489 and
+0.5857 at ``beta_ref`` = 0.005 to 0.02 (+2.5%, +1.6%, -20%, -1.4%): at 0.015
+the ballooning mode is not converged in line length at ``nperiod`` 2 on either
+layer. At ``nperiod`` 3, the 5 turns of the GS2 and stella runs, the two
+layers agree within 1% on the ITG branch and at ``beta_ref`` 0.005 and 0.02;
+the ballooning mode at 0.015 is 0.317 on :math:`g` and 0.339 on :math:`h`
+(0.323 and 0.334 at ``nperiod`` 5; GS2 0.294).
+
 Cost. The linear time is one ``k_y`` to ``t v_ti/a = 60`` (GS2 and stella:
 the same physical time), taken from the initial-value route for GKX and GX. The
 certified eigensolver takes 43 s at ``(12, 32)`` on the same GPU
@@ -681,8 +694,9 @@ Nonlinear Cyclone. The deck of the GX paper uses
 
 GKX reaches ``t v_ti/a = 400`` in 523 s on a shared card (315 s on a free one; ``Q_i = 6.9 +- 0.2``) and GX in 1614 s
 (``6.6 +- 0.3``; the paper gives 7.2 +- 0.8). The GKX run pinned the end damping
-at 0.1; the default rate gives ``6.8 +- 0.2`` over two seeds
-(:ref:`common-deck`). GS2 and stella take 2.3 and 2.0 s
+at 0.1; the default rate gives ``6.96 +- 0.12`` over six seeds on an A100
+(``6.87 +- 0.10`` in the same runs with the layer on :math:`h`; paired
+difference ``+0.09 +- 0.14``; :ref:`common-deck`). GS2 and stella take 2.3 and 2.0 s
 per step on 8 ranks. In 5.9 h (47 core-hours each) they reach ``t = 100`` and
 ``140``; at that step rate and time step they need about 33 h and 16 h (264 and
 128 core-hours) for ``t = 400``. These full-length times are extrapolations,
