@@ -97,7 +97,8 @@ def test_published_solvax_contract_matches_consumed_interfaces() -> None:
         "gmres",
         "linear_solve",
         "low_rank_corrected",
-        "tridiagonal_solve",
+        "tridiagonal_factor",
+        "tridiagonal_solve_factored",
     ):
         assert callable(getattr(solvax, name))
 
@@ -419,9 +420,9 @@ def test_hermite_line_inverts_additive_diagonal_and_streaming_symbol() -> None:
     phase = jnp.exp(2j * jnp.pi * kz_index * jnp.arange(v0.shape[-1]) / v0.shape[-1])
     rhs = jnp.zeros_like(state.G).at[0, 0, :, 0, 0, :].set(mode[:, None] * phase)
 
-    solved = implicit._apply_hermite_line_preconditioner(
-        rhs.reshape(-1), cache=cache, params=params, state=state, data=data
-    ).reshape(state.shape)
+    solved = implicit._hermite_line_solver(
+        cache=cache, params=params, state=state, data=data
+    )[0](rhs)
     observed = jnp.fft.fft(solved, axis=-1)[0, 0, :, 0, 0, kz_index]
     coefficient = (
         state.dt_val
