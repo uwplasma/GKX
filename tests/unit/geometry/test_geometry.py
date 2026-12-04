@@ -2975,7 +2975,8 @@ def test_conversion_is_cached_by_file_content(
 ) -> None:
     calls = []
 
-    def fake(src: Path, out: Path) -> Path:
+    def fake(src: Path, out: Path, ns: int) -> Path:
+        assert ns == 64  # one surface count for every reader (WOUT_SURFACES)
         calls.append(out)
         out.write_text("wout")
         return out
@@ -3012,7 +3013,7 @@ def test_conversion_restores_the_x64_flag(
 ) -> None:
     """Importing DESC turns x64 on; the run after the conversion keeps its precision."""
 
-    def fake(src: Path, out: Path) -> Path:
+    def fake(src: Path, out: Path, ns: int) -> Path:
         jax.config.update("jax_enable_x64", not before)
         out.write_text("wout")
         return out

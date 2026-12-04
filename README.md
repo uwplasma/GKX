@@ -96,7 +96,7 @@ loses its passing particles and keeps the trapped ones: 0.87 of the ions against
 this is the linear response of an open flux tube, not a confinement calculation.
 
 `gkx.geometry.from_vmex_mirror` takes a closed field line of a VMEX
-stellarator-mirror hybrid, where ITG grows at 0.10-0.21 v_ti/a for
+stellarator-mirror hybrid, where ITG at a/L_T = 6 grows at 0.10-0.21 v_ti/a for
 k_y rho_i = 0.26-1.05 ([example 16](examples/16_mirror_hybrid/run.py)).
 
 ### Linear stability against GX, GS2 and stella
@@ -121,8 +121,8 @@ from theory (`python examples/14_zonal_flows/run.py`, [validation](docs/validati
 
 GKX has five collision operators, linearized Landau by default ([operators](docs/operators.rst)).
 On a collisional trapped-electron mode Landau gives 0.2587 +- 0.0006 against
-0.2666 (GS2) and 0.2575 (stella), and every operator damps a zonal flow to 0.006
-against 0.0051 from theory ([validation](docs/validation.rst)).
+0.2666 (GS2) and 0.2575 (stella), and every operator damps a zonal flow to
+0.0051-0.006 against 0.0051 from theory ([validation](docs/validation.rst)).
 
 ### Flow shear
 

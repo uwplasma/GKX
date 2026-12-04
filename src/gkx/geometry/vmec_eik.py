@@ -411,6 +411,9 @@ def _cached(
 # A saved object is an HDF5 group per attribute, ``__class__`` naming its class; an
 # in-memory object carries the same attributes, so one accessor reads both.
 MU0 = 4.0e-7 * np.pi
+# Flux surfaces of a converted wout, for every reader: the QA flux tube is converged at
+# 64 (32 and 128 agree to 2e-3); 16 is up to 10x worse near the axis (gds2 at s = 0.1).
+WOUT_SURFACES = 64
 _DESC_PROFILES = "iota current pressure electron_density electron_temperature \
 ion_temperature ion_density atomic_number".split()  # unpacked in this order
 
@@ -460,10 +463,20 @@ def read_desc(source, index: int = -1) -> SimpleNamespace:
 
     ``source`` is a DESC output file (``.h5``, written by DESC 0.4.13 to 0.17.4) or an
     in-memory ``Equilibrium``/``EquilibriaFamily``; ``index`` picks the family member.
+    The coefficients are float64 NumPy arrays whatever the JAX precision.
     """
 
     if isinstance(source, (str, os.PathLike)):
-        with nc.Dataset(source, "r") as root:
+        path = Path(source)
+        if path.is_dir():
+            raise IsADirectoryError(f"{path} is a directory, not a DESC .h5 file")
+        try:
+            root = nc.Dataset(path, "r")
+        except OSError as err:
+            if not path.exists():
+                raise FileNotFoundError(f"DESC file {path} does not exist") from err
+            raise ValueError(f"{path} is not a DESC output (an HDF5 .h5 file)") from err
+        with root:
             return read_desc(root, index)
     node = source
     if _desc_kind(node) == "EquilibriaFamily":
@@ -493,7 +506,9 @@ def read_desc(source, index: int = -1) -> SimpleNamespace:
 
     def series(x: str):
         modes = _desc_get(_desc_get(node, f"_{x}_basis"), "_modes")
-        return np.asarray(modes, int), jnp.asarray(_desc_get(node, f"_{x}_lmn"), float)
+        return np.asarray(modes, int), np.asarray(
+            _desc_get(node, f"_{x}_lmn"), np.float64
+        )
 
     return SimpleNamespace(
         nfp=int(_desc_get(node, "_NFP")),
@@ -583,7 +598,9 @@ def desc_fields(eq: SimpleNamespace, rho, th, ze, iota=None) -> dict[str, jnp.nd
 
     B = psi'(rho) [(iota - lambda_zeta) e_theta + (1 + lambda_theta) e_zeta] / sqrt(g),
     psi = Psi rho^2 / 2 pi, sqrt(g) = R (R_theta Z_rho - R_rho Z_theta). jax.numpy
-    throughout, so ``jax.grad`` reaches the R, Z, lambda coefficients of ``eq``.
+    throughout, so ``jax.grad`` reaches the R, Z, lambda coefficients of ``eq``. The
+    result has the session's JAX float type: float64 under ``jax_enable_x64`` (or
+    ``geometry_precision()``), float32 otherwise; ``desc_to_wout`` is always float64.
     """
 
     rho = jnp.asarray(rho, float)
@@ -603,7 +620,9 @@ def desc_fields(eq: SimpleNamespace, rho, th, ze, iota=None) -> dict[str, jnp.nd
     )
 
 
-def desc_to_wout(source, out: str | Path, *, ns: int = 64, index: int = -1) -> Path:
+def desc_to_wout(
+    source, out: str | Path, *, ns: int = WOUT_SURFACES, index: int = -1
+) -> Path:
     """Write a VMEC wout from a DESC file or in-memory ``Equilibrium`` (no DESC needed).
 
     Follows DESC's ``VMECIO.save``: VMEC's u = -theta for a right-handed DESC
@@ -741,6 +760,8 @@ def _convert_equilibrium(
             f"geometry.model = '{model}' requires an equilibrium file path"
         )
     src = Path(os.path.expandvars(str(path))).expanduser()
+
+    kw.setdefault("ns", WOUT_SURFACES)
 
     def convert(out: Path) -> Path:
         with geometry_precision():  # float64 here; importing gvec also flips x64 on
