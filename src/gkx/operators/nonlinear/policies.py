@@ -208,17 +208,18 @@ def _streaming_operator(G, *, keep, cache, params, terms, shape):
 
 
 def _krylov_basis_module(nbytes: int) -> Any:
-    """Return ``jnp`` when a Krylov basis of ``nbytes`` fits in half the free
-    memory of this process's first device, else ``np`` (the basis then lives in host
-    memory and the device holds one state at a time).
+    """Return ``jnp`` when ``nbytes`` (the Krylov basis plus the operator's working
+    states) fits in the free memory of this process's first device, else ``np`` (the
+    basis then lives in host memory and the device holds one state at a time).
 
-    On a GPU the device basis is four to five times faster; on a CPU backend,
-    which reports no memory statistics, the host arrays are also the faster.
+    On an A100 the device basis is ten times faster at Nm = 64 (9 s against 105 s);
+    on a CPU backend, which reports no memory statistics, the host arrays are the
+    faster.
     """
 
     stats = jax.local_devices()[0].memory_stats() or {}
     free = stats.get("bytes_limit", 0) - stats.get("bytes_in_use", 0)
-    return jnp if 2 * nbytes <= free else np
+    return jnp if nbytes <= free else np
 
 
 def measured_streaming_frequency(
@@ -307,7 +308,7 @@ def measured_streaming_frequency(
     # 2011, Sec. 6.2) by classical Gram-Schmidt, repeated when the norm falls
     # below 1/sqrt(2) of its value (Daniel, Gragg, Kaufman & Stewart, Math.
     # Comp. 30, 772, 1976), as ARPACK does.
-    xp = _krylov_basis_module((k + 1) * v.nbytes)
+    xp = _krylov_basis_module((k + 9) * v.nbytes)  # basis + 8 working states
     basis = [xp.asarray(v / jnp.linalg.norm(v))]
     hess = np.zeros((k + 1, k), dtype=complex)
     for j in range(k):
