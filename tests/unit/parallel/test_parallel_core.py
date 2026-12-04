@@ -129,7 +129,9 @@ def test_batch_map_over_devices_is_vmap_with_a_nondividing_tail(batch_size) -> N
 
     observed = parallel.batch_map(fn, values, batch_size=batch_size)
     jax.tree_util.tree_map(
-        lambda obs, exp: np.testing.assert_array_equal(np.asarray(obs), np.asarray(exp)),
+        lambda obs, exp: np.testing.assert_array_equal(
+            np.asarray(obs), np.asarray(exp)
+        ),
         observed,
         jax.jit(jax.vmap(fn))(values),
     )
