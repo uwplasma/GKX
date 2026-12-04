@@ -168,7 +168,7 @@ needs calibration against nonlinear runs before it predicts absolute transport
 
 ### Performance
 
-<img src="docs/_static/four_code_speed.png" width="860" alt="Wall time of one linear k_y at 1% growth-rate accuracy and of the nonlinear Cyclone run to t = 400 for GKX, GX, GS2 and stella, with hardware and heat flux">
+<img src="docs/_static/four_code_speed.png" width="860" alt="Wall time of one linear k_y at 1% growth-rate accuracy and of the nonlinear Cyclone run to t = 400: GKX and GX on one A100 GPU, GS2 and stella on AMD EPYC cores; heat flux of each run">
 
 On one NVIDIA A100 of a NERSC Perlmutter GPU node, GKX takes 2.1 s for one
 linear k_y of Cyclone at 1% accuracy (11 s with compilation) and 35 s for the

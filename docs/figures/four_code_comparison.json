@@ -3,7 +3,7 @@
 "units": "GX/GKX: v_th = sqrt(T/m), lengths in a; GS2 and stella gamma, omega x sqrt(2), k_y / sqrt(2)",
 "problem": "circular Miller Cyclone (rhoc 0.5, q 1.4, shat 0.8, R/a 2.77778, a/LT 2.49, a/Ln 0.8); W7-X standard configuration (torflux 0.64, alpha 0, GX npol 6, a/LT 3, a/Ln 1)",
 "dof": "parallel points x velocity points of one kinetic species (kinetic electrons: both species); GS2 counts theta x lambda x energy x 2 signs",
-"hardware": "timing.linear and timing.nonlinear, nonlinear.cyclone_ad GKX/GX: NERSC Perlmutter GPU nodes (one AMD EPYC 7763, 64 cores; four NVIDIA A100-SXM4-80GB), one job per node; GKX and GX on one A100, fp32 (GKX also on the EPYC through the JAX CPU backend); GS2 and stella on MPI ranks of the EPYC: 4 ranks for the linear timings, 64 ranks for the nonlinear step rates. linear, em, convergence, timing.linear_scan_grade, timing.linear_single_mode, nonlinear.cyclone_ad bench_t20 and the GS2/stella nonlinear runs (versions, date): one NVIDIA RTX A4000 shared with other jobs (GKX, GX) and 8 MPI ranks of an Intel Xeon W-2295 shared with other jobs (GS2, stella), November 2026",
+"hardware": "timing.linear and timing.nonlinear, nonlinear.cyclone_ad GKX/GX: NERSC Perlmutter GPU nodes (one AMD EPYC 7763, 64 cores; four NVIDIA A100-SXM4-80GB), one job per node; GKX and GX on one A100, fp32; GS2 and stella on MPI ranks of the EPYC: 4 ranks for the linear timings, 64 ranks for the nonlinear step rates. linear, em, convergence, timing.linear_scan_grade, timing.linear_single_mode, nonlinear.cyclone_ad bench_t20 and the GS2/stella nonlinear runs (versions, date): one NVIDIA RTX A4000 shared with other jobs (GKX, GX) and 8 MPI ranks of an Intel Xeon W-2295 shared with other jobs (GS2, stella), November 2026",
 "versions": {
 "GKX": "main at c4e33e8b7 (jax 0.12.0.1, solvax 0.35.1)",
 "GX": "bitbucket gyrokinetics/gx 3865a537",
@@ -661,7 +661,7 @@ null,
 "nonlinear": [
 {
 "code": "GKX",
-"hardware": "A100 GPU",
+"hardware": "one A100 GPU",
 "t": 35.2,
 "t_compile": 54.1,
 "Q": 6.837321615950664,
@@ -669,16 +669,8 @@ null,
 "t_reached": 400.0
 },
 {
-"code": "GKX",
-"hardware": "64 CPU cores",
-"t": 1217.7,
-"Q": 6.993,
-"sem": 0.298,
-"t_reached": 400.0
-},
-{
 "code": "GX",
-"hardware": "A100 GPU",
+"hardware": "one A100 GPU",
 "t": 136.2,
 "measured_s": 136.2,
 "Q": 7.042918662871084,
@@ -687,7 +679,7 @@ null,
 },
 {
 "code": "GS2",
-"hardware": "64 CPU cores",
+"hardware": "64 EPYC cores",
 "t": 31338.32533333333,
 "measured_s": 278.7,
 "cores": 64,
@@ -697,7 +689,7 @@ null,
 },
 {
 "code": "stella",
-"hardware": "64 CPU cores",
+"hardware": "64 EPYC cores",
 "t": 7758.916666666667,
 "measured_s": 141.0,
 "cores": 64,
@@ -709,37 +701,29 @@ null,
 "linear": [
 {
 "code": "GKX",
-"hardware": "A100 GPU",
+"hardware": "one A100 GPU",
 "t": 2.06,
 "t_compile": 10.9,
 "dof": 55296,
 "rung": "(12,32)"
 },
 {
-"code": "GKX",
-"hardware": "64 CPU cores",
-"t": 37.1,
-"t_compile": 42.8,
-"dof": 55296,
-"rung": "(12,32)"
-},
-{
 "code": "GX",
-"hardware": "A100 GPU",
+"hardware": "one A100 GPU",
 "t": 15.1,
 "dof": 55296,
 "rung": "(12,32)"
 },
 {
 "code": "GS2",
-"hardware": "4 CPU cores",
+"hardware": "4 EPYC cores",
 "t": 17.4,
 "dof": 190240,
 "rung": "g3"
 },
 {
 "code": "stella",
-"hardware": "4 CPU cores",
+"hardware": "4 EPYC cores",
 "t": 26.6,
 "dof": 83520,
 "rung": "s2"

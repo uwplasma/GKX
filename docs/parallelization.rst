@@ -181,9 +181,7 @@ kernels take 32% of the GPU kernel time on two GPUs (Nsight Systems), and a
 State sharding along ``k_y`` or ``k_x`` (``[time] state_sharding``, one
 process) makes the ``(4, 8)`` run at most 13% faster on two and four GPUs and
 leaves the memory per device unchanged (2.2 to 2.6 GB). On one process with two
-GPUs the species--Hermite mesh passes ``strict_identity``. Across processes only
-the final-state route (fixed step, diagnostics off) runs: a diagnosed run stops
-with a JAX error about closing over an array on non-addressable devices.
+GPUs the species--Hermite mesh passes ``strict_identity``.
 
 Independent linear runs, one per GPU (Cyclone ``(12, 32)``, one ``k_y`` each,
 no communication), take 20 s of wall time for 4, 8, 12 and 16 runs on one to

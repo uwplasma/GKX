@@ -1018,6 +1018,30 @@ def test_generate_runtime_miller_eik_reuses_existing_output(
     mock_gen.assert_not_called()
 
 
+def test_concurrent_miller_eik_writers_leave_one_readable_file(tmp_path: Path) -> None:
+    """Scan workers regenerate one eik file: threads share a lock, processes an atomic rename."""
+    from concurrent.futures import ThreadPoolExecutor
+    from functools import partial
+
+    from gkx.geometry.flux_tube import load_imported_geometry_netcdf
+    from gkx.parallel import independent_map
+
+    out = tmp_path / "shared.eiknc.nc"
+    cfg = _miller_runtime_cfg(tmp_path)
+    write = partial(generate_runtime_miller_eik, output_path=out, force=True)
+    reference = load_imported_geometry_netcdf(write(cfg)).bmag_profile
+    with ThreadPoolExecutor(4) as pool:
+        assert set(pool.map(write, [cfg] * 8)) == {out.resolve()}
+    assert (
+        independent_map(write, [cfg] * 2, workers=2, executor="process")
+        == [out.resolve()] * 2
+    )
+    np.testing.assert_array_equal(
+        load_imported_geometry_netcdf(out).bmag_profile, reference
+    )
+    assert [p.name for p in tmp_path.iterdir()] == [out.name]
+
+
 # ---- from test_vmec_eik.py ----
 
 

@@ -64,12 +64,6 @@ call in a process includes compilation; the warm call repeats it.
      - 2.5 s
      - 0.19 ms
      - below 0.3 GB
-   * - same
-     - EPYC 7763, float32
-     - 43 s
-     - 37 s
-     - 2.9 ms
-     -
    * - Nonlinear Cyclone, ``192 x 64 x 24``, ``(4, 8)``, to ``t = 400``,
        about 5,040 steps
      - A100, float32
@@ -83,16 +77,15 @@ call in a process includes compilation; the warm call repeats it.
      - 63 s
      - 12.5 ms
      - 3.4 GB
-   * - same
-     - EPYC 7763, float32
-     - 20 min
-     -
-     - 0.24 s
-     -
 
 The decks are those of :doc:`validation` (comparison with GX, GS2 and stella).
 A warm nonlinear call also carries about 1.7 s of setup before the first step
 (geometry, initial condition, host handoffs), which dominates short runs.
+
+On the node's 64-core EPYC 7763 (JAX CPU backend, float32) GKX is not yet
+competitive: the linear case takes 37 s warm and the nonlinear case 20 min
+(first call, about 0.24 s per step), 18 and 35 times the A100 cost per step.
+CPU speed and its scaling with cores are open work.
 
 During steady nonlinear stepping the A100 runs kernels 97% of the wall time.
 Of the kernel time, fused elementwise kernels take 57%, cuFFT 31%, reductions

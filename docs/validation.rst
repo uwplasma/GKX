@@ -624,9 +624,9 @@ certified eigensolver takes 43 s at ``(12, 32)`` on an RTX A4000
 (:doc:`guidance`). All times are from NERSC Perlmutter GPU nodes (one 64-core
 AMD EPYC 7763 and four NVIDIA A100-SXM4-80GB), one job per node, December
 2026: GKX and GX on one A100 in single precision, GS2 and stella on MPI ranks of
-the EPYC (4 ranks for the linear times, 64 for the nonlinear step rates), and
-GKX on the same EPYC through the JAX CPU backend. Versions: GKX with JAX 0.12.1,
-GX built with its Perlmutter makefile, GS2 8.2.1, stella master ``8fa139e8``.
+the EPYC (4 ranks for the linear times, 64 for the nonlinear step rates).
+Versions: GKX with JAX 0.12.1, GX built with its Perlmutter makefile, GS2 8.2.1,
+stella master ``8fa139e8``.
 
 .. list-table::
    :header-rows: 1
@@ -646,13 +646,6 @@ GX built with its Perlmutter makefile, GS2 8.2.1, stella master ``8fa139e8``.
      - 35 s (54 s with compilation)
      - 6.8 +- 0.2
      - 0.1255
-   * - GKX
-     - EPYC 7763, 64 cores
-     - 55,296
-     - 37 s (43 s with compilation)
-     - 20 min (with compilation)
-     - 7.0 +- 0.3
-     -
    * - GX
      - one A100
      - 55,296
@@ -661,22 +654,30 @@ GX built with its Perlmutter makefile, GS2 8.2.1, stella master ``8fa139e8``.
      - 7.0 +- 0.2
      - 0.1255
    * - GS2
-     - 4 cores linear, 64 cores nonlinear
+     - EPYC 7763: 4 cores linear, 64 nonlinear
      - 190,240
      - 17 s
-     - about 8.7 h (560 core-h), from the step rate
+     - about 8.7 h (557 core-h), from the step rate
      - not reached
      - 0.1254
    * - stella
-     - 4 cores linear, 64 cores nonlinear
+     - EPYC 7763: 4 cores linear, 64 nonlinear
      - 83,520
      - 27 s
-     - about 2.2 h (140 core-h), from the step rate
+     - about 2.2 h (138 core-h), from the step rate
      - 6.1 +- 0.8 over ``t = 104 .. 140``, not converged
      - 0.1252
 
 On 64 ranks GS2 takes 15 s and stella 36 s for the linear run: setup and
 communication outweigh the extra cores at this size.
+
+.. figure:: _static/four_code_speed.png
+   :alt: Wall time of one linear k_y and of the nonlinear Cyclone run to t = 400 for GKX, GX, GS2 and stella
+   :width: 100%
+
+   Wall time of the cost table. GKX and GX: one NVIDIA A100 GPU. GS2 and
+   stella: MPI ranks of one AMD EPYC 7763 CPU, 4 cores for the linear run and
+   64 for the nonlinear step rate; hatched bars are extrapolated from that rate.
 
 Nonlinear Cyclone. The deck of the GX paper uses
 ``(Nx, Ny, Nz) = (192, 64, 24)``, ``y0 = 28.2`` and adiabatic electrons, with
@@ -698,7 +699,7 @@ GKX reaches ``t v_ti/a = 400`` in 35 s with the default end damping
 15,500 of 8.3 ms (step 0.026). On 64 ranks
 GS2 and stella take 0.61 and 0.27 s per step, measured as the difference between
 runs of 100 and 400 steps; at the step counts of their earlier runs (51,200 and
-28,300 to ``t = 400``) they need about 8.7 h and 2.2 h (560 and 140 core-hours).
+28,300 to ``t = 400``) they need about 8.7 h and 2.2 h (557 and 138 core-hours).
 These full-length times are extrapolations, not measurements. The earlier runs,
 on 8 ranks of an 18-core Xeon W-2295 shared with other jobs (2.3 and 2.0 s per
 step), reached ``t = 100`` (GS2) and ``140`` (stella) in 5.9 h and reproduce the

@@ -205,7 +205,7 @@ def speed_figure(d: dict) -> plt.Figure:
     fig, axs = plt.subplots(
         1,
         2,
-        figsize=(8.0, 3.9),
+        figsize=(8.0, 3.3),
         gridspec_kw={"wspace": 0.62, "left": 0.115, "right": 0.985, "bottom": 0.2},
     )
     lin = d["timing"]["linear"]
@@ -236,8 +236,6 @@ def speed_figure(d: dict) -> plt.Figure:
                 "~" + _fmt_time(r["t"]),
                 f"{r['core_hours']:,.0f} core-h, {r['s_per_step']:.2f} s/step",
             )
-        if r.get("Q") is None:
-            return _fmt_time(r["t"]), f"{_fmt_time(r['t_compile'])} with compile"
         return (
             _fmt_time(r["t"]),
             f"$Q_i$ = {r['Q']:.1f} $\\pm$ {r['sem']:.1f}"
