@@ -366,7 +366,7 @@ def _scan_result_from_worker_results(
     for i, res in enumerate(results):
         gamma[i] = float(res.gamma)
         omega[i] = float(res.omega)
-        if res.gamma_uncorrected is not None:
+        if getattr(res, "gamma_uncorrected", None) is not None:
             raw[:, i] = res.gamma_uncorrected, res.omega_uncorrected
         if res.quasilinear is not None:
             ql_payloads.append(res.quasilinear)
