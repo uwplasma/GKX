@@ -4008,7 +4008,7 @@ def test_fixed_step_cfl_bound_counts_the_end_absorber():
     assert np.isfinite(wg).all() and wg[-1] < 10.0 * wg[0]
 
 
-def test_chain_solve_inverts_the_stiff_linear_operator():
+def test_chain_solve_inverts_the_stiff_linear_operator(monkeypatch):
     cfg, params, cache, shape = _tiny_kinetic_electron_box()
     terms = rt.build_runtime_term_config(cfg)
     split, fields, mirror, _coll = stiff_linear_split(
@@ -4040,6 +4040,12 @@ def test_chain_solve_inverts_the_stiff_linear_operator():
     assert jax.tree.structure(op2) == jax.tree.structure(op)
     x = op2.solve(G - gamma * 4 * dt * op.linear(G))
     assert float(jnp.linalg.norm(x - G) / jnp.linalg.norm(G)) < 2e-3
+    if len(jax.devices()) > 1:  # a multi-process run's chain placement, in process
+        monkeypatch.setattr(jax, "process_count", lambda: 2)
+        op3 = refactor_chain_implicit_linear(op, 4 * dt)
+        assert len(op3.groups[0].cap.sharding.device_set) == len(jax.devices())
+        y = op3.solve(G - gamma * 4 * dt * op.linear(G))
+        np.testing.assert_allclose(y, x, rtol=0, atol=1e-6 * float(jnp.abs(x).max()))
 
 
 _TWO_TASK_CHILD = """

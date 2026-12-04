@@ -224,8 +224,8 @@ def shard_chains_across_tasks(g: Any) -> Any:
     padded = -(-n_chains // n_dev) * n_dev
 
     def place(a: Any, spec: PartitionSpec | None) -> Any:
-        if a is None:
-            return None
+        if a is None or spec is None:
+            return a
         sharding = NamedSharding(mesh, spec)
         axis = next((i for i, s in enumerate(spec) if s == "c"), None)
         shape = list(a.shape)
@@ -236,7 +236,7 @@ def shard_chains_across_tasks(g: Any) -> Any:
             tuple(shape)
         ).items():
             part = a
-            if axis is not None:
+            if axis is not None and index is not None:
                 rows = np.minimum(np.arange(padded)[index[axis]], n_chains - 1)
                 part = jnp.take(a, rows, axis=axis)
             parts.append(jax.device_put(part, dev))

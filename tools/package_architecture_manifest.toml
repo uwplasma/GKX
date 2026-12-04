@@ -414,7 +414,8 @@ recursive = true
 # 64987 -> 65251: DESC and GVEC converters through API stand-ins on an analytic tokamak; refusal tables; cumulative_trapezoid against SciPy; GX ky spectrum.
 # 65097 -> 65177: chain sharding and distributed startup tests.
 # 65564 -> 65589: three real processes split the chain factors and solve as one.
-baseline = 65589
+# 65589 -> 65606: the multi-process chain placement, in process on logical devices.
+baseline = 65606
 target = 35000
 
 [[line_budget_policy.counts]]
