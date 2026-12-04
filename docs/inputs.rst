@@ -396,7 +396,8 @@ Solver and fit-signal keys
 
 The ``[run]`` and ``[scan]`` sections accept ``solver`` and ``fit_signal`` keys:
 
-* ``solver = "auto"`` (default): choose time vs Krylov and fall back if needed
+* ``solver = "auto"`` (default): the time route; the eigensolver runs only when
+  the fitted rate is not a valid growth rate
 * ``solver = "time"``: always use time integration
 * ``solver = "explicit_time"``: force the explicit single-mode time integrator
   used by controlled explicit-time comparisons

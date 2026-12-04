@@ -81,11 +81,16 @@ correlation time, at least 20 correlation times).
      - 18900 +- 800 / 19500 +- 1000
 
 Setup (compile and factor build, 30 to 130 s) is a fixed part of each wall time,
-so longer runs gain more. The linear eigensolver ``auto`` is the certified route
-but not faster than the time route at (4, 8) or (12, 24) on one GPU (23 s against
-10 s and 44 s against 10 s, Cyclone ``ky`` 0.3); with kinetic electrons the time
-route without a ``dt`` does not yet integrate (non-finite), so use the eigensolver
-or give a ``dt``.
+so longer runs gain more. The eigensolver (``solver = "krylov"``) is the
+certified route but costs more than the time route at every production size
+measured, Cyclone ``ky`` 0.3: (4, 8) and (12, 24) on one A4000, 23 s against
+10 s and 44 s against 10 s; example 01 at (16, 48) on one A100, 28-37 s against
+3.3 s, on a laptop CPU 137-160 s against 28-40 s, same eigenvalue within 0.08%.
+So the time route (``solver = "auto"``, the default) is the choice for runs and
+scans; take the eigensolver for small decks (examples 02 and 15 at (2, 4)), to
+certify a rate, or for a mode the time route cannot isolate. With kinetic
+electrons the time route without a ``dt`` does not yet integrate (non-finite),
+so use the eigensolver or give a ``dt``.
 
 Choose the time stepper
 -----------------------
