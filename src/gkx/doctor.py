@@ -108,7 +108,7 @@ def _cache_line() -> str:
 
     import jax
 
-    directory = jax.config.jax_compilation_cache_dir
+    directory = getattr(jax.config, "jax_compilation_cache_dir")
     if not compilation_cache_enabled() or not directory:
         return "off (GKX_JAX_CACHE=0 or a JAX setting)"
     path = Path(directory)
@@ -212,7 +212,7 @@ def collect(deck: str | None = None) -> tuple[list[str], list[str], bool]:
     except Exception as exc:  # the finding itself
         return lines + [f"JAX: import failed: {exc}"], [str(exc)], False
     lines += [
-        f"JAX backend: {jax.default_backend()}, x64 {'on' if jax.config.jax_enable_x64 else 'off'}",
+        f"JAX backend: {jax.default_backend()}, x64 {'on' if jax.config.read('jax_enable_x64') else 'off'}",
         "JAX devices:",
     ]
     for device in jax.devices():
