@@ -1544,6 +1544,8 @@ def test_cpu_shares_and_pinning_keep_cache_domains_and_cores(monkeypatch) -> Non
     from types import SimpleNamespace
     from jax._src import xla_bridge
 
+    # No sysfs topology reads as -1.
+    assert parallel_batch._cpu_sort_key(5, sysfs="/nonexistent") == (-1, -1, 5)
     shares = parallel_batch.worker_cpu_shares
     eight, sixteen = shares(range(128), 8, key=_epyc), shares(range(128), 16, key=_epyc)
     assert all(
@@ -1574,3 +1576,18 @@ def test_cpu_shares_and_pinning_keep_cache_domains_and_cores(monkeypatch) -> Non
     assert sorted(masks[3]) == [*range(16, 24), *range(80, 88)] and len(masks) == 4
     monkeypatch.setattr(xla_bridge, "backends_are_initialized", lambda: True)
     assert limit(8) is None and len(masks) == 4
+    # A process task travels as bytes and is unpickled after the pin.
+    meta = parallel_batch.independent_worker_metadata(2, workers=2, executor="process")
+    tasks = parallel_batch._independent_map_tasks(abs, (-3, 4), meta)
+    assert [parallel_batch._run_indexed_independent_task(t) for t in tasks] == [
+        (0, 3),
+        (1, 4),
+    ]
+    # JAX_PLATFORMS decides before any plugin.
+    for platforms, cpu in (("cpu", True), ("cuda,cpu", False)):
+        monkeypatch.setattr(
+            parallel_batch,
+            "jax",
+            SimpleNamespace(config=SimpleNamespace(jax_platforms=platforms)),
+        )
+        assert parallel_batch.jax_runs_on_cpu() is cpu
