@@ -339,40 +339,26 @@ def _tridiagonal_line_solver(
     diagonal: jnp.ndarray,
     upper: jnp.ndarray,
 ) -> Callable[[jnp.ndarray], jnp.ndarray]:
-    """Factor independent tridiagonal systems stored on the last axis, once.
+    """Solve independent tridiagonal systems stored on the last axis.
 
-    With the Thomas factors fixed, each solve is two first-order linear
-    recurrences ``y_j = a_j y_{j-1} + b_j``. The CPU runs them as SOLVAX's
-    sequential sweeps; other backends as ``lax.associative_scan``, log2(Nm)
-    deep instead of Nm launch-latency-bound scan steps.
+    The CPU factors them once and applies SOLVAX's sequential sweeps; other
+    backends call ``lax.linalg.tridiagonal_solve`` (cuSPARSE ``gtsv2`` on GPU),
+    one batched kernel instead of 2 Nm launch-latency-bound scan steps.
     """
 
     factors = tridiagonal_factor(
         *(jnp.moveaxis(b, -1, 0) for b in (lower, diagonal, upper))
     )
-    a_forward = (-factors.lower / factors.pivots).at[0].set(0.0)
-    a_backward = (-factors.normalized_upper).at[-1].set(0.0)
 
-    def compose(p: tuple[Any, Any], q: tuple[Any, Any]) -> tuple[Any, Any]:
-        return q[0] * p[0], q[0] * p[1] + q[1]
+    def sweep(rhs: jnp.ndarray) -> jnp.ndarray:
+        x = tridiagonal_solve_factored(factors, jnp.moveaxis(rhs, -1, 0))
+        return jnp.moveaxis(x, 0, -1)
 
-    def parallel(rhs: jnp.ndarray) -> jnp.ndarray:
-        y = jax.lax.associative_scan(compose, (a_forward, rhs / factors.pivots))[1]
-        return jax.lax.associative_scan(compose, (a_backward, y), reverse=True)[1]
+    def batched(rhs: jnp.ndarray) -> jnp.ndarray:
+        bands = (lower, diagonal, upper, rhs[..., None])
+        return jax.lax.linalg.tridiagonal_solve(*bands)[..., 0]
 
-    def solve(rhs: jnp.ndarray) -> jnp.ndarray:
-        rhs = jnp.moveaxis(rhs, -1, 0)
-        return jnp.moveaxis(
-            jax.lax.platform_dependent(
-                rhs,
-                cpu=lambda r: tridiagonal_solve_factored(factors, r),
-                default=parallel,
-            ),
-            0,
-            -1,
-        )
-
-    return solve
+    return lambda rhs: jax.lax.platform_dependent(rhs, cpu=sweep, default=batched)
 
 
 def _streaming_line_solver(

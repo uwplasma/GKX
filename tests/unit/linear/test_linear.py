@@ -1649,12 +1649,12 @@ def test_implicit_preconditioner_auto_picks_by_streaming_vs_drift_spread(
 
 
 @pytest.mark.parametrize("boundary", ["periodic", "linked"])
-def test_hermite_line_parallel_recurrence_matches_thomas_sweep(
+def test_hermite_line_batched_solve_matches_thomas_sweep(
     cyclone_world, monkeypatch, boundary
 ):
-    """The accelerator branch (Thomas recurrences as associative scans) and the
-    CPU branch (SOLVAX's sequential sweeps on the same factors) agree to
-    rounding on periodic and linked lines, ky = 0 row included."""
+    """The accelerator branch (``lax.linalg.tridiagonal_solve``) and the CPU
+    branch (SOLVAX's sequential sweeps on factors built once) agree to rounding
+    on periodic and linked lines, ky = 0 row included."""
 
     _cfg, grid, geom = cyclone_world(
         Nx=4, Ny=6, Nz=8, Lx=6.28, Ly=6.28, boundary=boundary
