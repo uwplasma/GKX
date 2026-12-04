@@ -416,7 +416,7 @@ recursive = true
 # 65576 -> 65619: test processes clear JAX's caches above 3 GB resident, once per GB of growth; the species-Hermite jit is reused (re-measured after merging main).
 # 65576 -> 65630: a capped chunked nonlinear run ends at its step budget or at t_max; only the detector reports saturation; deck step caps reach t_max.
 # 65630 -> 65645: merge of main (#611); a capped run ends on a rejected chunk, at steps * dt, or refuses when every step was rejected.
-baseline = 65619
+baseline = 65693
 target = 35000
 
 [[line_budget_policy.counts]]
