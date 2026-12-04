@@ -659,8 +659,8 @@ def write_runtime_linear_scan_artifacts(out: str | Path, result: Any) -> dict[st
     )
     names = ["ky", "gamma", "omega", "gamma_uncorrected", "omega_uncorrected"]
     raw = [getattr(result, name, None) for name in names[3:]]
-    raw = [] if raw[0] is None else raw  # implicit scans only
-    cols = [arrays.ky, arrays.gamma, arrays.omega, *raw]
+    cols = [arrays.ky, arrays.gamma, arrays.omega]
+    cols += [] if raw[0] is None else [np.asarray(r, dtype=float) for r in raw]
     _write_csv(targets.scan_path, names[: len(cols)], cols)
     paths = {"summary": str(targets.summary_path), "scan": str(targets.scan_path)}
     ql_spectrum = _write_quasilinear_scan_spectrum(
