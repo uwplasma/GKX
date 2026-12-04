@@ -1442,7 +1442,7 @@ def test_runtime_step_and_external_phi_policies_are_fail_closed() -> None:
         (time_cfg(False, 0.2, None), 0.2, None, 5),
     ):
         assert _infer_runtime_nonlinear_steps(cfg, dt=dt, steps=steps) == expected
-    with pytest.raises(ValueError, match="steps"):
+    with pytest.raises(ValueError, match="steps must be >= 1: got 0"):
         _infer_runtime_nonlinear_steps(fixed, dt=0.125, steps=0)
 
     def expert(source: str, phi_ext: float) -> SimpleNamespace:

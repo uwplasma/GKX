@@ -538,13 +538,16 @@ def _convert_equilibrium(
             jax.config.read("jax_enable_x64")
         )  # importing DESC switches x64 on globally
         try:
-            importlib.import_module(model)
+            try:
+                importlib.import_module(model)
+            except ImportError as err:
+                if err.name != model:  # raised inside the installed reader
+                    raise
+                raise ImportError(
+                    f"Reading {src.name} needs the {model.upper()} reader: "
+                    f'pip install "gkx[{model}]"'
+                ) from err
             return to_wout(src, out, **kw)
-        except ImportError as err:
-            raise ImportError(
-                f"geometry.model = '{model}' needs the optional package: "
-                f"pip install 'gkx[{model}]'"
-            ) from err
         finally:
             jax.config.update("jax_enable_x64", x64)
 
