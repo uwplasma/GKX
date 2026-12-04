@@ -1026,10 +1026,6 @@ def integrate_linear_diagnostics(
             )
         )
         advance = _build_implicit_solve_step(
-            cache=cache_use,
-            params=params,
-            terms=terms_use,
-            dt_val=dt_val,
             size=size,
             shape=shape,
             matvec=matvec,

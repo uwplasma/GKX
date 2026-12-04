@@ -411,6 +411,8 @@ recursive = true
 # 64989 -> 65017: a beat of damped modes is not reported as settled growth.
 # 64989 -> 65026: recorded wall flux against particle conservation, and its CSV sidecar.
 # 64987 -> 65251: DESC and GVEC converters through API stand-ins on an analytic tokamak; refusal tables; cumulative_trapezoid against SciPy; GX ky spectrum.
+# 65095 -> 65107: implicit fixed step at 20x the electron-streaming limit; IMEX margin.
+# 65496 -> 65517: least-residual GMRES start against the diverging fixed-point sweep.
 # 65484 -> 65525: two real processes share one species-Hermite mesh and match the serial run.
 # 65525 -> 65576: chunk diagnostics split across two processes reach the host (real processes and in-process).
 # 65576 -> 65619: test processes clear JAX's caches above 3 GB resident, once per GB of growth; the species-Hermite jit is reused (re-measured after merging main).
@@ -418,8 +420,11 @@ recursive = true
 # 65630 -> 65645: merge of main (#611); a capped run ends on a rejected chunk, at steps * dt, or refuses when every step was rejected.
 # 65576 -> 65605: missing, older and failing VMEX/DESC/GVEC imports each get their own error.
 # 65605 -> 65600: re-measured after merging main (#611).
-# 65722 -> 65791: missing-input and one-line input-error CLI tests; x64-off banded refinement dtype test; ky-cutoff advice only for a saturated window.
-baseline = 65791
+# 65576 -> 65610: merge of main (#606) with the implicit step-limit and GMRES-start tests.
+# 65610 -> 65661: implicit start on neutral modes and across its switch; nonlinear IMEX shares that start.
+# 65661 -> 65656: re-measured after merging main (#611) and the review fixes.
+# 65807 -> 65876: missing-input and one-line input-error CLI tests; x64-off banded refinement dtype test; ky-cutoff advice only for a saturated window.
+baseline = 65876
 target = 35000
 
 [[line_budget_policy.counts]]
