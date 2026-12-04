@@ -71,6 +71,11 @@ threads itself on Linux:
   ``gkx.parallel.limit_cpu_threads`` does the same before the first JAX
   computation.
 
+End to end, from process start to exit with import, geometry and compilation,
+``gkx run`` of the linear deck below took 22.5 s with these defaults against
+44.6 s with one pool on all 128 hardware threads, and ``gkx scan`` of eight
+``k_y`` 35 to 38 s against 309 to 312 s.
+
 Outside the CLI, start a process with ``taskset -c 0-7`` (or ``srun
 --cpu-bind``) to the same effect; the mask must be in place before JAX starts.
 macOS has no affinity call: it keeps one pool for all cores, and a scan stays
