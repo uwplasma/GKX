@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 from collections.abc import Callable, Iterable
+import os
+import pickle
 from dataclasses import asdict, dataclass, field
 from typing import Any
 
@@ -542,10 +544,158 @@ def independent_worker_metadata(
     )
 
 
+def _cpu_sort_key(cpu: int, sysfs: str = "/sys/devices/system/cpu") -> tuple[int, ...]:
+    """Order CPUs by last-level cache, then physical core: shares stay cache-local."""
+
+    def read(path: str) -> int:
+        try:
+            with open(f"{sysfs}/cpu{cpu}/{path}") as handle:
+                return int(handle.read())
+        except (OSError, ValueError):
+            return -1
+
+    return (read("cache/index3/id"), read("topology/core_id"), cpu)
+
+
+def _affinity() -> list[int] | None:
+    """This process's CPUs where the OS can pin them (Linux), else ``None``."""
+
+    get = getattr(os, "sched_getaffinity", None)
+    return sorted(get(0)) if get and hasattr(os, "sched_setaffinity") else None
+
+
+def _set_cpus(cpus: list[int]) -> None:
+    """Pin, then re-apply the two-to-three-CPU Eigen guard of ``import gkx``."""
+
+    from gkx import _cpu_thread_defaults
+
+    getattr(os, "sched_setaffinity")(0, cpus)
+    _cpu_thread_defaults()
+
+
+def worker_cpu_shares(
+    cpus: Sequence[int],
+    workers: int,
+    key: Callable[[int], tuple[int, ...]] | None = None,
+) -> list[list[int]]:
+    """Split ``cpus`` into ``workers`` disjoint contiguous shares in cache order.
+
+    On a 64-core AMD EPYC 7763 (eight 8-core L3 domains, two threads per core)
+    eight workers get one L3 domain each; SMT siblings never land in two shares.
+    """
+
+    ordered = sorted(cpus, key=key or _cpu_sort_key)
+    count = max(1, min(int(workers), len(ordered)))
+    return [[int(c) for c in share] for share in np.array_split(ordered, count)]
+
+
+def cpu_cache_domains() -> int:
+    """Last-level-cache domains in this process's affinity mask (1 off Linux)."""
+
+    return len({_cpu_sort_key(cpu)[0] for cpu in _affinity() or [0]})
+
+
+def limit_cpu_threads(
+    count: int | None = None, *, smt: bool = True
+) -> list[int] | None:
+    """Keep this process on ``count`` CPUs, cache domain by cache domain; Linux only.
+
+    ``count=None`` keeps the first last-level-cache domain of the affinity mask
+    (one 8-core complex and its SMT siblings on an AMD EPYC 7763; the whole
+    socket where one L3 serves every core), ``count=0`` every domain.
+    ``smt=False`` keeps one hardware thread per core. XLA:CPU sizes its thread
+    pool from the mask when the JAX backend starts, so this works only before
+    the first JAX computation; afterwards, and off Linux, it changes nothing and
+    returns ``None``.
+    """
+
+    from jax._src import xla_bridge
+
+    cpus = _affinity()
+    if cpus is None or xla_bridge.backends_are_initialized():
+        return None
+    order = _cpu_sort_key
+    cpus = sorted(cpus, key=lambda c: (order(c)[0], c))
+    if not smt:  # the lowest-numbered thread of each core
+        cores = {order(c)[:2]: c for c in reversed(cpus)}
+        cpus = [c for c in cpus if cores[order(c)[:2]] == c]
+    first = order(cpus[0])[0]
+    keep = [c for c in cpus if order(c)[0] == first] if count is None else cpus
+    keep = keep[: max(1, int(count))] if count else keep
+    _set_cpus(keep)
+    return keep
+
+
+def jax_runs_on_cpu() -> bool:
+    """Whether JAX will pick its CPU backend, decided without starting one."""
+
+    import importlib.util
+    import pkgutil
+
+    platforms = str(getattr(jax.config, "jax_platforms", None) or "").strip().lower()
+    if platforms:
+        return platforms.split(",")[0].strip() == "cpu"
+    spec = importlib.util.find_spec("jax_plugins")  # accelerator plugins register here
+    paths = list(spec.submodule_search_locations or []) if spec else []
+    return not any(pkgutil.iter_modules(paths))
+
+
+def scan_workers(args: Any, *, split: bool) -> dict[str, Any]:
+    """``gkx scan`` workers from ``--workers``, ``--parallel-executor``, ``--cpu-threads``.
+
+    Unset on the JAX CPU backend, a scan that may split (cold, serial
+    ``[parallel]``, not ``--batch-ky``) runs one process per last-level-cache
+    domain, eight on a 64-core EPYC 7763, each pinned to its domain; a single
+    worker keeps the process in one domain.
+    """
+
+    cpu = jax_runs_on_cpu()
+    workers = getattr(args, "workers", None)
+    executor = getattr(args, "parallel_executor", None)
+    if getattr(args, "cpu_threads", None):
+        limit_cpu_threads(args.cpu_threads)
+    elif workers is None and cpu:
+        workers = (
+            cpu_cache_domains() if split and not getattr(args, "batch_ky", False) else 1
+        )
+        if workers == 1:
+            limit_cpu_threads()
+    return {
+        "workers": int(workers or 1),
+        "parallel_executor": str(executor or ("process" if cpu else "thread")),
+    }
+
+
+_PINNED: list[int] = []
+
+
+def _pin_worker_process(workers: int) -> None:
+    """Give this spawned worker its own CPU share before its JAX backend starts.
+
+    XLA:CPU sizes its thread pool from the affinity mask when the backend is
+    created, so ``workers`` unpinned processes would each start a pool as wide
+    as the machine. Linux only; elsewhere the mask is left alone.
+    """
+
+    import multiprocessing
+
+    cpus = _affinity()
+    if _PINNED or cpus is None:
+        return
+    slot = (multiprocessing.current_process()._identity or (1,))[0] - 1
+    # At most one cache domain each: a linear k_y runs 1.8x slower on two.
+    share = worker_cpu_shares(cpus, max(workers, cpu_cache_domains()))[slot % workers]
+    _set_cpus(share)
+    _PINNED.extend(share)
+
+
 def _run_indexed_independent_task(
-    task: tuple[Callable[[Any], Any], int, Any, str, int],
+    task: tuple[Callable[[Any], Any] | None, int, Any, str, int],
 ) -> tuple[int, Any]:
     fn, index, item, executor, actual_workers = task
+    if fn is None:  # a process worker: pin, then unpickle
+        _pin_worker_process(actual_workers)
+        fn, item = pickle.loads(item)
     try:
         return index, fn(item)
     except Exception as exc:
@@ -629,10 +779,17 @@ def _independent_map_tasks(
     fn: Callable[[Any], Any],
     items: tuple[Any, ...],
     worker_metadata: IndependentWorkerMetadata,
-) -> tuple[tuple[Callable[[Any], Any], int, Any, str, int], ...]:
+) -> tuple[tuple[Callable[[Any], Any] | None, int, Any, str, int], ...]:
+    executor, workers = worker_metadata.executor, worker_metadata.actual_workers
+    if executor == "process":
+        # Unpickling ``fn`` imports its module, which may start JAX (the scan
+        # task does); ship bytes so the worker pins its CPUs first.
+        return tuple(
+            (None, index, pickle.dumps((fn, item)), executor, workers)
+            for index, item in enumerate(items)
+        )
     return tuple(
-        (fn, index, item, worker_metadata.executor, worker_metadata.actual_workers)
-        for index, item in enumerate(items)
+        (fn, index, item, executor, workers) for index, item in enumerate(items)
     )
 
 
@@ -1008,4 +1165,6 @@ __all__ = [
     "independent_map",
     "independent_map_identity_report",
     "independent_worker_metadata",
+    "limit_cpu_threads",
+    "worker_cpu_shares",
 ]

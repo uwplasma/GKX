@@ -9,6 +9,7 @@ from typing import Any, Callable, Mapping, Sequence, cast
 import numpy as np
 
 from gkx.config import RuntimeConfig
+from gkx.parallel.independent import scan_workers
 from gkx.artifacts.io import (
     write_quasilinear_artifacts,
     write_runtime_linear_artifacts,
@@ -27,7 +28,7 @@ from gkx.workflows.runtime.startup import (
     _RUNTIME_LINEAR_HL_FALLBACK,
     _RUNTIME_NONLINEAR_HL_FALLBACK,
 )
-from gkx.workflows.runtime.warm_start import resolve_scan_warm_start
+from gkx.workflows.runtime.warm_start import WarmStartPolicy, resolve_scan_warm_start
 from gkx.workflows.runtime.results import (
     RuntimeLinearResult,
 )
@@ -261,6 +262,8 @@ def _resolve_scan_command_options(
         args, scan_cfg, cfg
     )
     solver, fit_signal = _resolve_linear_fit_options(args, scan_cfg)
+    warm_start = resolve_scan_warm_start(args, scan_cfg)
+    cold = not WarmStartPolicy.from_config(cfg, override=warm_start).enabled
     return RuntimeScanCommandOptions(
         ky_values=_parse_ky_values(args, scan_cfg),
         Nl=Nl,
@@ -273,9 +276,8 @@ def _resolve_scan_command_options(
         sample_stride=sample_stride,
         batch_ky=bool(getattr(args, "batch_ky", False)),
         show_progress=should_show_progress(args),
-        workers=int(getattr(args, "workers", 1)),
-        parallel_executor=str(getattr(args, "parallel_executor", "thread")),
-        warm_start=resolve_scan_warm_start(args, scan_cfg),
+        warm_start=warm_start,
+        **scan_workers(args, split=cold and cfg.parallel.strategy == "serial"),
     )
 
 

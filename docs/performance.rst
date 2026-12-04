@@ -48,14 +48,123 @@ Adaptive host-side thinning can reduce returned and saved data without
 reducing diagnostic kernel evaluations. Measure the actual compute and memory
 costs; a smaller output file does not establish faster integration.
 
-CPU and GPU runs
-----------------
+CPU runs
+--------
 
-CPU thread pools, process workers and device batching compete for host
-resources. Measure worker counts on the target machine. For GPU runs, record
-the accelerator model, software versions, precision and whether other jobs
-share the device. Transfer and output costs belong in the timing when
-they are part of the intended workflow.
+XLA:CPU starts one thread pool per process, as wide as the process's CPU
+affinity mask at the first JAX computation. More threads do not make a run
+faster: one ``k_y`` of the linear Cyclone deck carries about 0.5 MB of state,
+and its kernels are too small to share across cache domains; the nonlinear
+step is bound by memory traffic and by FFT data movement. GKX therefore places
+threads itself on Linux:
+
+* ``gkx run`` of a linear deck keeps the JAX CPU backend in one
+  last-level-cache domain (one 8-core complex and its SMT siblings on an AMD
+  EPYC 7763; the whole socket where one L3 serves every core); a nonlinear deck
+  keeps one hardware thread per core.
+* ``gkx scan`` on a CPU runs a cold scan as one worker process per cache domain,
+  each pinned to its own domain. ``--workers`` and ``--parallel-executor`` set
+  them, and ``[parallel] strategy = "batch"`` with ``backend = "process"`` does
+  the same from a script. Process workers re-import the calling script, which
+  therefore needs an ``if __name__ == "__main__":`` guard.
+* ``--cpu-threads N`` overrides the placement. From Python,
+  ``gkx.parallel.limit_cpu_threads`` does the same before the first JAX
+  computation.
+
+Outside the CLI, start a process with ``taskset -c 0-7`` (or ``srun
+--cpu-bind``) to the same effect; the mask must be in place before JAX starts.
+macOS has no affinity call: it keeps one pool for all cores, and a scan stays
+in one process unless ``--workers`` asks for more.
+
+Measured on one AMD EPYC 7763 (64 cores, 128 hardware threads, four NUMA
+domains, eight 32 MB L3 domains) of a NERSC Perlmutter GPU node with
+``JAX_PLATFORMS=cpu``, JAX 0.12.1, compilation cache off, December 2026; the
+thread count is the affinity mask (``taskset``, cores first), and the pool size
+was read back from the process's ``tf_XLAEigen`` threads.
+
+.. list-table:: Linear Cyclone, one ``k_y``, ``(Nl, Nm) = (12, 32)``, ``Nz = 144``, ``rk4``; warm call, float32
+   :header-rows: 1
+
+   * - threads
+     - 1
+     - 4
+     - 8
+     - 16
+     - 32
+     - 64
+     - 128
+   * - 2,145 steps (s)
+     - 7.1
+     - 3.0
+     - 2.8
+     - 4.5
+     - 5.5
+     - 6.3
+     - 6.9
+
+At ``t = 60`` (12,868 steps) the run takes 12.9 s (18.9 s with compilation) on
+the eight cores of one L3 domain, 23 s on two domains and 33 s (37 s) on all 64
+cores; on 128 hardware threads it took 37 s (43 s). In float64 the 2,145 steps
+take 12.4, 4.8 and 9.8 s on 1, 8 and 64 threads.
+
+An eight-``k_y`` scan to ``t = 60`` (``k_y = 0.1`` to ``0.45``, every point a
+cold solve with compilation) took 273 s in one process on 64 cores, 122 s in
+one process on one domain, 135 s on eight unpinned worker processes and 36.5 s
+on eight worker processes pinned one per domain; eleven ``k_y`` on eleven
+pinned workers took 46.7 s. A pinned worker runs its ``k_y`` in about 19 s
+warm against 12.9 s alone on the node: the eight share memory bandwidth and
+clock. Growth rates agree with the one-process scan to 6e-8 relative
+(float32 reduction order).
+
+.. list-table:: Nonlinear Cyclone, ``192 x 64 x 24``, ``(Nl, Nm) = (4, 8)``, fixed-step ``rk4``, diagnostics off; ms per step from the difference of 20- and 60-step calls
+   :header-rows: 1
+
+   * - threads
+     - 1
+     - 4
+     - 8
+     - 16
+     - 32
+     - 64
+     - 128
+   * - float32
+     - 723
+     - 419
+     - 372
+     - 351
+     - 249
+     - 184
+     - 204
+   * - speedup (efficiency)
+     - 1
+     - 1.7 (43%)
+     - 1.9 (24%)
+     - 2.1 (13%)
+     - 2.9 (9%)
+     - 3.9 (6%)
+     - 3.5 (3%)
+
+In float64 a step takes 726 ms on 8 threads and 302 ms on 64. The adaptive run
+to ``t = 400`` takes about 5,040 steps, so 16 to 20 minutes on the socket.
+Second hardware threads cost time: alternating runs gave 184, 197 and 183 ms on
+the 64 cores and 204, 212 and 230 ms on all 128 threads.
+
+Where the time goes (``perf`` on the 64-thread run): about half in XLA's fused
+elementwise kernels and almost all the rest in the DUCC FFT library that
+XLA:CPU calls, mostly in its copies into and out of SIMD buffers. XLA assigns
+a memory-bound fusion at most ``ceil(sqrt(threads))`` parallel tasks (eight
+of 64 threads; read from ``outer_dimension_partitions`` in the compiled
+module), so an elementwise update of the 39 MB state reaches 51 GB/s on 64
+threads. The same update, FFT along ``z`` and 2-D perpendicular FFT split over
+eight logical CPU devices run 1.5, 2.4 and 2.1 times faster, so a per-kernel
+task count that grows with the thread count would lift the step by up to about
+two. GKX's species--Hermite mesh on logical CPU devices does not collect that
+gain: with its field all-reduce and Hermite halo per stage the step took 348 ms
+on two devices and 449 ms on four.
+
+For GPU runs, record the accelerator model, software versions, precision and
+whether other jobs share the device. Transfer and output costs belong in the
+timing when they are part of the intended workflow.
 
 Profiler and benchmark drivers write generated summaries, traces and plots to
 an output directory selected by the caller. Keep those outputs outside version

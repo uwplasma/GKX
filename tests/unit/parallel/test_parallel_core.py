@@ -1531,3 +1531,46 @@ def test_check_device_memory_the_smaller_device_decides() -> None:
         with pytest.raises(MemoryError, match="tight.*105 bytes free"):
             check_device_memory(_analysis(), devices)
     assert check_device_memory(_analysis(), []) == 100  # no devices: nothing to refuse
+
+
+def _epyc(cpu: int) -> tuple[int, int, int]:
+    # EPYC 7763: threads c and c + 64 share core c % 64; 8 cores share an L3.
+    return ((cpu % 64) // 8, cpu % 64, cpu)
+
+
+def test_cpu_shares_and_pinning_keep_cache_domains_and_cores(monkeypatch) -> None:
+    import multiprocessing
+    import os
+    from types import SimpleNamespace
+    from jax._src import xla_bridge
+
+    shares = parallel_batch.worker_cpu_shares
+    eight, sixteen = shares(range(128), 8, key=_epyc), shares(range(128), 16, key=_epyc)
+    assert all(
+        sorted(s) == [*range(8 * k, 8 * k + 8), *range(64 + 8 * k, 72 + 8 * k)]
+        for k, s in enumerate(eight)
+    )
+    assert all({c % 64 for c in s} == {c - 64 for c in s if c > 63} for s in sixteen)
+    assert shares([4, 5], 3, key=lambda c: (c,)) == [[4], [5]]
+    masks: list[list[int]] = []
+    monkeypatch.setattr(
+        os, "sched_getaffinity", lambda pid: set(range(128)), raising=False
+    )
+    monkeypatch.setattr(
+        os, "sched_setaffinity", lambda pid, c: masks.append(list(c)), raising=False
+    )
+    monkeypatch.setattr(parallel_batch, "_cpu_sort_key", _epyc)
+    monkeypatch.setattr(xla_bridge, "backends_are_initialized", lambda: False)
+    limit = parallel_batch.limit_cpu_threads
+    assert limit() == [*range(8), *range(64, 72)] and limit(10) == [*range(8), 64, 65]
+    assert limit(0, smt=False) == list(range(64))
+    # The third of three spawned workers takes the third L3 domain, once.
+    monkeypatch.setattr(parallel_batch, "_PINNED", [])
+    monkeypatch.setattr(
+        multiprocessing, "current_process", lambda: SimpleNamespace(_identity=(3,))
+    )
+    parallel_batch._pin_worker_process(3)
+    parallel_batch._pin_worker_process(3)
+    assert sorted(masks[3]) == [*range(16, 24), *range(80, 88)] and len(masks) == 4
+    monkeypatch.setattr(xla_bridge, "backends_are_initialized", lambda: True)
+    assert limit(8) is None and len(masks) == 4

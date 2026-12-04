@@ -39,7 +39,7 @@ What you get when you change nothing, and when to change it.
      - ``float32``
      - ``float64`` for eigensolves, conditioning and residual checks
    * - Threads and devices
-     - XLA's pool; Eigen pool off below four CPUs; one device
+     - XLA's pool; Eigen pool off below four CPUs; one device; ``gkx run`` (linear) and ``gkx scan`` workers keep one L3 domain each on Linux (:doc:`performance`)
      - nothing on CPU; GPUs: ``XLA_PYTHON_CLIENT_PREALLOCATE=false`` when shared
 
 Default stepper: measured cost

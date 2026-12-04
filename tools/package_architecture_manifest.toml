@@ -348,7 +348,8 @@ recursive = true
 # 72570 -> 72574: a process scan worker prints its own ky lines.
 # 72574 -> 72577: state_sharding with diagnostics is refused.
 # 72008 -> 72038: mirror coefficient from the streaming derivative; Nyquist projection before the B^(1/2) factor.
-baseline = 72607
+# 72607 -> 72639: CPU placement: one L3 domain per linear run and per pinned scan process.
+baseline = 72639
 target = 45000
 
 [[line_budget_policy.counts]]
@@ -412,7 +413,8 @@ recursive = true
 # 64987 -> 65251: DESC and GVEC converters through API stand-ins on an analytic tokamak; refusal tables; cumulative_trapezoid against SciPy; GX ky spectrum.
 # 65484 -> 65525: two real processes share one species-Hermite mesh and match the serial run.
 # 65525 -> 65576: chunk diagnostics split across two processes reach the host (real processes and in-process).
-baseline = 65576
+# 65576 -> 65657: CPU shares, pinning before the backend starts (gkx.cli starts none), and the scan/run placement defaults.
+baseline = 65657
 target = 35000
 
 [[line_budget_policy.counts]]

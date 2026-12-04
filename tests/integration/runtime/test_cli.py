@@ -78,6 +78,7 @@ from pathlib import Path
 from support.paths import REPO_ROOT
 from types import SimpleNamespace
 import argparse
+import subprocess
 import gkx.workflows.runtime.commands as runtime_commands
 import gkx.workflows.runtime.artifacts as runtime_artifacts
 import gkx.workflows.runtime.orchestration_scan as runtime_policies
@@ -455,6 +456,43 @@ def test_cmd_scan_runtime_linear_writes_quasilinear_spectrum(
     assert captured["kwargs"]["workers"] == 3
     assert captured["kwargs"]["parallel_executor"] == "thread"
     assert "saved scan.ql.csv" in capsys.readouterr().out
+
+
+def test_cpu_scan_defaults_to_one_pinned_process_per_cache_domain(monkeypatch) -> None:
+    import gkx.cli as cli
+    import gkx.parallel.independent as parallel
+
+    pinned: list[object] = []
+    monkeypatch.setattr(parallel, "jax_runs_on_cpu", lambda: True)
+    monkeypatch.setattr(parallel, "cpu_cache_domains", lambda: 8)
+    monkeypatch.setattr(
+        parallel, "limit_cpu_threads", lambda n=None, smt=True: pinned.append(n)
+    )
+
+    def workers(warm=None, **flags):
+        args = argparse.Namespace(**{"workers": None, "cpu_threads": None, **flags})
+        return tuple(parallel.scan_workers(args, split=not warm).values())
+
+    assert workers() == (8, "process") and pinned == []
+    assert workers(warm=True) == workers(batch_ky=True) == (1, "process")
+    assert workers(workers=3, parallel_executor="thread") == (3, "thread")
+    assert workers(cpu_threads=4)[0] == 1 and pinned == [None, None, 4]
+    monkeypatch.setattr(parallel, "jax_runs_on_cpu", lambda: False)
+    assert workers() == (1, "thread")
+    # gkx run: a linear deck keeps one domain, a nonlinear one every core.
+    for cpu, threads, linear in (
+        (False, None, True),
+        (True, None, False),
+        (True, None, True),
+        (True, 16, False),
+    ):
+        monkeypatch.setattr(parallel, "jax_runs_on_cpu", lambda: cpu)
+        cli._place_cpu_threads(argparse.Namespace(cpu_threads=threads), linear=linear)
+    assert pinned[3:] == [0, None, 16]
+    # Pinning must precede the backend: importing the CLI starts no JAX backend.
+    probe = "import gkx.cli; from jax._src import xla_bridge as x; print(x.backends_are_initialized())"
+    out = subprocess.run([sys.executable, "-c", probe], capture_output=True, text=True)
+    assert out.stdout.strip() == "False", out.stderr[-2000:]
 
 
 def test_cmd_run_runtime_nonlinear_branches(
