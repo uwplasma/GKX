@@ -681,8 +681,11 @@ Nonlinear Cyclone. The deck of the GX paper uses
 
 GKX reaches ``t v_ti/a = 400`` in 523 s on a shared card (315 s on a free one; ``Q_i = 6.9 +- 0.2``) and GX in 1614 s
 (``6.6 +- 0.3``; the paper gives 7.2 +- 0.8). The GKX run pinned the end damping
-at 0.1; the default rate gives ``6.8 +- 0.2`` over two seeds
-(:ref:`common-deck`). GS2 and stella take 2.3 and 2.0 s
+at 0.1. Over five seeds the default rate gives a mean of 6.8, with standard
+error 0.1 over seeds and seed-to-seed standard deviation 0.3; the pinned 0.1
+gives the same mean (:ref:`common-deck`). The time-series error bar of one
+realisation does not cover the rare quiet, zonally dominated spells of a deck
+this close to the Dimits threshold [Dimits00]_. GS2 and stella take 2.3 and 2.0 s
 per step on 8 ranks. In 5.9 h (47 core-hours each) they reach ``t = 100`` and
 ``140``; at that step rate and time step they need about 33 h and 16 h (264 and
 128 core-hours) for ``t = 400``. These full-length times are extrapolations,
