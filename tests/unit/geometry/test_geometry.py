@@ -3102,7 +3102,6 @@ def test_conversion_is_cached_by_file_content(
         return out
 
     monkeypatch.setattr("gkx.geometry.vmec_eik.desc_to_wout", fake)
-    monkeypatch.setattr("gkx.geometry.vmec_eik.importlib.import_module", lambda m: None)
     src = tmp_path / "eq.h5"
     src.write_text("a")
     first = convert_equilibrium("desc", src, tmp_path)
@@ -3131,7 +3130,7 @@ def test_caches_live_in_the_user_cache_not_the_package(
 def test_conversion_restores_the_x64_flag(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Importing DESC turns x64 on; the run after the conversion keeps its precision."""
+    """A conversion that flips x64 leaves the run after it at its own precision."""
 
     def fake(src: Path, out: Path) -> Path:
         jax.config.update("jax_enable_x64", not before)
@@ -3140,7 +3139,6 @@ def test_conversion_restores_the_x64_flag(
 
     before = bool(jax.config.jax_enable_x64)
     monkeypatch.setattr("gkx.geometry.vmec_eik.desc_to_wout", fake)
-    monkeypatch.setattr("gkx.geometry.vmec_eik.importlib.import_module", lambda m: None)
     (tmp_path / "eq.h5").write_text("a")
     convert_equilibrium("desc", tmp_path / "eq.h5", tmp_path)
     assert bool(jax.config.jax_enable_x64) == before
