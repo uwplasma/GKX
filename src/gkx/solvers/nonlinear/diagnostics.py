@@ -2468,15 +2468,26 @@ def integrate_nonlinear_explicit_diagnostics_state(
         return _integrate_nonlinear_explicit_diagnostics_impl(
             G0, grid, geom, params, dt, steps, **options
         )
-    return _run_cached_explicit_diagnostics(
-        G0, grid, geom, params, dt, steps, compile_cache, time_horizon, options
-    )[0]
+    options.update(
+        compile_cache=compile_cache, dt=dt, steps=steps, time_horizon=time_horizon
+    )
+    return _continue_nonlinear_diagnostics(G0, grid, geom, params, **options)[0]
 
 
-def _run_cached_explicit_diagnostics(
-    G0, grid, geom, params, dt, steps, compile_cache, time_horizon, options, **run
+def _continue_nonlinear_diagnostics(
+    G0,
+    grid,
+    geom,
+    params,
+    *,
+    compile_cache,
+    dt,
+    steps,
+    time_horizon=None,
+    initial_dt=None,
+    **options,
 ):
-    """Run ``steps`` steps through a caller-owned cache of compiled scans.
+    """Run one runtime chunk through a caller-owned cache of compiled scans.
 
     Model and policy stay fixed for this trajectory; state, controller, horizon
     and step budget are operands. With a horizon and one row per step, a
@@ -2503,40 +2514,11 @@ def _run_cached_explicit_diagnostics(
         project_to_linked_cover(jnp.asarray(G0), prepared.cover_mask),
         None if time_horizon is None else jnp.asarray(time_horizon),
         step_limit=jnp.asarray(steps, dtype=jnp.int32) if maskable else None,
-        **run,
+        initial_dt=initial_dt,
     )
     if length > steps:
         arrays = jax.tree_util.tree_map(lambda value: value[:steps], arrays)
     return prepared._finalize_arrays(G_final, arrays, fields), dt_next
-
-
-def _continue_nonlinear_diagnostics(
-    G0,
-    grid,
-    geom,
-    params,
-    *,
-    initial_dt,
-    compile_cache,
-    dt,
-    steps,
-    time_horizon=None,
-    **options,
-):
-    """Continue a runtime chunk with its controller operand, without state mutation."""
-
-    return _run_cached_explicit_diagnostics(
-        G0,
-        grid,
-        geom,
-        params,
-        dt,
-        steps,
-        compile_cache,
-        time_horizon,
-        options,
-        initial_dt=initial_dt,
-    )
 
 
 def prepare_nonlinear_explicit_diagnostics(

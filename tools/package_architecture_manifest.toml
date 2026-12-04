@@ -206,7 +206,8 @@ path = "solvers/nonlinear/diagnostics.py"
 # 2848 -> 2921: time.compact_modes, the kept-mode explicit step; the Landau refusal names the operator.
 # 2921 -> 2933: the kept block for every operator and stepper; eligibility replaces the refusals.
 # 2933 -> 2937: rejected steps and chain residual.
-baseline_lines = 2937
+# 2937 -> 2951: a short last chunk runs the cached full-length scan with a step limit.
+baseline_lines = 2951
 target_lines = 1200
 reason = "The explicit and IMEX diagnostic drivers, the state integrators and the cached RHS share one set of kernels and options; the split modules only forwarded names to each other."
 
@@ -412,7 +413,8 @@ recursive = true
 # 64987 -> 65251: DESC and GVEC converters through API stand-ins on an analytic tokamak; refusal tables; cumulative_trapezoid against SciPy; GX ky spectrum.
 # 65484 -> 65525: two real processes share one species-Hermite mesh and match the serial run.
 # 65525 -> 65576: chunk diagnostics split across two processes reach the host (real processes and in-process).
-baseline = 65576
+# 65576 -> 65617: a chunked run, serial and on the mesh, lowers its chunk scan once.
+baseline = 65617
 target = 35000
 
 [[line_budget_policy.counts]]
