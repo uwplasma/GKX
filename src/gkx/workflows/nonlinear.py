@@ -584,7 +584,7 @@ def _nonlinear_cfl_margin(
             ),
             dtype=float,
         )
-        explicit = not str(cfg.time.method).startswith("imex")
+        explicit = str(cfg.time.method) not in {"imex", *IMEX_CHAIN_METHODS}
         omega[2] *= explicit
         if cfg.time.fixed_dt and explicit and float(ctx.terms.end_damping) != 0.0:
             cache = build_linear_cache(ctx.grid, geom, ctx.params, Nl=Nl, Nm=Nm)

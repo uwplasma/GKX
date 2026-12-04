@@ -55,14 +55,17 @@ def _imex_gmres_solver(
     implicit_maxiter: int,
     implicit_restart: int,
     precond_op: PreconditionerFn | None,
-) -> Callable[[MatvecFn, jnp.ndarray], KrylovSolution]:
+) -> Callable[..., KrylovSolution]:
     """Return the FGMRES solve shared by both IMEX step forms.
 
     The start is the least-residual of 0, ``G_in`` and relaxed sweeps from it, as
     in the linear implicit step (:func:`~gkx.solvers.linear.implicit._implicit_gmres_solution`).
+    The transposed (reverse-mode) solve passes ``guess=False`` and starts from 0.
     """
 
-    def solve(operator: MatvecFn, rhs: jnp.ndarray) -> KrylovSolution:
+    def solve(
+        operator: MatvecFn, rhs: jnp.ndarray, guess: bool = True
+    ) -> KrylovSolution:
         return _implicit_gmres_solution(
             rhs,
             size=rhs.size,
@@ -74,6 +77,7 @@ def _imex_gmres_solver(
             implicit_relax=implicit_relax,
             implicit_restart=implicit_restart,
             start=G_in.reshape(-1),
+            guess=guess,
         )
 
     return solve
@@ -111,10 +115,12 @@ def solve_imex_step(
         precond_op=precond_op,
     )
 
-    def solver(operator: MatvecFn, rhs: jnp.ndarray) -> jnp.ndarray:
-        return gmres_solve(operator, rhs).x
+    def solver(operator: MatvecFn, rhs: jnp.ndarray, guess: bool = True) -> jnp.ndarray:
+        return gmres_solve(operator, rhs, guess).x
 
-    solution = linear_solve(matvec, G_rhs.reshape(-1), solver)
+    solution = linear_solve(
+        matvec, G_rhs.reshape(-1), solver, transpose_solver=partial(solver, guess=False)
+    )
     return solution.reshape(shape)
 
 
@@ -150,15 +156,21 @@ def solve_imex_step_with_stats(
     )
 
     def solver(
-        operator: MatvecFn, rhs: jnp.ndarray
+        operator: MatvecFn, rhs: jnp.ndarray, guess: bool = True
     ) -> tuple[jnp.ndarray, _GmresStatus]:
-        result = gmres_solve(operator, rhs)
+        result = gmres_solve(operator, rhs, guess)
         return result.x, _GmresStatus(
             result.residual_norm, result.iterations, result.converged
         )
 
     rhs_flat = G_rhs.reshape(-1)
-    solution, info = linear_solve(matvec, rhs_flat, solver, has_aux=True)
+    solution, info = linear_solve(
+        matvec,
+        rhs_flat,
+        solver,
+        transpose_solver=partial(solver, guess=False),
+        has_aux=True,
+    )
     return solution.reshape(shape), _fold_implicit_solve_stats(stats, info, rhs_flat)
 
 
