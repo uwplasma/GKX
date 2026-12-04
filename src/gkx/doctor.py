@@ -291,12 +291,14 @@ def collect(deck: str | None = None) -> tuple[list[str], list[str], bool]:
             "JAX preallocates 75% of each GPU; set XLA_PYTHON_CLIENT_PREALLOCATE=false "
             "to share a GPU or read true peak memory"
         )
-    if (
-        "SLURM_STEP_NUM_TASKS" in os.environ
-        and os.environ.get("SLURM_GPUS_PER_TASK") == "1"
+    per_node = re.findall(r"\d+", os.environ.get("SLURM_GPUS_PER_NODE", ""))
+    hidden = len(jax.local_devices()) == 1 and backend != "cpu"
+    if "SLURM_STEP_NUM_TASKS" in os.environ and (
+        os.environ.get("SLURM_GPUS_PER_TASK") == "1"
+        or (hidden and per_node and int(per_node[-1]) > 1)
     ):
         warnings.append(
-            "srun --gpus-per-task=1 hides the other GPUs of the node from each task; "
+            "this task sees one of the node's GPUs (srun --gpus-per-task=1 or a GPU bind); "
             "use --gpus-per-node=N --gpu-bind=none for collective GPU runs"
         )
     threads = [

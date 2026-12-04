@@ -351,8 +351,8 @@ recursive = true
 # 72570 -> 72574: a process scan worker prints its own ky lines.
 # 72574 -> 72577: state_sharding with diagnostics is refused.
 # 72008 -> 72038: mirror coefficient from the streaming derivative; Nyquist projection before the B^(1/2) factor.
-# 72607 -> 72885: gkx doctor (src/gkx/doctor.py).
-baseline = 72885
+# 72607 -> 72887: gkx doctor (src/gkx/doctor.py).
+baseline = 72887
 target = 45000
 
 [[line_budget_policy.counts]]
