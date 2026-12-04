@@ -413,9 +413,7 @@ def test_cmd_run_honours_fit_signal_from_the_fit_table(monkeypatch) -> None:
         _cmd_run(args)
 
 
-def test_scan_command_writes_quasilinear_spectrum(
-    monkeypatch, capsys
-) -> None:
+def test_scan_command_writes_quasilinear_spectrum(monkeypatch, capsys) -> None:
     cfg = RuntimeConfig()
     scan = scan_stub(
         [0.1], [0.2], [-0.3], quasilinear=({"ky": 0.1, "heat_flux_weight_total": 1.0},)
@@ -459,9 +457,7 @@ def test_scan_command_writes_quasilinear_spectrum(
     assert "saved scan.ql.csv" in capsys.readouterr().out
 
 
-def test_nonlinear_run_command_branches(
-    monkeypatch, capsys, tmp_path: Path
-) -> None:
+def test_nonlinear_run_command_branches(monkeypatch, capsys, tmp_path: Path) -> None:
     cfg = RuntimeConfig()
     diag = simple_diag(
         t=(0.1, 0.2),
