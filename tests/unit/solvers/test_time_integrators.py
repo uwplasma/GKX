@@ -1065,6 +1065,7 @@ def test_implicit_scan_carries_unconverged_solves_to_the_host_gate(
 ) -> None:
     """A starved inner budget is visible in the scan result and refused at the host."""
 
+    # The scan still evaluates the phi diagnostic, which needs a cache.
     monkeypatch.setattr(
         implicit_linear,
         "linear_rhs_cached",

@@ -1770,8 +1770,7 @@ def test_integrate_linear_implicit_runs(cyclone_world):
 def test_implicit_gmres_start_never_exceeds_the_zero_guess(cyclone_world, only_terms):
     """Relaxed sweeps g <- g + r (G_in + dt L g - g) scale an eigencomponent by
     1 - r + r dt lambda (derived here). Streaming alone has spectral radius 8.5 on
-    this tube: dt = 0.02 contracts, dt = 2.5 grows by (r dt rho)^3, and the plain
-    3-sweep start had residual 8.4e3 ||b||."""
+    this tube: dt = 0.02 contracts, dt = 2.5 grows by (r dt rho)^3."""
 
     _cfg, grid, geom = cyclone_world(Nx=1, Ny=4, Nz=16, Lx=6.28, Ly=6.28)
     params = LinearParams(kpar_scale=float(geom.gradpar()))

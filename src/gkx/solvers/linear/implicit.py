@@ -961,18 +961,22 @@ def _implicit_gmres_solution(
     implicit_relax: float,
     implicit_restart: int,
     start: jnp.ndarray | None = None,
+    guess: bool = True,
 ) -> KrylovSolution:
     """Return SOLVAX's flat solution with its true residual and converged flag.
 
     ``G_in`` is the right-hand side; nonlinear IMEX passes its previous state as
-    ``start``. The scan routes keep only ``x``: their ``(G, phi_t)`` result has
-    no solver status channel, and a host callback inside the traced scan is not
-    added.
+    ``start``. ``guess=False`` starts GMRES from zero with no sweeps (the
+    adjoint system has no previous state). The scan routes keep only ``x``:
+    their ``(G, phi_t)`` result has no solver status channel, and a host
+    callback inside the traced scan is not added.
     """
 
     b = G_in.reshape(size)
-    x0, r0 = _implicit_fixed_point_guess(
-        b, matvec, implicit_iters, implicit_relax, start
+    x0, r0 = (
+        _implicit_fixed_point_guess(b, matvec, implicit_iters, implicit_relax, start)
+        if guess
+        else (jnp.zeros_like(b), b)
     )
     restart, max_restarts = _gmres_iteration_budget(implicit_maxiter, implicit_restart)
     # GMRES on A dx = r0 from zero takes the iterates of a start at x0 without
