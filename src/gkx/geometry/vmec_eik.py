@@ -15,6 +15,7 @@ import numpy as np
 
 from gkx.config import REFERENCE_ELECTRON_MASS
 from gkx.geometry.backend_discovery import geometry_precision
+from gkx.geometry.gvec_state import gvec_state_file, gvec_to_wout
 from gkx.geometry.imported_vmec import (
     generate_vmec_eik_internal,
     internal_vmec_backend_available,
@@ -269,8 +270,8 @@ _VMEC_EIK_DEFAULT_REQUEST: dict[str, object] = {
 # ---- DESC and GVEC equilibria as VMEC wout files ----
 # A DESC or GVEC equilibrium is sampled on flux surfaces in its own straight-field-line
 # angles, Fourier analysed in the VMEC convention and written as a stellarator-symmetric
-# wout, so every coefficient comes from the VMEC code path. desc-opt and gvec are
-# imported only when selected.
+# wout, so every coefficient comes from the VMEC code path. GVEC states are read
+# natively (gkx.geometry.gvec_state); desc-opt is imported only when selected.
 
 
 def _modes(mpol: int, ntor: int, nfp: int) -> tuple[np.ndarray, np.ndarray]:
@@ -437,88 +438,6 @@ def desc_to_wout(h5: str | Path, out: str | Path, *, ns: int = 16) -> Path:
     )
 
 
-def gvec_to_wout(state_file: str | Path, out: str | Path, *, ns: int = 16) -> Path:
-    """Write a wout from a GVEC state (``*State*.dat``) next to its ``parameter.ini``.
-
-    GVEC runs with zeta = -phi, so the VMEC angle v is -zeta and the iota,
-    covariant B_v and edge flux change sign.
-    """
-
-    import gvec
-
-    state_file = Path(state_file)
-    params = state_file.with_name("parameter.ini")
-    if not params.exists():
-        found = sorted(state_file.parent.glob("*.ini"))
-        if len(found) != 1:
-            raise ValueError(
-                f"GVEC state {state_file.name} needs its parameter file: name it "
-                f"parameter.ini (found {[p.name for p in found] or 'no .ini'})"
-            )
-        params = found[0]
-    st = gvec.load_state(params, state_file)
-    if [st.parameters.get(f"{k}_sin_cos") for k in ("X1", "X2", "LA")] != [
-        "_cos_",
-        "_sin_",
-        "_sin_",
-    ]:
-        raise ValueError("GVEC geometry requires a stellarator-symmetric state")
-    mpol, ntor = st.get_mn_max("X1")
-    mpol += 1
-
-    def sample(fields, s, th, ze):
-        need = {"R": "X1", "Z": "X2", "lam": "LA", "B": "mod_B"}
-        names = [need[f] for f in fields if f in need]
-        if "Bu" in fields:
-            names += ["B", "e_theta", "e_zeta"]
-        ev = st.evaluate(*names, rho=np.sqrt(s), theta=th, zeta=-ze)
-        out = {f: ev[need[f]].values for f in fields if f in need}
-        if "Bu" in fields:
-            out["Bu"] = (ev.B * ev.e_theta).sum("xyz").values
-            out["Bv"] = -(ev.B * ev.e_zeta).sum("xyz").values
-        return out
-
-    def flux(name, sign=1.0):
-        return lambda s: (
-            sign * st.evaluate(name, rho=np.sqrt(s), theta=None, zeta=None)[name].values
-        )
-
-    th = np.linspace(0.0, 2.0 * np.pi, 400, endpoint=False)
-    edge = st.evaluate(
-        "X1",
-        "X2",
-        "dX1_dt",
-        "dX2_dt",
-        "Phi_edge",
-        rho=np.array([1.0]),
-        theta=th,
-        zeta=np.zeros(1),
-    )
-    area = (
-        abs(
-            np.mean(
-                edge.X1.values * edge.dX2_dt.values
-                - edge.X2.values * edge.dX1_dt.values
-            )
-        )
-        * np.pi
-    )
-    axis = st.evaluate("X1", rho=np.zeros(1), theta=np.zeros(1), zeta=np.zeros(1))
-    return write_wout(
-        out,
-        nfp=st.nfp,
-        mpol=mpol,
-        ntor=ntor,
-        ns=ns,
-        sample=sample,
-        iota=flux("iota", -1.0),
-        pres=flux("p"),
-        phiedge=-2.0 * np.pi * float(edge.Phi_edge),
-        aminor=float(np.sqrt(area / np.pi)),
-        raxis=float(axis.X1.values.item()),
-    )
-
-
 def _convert_equilibrium(
     model: str, path: str | Path | None, cache: Path, **kw
 ) -> Path:
@@ -529,7 +448,15 @@ def _convert_equilibrium(
             f"geometry.model = '{model}' requires an equilibrium file path"
         )
     src = Path(os.path.expandvars(str(path))).expanduser()
-    to_wout = {"desc": desc_to_wout, "gvec": gvec_to_wout}[model]
+    if model == "gvec":  # read natively: the state file is the whole input
+        state = gvec_state_file(src)  # a run directory gives its last state
+        return _cached(
+            state,
+            "gvec-state",
+            lambda out: gvec_to_wout(state, out, **kw),
+            cache / "wout",
+        )
+    to_wout = desc_to_wout
 
     def convert(out: Path) -> Path:
         import jax

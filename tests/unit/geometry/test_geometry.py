@@ -54,6 +54,8 @@ from gkx.config import (
 from gkx.workflows.runtime.toml import load_runtime_from_toml
 from gkx.geometry.vmec_eik import _convert_equilibrium as convert_equilibrium
 from gkx.geometry.vmec_eik import desc_to_wout, gvec_to_wout, write_wout
+import gkx.geometry.gvec_state as gvec_state
+from gkx.geometry.backend_discovery import geometry_precision
 from gkx.geometry.vmec_eik import (
     build_vmec_geometry_request,
     generate_runtime_vmec_eik,
@@ -2761,7 +2763,8 @@ FILES = {"desc": "qa_small.desc.h5", "gvec": "gvec/GVEC_State_0000_00000000.dat"
 @pytest.fixture(scope="module", params=["desc", "gvec"])
 def converted(request, tmp_path_factory: pytest.TempPathFactory):
     model = request.param
-    pytest.importorskip(model)
+    if model == "desc":
+        pytest.importorskip(model)
     cache = tmp_path_factory.mktemp(model)
     return model, convert_equilibrium(model, DATA / FILES[model], cache), cache
 
@@ -2807,6 +2810,206 @@ def test_gvec_signs_follow_vmec_convention(converted) -> None:
         assert float(w["phi"][-1]) > 0.0
         assert np.all(np.asarray(w["iotas"][1:]) > 0.0)
         assert 1.0 / float(w["iotas"][8]) == pytest.approx(REF["0.5"]["q"], rel=5e-2)
+
+
+# ---- GVEC state files read natively (gkx.geometry.gvec_state) ----
+# GVEC's own evaluation (gvec 1.5.1, State.evaluate) of the shipped QA state at two
+# points (rho, theta, zeta): X1 = R, X2 = Z, LA = lambda, Jac, |B|, B_theta, B_zeta.
+GVEC_POINTS = {
+    (0.5, 0.1 + 4 * np.pi / 13, 0.05 + 3 * np.pi / 7): (
+        0.915895018961, 0.0179840408617, 0.0895538784589, 0.0128032497352,
+        0.980849645494, -0.0154040601654, -0.933486284164,
+    ),
+    (0.9, 0.1 + 18 * np.pi / 13, 0.05 + np.pi / 7): (
+        0.896670560857, -0.348827241278, -0.23949800143, 0.0232844446272,
+        1.05217319407, 0.0489831680317, -1.04704816088,
+    ),
+}  # fmt: skip
+
+
+def test_gvec_state_evaluates_as_gvec_does() -> None:
+    st = gvec_state.read_gvec_state(DATA / FILES["gvec"])
+    names = ("X1", "X2", "LA", "Jac", "mod_B", "B_theta", "B_zeta")
+    with geometry_precision():
+        for (rho, th, ze), ref in GVEC_POINTS.items():
+            ev = gvec_state.evaluate_gvec_state(st, rho, th, ze)
+            got = [float(np.asarray(ev[k]).item()) for k in names]
+            # 12 digits in the table; |B| and B_theta also carry GVEC's iota from
+            # parameter.ini, here interpolated from the state's own samples (7e-8).
+            np.testing.assert_allclose(got, ref, rtol=2e-7, atol=1e-11)
+
+
+def _greville(sp: np.ndarray, deg: int, cont: int) -> np.ndarray:
+    """GVEC's interpolation points: Greville abscissae, or Lobatto nodes per element."""
+    if cont == -1:
+        xi = -np.cos(np.pi * np.arange(deg + 1) / max(deg, 1)) * (deg > 0)
+        return np.concatenate([a + (xi + 1) * (b - a) / 2 for a, b in zip(sp, sp[1:])])
+    t = np.r_[[sp[0]] * deg, sp, [sp[-1]] * deg]
+    return np.array([t[i + 1 : i + deg + 1].mean() for i in range(len(sp) - 1 + deg)])
+
+
+def _tokamak_state(
+    path: Path,
+    *,
+    deg: int = 3,
+    cont: int = 2,
+    nel: int = 4,
+    nfp: int = 1,
+    hmap: int = 1,
+    x2_kind: int = 1,
+    iota: float = 0.5,
+    r0: float = 6.0,
+    a: float = 1.0,
+    z_sign: float = 1.0,
+) -> Path:
+    """GVEC state file of a circular tokamak, R = R0 + a rho cos(theta),
+    Z = a rho sin(theta), lambda = 0, Phi = -a^2 rho^2 / 2, in GVEC's layout (GVEC's
+    iota is minus VMEC's). Coefficients of rho in the radial basis are its
+    interpolation points, as for any degree >= 1 basis."""
+    sp = np.linspace(0.0, 1.0, nel + 1)
+    x = _greville(sp, deg, cont)
+    nb = len(x)
+
+    def fmt(row) -> str:
+        return ", ".join(f"{v:23.15E}" for v in row)
+
+    def base(kind: int) -> str:  # nbase, deg, continuity, modes, sin_cos, excl_mn_zero
+        return f"{nb},{deg},{cont},{2 if kind == 2 else 1},{kind},0"
+
+    one = np.ones(nb)
+    x1 = [f"0, 0, {fmt(r0 * one)}", f"1, 0, {fmt(a * x)}"]
+    lines = [
+        "## MHD3D Solution... outputLevel and fileID:", "0000,00000000",
+        "## grid: nElems, gridType ##", f"{nel},0", "## grid: sp(0:nElems)", fmt(sp),
+        "## global: nfp,degGP,mn_nyq(2),hmap ##", f"{nfp},{deg + 2},5,1,{hmap}",
+        "## X1_base: ##", base(2), "## X2_base: ##", base(x2_kind),
+        "## LA_base: ##", base(1), "## X1: m,n,X1(1:nbase,iMode) ##", *x1,
+        "## X2: m,n,X2(1:nbase,iMode) ##", f"1, 0, {fmt(z_sign * a * x)}",
+        "## LA: m,n,LA(1:nbase,iMode) ##", f"1, 0, {fmt(0 * x)}",
+        "## at X1_base IP point positions (size nBase): spos,phi,chi,iota,pressure ##",
+        *(fmt([r, -(a**2) * r**2 / 2, 0.0, -iota, 0.0]) for r in x),
+        "## a_minor,r_major,volume ##", fmt([a, r0, 2 * np.pi**2 * r0 * a**2]),
+    ]  # fmt: skip
+    path.write_text("\n".join(lines) + "\n")
+    return path
+
+
+@pytest.mark.parametrize(("deg", "cont", "nfp"), [(3, 2, 1), (5, 4, 3), (2, -1, 1)])
+def test_gvec_state_of_a_circular_tokamak_gives_the_analytic_field(
+    tmp_path: Path, deg: int, cont: int, nfp: int
+) -> None:
+    """B-spline and discontinuous bases, nfp 1 and 3: J = a^2 rho R, B^zeta = -1/R,
+    B^theta = iota_VMEC / R, so the VMEC covariant B_v = R and B_u = iota r^2 / R
+    (theta-mean iota r^2 / sqrt(R0^2 - r^2)); q = 1/iota on the line."""
+    state = _tokamak_state(
+        tmp_path / "T_State_0000_00000000.dat", deg=deg, cont=cont, nfp=nfp
+    )
+    st = gvec_state.read_gvec_state(state)
+    rho, th = np.array([0.3, 0.8]), np.linspace(0, 2 * np.pi, 7)
+    with geometry_precision():
+        ev = {
+            k: np.asarray(v)
+            for k, v in gvec_state.evaluate_gvec_state(st, rho, th, [0.4]).items()
+        }
+    R = 6.0 + rho[:, None, None] * np.cos(th)[None, :, None]
+    np.testing.assert_allclose(ev["X1"], R, atol=1e-13)
+    np.testing.assert_allclose(ev["Jac"], rho[:, None, None] * R, rtol=1e-12)
+    np.testing.assert_allclose(ev["B_zeta"], -R, rtol=1e-12)
+    np.testing.assert_allclose(
+        ev["B_theta"], 0.5 * rho[:, None, None] ** 2 / R, rtol=1e-12
+    )
+    wout = gvec_to_wout(state, tmp_path / "wout.nc", ns=12)
+    with nc.Dataset(wout) as w:
+        s_half = (np.arange(1, 12) - 0.5) / 11
+        assert float(w["phi"][-1]) == pytest.approx(np.pi)
+        assert float(w["Aminor_p"][:]) == 1.0
+        assert float(w["raxis_cc"][0]) == pytest.approx(6.0, rel=1e-14)
+        assert int(w["nfp"][:]) == nfp
+        np.testing.assert_allclose(w["iotas"][1:], 0.5)
+        np.testing.assert_allclose(w["bsubvmnc"][1:, 0], 6.0, rtol=1e-12)
+        np.testing.assert_allclose(
+            w["bsubumnc"][1:, 0], 0.5 * s_half / np.sqrt(36 - s_half), rtol=1e-7
+        )
+    with _tube(wout, 0.5, tmp_path) as got:
+        assert float(got["q"][:]) == pytest.approx(2.0, rel=1e-6)
+
+
+def test_gvec_state_is_differentiable_in_its_coefficients() -> None:
+    st = gvec_state.read_gvec_state(DATA / FILES["gvec"])
+
+    def mean_b(c):
+        x1 = replace(st.X1, coef=c)
+        ev = gvec_state.evaluate_gvec_state(
+            replace(st, X1=x1), [0.5], [0.3, 1.1], [0.2]
+        )
+        return jnp.mean(ev["mod_B"])
+
+    with geometry_precision():
+        c = jnp.asarray(st.X1.coef)
+        dc = jnp.zeros_like(c).at[2, 1].set(1e-6)
+        fd = (mean_b(c + dc) - mean_b(c - dc)) / 2e-6
+        assert float(jax.grad(mean_b)(c)[2, 1]) == pytest.approx(float(fd), rel=1e-6)
+
+
+@pytest.mark.parametrize(
+    ("edit", "match"),
+    [
+        (dict(hmap=10), "knot map"),
+        (dict(hmap=21), "axis frame map"),
+        (dict(x2_kind=3), "not stellarator symmetric"),
+        (dict(cont=1), "radial basis is not GVEC's"),
+    ],
+)
+def test_gvec_state_refusals(tmp_path: Path, edit: dict, match: str) -> None:
+    state = _tokamak_state(tmp_path / "T_State_0000_00000000.dat", **edit)
+    with pytest.raises(ValueError, match=match):
+        gvec_state.read_gvec_state(state)
+
+
+def test_gvec_state_file_layout_is_checked(tmp_path: Path) -> None:
+    state = _tokamak_state(tmp_path / "T_State_0000_00000000.dat")
+    text = state.read_text()
+    state.write_text(text.replace("## LA_base", "## LB_base"))
+    with pytest.raises(ValueError, match="not a GVEC state file"):
+        gvec_state.read_gvec_state(state)
+    # Fortran writes 0.1-100 for 0.1E-100 and D exponents are legal input.
+    state.write_text(
+        text.replace("0.000000000000000E+00", "0.1-100").replace("E+00", "D+00")
+    )
+    assert gvec_state.read_gvec_state(state).nfp == 1
+    with pytest.raises(FileNotFoundError, match="does not exist"):
+        gvec_state.read_gvec_state(tmp_path / "none.dat")
+    (tmp_path / "run").mkdir()
+    with pytest.raises(FileNotFoundError, match="no GVEC state"):
+        gvec_state.read_gvec_state(tmp_path / "run")
+
+
+def test_gvec_run_directory_and_state_object_read_the_last_state(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A run directory gives its last state; the cache keys on that file only, so a
+    parameter.ini beside it is never read. gvec itself is not importable here."""
+    monkeypatch.setitem(sys.modules, "gvec", None)
+    _tokamak_state(tmp_path / "T_State_0000_00000001.dat", iota=0.25)
+    last = _tokamak_state(tmp_path / "T_State_0000_00000002.dat")
+    (tmp_path / "parameter.ini").write_text("iota_coefs = (/0.9/)")
+    assert gvec_state.gvec_state_file(tmp_path) == last
+    wout = convert_equilibrium("gvec", tmp_path, tmp_path / "cache")
+    with nc.Dataset(wout) as w:
+        np.testing.assert_allclose(w["iotas"][1:], 0.5)
+    (tmp_path / "parameter.ini").write_text("iota_coefs = (/0.1/)")
+    assert convert_equilibrium("gvec", last, tmp_path / "cache") == wout
+    obj = SimpleNamespace(statefile=last)
+    with nc.Dataset(gvec_to_wout(obj, tmp_path / "w2.nc", ns=6)) as w:
+        np.testing.assert_allclose(w["iotas"][1:], 0.5)
+    with pytest.raises(ValueError, match="call its save"):
+        gvec_to_wout(SimpleNamespace(statefile=None), tmp_path / "w3.nc")
+
+
+def test_gvec_state_with_a_negative_jacobian_is_refused(tmp_path: Path) -> None:
+    state = _tokamak_state(tmp_path / "T_State_0000_00000000.dat", z_sign=-1.0)
+    with pytest.raises(ValueError, match="Jacobian is not positive"):
+        gvec_to_wout(state, tmp_path / "w.nc", ns=6)
 
 
 @pytest.mark.parametrize("iota", [0.5, -0.5])
@@ -2871,22 +3074,6 @@ def _circular(fields, s, th, ze):
     return {k: full[k] for k in fields}
 
 
-class _Field:
-    """Stand-in for the xarray values ``gvec`` returns; the last axis is xyz."""
-
-    def __init__(self, values):
-        self.values = np.asarray(values)
-
-    def __mul__(self, other):
-        return _Field(self.values * other.values)
-
-    def __float__(self):
-        return float(self.values)
-
-    def sum(self, dim):
-        return _Field(self.values.sum(-1))
-
-
 def _fake_desc(eq_sym: bool = True) -> SimpleNamespace:
     """DESC's API over the circular tokamak; DESC orders grid nodes (zeta, rho, theta)."""
 
@@ -2926,69 +3113,18 @@ def _fake_desc(eq_sym: bool = True) -> SimpleNamespace:
     return SimpleNamespace(io=io, grid=SimpleNamespace(LinearGrid=LinearGrid))
 
 
-def _fake_gvec(symmetry=("_cos_", "_sin_", "_sin_")) -> SimpleNamespace:
-    """GVEC's API over the circular tokamak in GVEC's convention zeta = -phi."""
-
-    def evaluate(*names, rho, theta, zeta):
-        if theta is None:  # a flux function on rho: GVEC's iota is minus VMEC's
-            return {
-                n: _Field(-IOTA + 0 * rho if n == "iota" else 0 * rho) for n in names
-            }
-        phi = -np.asarray(zeta)
-        f = _circular(("R", "Z", "B", "Bu", "Bv"), rho**2, theta, phi)
-        r = A * rho[:, None, None] + 0 * f["R"]
-        T, P = theta[None, :, None], phi[None, None, :]
-        e_theta = np.stack(
-            [-r * np.sin(T) * np.cos(P), -r * np.sin(T) * np.sin(P), r * np.cos(T)], -1
-        )
-        R = f["R"]
-        e_zeta = np.stack([R * np.sin(P), -R * np.cos(P), 0 * R], -1)  # d x / d(-phi)
-        # B with covariant components B . e_theta = r^2 iota / R0 and B . e_zeta = -Bv.
-        B = IOTA / R0 * e_theta - (f["Bv"] / R**2)[..., None] * e_zeta
-        out = dict(
-            X1=R,
-            X2=f["Z"],
-            LA=0 * R,
-            mod_B=f["B"],
-            B=B,
-            e_theta=e_theta,
-            e_zeta=e_zeta,
-            dX1_dt=-r * np.sin(T) + 0 * R,
-            dX2_dt=r * np.cos(T) + 0 * R,
-            Phi_edge=np.array(-(A**2) / 2),
-        )
-        return _Dataset({n: _Field(v) for n, v in out.items()})
-
-    params = dict(zip(("X1_sin_cos", "X2_sin_cos", "LA_sin_cos"), symmetry))
-    state = SimpleNamespace(
-        parameters=params, nfp=1, evaluate=evaluate, get_mn_max=lambda name: (2, 0)
-    )
-    return SimpleNamespace(load_state=lambda params, state_file: state)
-
-
-class _Dataset(dict):
-    __getattr__ = dict.__getitem__
-
-
-@pytest.mark.parametrize("source", ["desc", "gvec"])
-def test_circular_tokamak_through_desc_and_gvec_gives_the_analytic_flux_tube(
-    source: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+def test_circular_tokamak_through_desc_gives_the_analytic_flux_tube(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """The analytic tokamak read through DESC's and GVEC's APIs (stand-ins that follow
-    each code's node order and angle convention) gives q = 1/iota and the 1/R ripple of
-    |B| on the s = 0.5 surface."""
+    """The analytic tokamak read through DESC's API (a stand-in that follows DESC's node
+    order) gives q = 1/iota and the 1/R ripple of |B| on the s = 0.5 surface."""
 
     wout = tmp_path / "wout.nc"
-    if source == "desc":
-        fake = _fake_desc()
-        monkeypatch.setitem(sys.modules, "desc", fake)
-        monkeypatch.setitem(sys.modules, "desc.io", fake.io)
-        monkeypatch.setitem(sys.modules, "desc.grid", fake.grid)
-        desc_to_wout(tmp_path / "eq.h5", wout, ns=12)
-    else:
-        monkeypatch.setitem(sys.modules, "gvec", _fake_gvec())
-        (tmp_path / "parameter.ini").write_text("")
-        gvec_to_wout(tmp_path / "GVEC_State_0.dat", wout, ns=12)
+    fake = _fake_desc()
+    monkeypatch.setitem(sys.modules, "desc", fake)
+    monkeypatch.setitem(sys.modules, "desc.io", fake.io)
+    monkeypatch.setitem(sys.modules, "desc.grid", fake.grid)
+    desc_to_wout(tmp_path / "eq.h5", wout, ns=12)
     with nc.Dataset(wout) as w:
         assert float(w["phi"][-1]) == pytest.approx(np.pi * A**2)
         assert float(w["Aminor_p"][:]) == pytest.approx(A, rel=1e-6)
@@ -3007,7 +3143,7 @@ def test_circular_tokamak_through_desc_and_gvec_gives_the_analytic_flux_tube(
         )
 
 
-def test_desc_and_gvec_refuse_a_non_symmetric_equilibrium(
+def test_desc_refuses_a_non_symmetric_equilibrium(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     fake = _fake_desc(eq_sym=False)
@@ -3016,10 +3152,6 @@ def test_desc_and_gvec_refuse_a_non_symmetric_equilibrium(
     monkeypatch.setitem(sys.modules, "desc.grid", fake.grid)
     with pytest.raises(ValueError, match="stellarator-symmetric equilibrium"):
         desc_to_wout(tmp_path / "eq.h5", tmp_path / "w.nc")
-    monkeypatch.setitem(sys.modules, "gvec", _fake_gvec(("_cos_", "_sincos_", "_sin_")))
-    (tmp_path / "parameter.ini").write_text("")
-    with pytest.raises(ValueError, match="stellarator-symmetric state"):
-        gvec_to_wout(tmp_path / "GVEC_State_0.dat", tmp_path / "w.nc")
 
 
 def test_conversion_is_cached_by_file_content(
@@ -3122,33 +3254,6 @@ def test_explicit_model_wins_over_the_suffix(tmp_path: Path) -> None:
     assert load_runtime_from_toml(deck)[0].geometry.model == "gvec"
 
 
-@pytest.mark.parametrize("inis", [[], ["a.ini", "b.ini"]])
-def test_gvec_parameter_file_must_be_unambiguous(
-    inis: list[str], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    monkeypatch.setitem(sys.modules, "gvec", SimpleNamespace())
-    for name in inis:
-        (tmp_path / name).write_text("")
-    with pytest.raises(ValueError, match="name it parameter.ini"):
-        gvec_to_wout(tmp_path / "GVEC_State_0.dat", tmp_path / "w.nc")
-
-
-def test_gvec_single_parameter_file_is_used(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    seen = []
-
-    def load_state(params, state):
-        seen.append(Path(params).name)
-        raise RuntimeError("stop")
-
-    monkeypatch.setitem(sys.modules, "gvec", SimpleNamespace(load_state=load_state))
-    (tmp_path / "qa.ini").write_text("")
-    with pytest.raises(RuntimeError, match="stop"):
-        gvec_to_wout(tmp_path / "GVEC_State_0.dat", tmp_path / "w.nc")
-    assert seen == ["qa.ini"]
-
-
 # VMEC growth rates of the QA deck (examples/02_linear_stellarator/case_desc.toml with
 # the vmex wout of the same mpol = ntor = 5 equilibrium the DESC and GVEC files fit).
 QA_VMEC_GAMMA = {0.2: 0.067817, 0.4: 0.167024}
@@ -3159,7 +3264,10 @@ QA_GAMMA_RTOL = {"desc": 3e-3, "gvec": 3e-3}  # measured: both within 0.1%
 def test_qa_growth_rates_match_vmec(
     model: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    pytest.importorskip(model)
+    if model == "desc":
+        pytest.importorskip(model)
+    else:  # GVEC states are read without GVEC
+        monkeypatch.setitem(sys.modules, "gvec", None)
     import gkx
 
     monkeypatch.setenv("GKX_CACHE_DIR", str(tmp_path))
@@ -3174,7 +3282,7 @@ def test_missing_equilibrium_file_is_an_error(tmp_path: Path) -> None:
         convert_equilibrium("desc", tmp_path / "nope.h5", tmp_path)
 
 
-@pytest.mark.parametrize("model", ["desc", "gvec"])
+@pytest.mark.parametrize("model", ["desc"])
 def test_missing_optional_package_names_the_extra(
     model: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -3200,18 +3308,6 @@ def test_asymmetric_desc_equilibrium_is_refused(
     monkeypatch.setattr("desc.io.load", lambda path: SimpleNamespace(sym=False))
     with pytest.raises(ValueError, match="stellarator-symmetric"):
         desc_to_wout(DATA / FILES["desc"], tmp_path / "w.nc")
-
-
-def test_asymmetric_gvec_state_is_refused(tmp_path: Path) -> None:
-    pytest.importorskip("gvec")
-    state = tmp_path / "GVEC_State_0000_00000000.dat"
-    state.write_bytes((DATA / FILES["gvec"]).read_bytes())
-    ini = (DATA / "gvec" / "parameter.ini").read_text()
-    (tmp_path / "parameter.ini").write_text(
-        ini.replace("X1_sin_cos = _cos_", "X1_sin_cos = _sincos_")
-    )
-    with pytest.raises(ValueError, match="stellarator-symmetric"):
-        gvec_to_wout(state, tmp_path / "w.nc")
 
 
 def test_runtime_routes_desc_and_gvec_through_vmec(
