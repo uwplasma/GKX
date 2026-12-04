@@ -58,7 +58,8 @@ recursive = true
 # 129 -> 130: gkx.case_paths (deck-relative overrides, field-line length checks).
 # 130 -> 131: gkx/__main__.py so that python -m gkx runs the CLI.
 # 131 -> 132: operators/linear/open_boundary.py, characteristic streaming between open-line walls.
-baseline = 132
+# 132 -> 133: gkx/doctor.py, the environment report behind gkx doctor.
+baseline = 133
 target = 45
 
 [[topology_policy.counts]]
@@ -130,6 +131,7 @@ benchmarking_shared = 6
 workflows = 7
 runtime = 7
 cli = 8
+doctor = 8
 api = 8
 
 [cohesion_policy]
@@ -349,7 +351,8 @@ recursive = true
 # 72570 -> 72574: a process scan worker prints its own ky lines.
 # 72574 -> 72577: state_sharding with diagnostics is refused.
 # 72008 -> 72038: mirror coefficient from the streaming derivative; Nyquist projection before the B^(1/2) factor.
-baseline = 72607
+# 72607 -> 72875: gkx doctor (src/gkx/doctor.py).
+baseline = 72875
 target = 45000
 
 [[line_budget_policy.counts]]
@@ -414,7 +417,8 @@ recursive = true
 # 65484 -> 65525: two real processes share one species-Hermite mesh and match the serial run.
 # 65525 -> 65576: chunk diagnostics split across two processes reach the host (real processes and in-process).
 # 65576 -> 65620: an unset [parallel] auto against the Hermite moments per GPU, the environment and the deck key.
-baseline = 65620
+# 65620 -> 65655: gkx doctor without GPUs, its anonymized output and its exit status.
+baseline = 65655
 target = 35000
 
 [[line_budget_policy.counts]]
