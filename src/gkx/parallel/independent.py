@@ -915,8 +915,9 @@ def batch_map(
     :func:`solvax.chunk_map`: ``batch_size`` items are mapped at a time
     (``None`` maps all of them in one ``vmap``), and with more than one device
     the leading axis is split over a one-axis device mesh, each device taking
-    ``ceil(batch_size / n_devices)`` items per chunk. The map is compiled, and
-    every item equals ``jax.jit(jax.vmap(fn))`` bitwise.
+    ``ceil(batch_size / n_devices)`` items per chunk. The map is compiled and
+    equals ``jax.jit(jax.vmap(fn))`` to rounding: bitwise for elementwise ``fn``
+    or ``batch_size=None``; a chunked float32 contraction can differ by one ulp.
     """
 
     arr = jnp.asarray(values)
@@ -925,11 +926,15 @@ def batch_map(
     if batch_size is not None and int(batch_size) < 1:
         raise ValueError("batch_size must be >= 1")
     device_list = list(devices) if devices is not None else list(jax.devices())
-    if len(device_list) < 2:
-        return _compiled_chunk_map(arr, fn, batch_size, None)
-    per_device = None if batch_size is None else -(-int(batch_size) // len(device_list))
-    mesh = Mesh(np.asarray(device_list), ("batch",))
-    return _compiled_chunk_map(arr, fn, per_device, mesh)
+    chunk, mesh = batch_size, None
+    if len(device_list) > 1:
+        chunk = None if batch_size is None else -(-int(batch_size) // len(device_list))
+        mesh = Mesh(np.asarray(device_list), ("batch",))
+    try:
+        hash(fn)
+    except TypeError:  # e.g. an eq dataclass or a module holding arrays: compile per call
+        return jax.jit(lambda a: chunk_map(fn, a, chunk_size=chunk, mesh=mesh))(arr)
+    return _compiled_chunk_map(arr, fn, chunk, mesh)
 
 
 def batch_map_identity_report(

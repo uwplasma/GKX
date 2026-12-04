@@ -15,7 +15,7 @@ import pytest
 
 import gkx
 import gkx.parallel as parallel
-from dataclasses import replace
+from dataclasses import dataclass, replace
 import gkx.workflows.nonlinear as nonlinear_workflow
 from gkx.core_grid import build_spectral_grid
 from gkx.operators.linear.cache_builder import build_linear_cache
@@ -135,6 +135,19 @@ def test_batch_map_over_devices_is_vmap_with_a_nondividing_tail(batch_size) -> N
         observed,
         jax.jit(jax.vmap(fn))(values),
     )
+
+
+def test_batch_map_takes_a_callable_that_cannot_be_hashed() -> None:
+    @dataclass
+    class Scale:  # eq=True leaves it unhashable, like a module holding arrays
+        a: float
+
+        def __call__(self, x):
+            return self.a * x
+
+    values = jnp.linspace(0.1, 0.9, 7)
+    observed = parallel.batch_map(Scale(2.0), values, batch_size=3)
+    np.testing.assert_array_equal(np.asarray(observed), np.asarray(2.0 * values))
 
 
 def test_parallel_identity_report_records_tree_errors_and_metadata() -> None:
