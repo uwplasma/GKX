@@ -166,7 +166,8 @@ path = "config.py"
 # 1229 -> 1241: grid.boundary validated; boundary = "open" refusals at load.
 # 1241 -> 1247: grid.open_wall and grid.sheath_lambda (linearised conducting sheath).
 # 1259 -> 1276: DECK_CHOICES, every enumerated deck option checked at load from one table; EndDampingReference removed.
-baseline_lines = 1276
+# 1276 -> 1287: the deck's [fit] table kept on the case (Case.fit, FIT_KEYS), read by gkx.solve and gkx run.
+baseline_lines = 1287
 target_lines = 1200
 reason = "Each deck dataclass checks its own values at construction, so the load-time checks sit beside the fields they check."
 
@@ -344,8 +345,9 @@ recursive = true
 # 72574 -> 72577: state_sharding with diagnostics is refused.
 # 72008 -> 72038: mirror coefficient from the streaming derivative; Nyquist projection before the B^(1/2) factor.
 # 72607 -> 72201: deprecated run-runtime-* commands, --vmec/--vmex and gkx --plot FILE, R_over_L* aliases, removed-key table.
-# 72201 -> 71678: GKX 1.x root names and their table, run_*_case helpers, end-damping migration, shift_solve_method, vmex boundary report, schema-0 readers, --estimate.
-baseline = 71678
+# 72201 -> 72243: removed spellings and missing inputs fail with one message naming the fix; plot listed in --help.
+# 72243 -> 71711: GKX 1.x root names and their table, run_*_case helpers, end-damping migration, shift_solve_method, vmex boundary report, schema-0 readers, --estimate; deck choices table and Case.fit added.
+baseline = 71711
 target = 45000
 
 [[line_budget_policy.counts]]
@@ -410,8 +412,9 @@ recursive = true
 # 65484 -> 65525: two real processes share one species-Hermite mesh and match the serial run.
 # 65525 -> 65576: chunk diagnostics split across two processes reach the host (real processes and in-process).
 # 65576 -> 65457: tests of the removed deprecated commands and aliases migrated to gkx run / gkx scan / gkx plot (and #611).
-# 65457 -> 65070: tests of the removed root names, case helpers and end-damping migration; one parametrised deck-choices test.
-baseline = 65070
+# 65457 -> 65474: removed-spelling messages, missing input and a command-named directory.
+# 65474 -> 65126: tests of the removed root names, case helpers and end-damping migration; deck-choices and solve/run fit-table tests added.
+baseline = 65126
 target = 35000
 
 [[line_budget_policy.counts]]

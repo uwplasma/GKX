@@ -1110,12 +1110,12 @@ def _deck_defaults() -> dict[str, dict[str, object]]:
     from gkx.config import RuntimeConfig
     from gkx.workflows.linear import run_runtime_linear
     from gkx.workflows.runtime import toml as deck_loader
-    from gkx.workflows.runtime.commands import RUNTIME_CASE_FIT_KEYS
+    from gkx.config import FIT_KEYS
 
     cfg = RuntimeConfig()
     tables: dict[str, dict[str, object]] = {}
     for field in dataclasses.fields(cfg):
-        if field.name == "source_dir":  # the deck's directory, set by the loader
+        if field.name in ("source_dir", "fit"):  # loader-set; [fit] is filled below
             continue
         table = cfg.species[0] if field.name == "species" else getattr(cfg, field.name)
         tables[field.name] = {
@@ -1124,7 +1124,7 @@ def _deck_defaults() -> dict[str, dict[str, object]]:
     tables["run"] |= dict.fromkeys(deck_loader.RUNTIME_RUN_KEYS)
     tables["scan"] = dict.fromkeys(deck_loader.RUNTIME_SCAN_KEYS)
     params = inspect.signature(run_runtime_linear).parameters
-    tables["fit"] = {k: params[k].default for k in RUNTIME_CASE_FIT_KEYS}
+    tables["fit"] = {k: params[k].default for k in FIT_KEYS}
     assert set(tables) == set(deck_loader.RUNTIME_TOML_SECTIONS) - {"schema_version"}
     return tables
 

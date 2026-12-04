@@ -369,7 +369,7 @@ def test_cmd_run_handles_load_error_and_dispatches(monkeypatch, capsys) -> None:
     assert _cmd_run(args) == 9
 
 
-def test_cmd_run_honours_fit_signal_from_the_fit_table(monkeypatch) -> None:
+def test_cmd_run_honours_fit_signal_from_the_fit_table(monkeypatch, tmp_path) -> None:
     """``[fit] fit_signal`` is honoured by ``gkx run``, as by the case helpers.
 
     The command path used to filter it out and fit ``auto`` instead, while
@@ -377,11 +377,18 @@ def test_cmd_run_honours_fit_signal_from_the_fit_table(monkeypatch) -> None:
     dropped the same silent way.
     """
 
+    from gkx.workflows.runtime.toml import load_runtime_from_toml
+
+    deck = tmp_path / "case.toml"
+    deck.write_text("schema_version = 1\n[fit]\nwindow = 0.3\n", encoding="utf-8")
+    with pytest.raises(ValueError, match=r"\[fit\].*'window'"):
+        load_runtime_from_toml(deck)
+
     captured: dict[str, object] = {}
     decks: list[dict[str, object]] = []
 
-    def _load_runtime(_path):
-        return RuntimeConfig(), decks[-1]
+    def _load_runtime(_path):  # the loader keeps [fit] on the case
+        return RuntimeConfig(fit=tuple(sorted(decks[-1]["fit"].items()))), decks[-1]
 
     def _run_runtime_linear(_cfg, **kwargs):
         captured.update(kwargs)
@@ -406,10 +413,6 @@ def test_cmd_run_honours_fit_signal_from_the_fit_table(monkeypatch) -> None:
         {"run": {"ky": 0.2, "fit_signal": "density"}, "fit": {"fit_signal": "phi"}}
     )
     with pytest.raises(ValueError, match="fit_signal"):
-        _cmd_run(args)
-
-    decks.append({"run": {"ky": 0.2}, "fit": {"window": 0.3}})
-    with pytest.raises(ValueError, match=r"\[fit\].*'window'"):
         _cmd_run(args)
 
 
@@ -1133,15 +1136,33 @@ def test_cli_inspect_reports_a_missing_summary(tmp_path, capsys, monkeypatch) ->
     assert "no summary beside" in capsys.readouterr().err
 
 
-def test_cli_removed_command_spellings_are_refused(capsys, monkeypatch) -> None:
-    """The retired ``run-runtime-*`` spellings exit with argparse's choice list."""
+def test_cli_removed_spellings_and_missing_inputs_name_the_fix(
+    capsys, monkeypatch, tmp_path: Path
+) -> None:
+    """A removed spelling names its replacement; a missing input says it is missing."""
 
-    for name in ("run-runtime-linear", "scan-runtime-linear", "run-runtime-nonlinear"):
-        monkeypatch.setattr(sys, "argv", ["gkx", name, "--config", "case.toml"])
-        with pytest.raises(SystemExit) as exit_info:
-            main()
-        assert exit_info.value.code == 2
-        assert "invalid choice" in capsys.readouterr().err
+    monkeypatch.chdir(tmp_path)
+    for argv, expected in (
+        (["run-runtime-linear", "--config", "c.toml"], "use gkx run --config"),
+        (["run-runtime-nonlinear", "--config", "c.toml"], "use gkx run --config"),
+        (["scan-runtime-linear", "--config", "c.toml"], "use gkx scan --config"),
+        (["--plot", "x.out.nc"], "use gkx plot OUTPUT_FILE"),
+        (["c.toml", "--vmec", "w.nc"], "use gkx wout_XXX.nc"),
+        (["--vmex=w.nc"], "use gkx wout_XXX.nc"),
+        (["w.nc", "--estimate=preview"], "use gkx estimate wout_XXX.nc"),
+        (["missing.toml"], "'missing.toml' is neither a command (plot, run, scan"),
+    ):
+        monkeypatch.setattr(sys, "argv", ["gkx", *argv])
+        assert main() == 2
+        assert expected in capsys.readouterr().err, argv
+
+
+def test_cli_command_name_is_not_read_as_a_path(monkeypatch, tmp_path: Path) -> None:
+    """A directory named like a command must not be opened as a deck."""
+
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "scan").mkdir()
+    assert _direct_config_shorthand_args(["scan", "--config", "d.toml"]) is None
 
 
 # ---- from test_runtime_helpers.py ----

@@ -862,8 +862,9 @@ Runtime sections
 ``[time]``, ``[geometry]`` or ``[init]`` raises ``ValueError`` (so do the
 removed Diffrax ``[time]`` keys). An unknown key in ``[[species]]``,
 ``[physics]``, ``[collisions]``, ``[normalization]``, ``[terms]``, ``[expert]``,
-``[output]``, ``[quasilinear]`` or ``[parallel]`` raises ``TypeError``. ``[run]``, ``[scan]``
-and ``[fit]`` are read by the commands that use them.
+``[output]``, ``[quasilinear]`` or ``[parallel]`` raises ``TypeError``. ``[run]`` and ``[scan]``
+are read by the commands that use them; ``[fit]`` is kept on the case and
+applied to the linear fit by both ``gkx run`` and ``gkx.solve`` (an argument wins).
 
 * ``schema_version`` (document root; see `Schema compatibility`_)
 * ``[grid]`` (``GridConfig``), ``[time]`` (``TimeConfig``),

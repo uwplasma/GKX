@@ -15,6 +15,7 @@ except ModuleNotFoundError:  # Python 3.10
     import tomli as tomllib  # type: ignore[import-not-found,no-redef]
 from gkx.config import (
     DECK_CHOICES,
+    FIT_KEYS,
     DECK_SCHEMA_VERSION,
     RETIRED_METHODS,
     method_error,
@@ -112,8 +113,7 @@ def load_toml(path: str | Path) -> dict:
             raise ValueError(
                 f"{path} is {binary}, not a TOML input file. If this is a VMEC "
                 "equilibrium, it was not recognised as one: check that it "
-                "carries the wout variables (rmnc, zmns, xm, xn), or pass it "
-                "with --vmec to say so explicitly."
+                "carries the wout variables (rmnc, zmns, xm, xn)."
             ) from exc
         raise ValueError(
             f"{path} is not valid UTF-8, so it cannot be a TOML input file."
@@ -537,6 +537,9 @@ def load_runtime_from_toml(path: str | Path) -> tuple[RuntimeConfig, dict]:
     run = _runtime_run_from_toml(data.get("run"))
     if run is not None:
         cfg = replace(cfg, run=run)
+    if isinstance(data.get("fit"), dict):
+        reject_unknown_keys("[fit]", data["fit"], FIT_KEYS)
+        cfg = replace(cfg, fit=tuple(sorted(data["fit"].items())))
     return _resolve_runtime_config_paths(cfg, base_dir=base_dir), data
 
 

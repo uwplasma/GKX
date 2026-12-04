@@ -350,7 +350,9 @@ def _add_common_flags(cmd: argparse.ArgumentParser) -> None:
     cmd.add_argument("--config", required=True, help="Path to TOML config")
     cmd.add_argument("--Nl", type=int, default=None)
     cmd.add_argument("--Nm", type=int, default=None)
-    cmd.add_argument("--solver", type=str, default=None, help="auto, time, or krylov")
+    cmd.add_argument(
+        "--solver", type=str, default=None, help="auto, time, krylov or explicit_time"
+    )
     cmd.add_argument("--method", type=str, default=None, help="time integrator method")
     cmd.add_argument("--dt", type=float, default=None)
     cmd.add_argument("--steps", type=int, default=None)
@@ -585,12 +587,52 @@ def build_parser() -> argparse.ArgumentParser:
         version=f"%(prog)s {__version__}",
     )
     sub = parser.add_subparsers(dest="cmd")
+    # Listed for --help; main() dispatches it before argparse.
+    sub.add_parser(
+        "plot", help="Plot a saved result: plot OUTPUT_FILE [--out FIGURE.png]"
+    )
     _add_generic_run_parser(sub)
     _add_scan_parser(sub)
     _add_geometry_parser(sub)
     _add_product_parsers(sub)
 
     return parser
+
+
+# Removed spellings and what replaces each; main() refuses them with one message.
+_REMOVED_SPELLINGS = {
+    "run-runtime-linear": "gkx run --config CASE.toml",
+    "run-runtime-nonlinear": "gkx run --config CASE.toml",
+    "scan-runtime-linear": "gkx scan --config CASE.toml",
+    "--plot": "gkx plot OUTPUT_FILE",
+    "--vmec": "gkx wout_XXX.nc [deck.toml]",
+    "--vmex": "gkx wout_XXX.nc [deck.toml]",
+    "--estimate": "gkx estimate wout_XXX.nc [--tier TIER] [--config deck.toml]",
+}
+# Removed flags that may follow a positional (the rest are only checked first).
+_REMOVED_FLAGS = {"--vmec", "--vmex", "--estimate"}
+
+
+def _refuse_removed_or_missing(argv: list[str], commands: Sequence[str]) -> int | None:
+    """Exit 2 naming the replacement of a removed spelling or a missing input file."""
+
+    names = [arg.split("=", 1)[0] for arg in argv]
+    for name in names[:1] + [n for n in names[1:] if n in _REMOVED_FLAGS]:
+        if name in _REMOVED_SPELLINGS:
+            print(
+                f"gkx: '{name}' was removed; use {_REMOVED_SPELLINGS[name]}",
+                file=sys.stderr,
+            )
+            return 2
+    first = argv[0]
+    if first not in commands and not first.startswith("-") and not Path(first).exists():
+        print(
+            f"gkx: '{first}' is neither a command ({', '.join(commands)}) nor an "
+            "existing file",
+            file=sys.stderr,
+        )
+        return 2
+    return None
 
 
 def main() -> int:
@@ -602,15 +644,19 @@ def main() -> int:
 
         return plot_saved_output_command(argv, plot_saved_output=plot_saved_output)
 
+    parser = build_parser()
+    sub = next(a for a in parser._actions if isinstance(a, argparse._SubParsersAction))
+    commands = list(sub.choices)
+    refused = _refuse_removed_or_missing(argv, commands)
+    if refused is not None:
+        return refused
     if argv[0] == "run" and argv[1:2] and argv[1].endswith(".toml"):
         argv = ["run", "--config", *argv[1:]]  # gkx run case.toml
     shorthand_args = _direct_config_shorthand_args(argv)
     if shorthand_args is not None:
-        parser = build_parser()
         args = parser.parse_args(shorthand_args)
         return args.func(args)
 
-    parser = build_parser()
     args = parser.parse_args(argv)
     if args.cmd is None:
         return run_default_linear_demo()

@@ -37,6 +37,13 @@ RETIRED_METHODS = {
 }
 
 
+#: The ``[fit]`` keys a deck may set (growth-rate window and signal options).
+FIT_KEYS = frozenset(
+    "auto_window tmin tmax window_fraction min_points start_fraction growth_weight "
+    "require_positive min_amp_fraction window_method mode_method fit_signal".split()
+)
+
+
 def _one_of(words: str, sep: str | None = None) -> tuple[tuple[str, ...], str | None]:
     """Accepted values, space separated (``''`` is the empty string)."""
 
@@ -1005,6 +1012,9 @@ class RuntimeConfig:
     quasilinear: RuntimeQuasilinearConfig = RuntimeQuasilinearConfig()
     parallel: RuntimeParallelConfig = RuntimeParallelConfig()
     run: RuntimeRunConfig = RuntimeRunConfig()
+    #: The deck's ``[fit]`` table as sorted ``(key, value)`` pairs: the growth-rate
+    #: window options ``gkx.solve`` and ``gkx run`` both pass to the linear fit.
+    fit: Tuple[Tuple[str, Any], ...] = ()
     source_dir: str | None = dataclasses.field(default=None, compare=False, repr=False)
 
     def to_dict(self) -> Dict[str, Any]:
@@ -1025,6 +1035,7 @@ class RuntimeConfig:
             # Emitted only when the deck carried a [run] table. A deck without
             # one round-trips byte-identically; a deck with one stops losing it.
             **({} if self.run.is_empty() else {"run": self.run.to_dict()}),
+            **({"fit": dict(self.fit)} if self.fit else {}),
         }
 
     def replace(self, **changes: Any) -> "RuntimeConfig":

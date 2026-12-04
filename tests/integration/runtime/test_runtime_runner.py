@@ -3964,3 +3964,38 @@ def test_collision_interval_rejects_checkpointing(tmp_path) -> None:
         run_runtime_nonlinear_with_artifacts(
             cfg, ky_target=0.2, Nl=2, Nm=2, steps=6, out=tmp_path / "test.out.nc"
         )
+
+
+def test_solve_and_gkx_run_read_the_same_fit_table(tmp_path, monkeypatch) -> None:
+    """``gkx.solve`` applies the deck's ``[fit]`` exactly as ``gkx run`` does."""
+
+    import sys
+
+    import gkx
+    import gkx.workflows.runtime.commands as commands
+    from gkx.cli import main
+    from support.helpers import runtime_deck
+
+    fit = '[run]\nky = 0.3\nNl = 2\nNm = 4\nsolver = "time"\n\n[fit]\n'
+    fit += 'fit_signal = "phi"\nwindow_method = "fixed"\ntmin = 0.2\ntmax = 0.5\n'
+    deck = tmp_path / "fit.toml"
+    deck.write_text(runtime_deck(t_max=1.0, tail=fit), encoding="utf-8")
+    case = gkx.load(deck)
+    assert dict(case.fit)["window_method"] == "fixed"
+
+    seen = []
+    real = commands.run_runtime_linear
+    monkeypatch.setattr(
+        commands,
+        "run_runtime_linear",
+        lambda *a, **k: seen.append(real(*a, **k)) or seen[-1],
+    )
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(
+        sys, "argv", ["gkx", "run", "--config", str(deck), "--no-plots"]
+    )
+    assert main() == 0
+    solved = gkx.solve(case)
+    assert (solved.gamma, solved.omega) == (seen[0].gamma, seen[0].omega)
+    default = gkx.solve(case.replace(fit=()))
+    assert default.gamma != solved.gamma  # the table changed the fit

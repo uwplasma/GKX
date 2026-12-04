@@ -19,7 +19,6 @@ from gkx.workflows.runtime.chunks import ProgressReporter
 from gkx.workflows.runtime.orchestration_scan import run_runtime_scan
 from gkx.workflows.runtime.toml import (
     load_runtime_from_toml,
-    reject_unknown_keys,
     resolve_runtime_path,
 )
 from gkx.workflows.runtime.startup import (
@@ -152,14 +151,6 @@ def _resolve_grid_time_options(
         None if steps is None else int(steps),
         int(_arg_or_section(args, section, "sample_stride", cfg.time.sample_stride)),
     )
-
-
-def _runtime_fit_config(data: dict[str, Any]) -> dict[str, Any]:
-    """Return the deck's ``[fit]`` options, refusing keys no fit owner reads."""
-
-    fit = dict(data.get("fit", {}))
-    reject_unknown_keys("[fit]", fit, RUNTIME_CASE_FIT_KEYS)
-    return fit
 
 
 def _with_fit_signal(
@@ -561,7 +552,7 @@ def run_runtime_linear_command(args: Any) -> int:
         path_overrides=True,
         quasilinear_overrides=True,
     )
-    fit_cfg = _runtime_fit_config(data)
+    fit_cfg = dict(cfg.fit)
     run_cfg = _with_fit_signal(data.get("run", {}), fit_cfg)
     opts = _resolve_linear_command_options(args, cfg, run_cfg)
 
@@ -625,7 +616,7 @@ def scan_runtime_linear_command(args: Any) -> int:
         path_overrides=False,
         quasilinear_overrides=True,
     )
-    fit_cfg = _runtime_fit_config(data)
+    fit_cfg = dict(cfg.fit)
     scan_cfg = _with_fit_signal(data.get("scan", {}), fit_cfg)
     opts = _resolve_scan_command_options(args, cfg, scan_cfg)
 
@@ -758,7 +749,6 @@ def run_runtime_nonlinear_command(args: Any) -> int:
 
 
 __all__ = [
-    "RUNTIME_CASE_FIT_KEYS",
     "RuntimeLinearCommandOptions",
     "RuntimeNonlinearCommandOptions",
     "RuntimeScanCommandOptions",
@@ -770,7 +760,6 @@ __all__ = [
     "_resolve_linear_fit_options",
     "_resolve_nonlinear_command_options",
     "_resolve_scan_command_options",
-    "_runtime_fit_config",
     "_status_printer",
     "apply_quasilinear_overrides",
     "apply_runtime_path_overrides",
@@ -788,20 +777,3 @@ __all__ = [
     "should_show_progress",
     "should_write_plots",
 ]
-
-
-# The [fit] keys a deck or the CLI may set.
-RUNTIME_CASE_FIT_KEYS = {
-    "auto_window",
-    "tmin",
-    "tmax",
-    "window_fraction",
-    "min_points",
-    "start_fraction",
-    "growth_weight",
-    "require_positive",
-    "min_amp_fraction",
-    "window_method",
-    "mode_method",
-    "fit_signal",
-}
