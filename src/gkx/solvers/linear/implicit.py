@@ -355,9 +355,12 @@ def _tridiagonal_line_solver(
         return jnp.moveaxis(x, 0, -1)
 
     def batched(rhs: jnp.ndarray) -> jnp.ndarray:
-        bands = (lower, diagonal, upper, rhs[..., None])
+        dtype = jnp.result_type(lower, diagonal, upper, rhs)
+        bands = (a.astype(dtype) for a in (lower, diagonal, upper, rhs[..., None]))
         return jax.lax.linalg.tridiagonal_solve(*bands)[..., 0]
 
+    if diagonal.shape[-1] < 3:  # cuSPARSE gtsv2 needs m >= 3 (jax < 0.10 fails)
+        return sweep
     return lambda rhs: jax.lax.platform_dependent(rhs, cpu=sweep, default=batched)
 
 
