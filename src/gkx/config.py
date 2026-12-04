@@ -740,6 +740,9 @@ class RuntimeOutputConfig:
     # parity decks are pinned to reproduce. See docs/performance.rst.
     warm_start: bool = False
     resolved_diagnostics: bool = True
+    # Record the free-energy budget of the step at every diagnostic row (nonlinear
+    # runs). Off by default: it costs one more right-hand side per row.
+    free_energy_budget: bool = False
     # Whether a completed run draws its own figures beside its output. On by
     # default: a saved bundle nobody plotted is a run nobody looked at. Set
     # false (or pass --no-plots) on batch surfaces that only want the data.

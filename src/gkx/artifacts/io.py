@@ -45,7 +45,7 @@ from gkx.workflows.runtime.diagnostic_arrays import (
     timestep_cost_payload,
     validate_finite_runtime_diagnostics,
 )
-from gkx.diagnostics_contract import step_status_payload
+from gkx.diagnostics_contract import FREE_ENERGY_BUDGET_LABELS, step_status_payload
 from gkx.solvers.linear.implicit import implicit_solve_payload
 from gkx.solvers.linear.krylov import eigen_status_payload
 
@@ -807,6 +807,9 @@ def write_runtime_nonlinear_table_artifacts(
             for i in range(turb_heat_s.shape[1]):
                 cols.append(turb_heat_s[:, i])
                 headers.append(f"turbulent_heating_s{i}")
+        if diag.free_energy_budget is not None:
+            cols.extend(np.asarray(diag.free_energy_budget).T)
+            headers.extend(f"budget_{k}" for k in FREE_ENERGY_BUDGET_LABELS)
         _write_csv(csv_path, headers=headers, cols=cols)
         paths["diagnostics"] = str(csv_path)
 

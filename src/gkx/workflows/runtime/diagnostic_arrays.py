@@ -215,6 +215,7 @@ def slice_runtime_diagnostics(
         turbulent_heating_t=_slice_optional(diag.turbulent_heating_t),
         turbulent_heating_species_t=_slice_optional(diag.turbulent_heating_species_t),
         phi_mode_t=_slice_optional(diag.phi_mode_t),
+        free_energy_budget=_slice_optional(diag.free_energy_budget),
         # Run-constant, so it survives slicing/striding untouched.
         cfl_scales=diag.cfl_scales,
         rejected_steps=diag.rejected_steps,
@@ -358,6 +359,7 @@ def _take_runtime_diagnostics(
         turbulent_heating_t=_stride_optional(diag.turbulent_heating_t),
         turbulent_heating_species_t=_stride_optional(diag.turbulent_heating_species_t),
         phi_mode_t=_stride_optional(diag.phi_mode_t),
+        free_energy_budget=_stride_optional(diag.free_energy_budget),
         cfl_scales=diag.cfl_scales,
         rejected_steps=diag.rejected_steps,
         chain_residual=diag.chain_residual,
@@ -457,6 +459,7 @@ def concat_runtime_diagnostics(
         turbulent_heating_t=_concat_optional("turbulent_heating_t"),
         turbulent_heating_species_t=_concat_optional("turbulent_heating_species_t"),
         phi_mode_t=_concat_optional("phi_mode_t"),
+        free_energy_budget=_concat_optional("free_energy_budget"),
         cfl_scales=next(
             (d.cfl_scales for d in diags if d.cfl_scales is not None), None
         ),
