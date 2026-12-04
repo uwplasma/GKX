@@ -1064,13 +1064,10 @@ def test_print_summary_writes_every_summary_field(capsys) -> None:
 
 # ---- the installed environment meets the floor the package declares -------
 #
-# ``gkx.objectives.core`` opts into ``lax_linalg.eig(..., enable_eigvec_derivs=
-# True)``, which first shipped in jax 0.10.1, and ``pyproject.toml`` requires
-# it. Nothing enforced that at test time, so running the suite against an older
-# jax produced eight unrelated-looking physics failures -- a TypeError deep in
-# the objective vector, plus four Hermite-hierarchy gates -- rather than one
-# sentence naming the cause. A reviewer who hits that reads it as "the physics
-# is broken" instead of "the environment is stale".
+# Running the suite against a jax below the declared floor produces
+# unrelated-looking physics failures rather than one sentence naming the cause.
+# A reviewer who hits that reads it as "the physics is broken" instead of "the
+# environment is stale".
 
 
 def test_installed_jax_meets_the_floor_the_package_declares() -> None:
@@ -1097,9 +1094,7 @@ def test_installed_jax_meets_the_floor_the_package_declares() -> None:
 
     assert as_tuple(installed) >= as_tuple(floor), (
         f"installed jax {installed} is below the {floor} this package requires. "
-        "gkx.objectives.core needs eig(..., enable_eigvec_derivs=True), which "
-        "older jax rejects with a TypeError, and several physics gates fail as "
-        "a downstream consequence. Reinstall into a fresh environment "
+        "Reinstall into a fresh environment "
         f"(python -m venv env && env/bin/pip install -e '.[dev]') rather than "
         "reading those failures as physics."
     )
