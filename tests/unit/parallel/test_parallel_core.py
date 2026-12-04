@@ -923,6 +923,50 @@ def test_z_axis_is_rejected_with_the_measured_reason() -> None:
     assert "axis='ky'" in message
 
 
+@pytest.mark.parametrize(
+    ("nm", "supported", "chosen"),
+    [(32, True, 4), (16, True, 2), (8, True, None), (32, False, None)],
+)
+def test_unset_auto_takes_the_mesh_at_eight_hermite_moments_per_gpu(
+    nm, supported, chosen, monkeypatch
+) -> None:
+    """An unset ``auto`` splits only where 8 or more Hermite moments stay on each
+    of several GPUs and says which; CPU devices, ``auto = false`` and
+    ``GKX_PARALLEL_AUTO=0`` keep one device."""
+
+    import gkx.workflows.runtime.parallel_nonlinear as routing
+
+    monkeypatch.setattr(
+        routing, "_supports_species_hermite_policy", lambda *a, **k: supported
+    )
+    cfg = SimpleNamespace(
+        parallel=RuntimeParallelConfig(),
+        physics=SimpleNamespace(exb_shear=0.0, zonal_flow=()),
+        time=SimpleNamespace(state_sharding=None, collision_interval=1),
+    )
+    said: list[str] = []
+
+    def plan_on(platform, nm=nm):
+        ctx = SimpleNamespace(G0=jnp.zeros((1, 2, nm, 4, 4, 4)))
+        devices = [SimpleNamespace(platform=platform, id=i) for i in range(4)]
+        return routing.default_nonlinear_plan(
+            cfg, ctx, None, method=None, status=said.append, devices=devices
+        )
+
+    plan = plan_on("gpu")
+    assert (None if plan is None else len(plan.devices)) == chosen
+    assert plan is None or not plan.strict_identity
+    assert said[0].startswith(
+        "parallel auto: " + ("one" if chosen is None else "species")
+    )
+    assert "GKX_PARALLEL_AUTO=0" in said[0]
+    assert plan_on("cpu", 32) is None
+    assert RuntimeParallelConfig().auto is None and len(said) == 1
+    monkeypatch.setenv("GKX_PARALLEL_AUTO", "0")
+    assert RuntimeParallelConfig().auto is False
+    assert RuntimeParallelConfig(auto=True).strategy == "shard_map"
+
+
 @pytest.mark.parametrize("axis", ["kx", "l", "laguerre"])
 def test_unsupported_axis_raises(axis: str) -> None:
     with pytest.raises(NonlinearParallelRoutingError, match="axis='ky'"):

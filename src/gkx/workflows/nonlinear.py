@@ -63,6 +63,7 @@ from gkx.workflows.runtime.parallel_nonlinear import (
     _supports_species_hermite_policy,
     _species_hermite_diagnostic_rhs,
     assert_nonlinear_parallel_identity,
+    default_nonlinear_plan,
     resolve_nonlinear_parallel_plan,
     resolve_species_hermite_mesh,
     shard_nonlinear_state,
@@ -1370,6 +1371,8 @@ def run_runtime_nonlinear(
         return_state=return_state,
         show_progress=show_progress,
     )
+    if plan is None and not prepare_only:
+        plan = default_nonlinear_plan(cfg, ctx, policy, method=method, status=status)
     if cfg.time.collision_interval != 1 and (
         not cfg.time.fixed_dt
         or not policy.requires_diagnostic_path

@@ -225,7 +225,7 @@ axis = "ky"  # Decomposed axis: ky or species_hermite
 # num_devices = (unset)  Workers or devices to use
 strict_identity = true  # Check the parallel result against the serial one
 backend = "auto"  # Worker kind (thread, process) or velocity route; auto picks
-auto = false  # Resolve to shard_map over species_hermite from the visible devices
+# auto = (unset)  Species-Hermite mesh at 8 or more Hermite moments per GPU, else one device
 
 [run]
 ky = 0.3  # Binormal wavenumber of a single linear run; 0.3 when unset
