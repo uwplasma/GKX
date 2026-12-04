@@ -509,9 +509,8 @@ def read_desc(source, index: int = -1) -> SimpleNamespace:
 
 
 def _zernike_radial(ell, m, rho):
-    """Zernike radial polynomial ``(-1)^k rho^a P_k^(a, 0)(1 - 2 rho^2)``, a = abs(m),
-    k = (l - a)/2, equal to 1 at rho = 1 (DESC ``zernike_radial``); Jacobi
-    three-term recurrence, stable to L ~ 50."""
+    """``(-1)^k rho^a P_k^(a, 0)(1 - 2 rho^2)``, a = abs(m), k = (l - a)/2, 1 at rho = 1
+    (DESC ``zernike_radial``); Jacobi three-term recurrence, stable to L ~ 50."""
 
     a, k = np.abs(m), (ell - np.abs(m)) // 2
     x = 1.0 - 2.0 * rho[:, None] ** 2
