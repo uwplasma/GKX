@@ -209,14 +209,14 @@ def _streaming_operator(G, *, keep, cache, params, terms, shape):
 
 def _krylov_basis_module(nbytes: int) -> Any:
     """Return ``jnp`` when a Krylov basis of ``nbytes`` fits in half the free
-    memory of the default device, else ``np`` (the basis then lives in host
+    memory of this process's first device, else ``np`` (the basis then lives in host
     memory and the device holds one state at a time).
 
     On a GPU the device basis is four to five times faster; on a CPU backend,
     which reports no memory statistics, the host arrays are also the faster.
     """
 
-    stats = jax.devices()[0].memory_stats() or {}
+    stats = jax.local_devices()[0].memory_stats() or {}
     free = stats.get("bytes_limit", 0) - stats.get("bytes_in_use", 0)
     return jnp if 2 * nbytes <= free else np
 
