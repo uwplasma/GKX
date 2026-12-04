@@ -117,7 +117,10 @@ module carries the collectives over Slingshot. CPU tasks use Gloo.
 
 What the tasks share today is the kinetic-electron IMEX chain solve
 (``imex-ark3``, ``imex-ars3``): the twist-shift chains are independent, each
-task solves its share, and every task holds the factors. The explicit right-hand
+task solves its share and keeps only the factors of its own chains. Every task
+still factors all the chains first, so the peak memory per GPU is that of a
+one-GPU run, while the factors held afterwards fall with the number of GPUs.
+The explicit right-hand
 side still runs whole on every task, unless ``[parallel]`` selects the
 species--Hermite mesh above. Measured on Perlmutter (A100, complex64, example
 05 geometry, uniform (4, 16) moments), time of one chain solve:

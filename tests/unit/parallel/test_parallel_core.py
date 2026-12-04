@@ -1531,3 +1531,14 @@ def test_check_device_memory_the_smaller_device_decides() -> None:
         with pytest.raises(MemoryError, match="tight.*105 bytes free"):
             check_device_memory(_analysis(), devices)
     assert check_device_memory(_analysis(), []) == 100  # no devices: nothing to refuse
+
+
+def test_chain_factors_of_a_multi_process_run_placed_in_process(monkeypatch) -> None:
+    """The multi-process chain placement on this shard's logical devices, in process."""
+    from unit.nonlinear.test_nonlinear import (
+        test_chain_solve_inverts_the_stiff_linear_operator as chain_solve,
+    )
+
+    if len(jax.devices()) < 2:
+        pytest.skip("needs several devices")
+    chain_solve(monkeypatch)

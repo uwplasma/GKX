@@ -190,7 +190,8 @@ path = "solvers/nonlinear/imex.py"
 # 1966 -> 1967: the host dt probe cuts a full-grid state to the kept block.
 # 1967 -> 1971: rejected steps and chain residual.
 # 1971 -> 1976: cached B^-1 U in the chain solve keeps its measured docstring.
-baseline_lines = 1976
+# 1976 -> 1979: each task keeps the factors of its own chains; a refactor gathers w.
+baseline_lines = 1979
 target_lines = 1200
 reason = "The chain factor, its probes and its solve share one block layout; splitting the mirror blocks out would leave a helper with one consumer."
 
@@ -412,7 +413,9 @@ recursive = true
 # 64989 -> 65026: recorded wall flux against particle conservation, and its CSV sidecar.
 # 64987 -> 65251: DESC and GVEC converters through API stand-ins on an analytic tokamak; refusal tables; cumulative_trapezoid against SciPy; GX ky spectrum.
 # 65097 -> 65177: chain sharding and distributed startup tests.
-baseline = 65564
+# 65564 -> 65589: three real processes split the chain factors and solve as one.
+# 65589 -> 65606: the multi-process chain placement, in process on logical devices.
+baseline = 65606
 target = 35000
 
 [[line_budget_policy.counts]]
