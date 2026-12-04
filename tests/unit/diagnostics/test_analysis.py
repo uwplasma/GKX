@@ -291,6 +291,16 @@ def test_select_ky_index_keeps_zonal_when_request_is_closer_to_zero() -> None:
     assert select_ky_index(ky, 1.0e-4) == 0
 
 
+@pytest.mark.parametrize("dtype", [np.float32, np.float64])
+def test_select_ky_index_breaks_a_halfway_tie_toward_the_larger_row(dtype) -> None:
+    """Example 02 (rows 0.2 apart, request 0.3) ran k_y 0.2 in float32 and 0.4 in
+    float64: the two distances differed only by round-off."""
+
+    ky = np.arange(7, dtype=dtype) * dtype(0.2)
+    with pytest.warns(RuntimeWarning, match=r"^ky=0.3 is halfway .* ky=0.4$"):
+        assert select_ky_index(ky, 0.3) == 2
+
+
 def test_select_ky_index_refuses_target_beyond_grid() -> None:
     # Full FFT grid: +1.5 is the largest positive row, -1.8 the Nyquist row.
     ky = np.fft.fftfreq(12, d=1.0 / (0.3 * 12))
