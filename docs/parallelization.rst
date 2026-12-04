@@ -96,11 +96,19 @@ Auto selection balances the participating device count across processes before
 factoring the species--Hermite mesh. The ``ky`` placement diagnostic accepts
 only one process.
 
-A runtime call with ``return_state = true`` gathers the full global state onto
-every host, so each host needs memory for that complete array. Strict identity
-checks compare addressable shards and exchange error scalars rather than
-gathering the state solely for validation. Plan state-return and host-memory
-costs separately from the distributed device allocation.
+Each process keeps on its devices only its shards of the state and of
+state-sized temporaries. The initial condition, and a restart, is built in host
+memory and every process copies its own Hermite blocks to its devices. The
+streaming-frequency estimate that bounds the explicit step (an Arnoldi
+iteration with 31 state-sized vectors, run for linked boxes with an end
+absorber and for kinetic electrons) runs on the mesh. ``return_state = true``
+copies the state to every host one shard at a time. Each host therefore holds
+one complete state per process in host memory, while device memory per GPU
+falls with the number of GPUs. The linear-operator tables, the fields and the
+perpendicular transforms stay whole on every GPU. Strict identity compares
+addressable shards and exchanges error scalars, but its serial reference run
+holds the whole state on one device, so it applies only to problems that fit
+one GPU.
 
 Benchmark warm runs after compilation, wait for device completion and report
 the workload, backend, device count, precision and numerical tolerances with
