@@ -99,6 +99,11 @@ def _load_vmec_boozer_splines(vmec_fname: str | Path) -> tuple[Any, Any]:
 
     nc_obj = _NC(str(vmec_fname), "r")
     try:
+        if int(nc_obj.variables.get("lasym__logical__", np.zeros(()))[...]):
+            raise ValueError(  # the Boozer splines below read the symmetric series only
+                f"{Path(vmec_fname).name} is not stellarator-symmetric (lasym); "
+                "the VMEC flux-tube path reads symmetric equilibria only"
+            )
         mpol = int(nc_obj.variables["mpol"][:])
         ntor = int(nc_obj.variables["ntor"][:])
         booz_obj = _new_boozer_object_with_auto_fallback(bxform, vmec_fname, nc_obj)

@@ -85,9 +85,8 @@ dev = [
   "build",
   "twine",
 ]
-# Optional readers, kept out of the default install: desc-opt caps jax and
-# adds about 30 packages; gvec ships only a Fortran source distribution.
-desc = ["desc-opt"]
+# Optional reader, kept out of the default install: gvec ships only a Fortran
+# source distribution. DESC files are read without DESC (netCDF4 opens them).
 gvec = ["gvec"]
 
 [project.scripts]

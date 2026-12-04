@@ -4,7 +4,7 @@ Geometry
 Inputs and what each one needs
 ------------------------------
 
-``pip install gkx`` reads every input below except the last three rows, which
+``pip install gkx`` reads every input below except the last two rows, which
 need one more package each.
 
 .. list-table::
@@ -23,9 +23,9 @@ need one more package each.
    * - GX-style geometry file (``*.eik.nc``)
      - ``model = "eik"``, ``geometry_file``
      - ``pip install gkx``
-   * - DESC equilibrium (``.h5``)
-     - ``geometry.equilibrium_file``
-     - ``pip install "gkx[desc]"``
+   * - DESC equilibrium (``.h5``), or a DESC ``Equilibrium`` in memory
+     - ``geometry.equilibrium_file``; ``desc_to_wout(eq, path)``
+     - ``pip install gkx``
    * - GVEC state (``GVEC_State_*.dat`` with ``parameter.ini``)
      - ``geometry.equilibrium_file``
      - ``pip install "gkx[gvec]"``
@@ -34,11 +34,9 @@ need one more package each.
      - ``pip install vmex``
 
 Without the package, loading such an input stops with an ``ImportError`` that
-names the command to run. The readers stay optional because of what they pull
-in: ``desc-opt`` 0.17.4 caps ``jax <= 0.12.0.1`` (so it downgrades the jax that
-``pip install gkx`` resolves) and adds 32 packages, about 45 MB of wheels
-besides jax; ``gvec`` 1.5.1 has no wheels on PyPI and builds from Fortran
-source, which needs a Fortran compiler, CMake and the netCDF library.
+names the command to run. ``gvec`` 1.5.1 stays optional because it has no
+wheels on PyPI and builds from Fortran source, which needs a Fortran compiler,
+CMake and the netCDF library.
 
 S-alpha flux-tube model
 -----------------------
@@ -295,35 +293,86 @@ other ``[geometry]`` keys (``torflux``, ``alpha``, ``npol``) mean what they mean
 for VMEC. ``examples/02_linear_stellarator`` runs one QA equilibrium from all three
 files; at ``ky = 0.4`` the growth rates are 0.16762 (VMEC), 0.16712 (DESC, -0.3%)
 and 0.16710 (GVEC, -0.3%), the frequencies 0.08502, 0.08512 (+0.1%) and 0.08449
-(-0.6%). GKX samples the equilibrium on 16 flux surfaces in the code's own
-straight-field-line angles, Fourier analyses ``R``, ``Z``, ``lambda``, ``|B|`` and
-the covariant ``B`` components in the VMEC convention, and writes a
+(-0.6%).
+
+A DESC file is read by GKX itself; DESC need not be installed. ``netCDF4``
+opens DESC's HDF5 output (one group per saved attribute, ``__class__`` naming
+the class), and GKX evaluates the stored Fourier-Zernike series of ``R``, ``Z``
+and ``lambda``: mode ``(l, m, n)`` multiplies the Zernike radial polynomial
+:math:`R_l^{|m|}(\rho)` (normalised to 1 at :math:`\rho = 1`), :math:`\cos m\theta`
+(:math:`\sin|m|\theta` for :math:`m < 0`) and :math:`\cos n N_{fp}\zeta`
+(:math:`\sin` for :math:`n < 0`), with :math:`\zeta = \phi` and
+:math:`\theta^* = \theta + \lambda` (Dudt and Kolemen, Phys. Plasmas 27, 102513
+(2020)). The field is
+
+.. math::
+
+   \mathbf{B} = \frac{\psi'(\rho)}{\sqrt{g}}\big[(\iota - \lambda_\zeta)\,\mathbf{e}_\theta
+   + (1 + \lambda_\theta)\,\mathbf{e}_\zeta\big],\qquad
+   \psi = \frac{\Psi\rho^2}{2\pi},\qquad
+   \sqrt{g} = R\,(R_\theta Z_\rho - R_\rho Z_\theta).
+
+When the file stores the enclosed toroidal current :math:`I(\rho)` instead of
+:math:`\iota`, :math:`\iota` follows from Ampere's law: the surface average of
+:math:`B_\theta` is :math:`\mu_0 I / 2\pi`, which is linear in :math:`\iota`.
+Pressure comes from the pressure profile or from the kinetic profiles,
+:math:`p = e(n_e T_e + n_i T_i)`. Power-series, two-power and spline (DESC's
+``cubic2``) profiles are read; other profile classes stop with an error naming
+the class. GKX samples these fields on 64 flux surfaces in VMEC's angles as
+DESC's own ``VMECIO.save`` does (VMEC's :math:`u = -\theta` for a right-handed
+equilibrium, which flips the signs of :math:`\lambda`, :math:`B_u` and
+:math:`\iota`; a left-handed equilibrium keeps :math:`u = \theta`, and its
+reversed toroidal field gives a negative flux), Fourier analyses ``R``,
+``Z``, ``lambda``, ``|B|`` and the covariant ``B`` components and writes a
 stellarator-symmetric WOUT in the user cache (``$GKX_CACHE_DIR``, else
-``$XDG_CACHE_HOME/gkx`` or ``~/.cache/gkx``), keyed on the file content. From there the VMEC bridge above produces
-every coefficient, so DESC and GVEC runs use the same Boozer transform, the
-same flux-tube cut and the same equal-arc remapping as VMEC runs. GVEC runs
-with ``zeta = -phi``; the converter flips the signs of iota, the toroidal flux
-and the covariant ``B_zeta`` to match. Both packages are optional (see the
-table at the top of this page) and are imported only when such a file is read.
-Asymmetric equilibria are not supported.
+``$XDG_CACHE_HOME/gkx`` or ``~/.cache/gkx``), keyed on the file content. A
+saved ``EquilibriaFamily`` gives its last member. An in-memory DESC
+``Equilibrium`` goes through the same reader:
 
-Validated on the Landreman-Paul precise QA (nfp 2, s = 0.5) and a finite-beta
+.. code-block:: python
+
+   from gkx.geometry.vmec_eik import desc_to_wout
+
+   wout = desc_to_wout(eq, "wout_eq.nc")  # then geometry.equilibrium_file = wout
+
+From the WOUT the VMEC bridge above produces every coefficient, so DESC and
+GVEC runs use the same Boozer transform, the same flux-tube cut and the same
+equal-arc remapping as VMEC runs. GVEC runs with ``zeta = -phi``; the converter
+flips the signs of iota, the toroidal flux and the covariant ``B_zeta`` to
+match. GVEC is optional (see the table at the top of this page) and is
+imported only when such a file is read. Asymmetric equilibria are not
+supported, by this path or from a WOUT with ``lasym``.
+
+The reader agrees with DESC's own ``eq.compute`` to rounding: ``R``, ``Z``,
+``lambda``, ``|B|``, ``B_theta`` and ``B_zeta`` within 4e-15 (relative to the
+peak) on 12 equilibria (11 shipped with DESC: D-shaped and Solov'ev tokamaks,
+the precise QA and QH, W7-X, NCSX, HSX, ESTELL, HELIOTRON and a reactor QA with
+kinetic profiles; and the QA fixture of the tests). Where the file stores the
+current, iota and ``B_theta`` agree within 5e-8, the resolution of DESC's own
+surface average. Files written by DESC 0.4.13 through
+0.17.4 give the same numbers as DESC 0.17.4 evaluating them; files from DESC
+0.3 (no ``__class__``) are refused.
+
+Validated on the Landreman-Paul precise QA (nfp 2) and a finite-beta
 D-shaped tokamak against the VMEC wout the DESC fit (L = 16) and the GVEC state
-were made from. Peak-normalised differences: GVEC 1e-3 to 2.5e-3 in ``bmag``,
-``gradpar``, the metric and the drifts for the QA, below 7e-4 for the tokamak;
-DESC 5e-4 to 1.5e-3 in ``bmag``, ``gradpar`` and the metric, but 9% (QA) and 3%
-(tokamak) in ``gbdrift`` and ``cvdrift``. The drifts carry the radial derivative
-of ``|B|``, which the DESC fit of the VMEC surfaces reproduces least well, so
-that is the accuracy of the fit, not of the converter. Sixteen surfaces are
-enough: 16, 32 and 48 differ by less than 3e-4. The linear growth rate at
-``ky = 0.3`` agrees to 0.01% with GVEC and to 0.5% (tokamak) and 2.4% (QA) with DESC.
-The tests run on small fixtures and are skipped when the optional packages are
-missing.
+were made from. Peak-normalised differences at s = 0.5: GVEC 1e-3 to 2.5e-3 in
+``bmag``, ``gradpar``, the metric and the drifts for the QA, below 7e-4 for the
+tokamak; DESC 1e-4 in ``bmag`` and ``gradpar``, 4e-3 to 3e-2 in the metric and
+5% in ``gbdrift`` and ``cvdrift`` (21% at s = 0.9, and 30% in the shear at
+s = 0.1). The drifts and the shear carry radial derivatives, which the DESC fit
+of the VMEC surfaces reproduces least well; since the reader matches DESC to
+rounding, that is the accuracy of the fit, not of the reader. The coefficients
+are converged in the number of surfaces at 64 (32, 64 and 128 give the same
+differences to 2e-3; 16 is up to 10x worse near the axis). The linear growth rate at
+``ky = 0.3`` agrees to 0.01% with GVEC and to 0.5% (tokamak) and 2.4% (QA) with
+DESC.
 
-The path is not differentiable: the equilibrium is converted once, outside JAX,
-to a wout file, so gradients with respect to the DESC or GVEC equilibrium
-parameters do not flow through it. Gradients with respect to the flux-tube and
-physics inputs of the VMEC bridge are unchanged.
+The GKX geometry built from the WOUT is not differentiable with respect to the
+DESC or GVEC equilibrium: the equilibrium is converted once, outside JAX.
+``gkx.geometry.vmec_eik.desc_fields`` itself is written in ``jax.numpy``, so
+:math:`|B|`, the metric and the covariant field on any grid can be
+differentiated with respect to the DESC coefficients. Gradients with respect
+to the flux-tube and physics inputs of the VMEC bridge are unchanged.
 
 When ``booz_xform_jax`` is not installed into the active environment, point
 GKX at it through ``BOOZ_XFORM_JAX_PATH`` or ``GKX_BOOZ_XFORM_JAX_PATH``. The
