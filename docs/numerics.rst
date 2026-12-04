@@ -503,6 +503,17 @@ noise may not ignite within ``t_max``: the Floquet modes are linearly stable and
 the turbulence is sustained only nonlinearly. Start from a saturated unsheared
 state instead (restart a ``gamma_E = 0`` run).
 
+.. figure:: _static/flow_shear.png
+   :alt: Cyclone ion heat flux against constant shearing rate for GKX and GX at
+         nx = 192 and 64, and against the peak shear of a four-period zonal flow
+         for two seeds
+   :width: 100%
+
+   On Cyclone at ``nx = 192`` the heat flux falls to 7% of its unsheared value
+   at :math:`\gamma_E = 0.2\,v_t/a`, against 6% in GX; a four-period imposed
+   zonal flow (below) of peak shear 0.2 halves it
+   (``docs/figures/flow_shear.py``).
+
 Imposed zonal flow
 ------------------
 
