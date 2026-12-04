@@ -39,6 +39,7 @@ from gkx.solvers.nonlinear.diagnostics import (
 )
 from gkx.solvers.nonlinear.transport_window import nonlinear_heat_flux_window
 from gkx.solvers.time_explicit import _linear_frequency_bound
+from solvax import KrylovSolution
 from gkx.terms.config import FieldState
 from gkx.terms.config import TermConfig
 from types import SimpleNamespace
@@ -3148,12 +3149,13 @@ def test_integrate_nonlinear_imex_cached_shape_mismatch_and_zero_nonlinear(
 
     gmres_calls: list[int] = []
     monkeypatch.setattr(
-        "gkx.solvers.nonlinear.imex.gmres",
-        lambda matvec, rhs, **kwargs: SimpleNamespace(
-            x=gmres_calls.append(rhs.size) or rhs,
-            converged=True,
-            residual_norm=jnp.zeros((), dtype=jnp.float32),
-            iterations=jnp.asarray(0, dtype=jnp.int32),
+        "gkx.solvers.linear.implicit.gmres",
+        lambda matvec, rhs, **kwargs: KrylovSolution(
+            gmres_calls.append(rhs.size) or rhs,
+            jnp.zeros((), dtype=jnp.float32),
+            jnp.asarray(0, dtype=jnp.int32),
+            True,
+            None,
         ),
     )
     patch_attrs(
@@ -4054,6 +4056,9 @@ def test_fixed_step_cfl_bound_counts_the_end_absorber():
     )  # fmt: skip
     bound, _ratio, omega = _nonlinear_cfl_margin(cfg, ctx, Nl=KE_NL, Nm=KE_NM)
     assert omega[2] > 600.0
+    for method in ("imex-ars3", "imex"):  # streaming implicit, no absorber term
+        imex = cfg.replace(time=replace(cfg.time, method=method))
+        assert _nonlinear_cfl_margin(imex, ctx, Nl=KE_NL, Nm=KE_NM)[2][2] == 0.0
     run = cfg.replace(time=replace(cfg.time, dt=bound, t_max=200 * bound))
     out = gkx.solve(run, ky_target=cfg.run.ky, Nl=KE_NL, Nm=KE_NM)
     wg = np.asarray(out.diagnostics.Wg_t)

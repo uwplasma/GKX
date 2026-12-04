@@ -123,6 +123,9 @@ the field response) and :math:`R` the drifts, mirror, drive and collisions.
    * - ``imex``, ``imex2``
      - linear runs with stiff collisions or hypercollisions
      - diagonal damping only; streaming stays explicit
+   * - ``implicit`` (linear)
+     - kinetic electrons at a fixed ``dt`` past the electron-streaming limit
+     - backward Euler, first order in ``dt``; without ``dt`` it takes the explicit step. Measured on ``examples/05_kinetic_electrons`` (linear, Nl 2, Nm 4) and ``examples/01_linear_tokamak`` (Nl 8, Nm 16), GMRES converges to 20 (kinetic electrons) and 40 (Cyclone) times the explicit step under the default preconditioner, and to 100 times with ``implicit_preconditioner = "hermite-line"`` on kinetic electrons
    * - ``imex-ars3``
      - nonlinear kinetic electrons at 32x32 and up
      - fixed ``dt``, chosen by hand; factor memory and build time
