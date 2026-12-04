@@ -581,6 +581,41 @@ def fit_growth_rate(
     return float(gamma), float(-phase_slope)
 
 
+def invert_backward_euler(
+    gamma: float, omega: float, dt: float, sample_dt: float
+) -> tuple[float, float, complex]:
+    """Eigenvalue of ``L`` from a fit to a backward-Euler trajectory.
+
+    A step ``(1 - dt L) G_{n+1} = G_n`` multiplies an eigenmode of ``L``
+    (``lambda = gamma - i omega``, the fit's convention) by
+    ``z = 1 / (1 - dt lambda)``. The fit returns ``lambda_fit`` with
+    ``z = exp(dt lambda_fit)``, so ``lambda = (1 - exp(-dt lambda_fit)) / dt``
+    (derived here), exact for each mode. ``exp(-dt lambda_fit)`` has period
+    ``2 pi / dt`` in ``omega``, so with one step per sample the phase branch is
+    immaterial; ``sample_dt = s dt`` fixes ``omega`` only modulo
+    ``2 pi / sample_dt``. A fit advancing more than ``pi / 2`` per sample is
+    refused (with ``s = 1`` that is ``Re(1 - dt lambda) < 0``, i.e.
+    ``dt gamma > 1``). Returns ``(gamma, omega, d lambda / d lambda_fit)``; the
+    last carries the fit's standard errors over.
+    """
+
+    if abs(omega * sample_dt) > 0.5 * np.pi:
+        raise ValueError(
+            f"implicit fit advances {abs(omega * sample_dt):.3g} rad per sample "
+            f"(omega {omega:.4g}, sample spacing {sample_dt:.4g}): above pi/2 the "
+            "backward-Euler phase can alias; lower dt or sample_stride"
+        )
+    with np.errstate(over="ignore"):
+        w = np.exp(-dt * complex(gamma, -omega))
+    lam = (1.0 - w) / dt
+    if not np.isfinite(lam):
+        raise ValueError(
+            f"implicit fit gamma {gamma:.4g} at dt {dt:.4g} overflows the "
+            "backward-Euler inversion"
+        )
+    return float(lam.real), float(-lam.imag), complex(w)
+
+
 def fit_growth_rate_with_stats(
     t: np.ndarray,
     signal: np.ndarray,
@@ -608,6 +643,7 @@ __all__ = [
     "fit_growth_rate_auto_with_stats",
     "fit_growth_rate_uncertainty",
     "fit_growth_rate_with_stats",
+    "invert_backward_euler",
     "instantaneous_growth_rate_from_phi",
     "select_fit_window",
     "select_fit_window_loglinear",

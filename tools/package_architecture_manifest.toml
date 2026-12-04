@@ -231,7 +231,8 @@ reason = "One NetCDF schema owner keeps dimensions, geometry, diagnostics, resta
 [[complexity_policy.exceptions]]
 path = "artifacts/io.py"
 # 1151 -> 1155: open-line wall-flux sidecar.
-baseline_lines = 1155
+# 1155 -> 1160: implicit runs save the fit before the backward-Euler inversion.
+baseline_lines = 1160
 target_lines = 1000
 reason = "One runtime I/O owner keeps summaries, tables, restart packing, and diagnostic reload consistent; reduce repeated serializers without restoring format-specific modules."
 
@@ -416,7 +417,8 @@ recursive = true
 # 65525 -> 65576: chunk diagnostics split across two processes reach the host (real processes and in-process).
 # 65576 -> 65610: merge of main (#606) with the implicit step-limit and GMRES-start tests.
 # 65610 -> 65661: implicit start on neutral modes and across its switch; nonlinear IMEX shares that start.
-baseline = 65661
+# 65661 -> 65734: backward-Euler inversion on a scalar ODE and a rotation; implicit Cyclone run, scan and files.
+baseline = 65734
 target = 35000
 
 [[line_budget_policy.counts]]

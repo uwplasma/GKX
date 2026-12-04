@@ -389,6 +389,95 @@ def _warn_if_linear_dt_exceeds_cfl(
     )
 
 
+def _implicit_probe_dt(
+    ctx: _LinearRuntimeContext, tcfg: Any, dt_cfl: float, dt_cap: float
+) -> float:
+    """Largest ``dt_cfl * 2**k`` at which three implicit steps from the initial state converge.
+
+    Each doubled step runs three backward-Euler steps (one compile, ``dt``
+    traced) and stops at the first solve that fails or takes more than half the
+    GMRES budget of 200; ``dt_cap`` keeps the samples the fit needs. Only the
+    convergence of the configured preconditioner is read, so the rule holds for
+    any preconditioner, and it is deterministic for a given deck and platform.
+    """
+
+    import jax
+
+    from gkx.operators.linear.params import params_for_collision_operator
+    from gkx.solvers.linear.implicit import ImplicitSolveSummary
+    from gkx.solvers.linear.integrators import integrate_linear
+
+    params = params_for_collision_operator(ctx.params, tcfg.collision_operator)
+    cache = build_linear_cache(
+        ctx.grid, ctx.geom, params, ctx.n_laguerre, ctx.n_hermite
+    )
+
+    @jax.jit
+    def probe(dt: Any) -> Any:
+        return integrate_linear(
+            ctx.initial_state, ctx.grid, ctx.geom, params, dt, 3, method="implicit",
+            cache=cache, terms=ctx.terms, implicit_maxiter=200,
+            implicit_restart=int(tcfg.implicit_restart),
+            implicit_preconditioner=tcfg.implicit_preconditioner,
+            return_solve_stats=True,
+        )[-1]  # fmt: skip
+
+    step = dt_cfl
+    while 2.0 * step <= dt_cap:
+        stats = ImplicitSolveSummary.from_stats(probe(2.0 * step))
+        if not stats.converged or stats.max_iterations > 100:
+            break
+        step *= 2.0
+    return step
+
+
+def _implicit_auto_time_config(
+    ctx: _LinearRuntimeContext,
+    tcfg: Any,
+    fit_policy: _LinearFitPolicy,
+    dt_cfl: float,
+    status_callback: _StatusCallback,
+) -> Any:
+    """Probed implicit step, snapped to ``t_max``; the sample spacing stays explicit."""
+
+    n_fit = math.ceil(fit_policy.min_points / fit_policy.window_fraction)
+    step = _implicit_probe_dt(ctx, tcfg, dt_cfl, tcfg.t_max / n_fit)
+    _status(status_callback, f"implicit step {step:.4g} ({step / dt_cfl:.0f}x CFL)")
+    stride = max(1, round(int(tcfg.sample_stride) * dt_cfl / step))
+    n_chunks = math.ceil(tcfg.t_max / (step * stride))
+    return replace(tcfg, dt=tcfg.t_max / (n_chunks * stride), sample_stride=stride)
+
+
+def implicit_scan_time_step(
+    cfg: RuntimeConfig, ky: float, *, Nl: int, Nm: int, options: Any
+) -> tuple[float, int]:
+    """``(dt, sample_stride)`` an implicit run without ``dt`` takes at ``ky``.
+
+    A ky scan probes once, at its largest ky (the stiffest drifts), and runs
+    every point at that step.
+    """
+
+    ctx = _prepare_linear_runtime_context(
+        cfg, ky_target=ky, n_laguerre=Nl, n_hermite=Nm, solver="time",
+        fit_signal="phi", return_state=False, initial_state=None,
+        status_callback=None,
+    )  # fmt: skip
+    tcfg = _resolve_linear_time_config(
+        ctx, method=options.method, dt=None, steps=None,
+        sample_stride=options.sample_stride,
+    )  # fmt: skip
+    dt_cfl = _warn_if_linear_dt_exceeds_cfl(ctx, replace(tcfg, dt=0.0), measure=True)
+    policy = _LinearFitPolicy(
+        mode_method="project", auto_window=True, tmin=None, tmax=None,
+        window_fraction=options.window_fraction, min_points=options.min_points,
+        start_fraction=0.0, growth_weight=0.0, require_positive=False,
+        min_amp_fraction=0.0,
+    )  # fmt: skip
+    if dt_cfl is not None:
+        tcfg = _implicit_auto_time_config(ctx, tcfg, policy, dt_cfl, None)
+    return float(tcfg.dt), int(tcfg.sample_stride)
+
+
 def _validate_parallel_linear_time_path(ctx: _LinearRuntimeContext, tcfg: Any) -> None:
     need_density = ctx.fit_key in {"density", "auto"}
     parallel_strategy = (
@@ -537,6 +626,7 @@ def _fit_linear_time_series(
     fit_policy: _LinearFitPolicy,
     trajectory: _LinearTrajectory,
     status_callback: _StatusCallback,
+    implicit_dt: float | None = None,
 ) -> RuntimeLinearResult:
     times = trajectory.t
     if times is None:
@@ -565,6 +655,7 @@ def _fit_linear_time_series(
         require_positive=fit_policy.require_positive,
         min_amp_fraction=fit_policy.min_amp_fraction,
         window_method=fit_policy.window_method,
+        implicit_dt=implicit_dt,
     )
     if ctx.fit_key == "auto":
         _status(
@@ -584,6 +675,14 @@ def _fit_linear_time_series(
         gamma_stderr, omega_stderr = apply_diagnostic_normalization(
             gamma_stderr,
             omega_stderr,
+            rho_star=float(np.asarray(ctx.params.rho_star)),
+            diagnostic_norm=ctx.cfg.normalization.diagnostic_norm,
+        )
+    raw: tuple[float | None, float | None] = (None, None)
+    if fit_result.gamma_uncorrected is not None:
+        raw = apply_diagnostic_normalization(
+            fit_result.gamma_uncorrected,
+            float(fit_result.omega_uncorrected or 0.0),
             rho_star=float(np.asarray(ctx.params.rho_star)),
             diagnostic_norm=ctx.cfg.normalization.diagnostic_norm,
         )
@@ -611,6 +710,9 @@ def _fit_linear_time_series(
         fit_r2=fit_result.fit_r2,
         fit_settled=fit_result.fit_settled,
         implicit_solve=trajectory.implicit_solve,
+        implicit_dt=implicit_dt,
+        gamma_uncorrected=None if raw[0] is None else float(raw[0]),
+        omega_uncorrected=None if raw[1] is None else float(raw[1]),
         wall_flux=trajectory.wall_flux_t,
     )
 
@@ -682,7 +784,11 @@ def _run_linear_runtime_branch(
         dt_cfl = _warn_if_linear_dt_exceeds_cfl(
             ctx, replace(time_config, dt=0.0), measure=True
         )
-        if dt_cfl is not None and dt_cfl < time_config.dt:
+        if dt_cfl is not None and time_config.method == "implicit":
+            time_config = _implicit_auto_time_config(
+                ctx, time_config, fit_policy, dt_cfl, status_callback
+            )
+        elif dt_cfl is not None and dt_cfl < time_config.dt:
             stride = int(time_config.sample_stride)
             n_chunks = math.ceil(time_config.t_max / (dt_cfl * stride))
             time_config = replace(
@@ -701,6 +807,7 @@ def _run_linear_runtime_branch(
         fit_policy=fit_policy,
         trajectory=trajectory,
         status_callback=status_callback,
+        implicit_dt=None if trajectory.implicit_solve is None else time_config.dt,
     )
     if ctx.solver_key == "auto" and not _valid_growth(
         result.gamma,

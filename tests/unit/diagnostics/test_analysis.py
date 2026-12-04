@@ -28,6 +28,7 @@ from gkx.diagnostics.analysis import (
     select_fit_window_stationary,
 )
 import json
+from gkx.diagnostics.growth_rates import invert_backward_euler
 from gkx.diagnostics import SimulationDiagnostics
 from gkx.diagnostics.analysis import (
     CFL_TERM_UNRESOLVED,
@@ -403,6 +404,39 @@ def test_extract_eigenfunction_zero_signal():
     sel = ModeSelection(ky_index=0, kx_index=0, z_index=0)
     mode = extract_eigenfunction(phi_t, t, sel, method="svd")
     assert np.all(np.isfinite(mode))
+
+
+def test_invert_backward_euler_is_exact_for_a_scalar_ode_and_a_rotation() -> None:
+    """dG/dt = lambda G stepped by backward Euler is z^n, z = 1/(1 - dt lambda);
+    the fit then holds log(z)/dt and the inversion returns lambda to round-off:
+    growing, damped and purely oscillating, up to dt |lambda| = 4.5. The real
+    2x2 system x' = [[g, w], [-w, g]] x carries x0 + i x1 at g - i w: stepping
+    the matrix (not the scalar) gives the fit's sign of omega."""
+
+    n = np.arange(1, 13)
+    for lam in (0.3 - 0.8j, -2.0 + 0.0j, -1.5j, 0.1 + 0.05j):
+        for dt in (0.01, 0.5, 3.0):
+            fit = fit_growth_rate(dt * n, (1.0 - dt * lam) ** -n.astype(float))
+            gamma, omega, _ = invert_backward_euler(*fit, dt, dt)
+            assert gamma == pytest.approx(lam.real, abs=1e-9)
+            assert omega == pytest.approx(-lam.imag, abs=1e-9)
+    for g, w, dt in ((0.0, 1.3, 0.7), (0.2, -0.9, 0.4), (-0.5, 2.0, 1.1)):
+        step = np.linalg.inv(np.eye(2) - dt * np.array([[g, w], [-w, g]]))
+        x = [np.array([1.0, 0.0])]
+        for _ in n:
+            x.append(step @ x[-1])
+        sig = np.array([v[0] + 1j * v[1] for v in x[1:]])
+        assert invert_backward_euler(*fit_growth_rate(dt * n, sig), dt, dt)[
+            :2
+        ] == pytest.approx((g, w), abs=1e-9)
+    # dt gamma = 2: 1 - dt lambda leaves the right half-plane; a stride of 4
+    # takes 1.2 rad a step past pi/2 a sample; exp overflows past dt gamma ~ -709.
+    with pytest.raises(ValueError, match="alias"):
+        invert_backward_euler(*fit_growth_rate(n, (1.0 - (2.0 - 0.1j)) ** -n), 1, 1)
+    with pytest.raises(ValueError, match="alias"):
+        invert_backward_euler(0.1, 0.5, 1.0, 4.0)
+    with pytest.raises(ValueError, match="overflows"):
+        invert_backward_euler(-800.0, 0.0, 1.0, 1.0)
 
 
 def test_fit_growth_rate_validates_and_filters_nonfinite() -> None:
