@@ -418,7 +418,8 @@ recursive = true
 # 65630 -> 65645: merge of main (#611); a capped run ends on a rejected chunk, at steps * dt, or refuses when every step was rejected.
 # 65576 -> 65605: missing, older and failing VMEX/DESC/GVEC imports each get their own error.
 # 65605 -> 65600: re-measured after merging main (#611).
-baseline = 65722
+# 65722 -> 65789: restart legs ended by t_max; Cyclone deck nu against GX's Dougherty vnewk.
+baseline = 65789
 target = 35000
 
 [[line_budget_policy.counts]]
