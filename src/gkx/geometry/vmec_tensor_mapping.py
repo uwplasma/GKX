@@ -8,10 +8,21 @@ from typing import Any
 
 def _import_vmex_turbulence() -> Any:
     """Import the optional VMEX owner only when a toroidal adapter is called."""
+    return _import_vmex("vmex.core.turbulence")
+
+
+def _import_vmex(name: str) -> Any:
     try:
-        return importlib.import_module("vmex.core.turbulence")
-    except Exception as exc:  # pragma: no cover - environment-dependent
-        raise RuntimeError("vmex is required for VMEC geometry") from exc
+        return importlib.import_module(name)
+    except ImportError as exc:
+        if exc.name == "vmex":
+            raise ImportError(
+                "A VMEX equilibrium state needs VMEX: pip install vmex "
+                "(VMEC wout files need nothing extra)"
+            ) from exc
+        if exc.name and (name + ".").startswith(exc.name + "."):  # an older VMEX
+            raise ImportError(f"VMEX has no {exc.name}: pip install -U vmex") from exc
+        raise
 
 
 def _vmex_mapping(method: str, *args: Any, **selection: Any) -> dict[str, Any]:
@@ -107,10 +118,7 @@ def from_vmex_mirror(
     **geometry_kwargs: Any,
 ) -> Any:
     """Return generic GKX geometry for a periodic VMEX mirror field line."""
-    try:
-        mirror = importlib.import_module("vmex.mirror.turbulence")
-    except Exception as exc:  # pragma: no cover - environment-dependent
-        raise RuntimeError("vmex closed-mirror geometry support is required") from exc
+    mirror = _import_vmex("vmex.mirror.turbulence")
     return _geometry(
         mirror.gk_closed_fieldline_geometry(
             state, discretization, axis, **geometry_kwargs
