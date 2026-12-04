@@ -292,7 +292,7 @@ One key takes all three equilibrium formats; the model follows from the suffix
 other ``[geometry]`` keys (``torflux``, ``alpha``, ``npol``) mean what they mean
 for VMEC. ``examples/02_linear_stellarator`` runs one QA equilibrium from all three
 files; at ``ky = 0.4`` the growth rates are 0.16762 (VMEC), 0.16712 (DESC, -0.3%)
-and 0.16710 (GVEC, -0.3%), the frequencies 0.08502, 0.08512 (+0.1%) and 0.08460
+and 0.16712 (GVEC, -0.3%), the frequencies 0.08502, 0.08512 (+0.1%) and 0.08463
 (-0.5%).
 
 A DESC file is read by GKX itself; DESC need not be installed. ``netCDF4``
@@ -375,7 +375,7 @@ from a VMEC wout, 7e-8 for the QA state).
 Validated on the Landreman-Paul precise QA (nfp 2) and a finite-beta
 D-shaped tokamak against the VMEC wout the DESC fit (L = 16) and the GVEC state
 were made from. Peak-normalised differences at s = 0.5: GVEC 9e-6 (``gradpar``)
-to 5e-4 in ``bmag``, ``gradpar`` and the metric and 3.5e-3 in the drifts for the QA,
+to 5e-4 in ``bmag``, ``gradpar`` and the metric and 3.9e-3 in the drifts for the QA,
 below 7e-4 for the tokamak; DESC 1e-4 in ``bmag`` and ``gradpar``, 4e-3 to 3e-2 in the metric and
 5% in ``gbdrift`` and ``cvdrift`` (21% at s = 0.9, and 30% in the shear at
 s = 0.1). The drifts and the shear carry radial derivatives, which the DESC fit
