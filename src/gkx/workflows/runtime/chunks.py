@@ -411,7 +411,8 @@ def run_adaptive_runtime_chunk_loop(
                 )
             continue
         stalled = 0
-        if t_next > float(t_max) + time_tol:
+        # The last step may end past t_max (it is not shortened), never start there.
+        if t_next - float(np.asarray(diag_chunk.dt_t)[-1]) > float(t_max) + time_tol:
             raise RuntimeError(
                 f"adaptive {label} chunk {chunk_index} crossed t_max; "
                 "integrate_chunk must honor remaining_time"

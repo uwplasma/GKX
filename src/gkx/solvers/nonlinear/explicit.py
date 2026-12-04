@@ -748,14 +748,13 @@ def make_explicit_diagnostic_step(
 
         if time_horizon is None:
             return advance(None)
-        remaining = jnp.maximum(
-            jnp.asarray(time_horizon, dtype=t_prev.dtype) - t_prev, 0.0
-        )
+        # The last step is not shortened to land on the horizon (GX does the
+        # same): a leg then ends on a step of the uninterrupted run, so a restart
+        # from it continues that run bit for bit.
         return jax.lax.cond(
-            remaining > 0.0,
-            advance,
-            lambda _remaining: (carry, (diag_prev, t_prev, jnp.zeros_like(dt_prev))),
-            remaining,
+            jnp.asarray(time_horizon, dtype=t_prev.dtype) > t_prev,
+            lambda: advance(None),
+            lambda: (carry, (diag_prev, t_prev, jnp.zeros_like(dt_prev))),
         )
 
     return step
