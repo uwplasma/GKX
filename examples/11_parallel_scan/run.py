@@ -59,7 +59,9 @@ if len(devices) > 1:
         per_device = list(pool.map(on_device, range(len(KY)), KY))
     gamma = np.concatenate([np.asarray(r.gamma) for r in per_device])
     spread = float(np.max(np.abs(gamma - np.asarray(serial.gamma))))
-    print(f"one k_y per device on {len(devices)} devices: max |gamma - serial| = {spread:.1e}")
+    print(
+        f"one k_y per device on {len(devices)} devices: max |gamma - serial| = {spread:.1e}"
+    )
 
 # ---- Outputs ----
 OUTPUT.mkdir(parents=True, exist_ok=True)
