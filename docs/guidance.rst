@@ -987,9 +987,9 @@ Electromagnetic and KBM
   log-linear window of at least 30% of the samples and warns. Read the slope of
   the late trace before trusting a rate from such a run; an electron-only start
   (``init_electrons_only``) shows a faster transient for the first 10 to 20 time units.
-- Explicit steps must keep :math:`\nu_{end}\Delta t < 0.3`. An ``nperiod = 1``
-  KBM deck (rate 598) blew up at :math:`\Delta t = 10^{-3}` and ran at
-  :math:`5\times10^{-4}`.
+- The end layer damps :math:`g`, so it adds its own rate to the explicit
+  spectrum and no more; the adaptive explicit steppers measure streaming plus
+  the layer and stay inside it (:ref:`end-damping`).
 - Eigenvalues: ``auto`` (banded, else ``adaptive``) certifies KBM; a shift-invert
   with a poor shift can certify a non-dominant branch.
 
@@ -1163,17 +1163,13 @@ Decision.
   stellarators. The stellarator :math:`\gamma` still moves with the line at
   ``npol`` 4 (+39% QHS, -25% QI) at every rate, so check the next value
   (:ref:`end-damping`).
-* Cost: an explicit stepper must keep rate :math:`\times\ \Delta t` below about
-  0.3. For kinetic electrons at ``nperiod = 1`` the default rate is 598, which
-  holds an explicit ``rk4-pi`` step to 5e-4, at least 5 times smaller than the
-  electron-streaming step. The two kinetic-electron rows took 2 to 4 minutes
-  pinned; with the default rule the electrostatic run took 73 minutes (mean step
-  1e-5) and the KBM run did not finish in 2 hours. The
-  default ``imex-ark3`` of kinetic electrons at
-  :math:`\beta \le 3\times10^{-4}` advances the layer implicitly
-  with the rest of the stiff terms (:doc:`examples`), so the limit does not apply
-  to it: the tutorial deck runs at the same step, 0.1, with either rate. On a
-  4x4x8 grid its error estimate does see the rate (mean step 0.041 against 0.063).
+* Cost. The layer damps :math:`g` (:ref:`end-damping`), so an explicit step
+  sees the rate itself, not the rate times a field gain. On the example 05
+  tutorial deck (default rate 199) explicit ``rk4-pi`` to ``t = 0.3`` takes a
+  mean step of 1.6e-3 in 186 steps; damping :math:`h`, the gain of 372 held it
+  to 3.5e-5 in 8546 steps (shared RTX A4000, 80 s against 372 s with
+  compilation). The default ``imex-ark3`` of kinetic electrons advances the
+  layer implicitly and runs at the same step, 0.1, either way.
 * Pins that remain, each with a comment: the GX-matching rates of
   ``tools/comparison/fixtures/parity``; the fixed-step KBM replays of
   ``benchmarks/cases/kbm_nonlinear*.toml`` (recorded at 0.1, CFL margin gated

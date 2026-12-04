@@ -3909,10 +3909,58 @@ def test_measured_streaming_frequency_skips_adiabatic_like_decks():
     assert measured_streaming_frequency(heavy, cache, nl=KE_NL, nm=KE_NM) == 0.0
 
 
-def test_measured_streaming_frequency_includes_the_amplified_end_absorber():
-    """The absorber damps h, so the field solve lifts its radius far above ``nu_end``."""
+def test_end_layer_damps_g_at_nu_end_where_h_would_be_amplified():
+    """Spectrum of the end layer alone on a kinetic-electron box (derived here).
+
+    Damping ``g`` gives ``-nu_end d`` per damped point. Damping ``h = (I + P Q) g``
+    (``Q`` the electrostatic field solve, ``P`` the ``(Z/T) J_l phi`` term) gives
+    ``-nu_end d (1 + Q P)``, ``1 + Q P = sum Z^2 n/T / sum Z^2 n/T (1 - Gamma_0)``,
+    about ``2/b_i`` with kinetic electrons (GX PR #77: ``1 + 2/b_i``).
+    """
+    from gkx.operators.linear.dissipation import end_damping_contribution
+    from gkx.operators.linear.moments import build_H
+
+    cfg, params, cache, shape = _tiny_kinetic_electron_box()
+    params = replace(params, damp_ends_rate=100.0, beta=0.0)
+    off = "streaming mirror curvature gradb diamagnetic collisions hypercollisions"
+    terms = TermConfig(**dict.fromkeys(off.split(), 0.0), apar=0.0)
+    layer = dict(
+        ky=cache.ky,
+        damp_profile=cache.damp_profile,
+        linked_damp_profile=cache.linked_damp_profile,
+        damp_amp=jnp.asarray(100.0),
+        weight=jnp.asarray(1.0),
+    )
+
+    def damp_h(G):
+        phi = compute_fields_cached(G, cache, params, terms=terms).phi
+        return end_damping_contribution(build_H(G, cache.Jl, phi, params.tz), **layer)
+
+    def op(G):
+        return assemble_rhs_cached(G, cache, params, terms=terms)[0]
+
+    d = np.asarray(cache.linked_damp_profile)
+    on_g = np.sort(np.linalg.eigvals(_ke_dense(op, shape, jnp.complex128)).real)
+    expected = np.sort(
+        -100.0 * np.broadcast_to(d, (int(np.prod(shape[:3])), *d.shape)).ravel()
+    )
+    np.testing.assert_allclose(on_g, expected, atol=1e-6)
+    gamma0 = np.sum(np.asarray(cache.Jl) ** 2, axis=1)
+    w = np.asarray(params.density * params.charge_sign / params.tz)[:, None, None, None]
+    with np.errstate(invalid="ignore"):  # 0/0 on the undamped zonal row
+        gain = np.sum(w, 0) / np.sum(w * (1.0 - gamma0), 0)  # w = Z^2 n / T
+    on_h = np.abs(np.linalg.eigvals(_ke_dense(damp_h, shape, jnp.complex128))).max()
+    np.testing.assert_allclose(
+        on_h, 100.0 * np.max(np.where(d > 0, d * gain, 0)), rtol=1e-6
+    )
+    assert on_h > 50.0 * 100.0 * d.max()
+
+
+def test_measured_streaming_frequency_includes_the_end_absorber():
+    """The Arnoldi radius of streaming plus the absorber is the dense one; at a
+    rate above the streaming radius (350 here) the rate sets it."""
     _, params, cache, shape = _tiny_kinetic_electron_box()
-    params = replace(params, damp_ends_rate=100.0)
+    params = replace(params, damp_ends_rate=1000.0)
     terms = TermConfig(
         **dict.fromkeys(
             "mirror curvature gradb diamagnetic collisions hypercollisions".split(), 0.0
@@ -3926,7 +3974,7 @@ def test_measured_streaming_frequency_includes_the_amplified_end_absorber():
     measured = measured_streaming_frequency(
         params, cache, nl=KE_NL, nm=KE_NM, absorber_vs=0.0
     )
-    assert measured > 100.0
+    assert measured > 0.99e3
     np.testing.assert_allclose(measured, radius, rtol=1e-3)
     # a periodic box has no absorber and keeps the streaming-only radius
     quiet = replace(cache, damp_profile=jnp.zeros_like(cache.damp_profile))
@@ -3936,11 +3984,11 @@ def test_measured_streaming_frequency_includes_the_amplified_end_absorber():
     )
 
 
-def test_measured_streaming_frequency_skips_the_absorber_below_the_gain_bound():
+def test_measured_streaming_frequency_skips_the_absorber_below_the_streaming_bound():
     _, params, cache, _ = _tiny_kinetic_electron_box()
-    params = replace(params, damp_ends_rate=100.0)
+    params = replace(params, damp_ends_rate=1000.0)
     base = measured_streaming_frequency(params, cache, nl=KE_NL, nm=KE_NM)
-    # rate * gain (5000, light species) stays below the analytic bound: no absorber
+    # twice the rate stays below the analytic bound: no absorber
     skipped = measured_streaming_frequency(
         params, cache, nl=KE_NL, nm=KE_NM, absorber_vs=1.0e12
     )
@@ -3965,10 +4013,15 @@ def test_measured_streaming_frequency_zero_damp_profile_keeps_streaming_only():
 
 @pytest.mark.parametrize("method", ["rk4", "rk4-pi"])
 def test_explicit_step_respects_a_large_end_damping_rate(method):
-    """A stiff absorber keeps the adaptive explicit run finite and inside RK4's real axis."""
+    """A stiff absorber keeps the adaptive explicit run finite and inside RK4's real axis.
+
+    The layer damps g, so the step follows streaming plus the rate itself: the
+    radius stays below their sum (damping h put it 56 times above the rate).
+    """
     import gkx
 
-    cfg, *_ = _tiny_kinetic_electron_box()
+    cfg, params, cache, _ = _tiny_kinetic_electron_box()
+    stream = measured_streaming_frequency(params, cache, nl=KE_NL, nm=KE_NM)
     time = replace(
         cfg.time, method=method, damp_ends_rate=600.0, t_max=2.0e-4, run_to="t_max"
     )
@@ -3976,7 +4029,7 @@ def test_explicit_step_respects_a_large_end_damping_rate(method):
     d = out.diagnostics
     assert np.isfinite(np.asarray(d.heat_flux_species_t)).all()
     radius = float(np.asarray(d.cfl_scales)[2])  # streaming + absorber, measured
-    assert radius > 600.0
+    assert 600.0 < radius <= 600.0 + stream
     cap = 2.785 * (
         2.0 if method.endswith("pi") else 1.0
     )  # rk4-pi may take 2x the CFL step
@@ -3986,8 +4039,8 @@ def test_explicit_step_respects_a_large_end_damping_rate(method):
 def test_fixed_step_cfl_bound_counts_the_end_absorber():
     """rk4 at the reported fixed-step bound stays finite on a kinetic-electron box.
 
-    The field solve amplifies the end absorber far past its rate, so the analytic
-    streaming estimate alone reports a step that overflows within a few steps.
+    At rate 600 the absorber's eigenvalue exceeds the analytic streaming estimate,
+    which alone would report a step that overflows within a few steps.
     """
     import gkx
     from gkx.workflows.nonlinear import _nonlinear_cfl_margin, _prepare_context

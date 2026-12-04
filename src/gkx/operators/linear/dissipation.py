@@ -965,7 +965,7 @@ def hyperdiffusion_contribution(
 
 
 def end_damping_contribution(
-    H: jnp.ndarray,
+    G: jnp.ndarray,
     *,
     ky: jnp.ndarray,
     damp_profile: jnp.ndarray,
@@ -973,13 +973,20 @@ def end_damping_contribution(
     damp_amp: jnp.ndarray,
     weight: jnp.ndarray,
 ) -> jnp.ndarray:
-    real_dtype = jnp.real(H).dtype
+    """``-nu_end d(z) g`` in the end layers of every non-zonal chain.
+
+    The layer damps ``g``, not ``h``: damping ``h = g + (Z/T) J0 phi F_M + ...``
+    feeds back through the field solve and multiplies the rate by
+    ``(sum_s Z^2 n/T + tau_e)/(sum_s Z^2 n/T (1 - Gamma_0) + tau_e)``, about
+    ``2/b_i`` with kinetic electrons (docs/numerics.rst, end damping).
+    """
+    real_dtype = jnp.real(G).dtype
     if _is_static_zero(weight, real_dtype) or _is_static_zero(damp_amp, real_dtype):
-        return _zeros_like_result(H, weight, damp_amp)
+        return _zeros_like_result(G, weight, damp_amp)
 
     if linked_damp_profile is not None and getattr(linked_damp_profile, "size", 0) != 0:
         damp = weight * damp_amp * linked_damp_profile[None, None, None, ...]
-        return -(damp * H)
+        return -(damp * G)
     damp = weight * damp_amp * damp_profile[None, None, None, None, None, :]
     # ``ky > 0`` is the non-zonal set in both layouts, and the rule is written
     # on the representatives: the zonal row carries no end damping, every other
@@ -989,7 +996,7 @@ def end_damping_contribution(
     # half-spectrum state there are no such rows and the mask selects exactly
     # the non-zonal modes.
     ky_mask = (ky > 0.0).astype(damp.dtype)[None, None, None, :, None, None]
-    return -(ky_mask * damp * H)
+    return -(ky_mask * damp * G)
 
 
 __all__ = [

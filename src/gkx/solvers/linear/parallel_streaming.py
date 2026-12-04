@@ -435,7 +435,7 @@ def linear_rhs_electrostatic_species_hermite_sharded(
             -jnp.asarray(term_cfg.end_damping, dtype=real_dtype)
             * damp_amp
             * damping_profile
-            * hamiltonian
+            * local_state
         )
         lb_local = jax.lax.dynamic_slice_in_dim(cache.lb_lam, m_start, local_m, axis=1)
         collision_rate = nu_s[:, None, None, None, None, None] * (
