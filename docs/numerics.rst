@@ -865,17 +865,21 @@ iterations), so raise ``shift_restart`` and ``shift_maxiter`` together.
 halves, each invertible in closed form, and sweeps between them. The Hermite
 line solve inverts streaming, hypercollisions and the *z*-mean of the drift.
 The rest (exact :math:`\omega_d(z)`, mirror, drive, end damping, collisions,
-local field response) is *z*-local: dense :math:`(l, m)` blocks per
-``(species, ky, kx, z)``. One Peaceman--Rachford double sweep costs one solve of
-each and no operator application; ``pr3-cm`` is three sweeps from zero, with
-:math:`\alpha = -\sqrt{s_1 d}` unless ``shift_precond_alpha`` is set. The
-*z*-local block is solved by block-Thomas elimination in the Laguerre index plus
-a Sherman--Morrison correction for the rank-one field part
-(``solvax.block_thomas_factor_ops``), 1.5x to 2.7x smaller than a dense-band
-factor. If the block is not *l*-tridiagonal, ``shift_precond_block_solve =
-"auto"`` falls back to the dense batched inverse and records why; the build
-also checks that the non-streaming operator is *z*-local and refuses otherwise
-(zonal rows under adiabatic electrons fail it).
+local field response) is *z*-local: one :math:`(s, l, m)` block per
+``(ky, kx, z)``. One Peaceman--Rachford double sweep costs one solve of each
+and no operator application; ``pr3-cm`` is three sweeps from zero, with
+:math:`\alpha = -\sqrt{s_1 d}` unless ``shift_precond_alpha`` is set
+(:math:`s_1` the line's symbol at the smallest non-zero :math:`|k_z|`,
+:math:`d` the spectral radius of the blocks). Without collisions the
+field-free block is tridiagonal in the species-folded Laguerre index and the
+field part is :math:`RF`, rank one per active field, so the block is solved by
+block-Thomas elimination (Schur inverses stored, so a solve is batched
+products only) plus a Woodbury correction; collisions (whose conserving
+terms couple every Laguerre index) or the nodal mu grid take the dense batched
+inverse. The setup is one jitted function on the device (see "Setup cost"
+below); a build that can see its inputs checks the block model against the
+operator and refuses a non-*z*-local one (zonal rows under adiabatic
+electrons fail it).
 
 Automatic solver and fit-signal selection
 -----------------------------------------

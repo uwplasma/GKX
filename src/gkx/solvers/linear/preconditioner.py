@@ -28,7 +28,7 @@ Without collisions the field-free part of ``D~`` is block-tridiagonal in the
 (species-folded) Laguerre index with ``Nm x Nm`` blocks, and the field part is
 ``R F``: ``F`` maps the state at one z to the active fields there and ``R``
 maps those fields back, rank one per active field. ``D~ - s1`` is then solved
-exactly by SOLVAX block-Thomas plus a rank-``r`` Woodbury correction
+exactly by block-Thomas plus a rank-``r`` Woodbury correction
 (``r`` = number of active fields). Collisions couple the Laguerre index
 through their conserving moments, so with collisions on (or a nodal mu grid)
 the blocks are probed whole and inverted densely.
@@ -62,7 +62,6 @@ from typing import Any, Callable, NamedTuple
 import jax
 import jax.numpy as jnp
 import numpy as np
-import solvax
 
 from gkx.operators.linear.cache_model import LinearCache
 from gkx.operators.linear.params import LinearParams
@@ -101,7 +100,7 @@ _LOCALITY_DEFECT_TOL: float = 1.0e-8
 class Pr3Factors(NamedTuple):
     """Everything :func:`build_pr3_apply` needs, as one pytree argument.
 
-    ``blocks`` is SOLVAX's block-Thomas factorization of the field-free
+    ``blocks`` is the block-Thomas factorization of the field-free
     ``D~ - s1`` (with ``tr = (D0 - s1)^-1 R``, ``f = F`` and ``cap`` the
     inverse ``r x r`` Woodbury capacitance), or the dense inverse of the whole
     ``D~ - s1`` with the three Woodbury leaves ``None``.
@@ -378,6 +377,52 @@ def _only(fields: FieldState, name: str) -> FieldState:
     return FieldState(phi=phi, apar=pick("apar"), bpar=pick("bpar"))
 
 
+def _thomas_factor(diag, lower, upper, s1):
+    """Block-Thomas in the Laguerre index from the top, storing inverses.
+
+    ``Delta_{L-1} = D_{L-1} - s1``, ``Delta_a = D_a - s1 - U_a Delta_{a+1}^-1
+    L_{a+1}``. Kept as ``Delta_a^-1``, ``W_a = U_a Delta_{a+1}^-1`` and
+    ``V_a = Delta_a^-1 L_a`` so a solve is three batched products per row
+    block and no triangular solve (1.7x faster than SOLVAX's normalized LU
+    solve on CPU at production size).
+    """
+
+    eye = jnp.eye(diag.shape[-1], dtype=diag.dtype)
+    last = jnp.linalg.inv(diag[:, -1] - s1 * eye)
+
+    def step(inv_next, a):
+        inv = jnp.linalg.inv(
+            diag[:, a] - s1 * eye - upper[:, a] @ inv_next @ lower[:, a + 1]
+        )
+        return inv, inv
+
+    _, invs = jax.lax.scan(step, last, jnp.arange(diag.shape[1] - 2, -1, -1))
+    inv = jnp.concatenate([invs[::-1], last[None]]).swapaxes(0, 1)
+    return inv, upper[:, :-1] @ inv[:, 1:], inv[:, 1:] @ lower[:, 1:]
+
+
+def _thomas_solve(factors, b: jnp.ndarray) -> jnp.ndarray:
+    """``(T - s1)^-1 b`` for ``b`` of shape ``(nblocks, L, Nm[, k])``."""
+
+    inv, w, v = factors
+    L = b.shape[1]
+
+    def down(s_next, a):
+        s = b[:, a] - w[:, a] @ s_next
+        return s, s
+
+    _, sig = jax.lax.scan(down, b[:, -1], jnp.arange(L - 2, -1, -1))
+    sig = jnp.concatenate([sig[::-1], b[:, -1][None]])
+
+    def up(x_prev, a):
+        x = inv[:, a] @ sig[a] - v[:, a - 1] @ x_prev
+        return x, x
+
+    x0 = inv[:, 0] @ sig[0]
+    _, xs = jax.lax.scan(up, x0, jnp.arange(1, L))
+    return jnp.concatenate([x0[None], xs]).swapaxes(0, 1)
+
+
 def _factor(pieces, s1: jax.Array, dense: bool):
     """``(D~ - s1)^-1`` from the ``sigma``-free pieces: the only ``sigma`` work."""
 
@@ -386,12 +431,9 @@ def _factor(pieces, s1: jax.Array, dense: bool):
         eye = jnp.eye(blocks.shape[-1], dtype=blocks.dtype)
         return jnp.linalg.inv(blocks - s1 * eye), None, None, None
     diag, lower, upper, r, f = pieces
-    tf = jax.vmap(lambda lo, d, up: solvax.block_thomas_factor(lo, d, up, shift=s1))(
-        lower, diag, upper
-    )
+    tf = _thomas_factor(diag, lower, upper, s1)
     nb, nl, nm = diag.shape[:3]
-    tr = jax.vmap(solvax.block_thomas_solve)(tf, r.reshape(nb, nl, nm, -1))
-    tr = tr.reshape(nb, nl * nm, -1)
+    tr = _thomas_solve(tf, r.reshape(nb, nl, nm, -1)).reshape(nb, nl * nm, -1)
     cap = jnp.linalg.inv(jnp.eye(r.shape[-1], dtype=r.dtype) + f @ tr)
     return tf, tr, f, cap
 
@@ -536,10 +578,9 @@ def _block_solver(
         return lambda rows: jnp.einsum("bij,bj->bi", factors.blocks, rows)
 
     def solve(rows: jnp.ndarray) -> jnp.ndarray:
-        y = jax.vmap(solvax.block_thomas_solve)(
-            factors.blocks, rows.reshape(-1, nl, nm)
+        y = _thomas_solve(factors.blocks, rows.reshape(-1, nl, nm, 1)).reshape(
+            rows.shape
         )
-        y = y.reshape(rows.shape)
         return y - jnp.einsum(
             "bir,brs,bsj,bj->bi", factors.tr, factors.cap, factors.f, y
         )
