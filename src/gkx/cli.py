@@ -78,8 +78,6 @@ def default_demo_toml_text() -> str:
     return f"""# Reproducer for the no-input `gkx` demo.
 # Run with: gkx gkx_default_linear.toml --progress
 
-schema_version = 1
-
 [[species]]
 name = "ion"
 charge = 1.0

@@ -166,8 +166,8 @@ path = "config.py"
 # 1229 -> 1241: grid.boundary validated; boundary = "open" refusals at load.
 # 1241 -> 1247: grid.open_wall and grid.sheath_lambda (linearised conducting sheath).
 # 1259 -> 1276: DECK_CHOICES, every enumerated deck option checked at load from one table; EndDampingReference removed.
-# 1276 -> 1287: the deck's [fit] table kept on the case (Case.fit, FIT_KEYS), read by gkx.solve and gkx run.
-baseline_lines = 1287
+# 1276 -> 1282: the deck's [fit] table kept on the case (Case.fit, FIT_KEYS), read by gkx.solve and gkx run; no version constant.
+baseline_lines = 1282
 target_lines = 1200
 reason = "Each deck dataclass checks its own values at construction, so the load-time checks sit beside the fields they check."
 
@@ -347,7 +347,8 @@ recursive = true
 # 72607 -> 72201: deprecated run-runtime-* commands, --vmec/--vmex and gkx --plot FILE, R_over_L* aliases, removed-key table.
 # 72201 -> 72243: removed spellings and missing inputs fail with one message naming the fix; plot listed in --help.
 # 72243 -> 71711: GKX 1.x root names and their table, run_*_case helpers, end-damping migration, shift_solve_method, vmex boundary report, schema-0 readers, --estimate; deck choices table and Case.fit added.
-baseline = 71711
+# 71711 -> 71673: the deck/file version marker and its readers, set_plot_style (figures styled in a local context).
+baseline = 71673
 target = 45000
 
 [[line_budget_policy.counts]]
@@ -414,7 +415,8 @@ recursive = true
 # 65576 -> 65457: tests of the removed deprecated commands and aliases migrated to gkx run / gkx scan / gkx plot (and #611).
 # 65457 -> 65474: removed-spelling messages, missing input and a command-named directory.
 # 65474 -> 65126: tests of the removed root names, case helpers and end-damping migration; deck-choices and solve/run fit-table tests added.
-baseline = 65126
+# 65126 -> 65101: schema_version lines out of test decks; one load-and-round-trip gate for every shipped deck.
+baseline = 65101
 target = 35000
 
 [[line_budget_policy.counts]]

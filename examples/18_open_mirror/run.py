@@ -33,7 +33,6 @@ import numpy as np
 from scipy.special import roots_laguerre
 
 import gkx
-from gkx.artifacts.plotting import set_plot_style
 from gkx.operators.linear.open_boundary import floating_lambda
 
 HERE = Path(__file__).parent
@@ -131,7 +130,6 @@ summary = {
 }
 (OUTPUT / "summary.json").write_text(json.dumps(summary, indent=2) + "\n")
 
-set_plot_style()
 fig, (ax_r, ax_e) = plt.subplots(1, 2, figsize=(8.6, 3.3))
 grid = np.linspace(1.0, 9.0, 200)
 ax_r.plot(

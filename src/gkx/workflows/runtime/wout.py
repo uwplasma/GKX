@@ -14,7 +14,6 @@ from gkx.config import (
     RuntimeConfig,
 )
 from gkx.workflows.runtime.toml import (
-    DECK_SCHEMA_VERSION,
     load_toml,
     resolve_runtime_path,
     load_runtime_from_toml,
@@ -538,7 +537,6 @@ def wout_shorthand_args(
     linear = len(extra) != len(extra_args)
     deck_path = Path(config_arg) if config_arg is not None else default_wout_deck_path()
     data = dict(load_toml_func(deck_path))
-    data.setdefault("schema_version", DECK_SCHEMA_VERSION)
     _resolve_deck_paths(data, base_dir=deck_path.resolve().parent)
     _force_vmec_geometry(data, wout_path)
     if config_arg is None:

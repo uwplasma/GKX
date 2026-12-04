@@ -2704,7 +2704,6 @@ def test_deck_species_counts_reach_params_and_the_initial_state(tmp_path):
 
     deck = tmp_path / "deck.toml"
     deck.write_text(
-        "schema_version = 1\n"
         "[[species]]\nname='ion'\nNm = 4\n"
         "[[species]]\nname='electron'\ncharge=-1.0\nmass=0.01\n"
         "[grid]\nNx = 1\nNy = 4\nNz = 8\nLx = 6.28\nLy = 6.28\nboundary='periodic'\n"

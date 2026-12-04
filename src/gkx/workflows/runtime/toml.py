@@ -16,7 +16,6 @@ except ModuleNotFoundError:  # Python 3.10
 from gkx.config import (
     DECK_CHOICES,
     FIT_KEYS,
-    DECK_SCHEMA_VERSION,
     RETIRED_METHODS,
     method_error,
     Case,
@@ -122,14 +121,14 @@ def load_toml(path: str | Path) -> dict:
         raise ValueError(f"{path} is not valid TOML: {exc}") from exc
 
 
-def _validate_runtime_schema_version(data: dict[str, Any]) -> None:
-    raw = data.get("schema_version")
-    if raw is None:
-        raise ValueError("the deck has no schema_version: add schema_version = 1")
-    if isinstance(raw, bool) or raw != DECK_SCHEMA_VERSION:
+def _drop_format_marker(data: dict[str, Any]) -> None:
+    """Accept the ``schema_version = 1`` line older decks carry; refuse others."""
+
+    marker = data.pop("schema_version", 1)
+    if isinstance(marker, bool) or marker != 1:
         raise ValueError(
-            f"unsupported GKX TOML schema_version {raw!r}; this GKX reads "
-            "schema_version = 1"
+            "this deck was written for a different GKX version: delete its "
+            "schema_version line and check the keys against docs/inputs.rst"
         )
 
 
@@ -218,7 +217,6 @@ def resolve_runtime_path(value: str | None, *, base_dir: Path) -> str | None:
 # (``[collision]``) that would otherwise be dropped without a word.
 RUNTIME_TOML_SECTIONS = frozenset(
     {
-        "schema_version",
         "species",
         "grid",
         "time",
@@ -322,7 +320,7 @@ def _merge_dataclass(base: Any, overrides: dict | None, section: str = "[deck]")
 
 
 def _normalize_geometry_overrides(overrides: dict | None) -> dict | None:
-    """Return geometry overrides using the canonical runtime schema."""
+    """Return the deck's geometry overrides."""
 
     if not isinstance(overrides, dict):
         return overrides
@@ -522,7 +520,7 @@ def load_runtime_from_toml(path: str | Path) -> tuple[RuntimeConfig, dict]:
 
     path = Path(path)
     data = load_toml(path)
-    _validate_runtime_schema_version(data)
+    _drop_format_marker(data)
     _refuse_removed_keys(data)
     reject_unknown_keys(str(path), data, RUNTIME_TOML_SECTIONS)
     _normalize_choices(data)

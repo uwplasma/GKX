@@ -37,7 +37,6 @@ import matplotlib.pyplot as plt
 import numpy as np
 
 import gkx
-from gkx.artifacts.plotting import set_plot_style
 
 HERE = Path(__file__).parent
 VMEC_INPUT = HERE.parent / "vmec" / "input.LandremanPaul2021_QA_lowres"
@@ -135,7 +134,6 @@ for label, (deck, pin, uniform) in {**FAST, **RESEARCH}.items():
 # ---- Outputs ----
 OUTPUT.mkdir(parents=True, exist_ok=True)
 (OUTPUT / "summary.json").write_text(json.dumps(summary, indent=2) + "\n")
-set_plot_style()
 fig, (ax_q, ax_dt) = plt.subplots(1, 2, figsize=(10.0, 3.8))
 for label, (t, q, dt) in traces.items():
     ax_q.plot(t, q[:, 0], label=f"{label}, ions")

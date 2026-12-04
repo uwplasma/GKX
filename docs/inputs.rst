@@ -10,8 +10,8 @@ and parallel policy have their own tables (listed under `Runtime sections`_).
 The same deck drives the executable and the Python API, for Cyclone, ETG, KBM
 or any other case, through one solver path.
 
-Unified Runtime Schema
-----------------------
+Deck layout
+-----------
 
 Resolution and time-step defaults
 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
@@ -70,8 +70,6 @@ Minimal runtime TOML example
 
 .. code-block:: toml
 
-   schema_version = 1
-
    [[species]]
    name = "ion"
    charge = 1.0
@@ -117,13 +115,10 @@ Minimal runtime TOML example
 ``Nl = 16, Nm = 48`` is the velocity resolution of the shipped Cyclone deck
 ``examples/01_linear_tokamak/case_full.toml``.
 
-Schema compatibility
-^^^^^^^^^^^^^^^^^^^^
+Keys from earlier versions
+^^^^^^^^^^^^^^^^^^^^^^^^^^
 
-Every deck declares ``schema_version = 1`` at the document root; a deck
-without it, or with another value, fails before any numerical work and the
-error names the fix. Decks written by GKX (``Case.to_toml``, the equilibrium
-shorthand) carry it. Removed keys are refused, at any value, with the replacement named
+A deck needs no version line. Removed keys are refused, at any value, with the replacement named
 in the error: the Diffrax keys of ``[time]`` (``use_diffrax``,
 ``diffrax_solver``, ``diffrax_adaptive``, ``diffrax_rtol``, ``diffrax_atol``,
 ``diffrax_max_steps``), ``[physics] tau_fac`` (use ``tau_e``),
@@ -866,7 +861,6 @@ removed Diffrax ``[time]`` keys). An unknown key in ``[[species]]``,
 are read by the commands that use them; ``[fit]`` is kept on the case and
 applied to the linear fit by both ``gkx run`` and ``gkx.solve`` (an argument wins).
 
-* ``schema_version`` (document root; see `Schema compatibility`_)
 * ``[grid]`` (``GridConfig``), ``[time]`` (``TimeConfig``),
   ``[geometry]`` (``GeometryConfig``), ``[init]`` (``InitializationConfig``)
 * ``[[species]]`` (kinetic species definitions); the per-species moment

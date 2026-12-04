@@ -251,7 +251,7 @@ def test_probe_11_misspelled_keys_outside_species_are_refused_at_load(
     tmp_path: Path, section: str, typo: str, suggestion: str
 ) -> None:
     deck = tmp_path / "case.toml"
-    deck.write_text(f"schema_version = 1\n[{section}]\n{typo}\n", encoding="utf-8")
+    deck.write_text(f"[{section}]\n{typo}\n", encoding="utf-8")
     with pytest.raises(
         ValueError, match=rf"\[{section}\].*did you mean '{suggestion}'"
     ):

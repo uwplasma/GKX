@@ -1,5 +1,3 @@
-schema_version = 1
-
 # Linear ITG in the Landreman-Paul (2021) precise quasi-axisymmetric stellarator
 # (nfp = 2), read from a DESC equilibrium. GKX converts the DESC output to a
 # VMEC-style wout once (cached) and cuts the flux tube from it; the converted

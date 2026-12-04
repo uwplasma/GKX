@@ -1125,7 +1125,7 @@ def _deck_defaults() -> dict[str, dict[str, object]]:
     tables["scan"] = dict.fromkeys(deck_loader.RUNTIME_SCAN_KEYS)
     params = inspect.signature(run_runtime_linear).parameters
     tables["fit"] = {k: params[k].default for k in FIT_KEYS}
-    assert set(tables) == set(deck_loader.RUNTIME_TOML_SECTIONS) - {"schema_version"}
+    assert set(tables) == set(deck_loader.RUNTIME_TOML_SECTIONS)
     return tables
 
 
@@ -1192,7 +1192,7 @@ def test_reference_decks_set_every_key_at_its_default(deck: Path) -> None:
             unset.setdefault((section, entry), set()).add(found[1])
         elif found := re.match(r"(\w+) = .*# case:", line):
             cased.add((section, entry, found[1]))
-    for name in set(data) - {"schema_version"}:
+    for name in data:
         for index, table in enumerate(
             data[name] if name == "species" else [data[name]]
         ):
@@ -2096,7 +2096,7 @@ _RUN_TO_PROMOTED = {
 # audit silently by the same door.
 _NOT_A_GKX_RUNTIME_DECK = {
     "benchmarks/cases/reference_hsx_nonlinear_adiabatic_electrons.toml": (
-        "reference-code input deck, [Dimensions]/[Physics] schema, not a GKX runtime TOML"
+        "reference-code input deck, [Dimensions]/[Physics] tables, not a GKX runtime TOML"
     ),
     "benchmarks/capability_matrix.toml": (
         "capability registry ([metadata]/[capabilities] tables), not a runtime deck"

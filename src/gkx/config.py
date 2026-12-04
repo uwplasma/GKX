@@ -1223,8 +1223,7 @@ class RuntimeConfig:
 
         target = Path(path)
         target.parent.mkdir(parents=True, exist_ok=True)
-        data = {"schema_version": DECK_SCHEMA_VERSION, **self.to_dict()}
-        target.write_text(deck_text(data), encoding="utf-8")
+        target.write_text(deck_text(self.to_dict()), encoding="utf-8")
         return target
 
 
@@ -1240,10 +1239,6 @@ def _toml_value(value: Any) -> str:
     if isinstance(value, (list, tuple)):
         return "[" + ", ".join(_toml_value(item) for item in value) + "]"
     raise TypeError(f"unsupported resolved-deck value: {value!r}")
-
-
-#: The deck schema every reader and writer uses; a deck must declare it.
-DECK_SCHEMA_VERSION = 1
 
 
 def deck_text(data: dict[str, Any], *, header: tuple[str, ...] = ()) -> str:

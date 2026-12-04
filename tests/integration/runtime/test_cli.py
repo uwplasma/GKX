@@ -380,7 +380,7 @@ def test_cmd_run_honours_fit_signal_from_the_fit_table(monkeypatch, tmp_path) ->
     from gkx.workflows.runtime.toml import load_runtime_from_toml
 
     deck = tmp_path / "case.toml"
-    deck.write_text("schema_version = 1\n[fit]\nwindow = 0.3\n", encoding="utf-8")
+    deck.write_text("[fit]\nwindow = 0.3\n", encoding="utf-8")
     with pytest.raises(ValueError, match=r"\[fit\].*'window'"):
         load_runtime_from_toml(deck)
 
@@ -682,7 +682,6 @@ def _write_grouped_out_nc(path: Path, *, code: str = "gkx", nt: int = 6) -> Path
         for name, size in (("time", nt), ("s", ns), ("ky", nky), ("kx", nkx)):
             root.createDimension(name, size)
         if code == "gkx":
-            root.setncattr("schema_version", 1)
             info = root.createVariable("code_info", "i4", ())
             info[:] = np.int32(1)
             info.setncattr("value", "gkx")
@@ -948,7 +947,7 @@ def test_direct_config_shorthand_toml_plus_wout_both_orders_force_vmec_model(
         assert args == ["run", "--config", str(resolved)]
         data = tomllib.loads(resolved.read_text(encoding="utf-8"))
         # Non-VMEC deck geometry is forced onto the supplied equilibrium.
-        assert data["schema_version"] == 1
+        assert "schema_version" not in data
         assert data["geometry"]["model"] == "vmec"
         assert data["geometry"]["vmec_file"] == str(wout.resolve())
         # The rest of the user deck is preserved.

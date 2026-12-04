@@ -41,13 +41,17 @@ there:
      - ``gkx.diagnostics``, ``gkx.diagnostics.quasilinear_transport``
    * - parallel maps and sharding plans (``batch_map``, ``independent_map``)
      - ``gkx.parallel``
-   * - figure style and publication figures (``set_plot_style``)
+   * - publication figures
      - ``gkx.artifacts.plotting``
    * - lower-level runtime (``run_runtime_linear``, backend ``prepare``)
      - ``gkx.runtime``
 
 The eleven names resolve on first use, so ``import gkx`` (and every ``gkx``
 command) does not import JAX.
+
+GKX's figures (``gkx.plot``, ``gkx plot``, the figures a run writes) carry the
+GKX style without any call: it is applied only while GKX draws, so ``import
+gkx`` never changes matplotlib's defaults and your own figures are unaffected.
 
 Contract types
 --------------

@@ -449,7 +449,7 @@ def test_gkx3_workflow_contracts_delegate_to_existing_owners(
     from gkx.config import Case
 
     path = tmp_path / "case.toml"
-    path.write_text('schema_version = 1\n[geometry]\ngeometry_file = "relative.eik"\n')
+    path.write_text('[geometry]\ngeometry_file = "relative.eik"\n')
     case = gkx.load(path)
     assert isinstance(case, Case)
     assert case.geometry.geometry_file == str(tmp_path / "relative.eik")

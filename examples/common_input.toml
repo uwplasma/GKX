@@ -1,5 +1,3 @@
-schema_version = 1
-
 # The common deck: nonlinear adiabatic-electron ITG in a stellarator flux tube,
 # the case behind `gkx wout_XXX.nc`. The CLI fills in [geometry].vmec_file from
 # the wout argument and writes the resolved deck next to the run outputs

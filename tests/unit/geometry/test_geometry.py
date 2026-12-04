@@ -2714,7 +2714,6 @@ def test_vmec_field_reversal_is_a_radial_mirror_with_signed_outward_flux(
 
 DATA = Path(__file__).parents[2] / "support" / "data" / "stellarator_equilibria"
 DECK = """
-schema_version = 1
 [[species]]
 name = "ion"
 charge = 1.0

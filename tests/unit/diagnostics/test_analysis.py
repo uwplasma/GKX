@@ -1156,10 +1156,10 @@ from gkx.artifacts.plotting import (
 def test_plotting_facade_dir_and_style():
     names = dir(plotting)
     assert "plot_saved_output" in names
-    assert "set_plot_style" in names
-
-    plotting.set_plot_style()
-    assert plt.rcParams["axes.grid"] is True
+    grid = plt.rcParams["axes.grid"]
+    with plotting.panel_style():
+        assert plt.rcParams["axes.grid"] is True
+    assert plt.rcParams["axes.grid"] is grid  # GKX never changes the user's defaults
 
 
 def test_cyclone_reference_figure(tmp_path):
@@ -1545,7 +1545,6 @@ def _write_synthetic_out_nc(path, *, nt=12, ns=2, nky=5, nkx=7):
     ky = np.linspace(0.0, 1.2, nky)
     kx = np.linspace(-1.5, 1.5, nkx)
     with netcdf4.Dataset(path, "w") as root:
-        root.setncattr("schema_version", 1)
         for name, size in (("time", nt), ("s", ns), ("ky", nky), ("kx", nkx)):
             root.createDimension(name, size)
         grids = root.createGroup("Grids")
@@ -1878,7 +1877,7 @@ def test_run_summary_figure_draws_every_panel_from_a_bundle(tmp_path):
     _write_synthetic_out_nc(tmp_path / "case.out.nc")
     _write_final_field_bundle(base)
     (tmp_path / "case.toml").write_text(
-        'schema_version = 1\n[geometry]\nmodel = "vmec"\nvmec_file = "wout_demo.nc"\n'
+        '[geometry]\nmodel = "vmec"\nvmec_file = "wout_demo.nc"\n'
         "torflux = 0.64\n"
         "[grid]\nNx = 8\nNy = 6\nNz = 4\n"
         "[run]\nNl = 2\nNm = 3\n",

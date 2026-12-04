@@ -9,7 +9,6 @@ import numpy as np
 
 from gkx.core_ky_layout import half_ky_values, is_half, ky_row_weights, nyc_from_ny
 
-NETCDF_SCHEMA_VERSION = 1
 
 #: How a ``ky``-resolved diagnostic array counts a conjugate pair.
 #:
@@ -216,28 +215,6 @@ def write_netcdf_units(path: str | Path, dataset_class: Any) -> None:
         raise ValueError(f"{path}: no unit in NETCDF_UNITS for {sorted(missing)}")
 
 
-def _validate_netcdf_schema_version(root: Any, *, required: bool = True) -> None:
-    """Refuse a GKX NetCDF file of another schema.
-
-    A restart file written by another gyrokinetic code carries no
-    ``schema_version``; only the GKX output reader requires the attribute.
-    """
-    if "schema_version" not in root.ncattrs():
-        if not required:
-            return
-        raise ValueError(
-            "the NetCDF file has no schema_version attribute (GKX 1.8.2 or "
-            "older wrote it): rerun the case with this GKX"
-        )
-    raw = root.getncattr("schema_version")
-    if isinstance(raw, bool) or not isinstance(raw, (int, np.integer)):
-        raise ValueError("NetCDF schema_version must be the integer 1")
-    if int(raw) != NETCDF_SCHEMA_VERSION:
-        raise ValueError(
-            f"unsupported GKX NetCDF schema_version {int(raw)}; this GKX reads 1"
-        )
-
-
 def _require_netcdf4():
     try:
         from netCDF4 import Dataset
@@ -418,7 +395,6 @@ def _species_matrix(
 def _write_runtime_root_metadata(
     root: Any, cfg: Any, *, nspecies: int, nl: int, nm: int
 ) -> None:
-    root.setncattr("schema_version", NETCDF_SCHEMA_VERSION)
     root.createVariable("ny", "i4", ())[:] = np.int32(cfg.grid.Ny)
     root.createVariable("nx", "i4", ())[:] = np.int32(cfg.grid.Nx)
     root.createVariable("ntheta", "i4", ())[:] = np.int32(

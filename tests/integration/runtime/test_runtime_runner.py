@@ -390,7 +390,7 @@ def test_runtime_explicit_end_damping_rate(dt, rate, tmp_path) -> None:
     from gkx.workflows.runtime.toml import load_runtime_from_toml
 
     deck = tmp_path / "rate.toml"
-    deck.write_text(f"schema_version = 1\n[time]\ndt = {dt}\ndamp_ends_rate = {rate}\n")
+    deck.write_text(f"[time]\ndt = {dt}\ndamp_ends_rate = {rate}\n")
     cfg, _ = load_runtime_from_toml(deck)
     params = build_runtime_linear_params(cfg, Nm=8)
     assert params.damp_ends_rate == rate
@@ -1830,7 +1830,7 @@ def test_runtime_linear_explicit_time_root_level_geometry_matches_analytic_refer
         path, sampled, Dataset, drift_scale=2.0, jacobian=7.0, drhodpsi=1.0
     )
 
-    toml = f"""schema_version = 1
+    toml = f"""
 [[species]]
 name = "ion"
 charge = 1.0
@@ -2149,7 +2149,7 @@ def test_solve_toml_velocity_auto_reaches_parallel_rhs(
 
     cfg_path = tmp_path / "velocity_auto.toml"
     cfg_path.write_text(
-        """schema_version = 1
+        """
 [grid]
 Nx = 1
 Ny = 4

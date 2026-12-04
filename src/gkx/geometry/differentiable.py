@@ -257,7 +257,7 @@ def _pack_geometry_inverse_design_report(
     regularization: float,
     source_model: str,
 ) -> dict[str, object]:
-    """Pack the public inverse-design report schema."""
+    """Pack the public inverse-design report fields."""
 
     observable_names = _geometry_inverse_design_selected_names(problem.indices_np)
     payload: dict[str, object] = {

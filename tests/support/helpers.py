@@ -65,8 +65,6 @@ def runtime_deck(
         else ""
     )
     return f"""
-schema_version = 1
-
 [[species]]
 name = "ion"
 charge = 1.0

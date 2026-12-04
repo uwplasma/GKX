@@ -25,7 +25,6 @@ import jax.numpy as jnp
 import matplotlib.pyplot as plt
 import numpy as np
 
-from gkx.artifacts.plotting import set_plot_style
 from gkx.config import CycloneBaseCase, GridConfig
 from gkx.core_grid import build_spectral_grid
 from gkx.geometry import SAlphaGeometry
@@ -169,7 +168,6 @@ summary = {
 }
 (OUTPUT / "summary.json").write_text(json.dumps(summary, indent=2) + "\n")
 
-set_plot_style()
 path = np.asarray(path)
 fig, axes = plt.subplots(2, 2, figsize=(11.0, 7.0))
 axes[0, 0].semilogy(np.maximum(losses, 1.0e-16), "o-")

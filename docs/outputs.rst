@@ -115,9 +115,6 @@ When the nonlinear output target ends in ``.out.nc`` (recommended) or another
 This is the format for nonlinear parity, restart, and external
 post-processing.
 
-Each file carries the root attribute ``schema_version = 1``; readers refuse a
-file without it or with another version.
-
 The equilibrium shorthand ``gkx wout_XXX.nc`` writes this bundle by default:
 a nonlinear run groups its artifacts under ``./<wout-stem>/`` with
 ``[output] path`` set to ``<wout-stem>/gkx.out.nc``, so the spectra, final

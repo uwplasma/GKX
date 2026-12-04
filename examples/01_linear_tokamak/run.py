@@ -28,7 +28,6 @@ import matplotlib.pyplot as plt
 import numpy as np
 
 import gkx
-from gkx.artifacts.plotting import set_plot_style
 
 CASE = Path(__file__).with_name("case.toml")
 CASE_MILLER = Path(__file__).with_name("case_miller.toml")
@@ -88,7 +87,6 @@ summary = {
 }
 (OUTPUT / "summary.json").write_text(json.dumps(summary, indent=2) + "\n")
 
-set_plot_style()
 fig, (ax_gamma, ax_omega, ax_mode) = plt.subplots(1, 3, figsize=(12.0, 3.6))
 ax_gamma.plot(scan.ky, scan.gamma, "o-")
 ax_gamma.set(xlabel=r"$k_y\rho_i$", ylabel=r"$\gamma\,a/v_{ti}$", title="Growth rate")

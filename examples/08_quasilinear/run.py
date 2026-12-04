@@ -26,7 +26,6 @@ import matplotlib.pyplot as plt
 import numpy as np
 
 import gkx
-from gkx.artifacts.plotting import set_plot_style
 from gkx.config import CycloneBaseCase, GridConfig
 from gkx.core_grid import build_spectral_grid
 from gkx.diagnostics.quasilinear_transport import (
@@ -180,7 +179,6 @@ summary = {
     json.dumps(summary, indent=2, sort_keys=True) + "\n"
 )
 
-set_plot_style()
 fig, axes = plt.subplots(2, 3, figsize=(12.0, 7.0))
 panels = (
     (scan.gamma, r"$\gamma\,a/v_{ti}$", "Growth rate"),
