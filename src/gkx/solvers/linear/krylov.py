@@ -610,9 +610,8 @@ def _shift_invert_branch(
     for attempt, mode in enumerate(preconditioners):
         precond_factors = None
         if str(mode).strip().lower() in PR3_PRECOND_NAMES:
-            # pr3-cm is the one preconditioner with host-side setup: Nl*Nm probes
-            # of the z-local operator and a factorization, built once per shift
-            # outside the jit and handed in as an operand.
+            # pr3-cm is built once per shift, on the device, and handed to the
+            # jitted Arnoldi as an operand.
             _status(status_callback, "building pr3-cm factors")
             precond_factors, precond_meta = build_pr3_factors(
                 v_init,

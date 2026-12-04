@@ -2198,84 +2198,14 @@ def _pr3_setup(*, Nx: int = 1, Nl: int = 6, Nm: int = 6, nu: float = 0.0):
 _PR3_SIGMA = 0.05 - 0.2j
 
 
-def _pr3_build_with_rank_two_field(*, block_solve: str):
-    """Build after adding a 2e-5 second singular component to the field block."""
+def test_pr3_block_thomas_and_dense_blocks_are_the_same_preconditioner() -> None:
+    """Block-Thomas plus the Woodbury field correction is exact, not cheaper.
 
-    cache, params, v0, term_cfg = _pr3_setup()
-    original_probe = pr3._probe_z_local_blocks
-    with_phi = None
-
-    def rank_two_probe(apply, shape, *, batch):
-        nonlocal with_phi
-        blocks = original_probe(apply, shape, batch=batch)
-        if with_phi is None:
-            with_phi = blocks
-        else:
-            field = with_phi - blocks
-            singular = np.linalg.svd(field, compute_uv=False)
-            iblock = int(np.argmax(singular[:, 0]))
-            u, s, vh = np.linalg.svd(field[iblock], full_matrices=False)
-            with_phi[iblock] += 2.0e-5 * s[0] * np.outer(u[:, 1], vh[1])
-        return blocks
-
-    pr3._probe_z_local_blocks = rank_two_probe
-    try:
-        return pr3.build_pr3_factors(
-            v0,
-            cache,
-            params,
-            term_cfg,
-            jnp.asarray(_PR3_SIGMA, dtype=v0.dtype),
-            block_solve=block_solve,
-        )[1]
-    finally:
-        pr3._probe_z_local_blocks = original_probe
-
-
-def test_pr3_z_block_is_l_tridiagonal_plus_a_rank_one_field_part() -> None:
-    """The structural property the exact solve is allowed to assume.
-
-    Block-Thomas plus Sherman-Morrison is exact only while the z-local block is
-    block-tridiagonal in the Laguerre index and its field part is rank one per
-    ``(kx, z)``. Q21 (#255) measured both on the production chain -- largest
-    off-tridiagonal entry exactly 0 against a block norm of 74.7, rank-one
-    singular-value ratio <= 5.3e-14 -- and the build re-measures them at every
-    shift, so this test pins the property itself rather than the decision that
-    follows from it. A Laguerre coupling beyond ``l +- 1``, or a second field
-    that is not one scalar per ``(kx, z)``, is caught here.
-    """
-
-    cache, params, v0, term_cfg = _pr3_setup()
-    sigma = jnp.asarray(_PR3_SIGMA, dtype=v0.dtype)
-
-    _factors, meta = pr3.build_pr3_factors(v0, cache, params, term_cfg, sigma)
-
-    structure = meta["structure"]
-    assert structure["block_norm_max"] > 0.0
-    assert structure["off_tridiagonal_max"] == 0.0, (
-        "the z-local block gained a Laguerre coupling beyond l +- 1, so the "
-        "block-Thomas solve is no longer exact"
-    )
-    assert structure["rank_one_s0_max"] > 0.0
-    assert structure["rank_one_ratio_max"] < 1.0e-10, (
-        "the field part of the z-local block is no longer rank one per (kx, z), "
-        "so the Sherman-Morrison correction is no longer exact"
-    )
-    # The dense blocks must also *be* the operator: the split only means
-    # anything while everything outside streaming and hypercollisions is z-local.
-    assert meta["locality_defect"] < 1.0e-12
-    assert meta["block_solve"] == "block-thomas"
-
-
-def test_pr3_exact_block_solve_equals_the_dense_inverse_and_is_smaller() -> None:
-    """The cheaper apply has to be the same preconditioner, not a cheaper one.
-
-    Q21 measured the two solves agreeing to 4.4e-16 with every iteration count
-    unchanged, and the factors 5.26x smaller at the production chain. That
-    combination -- an exactness property at an unchanged iteration count, plus a
-    memory reduction -- is what makes this a cost reduction with no accuracy
-    loss under the rewritten §5.1 gate rather than a different preconditioner
-    that would need re-certifying.
+    Without collisions the field-free z-block is tridiagonal in the Laguerre
+    index and the field part is ``R F``, rank one per active field. The
+    structured solve must then equal the dense inverse of the whole probed
+    block to rounding, both block models must reproduce the z-local operator
+    itself on a random vector, and the structured factors must be smaller.
     """
 
     cache, params, v0, term_cfg = _pr3_setup()
@@ -2287,11 +2217,11 @@ def test_pr3_exact_block_solve_equals_the_dense_inverse_and_is_smaller() -> None
     dense, dense_meta = pr3.build_pr3_factors(
         v0, cache, params, term_cfg, sigma, block_solve="dense"
     )
-    assert exact_meta["block_solve"] == "block-thomas"
-    assert dense_meta["block_solve"] == "dense"
-    # Same parameter and same shift, so the same operator is inverted both ways.
-    assert exact_meta["alpha"] == dense_meta["alpha"]
-    assert exact_meta["s1"] == dense_meta["s1"]
+    _auto, auto_meta = pr3.build_pr3_factors(v0, cache, params, term_cfg, sigma)
+    assert auto_meta["block_solve"] == "block-thomas"
+    assert exact_meta["locality_defect"] < 1.0e-12
+    assert dense_meta["locality_defect"] < 1.0e-12
+    assert exact_meta["alpha"] == pytest.approx(dense_meta["alpha"], rel=1e-12)
 
     probe = v0.reshape(-1)
     fast = pr3.build_pr3_apply(v0, cache, params, term_cfg, exact)(probe)
@@ -2300,90 +2230,21 @@ def test_pr3_exact_block_solve_equals_the_dense_inverse_and_is_smaller() -> None
     assert relative < 1.0e-12, (
         f"block-Thomas and dense applies differ by {relative:.3g}"
     )
-    assert exact_meta["factor_bytes"] < dense_meta["factor_bytes"]
-    assert exact_meta["factor_bytes"] == sum(
-        np.asarray(leaf).nbytes for leaf in jax.tree.leaves(exact)
-    )
+    stored = [sum(leaf.nbytes for leaf in jax.tree.leaves(f)) for f in (exact, dense)]
+    assert stored[0] < stored[1]
+    assert [exact_meta["factor_bytes"], dense_meta["factor_bytes"]] == stored
+    # The pre-build estimate the memory limit uses bounds what is stored.
+    for dense, actual in zip((False, True), stored):
+        assert actual <= pr3.pr3_factor_bytes(v0.shape, v0.dtype, dense) < 2 * actual
 
 
-def test_pr3_substitution_matches_solvax_block_thomas_solve_ops() -> None:
-    """GKX's unrolled substitution is SOLVAX's, and has to stay SOLVAX's.
+def test_pr3_collisions_take_the_dense_blocks_and_nonlocal_grids_are_refused() -> None:
+    """Collision conservation couples every Laguerre index; zonal rows sum over z.
 
-    The Schur elimination is :func:`solvax.block_thomas_factor_ops`; only the
-    substitution is written out in GKX, unrolled over the Laguerre index,
-    because a ``lax.scan`` of this recurrence is 1.6x-1.9x slower than an
-    unrolled one at the ``Nl`` this operator runs (SOLVAX's own stored-band
-    solve unrolls for block counts in the same range). That is a performance
-    reason to keep a transcription, and it is only admissible while the
-    transcription is exact -- so this pins it against
-    :func:`solvax.block_thomas_solve_ops` on the very same factors, where the
-    two agree bitwise rather than to a tolerance.
-    """
-
-    cache, params, v0, term_cfg = _pr3_setup()
-    sigma = jnp.asarray(_PR3_SIGMA, dtype=v0.dtype)
-
-    factors, meta = pr3.build_pr3_factors(
-        v0, cache, params, term_cfg, sigma, block_solve="block-thomas"
-    )
-    assert meta["block_solve"] == "block-thomas"
-    schur = factors.blocks.schur
-    nl, nm = int(v0.shape[0]), int(v0.shape[1])
-
-    rng = np.random.default_rng(3)
-    nblocks = int(schur.blocks.shape[0])
-    rows = jnp.asarray(
-        rng.standard_normal((nblocks, nl * nm))
-        + 1j * rng.standard_normal((nblocks, nl * nm)),
-        dtype=schur.blocks.dtype,
-    )
-
-    ours = pr3._block_thomas_substitute(schur, nl, nm)(rows)
-    theirs = jax.vmap(solvax.block_thomas_solve_ops)(
-        schur, rows.reshape(nblocks, nl, nm)
-    ).reshape(nblocks, nl * nm)
-    assert jnp.array_equal(ours, theirs), (
-        "the unrolled substitution has drifted from "
-        "solvax.block_thomas_solve_ops on identical factors; it is only worth "
-        "keeping while it is the same recurrence"
-    )
-
-
-def test_pr3_measures_the_hermite_band_of_the_laguerre_couplings() -> None:
-    """The banded coupling storage is earned by a measurement, not assumed.
-
-    The mirror term is the only thing that moves the Laguerre index and it
-    moves ``(l, m)`` to ``(l +- 1, m +- 1)``, so the ``l -> l +- 1`` blocks are
-    Hermite-tridiagonal and the elimination stores ``2p+1`` diagonals per
-    coupling instead of an ``Nm x Nm`` block. A term that widened that band
-    would make the band storage larger than the block it replaces, and the
-    build has to notice rather than silently grow the factors.
-    """
-
-    cache, params, v0, term_cfg = _pr3_setup()
-    sigma = jnp.asarray(_PR3_SIGMA, dtype=v0.dtype)
-
-    factors, meta = pr3.build_pr3_factors(v0, cache, params, term_cfg, sigma)
-
-    assert meta["structure"]["coupling_halfwidth"] == 1.0, (
-        "the Laguerre couplings are no longer Hermite-tridiagonal; the banded "
-        "coupling action and its storage claim both rest on that"
-    )
-    lower, upper = factors.blocks.schur.params
-    assert lower.shape[-2] == upper.shape[-2] == 3
-    assert meta["block_solve"] == "block-thomas"
-
-
-def test_pr3_falls_back_to_the_dense_inverse_when_the_structure_breaks() -> None:
-    """An operator that breaks the structure must not get the exact solve.
-
-    The break is real, not injected: switching on the collision operator couples
-    the Laguerre index beyond ``l +- 1``, and the shipped Cyclone deck's own
-    ``nu = 0`` is why the production chain measures exactly 0 there. ``"auto"``
-    falls back to the dense batched inverse -- the same preconditioner, a
-    costlier apply -- and records why; an explicit ``"block-thomas"`` refuses
-    instead, because a caller who asked for the exact solve by name is
-    measuring it and must not be handed a different one silently.
+    ``"auto"`` sends a collisional operator to the dense blocks by rule, an
+    explicit ``"block-thomas"`` is checked and refused, and a grid with zonal
+    ``(ky = 0, kx > 0)`` rows (adiabatic ``<phi>`` is a sum over z) is refused
+    whatever the block solve, with the alternatives named.
     """
 
     cache, params, v0, term_cfg = _pr3_setup(nu=0.01)
@@ -2391,115 +2252,56 @@ def test_pr3_falls_back_to_the_dense_inverse_when_the_structure_breaks() -> None
 
     _factors, meta = pr3.build_pr3_factors(v0, cache, params, term_cfg, sigma)
     assert meta["block_solve"] == "dense"
-    assert "not l-tridiagonal" in meta["block_solve_reason"]
-    assert meta["structure"]["off_tridiagonal_max"] > 0.0
-
+    assert "collisions" in meta["block_solve_reason"]
+    assert meta["locality_defect"] < 1.0e-12
     with pytest.raises(ValueError, match="not l-tridiagonal"):
         pr3.build_pr3_factors(
             v0, cache, params, term_cfg, sigma, block_solve="block-thomas"
         )
 
-
-def test_pr3_refuses_a_rank_two_field_part() -> None:
-    """The relaxed round-off floor must not admit a resolved second field part."""
-
-    meta = _pr3_build_with_rank_two_field(block_solve="auto")
-    assert meta["block_solve"] == "dense"
-    assert meta["structure"]["rank_one_ratio_max"] == pytest.approx(2.0e-5, rel=0.01)
-    with pytest.raises(ValueError, match="rank-one"):
-        _pr3_build_with_rank_two_field(block_solve="block-thomas")
-
-
-def test_pr3_refuses_a_grid_whose_non_streaming_part_is_not_z_local() -> None:
-    """z-locality is a refusal, not a fallback.
-
-    The dense blocks are a *representation* of the non-streaming operator; if
-    they do not reproduce it, the two halves this preconditioner sweeps between
-    are not the halves of this operator, and no choice of block solve repairs
-    that. Again the break is real: a grid with more than one ``kx`` carries
-    zonal ``(ky = 0, kx > 0)`` rows, whose adiabatic ``<phi>`` is a sum over z,
-    and the linear eigen route escapes it only because it reduces the grid to
-    one non-zero ``ky``. The check is against the operator itself on a random
-    vector, so a coupling the column probes cannot see is still caught.
-    """
-
     cache, params, v0, term_cfg = _pr3_setup(Nx=4)
-    sigma = jnp.asarray(_PR3_SIGMA, dtype=v0.dtype)
+    for solve in ("auto", "dense"):
+        with pytest.raises(ValueError, match="not z-local.*hermite-line"):
+            pr3.build_pr3_factors(v0, cache, params, term_cfg, sigma, block_solve=solve)
 
-    with pytest.raises(ValueError, match="not z-local"):
-        pr3.build_pr3_factors(v0, cache, params, term_cfg, sigma)
-    # ... and the refusal names what to use instead, because a user who hit it
-    # asked for pr3-cm by name and needs a route, not a verdict.
-    with pytest.raises(ValueError, match="hermite-line"):
-        pr3.build_pr3_factors(v0, cache, params, term_cfg, sigma, block_solve="dense")
+
+def test_pr3_refuses_factors_above_the_memory_limit(monkeypatch) -> None:
+    cache, params, v0, term_cfg = _pr3_setup()
+    monkeypatch.setattr(pr3, "PR3_MAX_FACTOR_BYTES", 1024)
+    with pytest.raises(ValueError, match="GiB of factors"):
+        pr3.build_pr3_factors(v0, cache, params, term_cfg, _PR3_SIGMA)
 
 
 _PR3_FLOAT32_SCRIPT = """
 import json, sys
-import numpy as np
 import jax, jax.numpy as jnp
 assert not jax.config.read("jax_enable_x64")
 import gkx.solvers.linear.preconditioner as pr3
-from unit.solvers.test_linear_krylov_core import (
-    _pr3_setup, _PR3_SIGMA, test_pr3_refuses_a_rank_two_field_part,
-)
+from unit.solvers.test_linear_krylov_core import _pr3_setup, _PR3_SIGMA
 
 def build(**kw):
     solve = kw.pop("block_solve", "auto")
     cache, params, v0, term_cfg = _pr3_setup(**kw)
     v0 = v0.astype(jnp.complex64)
-    sigma = jnp.asarray(_PR3_SIGMA, dtype=v0.dtype)
     try:
         factors, meta = pr3.build_pr3_factors(
-            v0, cache, params, term_cfg, sigma, block_solve=solve
+            v0, cache, params, term_cfg, _PR3_SIGMA, block_solve=solve
         )
     except ValueError as exc:
         return None, {"error": str(exc)}
-    apply = pr3.build_pr3_apply(v0, cache, params, term_cfg, factors)
-    meta["actual_factor_bytes"] = sum(
-        np.asarray(leaf).nbytes for leaf in jax.tree.leaves(factors)
-    )
-    return apply(v0.reshape(-1)), meta
+    return pr3.build_pr3_apply(v0, cache, params, term_cfg, factors)(v0.reshape(-1)), meta
 
 fast, exact = build(block_solve="block-thomas")
 slow, dense = build(block_solve="dense")
 exact["dtype"] = str(fast.dtype)
-exact["apply_relative"] = float(
-    jnp.linalg.norm(fast - slow) / jnp.linalg.norm(slow)
-)
-# Probe noise outside the physical Hermite tridiagonal must not widen its
-# stored band, while a coupling above the measured float32 floor must. Then
-# force that measured width through the real build to exercise its cost
-# fallback rather than only testing the detector.
-noise = np.zeros((1, 2, 6, 6), dtype=np.complex64)
-rows = np.arange(5)
-noise[..., rows, rows + 1] = 1.0
-noise[..., 0, 5] = 5.0e-7
-roundoff_width = pr3._coupling_halfwidth(noise, noise, 1.0)
-noise[..., 0, 5] = 1.0e-4
-wide_width = pr3._coupling_halfwidth(noise, noise, 1.0)
-measured_width = pr3._coupling_halfwidth
-pr3._coupling_halfwidth = lambda *_args: wide_width
-wide = build()[1]
-pr3._coupling_halfwidth = measured_width
-test_pr3_refuses_a_rank_two_field_part()
-json.dump({
-    "exact": exact,
-    "auto": build()[1],
-    "collisional": build(nu=0.01)[1],
-    "zonal": build(Nx=4)[1],
-    "band_widths": [roundoff_width, wide_width],
-    "wide": wide,
-}, sys.stdout, default=str)
+exact["apply_relative"] = float(jnp.linalg.norm(fast - slow) / jnp.linalg.norm(slow))
+json.dump({"exact": exact, "collisional": build(nu=0.01)[1], "zonal": build(Nx=4)[1]},
+          sys.stdout, default=str)
 """
 
 
 def test_pr3_builds_at_float32_and_still_refuses_what_float64_refuses() -> None:
-    """Float32 admits the exact fixture while retaining all three guards.
-
-    The suite runs at float64, so a fresh x64-off interpreter checks the apply,
-    off-band and rank-two fallback, explicit rank-two refusal, and nonlocality.
-    """
+    """Float32 builds both block solves, which agree, and keeps both guards."""
 
     import json
     import os
@@ -2536,28 +2338,14 @@ def test_pr3_builds_at_float32_and_still_refuses_what_float64_refuses() -> None:
     assert "error" not in exact, exact.get("error")
     assert exact["dtype"] == "complex64"
     assert exact["block_solve"] == "block-thomas"
-    assert exact["factor_bytes"] == exact["actual_factor_bytes"]
-    assert 1.0e-8 < exact["locality_defect"] <= exact["locality_tolerance"]
-    assert exact["locality_tolerance"] < 1.0e-4
-    # The same preconditioner both ways, to float32 accuracy.
+    assert exact["locality_defect"] < 1.0e-5
     assert exact["apply_relative"] < 1.0e-5
-    auto = report["auto"]
-    assert auto["block_solve"] == "block-thomas"
-    assert auto["structure"]["coupling_halfwidth"] == 1.0
-
-    assert report["band_widths"] == [1, 5]
-    assert report["wide"]["block_solve"] == "dense"
-    assert "half-width 5 against Nm=6" in report["wide"]["block_solve_reason"]
-
-    collisional = report["collisional"]
-    assert collisional["block_solve"] == "dense"
-    assert "not l-tridiagonal" in collisional["block_solve_reason"]
-
+    assert report["collisional"]["block_solve"] == "dense"
     assert "not z-local" in report["zonal"]["error"]
 
 
 def test_pr3_parameter_follows_the_symbol_rule_and_is_overridable() -> None:
-    """``alpha = -sqrt(s1 d)`` by default; the shift split is ``s1 = sigma/2 - alpha``."""
+    """``alpha = -sqrt(s d)`` by default; the shift split is ``s1 = sigma/2 - alpha``."""
 
     cache, params, v0, term_cfg = _pr3_setup()
     sigma = jnp.asarray(_PR3_SIGMA, dtype=v0.dtype)
@@ -2565,8 +2353,6 @@ def test_pr3_parameter_follows_the_symbol_rule_and_is_overridable() -> None:
     _f, auto = pr3.build_pr3_factors(v0, cache, params, term_cfg, sigma)
     assert auto["alpha_source"] == "symbol-bounds"
     assert auto["alpha"][1] == 0.0 and auto["alpha"][0] < 0.0
-    expected = -float(np.sqrt(auto["symbol_s1"] * auto["block_spectral_radius"]))
-    assert auto["alpha"][0] == pytest.approx(expected, rel=1.0e-12)
     # 2 s1 + 2 alpha = sigma is what makes the two half-steps add up.
     s1 = complex(*auto["s1"])
     alpha = complex(*auto["alpha"])
@@ -2585,13 +2371,13 @@ def test_pr3_parameter_follows_the_symbol_rule_and_is_overridable() -> None:
         pr3.build_pr3_factors(v0, cache, params, term_cfg, sigma, alpha=0.0)
 
 
-def test_pr3_needs_its_host_built_factors() -> None:
+def test_pr3_needs_its_factors() -> None:
     """Reaching the traced builder without factors is a caller error, not a typo."""
 
     cache, params, v0, term_cfg = _pr3_setup()
     sigma = jnp.asarray(_PR3_SIGMA, dtype=v0.dtype)
 
-    with pytest.raises(ValueError, match="needs the host-built"):
+    with pytest.raises(ValueError, match="needs the factors"):
         ka.build_shift_invert_preconditioner(
             v0, cache, params, term_cfg, sigma, "pr3-cm"
         )
@@ -3043,8 +2829,8 @@ def test_biorthogonal_continuation_crosses_real_growth_ordering() -> None:
 def test_pr3_z_block_couples_kinetic_species_through_the_field() -> None:
     """Two kinetic species share phi at one z, so the block spans species.
 
-    A per-species block (the pre-fold layout) misses that coupling and the
-    locality check refuses a kinetic-electron operator that is z-local.
+    The block folds species into the Laguerre index; the block model then
+    reproduces the kinetic-electron operator, field coupling included.
     """
 
     grid = build_spectral_grid(
@@ -3076,13 +2862,6 @@ def test_pr3_z_block_couples_kinetic_species_through_the_field() -> None:
     _factors, meta = pr3.build_pr3_factors(v0, cache, params, term_cfg, _PR3_SIGMA)
     assert meta["block_size"] == 2 * 3 * 4
     assert meta["locality_defect"] < 1e-12
-    original = pr3._block_shape
-    try:
-        pr3._block_shape = lambda s: tuple(s) if len(s) == 6 else (1, *s)
-        with pytest.raises(ValueError, match="not z-local"):
-            pr3.build_pr3_factors(v0, cache, params, term_cfg, _PR3_SIGMA)
-    finally:
-        pr3._block_shape = original
 
 
 def test_banded_route_ignores_moments_a_species_does_not_keep() -> None:

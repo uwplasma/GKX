@@ -1716,6 +1716,101 @@ def test_implicit_auto_solve_jvp_and_vmap_over_the_choice(cyclone_line):
     )
 
 
+def _pr3_line(cyclone_world, boundary, species):
+    """The cyclone_line grid with either boundary and one or two species; the
+    right-hand side lives on the two physical ky > 0 rows (the ky = 0 row and
+    the dealiased rows are not where a linear run's state lives)."""
+
+    _cfg, grid, geom = cyclone_world(
+        Nx=1, Ny=8, y0=10.0, ntheta=8, nperiod=2, Lx=62.8, boundary=boundary
+    )
+    params = LinearParams(
+        **(
+            {"kpar_scale": float(geom.gradpar())}
+            | (_TWO_SPECIES if species == 2 else {})
+        )
+    )
+    dtype = jnp.complex128 if _x64_enabled() else jnp.complex64
+    G0 = jnp.zeros((species, 2, 8, grid.ky.size, 1, grid.z.size), dtype=dtype)
+    b = jax.random.normal(jax.random.PRNGKey(0), G0.shape, dtype)
+    b = jnp.zeros_like(b).at[:, :, :, 1:3].set(b[:, :, :, 1:3])
+    return grid, geom, params, G0, build_linear_cache(grid, geom, params, 2, 8), b
+
+
+@pytest.mark.parametrize("species", [1, 2])
+@pytest.mark.parametrize("boundary", ["linked", "periodic"])
+def test_implicit_pr3_cuts_gmres_iterations_and_keeps_the_solution(
+    cyclone_world, boundary, species
+):
+    """``pr3-cm`` (Peaceman-Rachford between the Hermite line and the exact
+    z-local block) changes the iteration count, not the solution. At
+    dt = 1 (about 60x the explicit step of the ions, 3600x for v_th = 60
+    electrons) the diagonal needs 200+ iterations on ions and fails within
+    400 with kinetic electrons; pr3-cm converges in 17-19 and 94-114
+    (measured), and its true residual is at the GMRES tolerance."""
+
+    from gkx.solvers.linear.implicit import _implicit_gmres_solution
+
+    _grid, _geom, params, G0, cache, b = _pr3_line(cyclone_world, boundary, species)
+    tol = 1e-10 if _x64_enabled() else 1e-5
+    solved = {}
+    for prec in ("diag", "pr3-cm"):
+        _G, _s, size, dt_val, pre, matvec, _ = _build_implicit_operator(
+            G0, cache, params, 1.0, LinearTerms(), prec
+        )
+        solved[prec] = _implicit_gmres_solution(
+            b, cache=cache, params=params, terms=LinearTerms(), dt_val=dt_val,
+            size=size, matvec=matvec, precond_op=pre, implicit_tol=tol,
+            implicit_maxiter=400, implicit_iters=0, implicit_relax=0.7,
+            implicit_restart=20,
+        )  # fmt: skip
+    fast, slow = solved["pr3-cm"], solved["diag"]
+    assert bool(fast.converged)
+    assert int(fast.iterations) <= (25 if species == 1 else 130)
+    x = fast.x
+    residual = jnp.linalg.norm(b.reshape(-1) - matvec(x)) / jnp.linalg.norm(b)
+    assert float(residual) < 10 * tol
+    if species == 1:
+        assert int(slow.iterations) > 8 * int(fast.iterations)
+        scale = jnp.linalg.norm(slow.x)
+        assert float(jnp.linalg.norm(x - slow.x) / scale) < (
+            1e-8 if _x64_enabled() else 1e-3
+        )
+    else:
+        assert not bool(slow.converged)
+
+
+def test_implicit_pr3_run_jvp_matches_finite_differences(cyclone_world):
+    """The tangent of a ``pr3-cm`` implicit run matches a centred difference
+    and the tangent of the diagonal-preconditioned run: the factors carry
+    ``stop_gradient``, so the derivative never differentiates the
+    preconditioner. Reverse mode is not available on this route for any
+    preconditioner (GMRES is a ``while_loop``)."""
+
+    grid, geom, _params, G0, cache, b = _pr3_line(cyclone_world, "linked", 1)
+
+    def energy(tprim, prec):
+        params = LinearParams(tprim=tprim, kpar_scale=float(geom.gradpar()))
+        G, _ = integrate_linear(
+            b, grid, geom, params, dt=0.5, steps=2, cache=cache,
+            method="implicit", implicit_preconditioner=prec, implicit_tol=1e-10,
+        )  # fmt: skip
+        return jnp.sum(jnp.abs(G) ** 2)
+
+    t = jnp.asarray(2.5, dtype=jnp.real(G0).dtype)
+    tangents = {
+        p: float(
+            jax.jit(lambda u, p=p: jax.jvp(lambda v: energy(v, p), (u,), (1.0,))[1])(t)
+        )
+        for p in ("pr3-cm", "diag")
+    }
+    h = 1e-3 * t
+    fd = float((energy(t + h, "pr3-cm") - energy(t - h, "pr3-cm")) / (2 * h))
+    rtol = 1e-4 if _x64_enabled() else 1e-2
+    np.testing.assert_allclose(tangents["pr3-cm"], fd, rtol=rtol)
+    np.testing.assert_allclose(tangents["pr3-cm"], tangents["diag"], rtol=rtol)
+
+
 def test_implicit_preconditioner_linked_hermite_line_coarse_shape_and_finite(
     cyclone_world, only_terms
 ):

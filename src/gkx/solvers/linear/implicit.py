@@ -37,6 +37,10 @@ from gkx.operators.linear.params import (
 )
 from gkx.operators.linear.rhs import linear_rhs_cached
 from gkx.operators.linear.streaming import _scatter_unique_linked_modes
+from gkx.solvers.linear.preconditioner import (
+    PR3_PRECOND_NAMES,
+    pr3_implicit_preconditioner,
+)
 from gkx.terms.assembly import assemble_rhs_cached_with_fields, compute_fields_cached
 from gkx.terms.config import FieldState, TermConfig
 from gkx.terms.linear_terms import mu_energy
@@ -228,6 +232,7 @@ _IMPLICIT_PRECONDITIONER_ALIASES = {
         }
     ),
     "identity": frozenset({"identity", "none", "off"}),
+    "pr3_cm": PR3_PRECOND_NAMES,
 }
 
 
@@ -614,6 +619,14 @@ def _build_implicit_preconditioner_callable(
         return lambda x_flat: solver(x_flat.reshape(state.shape)).reshape(state.size)
     if canonical == "identity":
         return lambda x_flat: x_flat
+    if canonical == "pr3_cm":
+        return pr3_implicit_preconditioner(
+            state.G,
+            cache,
+            params,
+            linear_terms_to_term_config(state.terms),
+            state.dt_val,
+        )
     raise ValueError(f"Unknown canonical implicit_preconditioner '{canonical}'")
 
 
