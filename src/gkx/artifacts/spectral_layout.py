@@ -216,15 +216,25 @@ def write_netcdf_units(path: str | Path, dataset_class: Any) -> None:
         raise ValueError(f"{path}: no unit in NETCDF_UNITS for {sorted(missing)}")
 
 
-def _validate_netcdf_schema_version(root: Any) -> None:
-    raw = root.getncattr("schema_version") if "schema_version" in root.ncattrs() else 0
+def _validate_netcdf_schema_version(root: Any, *, required: bool = True) -> None:
+    """Refuse a GKX NetCDF file of another schema.
+
+    A restart file written by another gyrokinetic code carries no
+    ``schema_version``; only the GKX output reader requires the attribute.
+    """
+    if "schema_version" not in root.ncattrs():
+        if not required:
+            return
+        raise ValueError(
+            "the NetCDF file has no schema_version attribute (GKX 1.8.2 or "
+            "older wrote it): rerun the case with this GKX"
+        )
+    raw = root.getncattr("schema_version")
     if isinstance(raw, bool) or not isinstance(raw, (int, np.integer)):
         raise ValueError("NetCDF schema_version must be the integer 1")
-    version = int(raw)
-    if version not in (0, NETCDF_SCHEMA_VERSION):
+    if int(raw) != NETCDF_SCHEMA_VERSION:
         raise ValueError(
-            f"unsupported GKX NetCDF schema_version {version}; upgrade GKX or "
-            "migrate the artifact"
+            f"unsupported GKX NetCDF schema_version {int(raw)}; this GKX reads 1"
         )
 
 

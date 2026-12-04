@@ -1545,6 +1545,7 @@ def _write_synthetic_out_nc(path, *, nt=12, ns=2, nky=5, nkx=7):
     ky = np.linspace(0.0, 1.2, nky)
     kx = np.linspace(-1.5, 1.5, nkx)
     with netcdf4.Dataset(path, "w") as root:
+        root.setncattr("schema_version", 1)
         for name, size in (("time", nt), ("s", ns), ("ky", nky), ("kx", nkx)):
             root.createDimension(name, size)
         grids = root.createGroup("Grids")
@@ -1877,7 +1878,8 @@ def test_run_summary_figure_draws_every_panel_from_a_bundle(tmp_path):
     _write_synthetic_out_nc(tmp_path / "case.out.nc")
     _write_final_field_bundle(base)
     (tmp_path / "case.toml").write_text(
-        '[geometry]\nmodel = "vmec"\nvmec_file = "wout_demo.nc"\ntorflux = 0.64\n'
+        'schema_version = 1\n[geometry]\nmodel = "vmec"\nvmec_file = "wout_demo.nc"\n'
+        "torflux = 0.64\n"
         "[grid]\nNx = 8\nNy = 6\nNz = 4\n"
         "[run]\nNl = 2\nNm = 3\n",
         encoding="utf-8",

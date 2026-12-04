@@ -58,7 +58,8 @@ recursive = true
 # 129 -> 130: gkx.case_paths (deck-relative overrides, field-line length checks).
 # 130 -> 131: gkx/__main__.py so that python -m gkx runs the CLI.
 # 131 -> 132: operators/linear/open_boundary.py, characteristic streaming between open-line walls.
-baseline = 132
+# 132 -> 131: the gkx/api package (188-name root table) becomes the module gkx/api.py.
+baseline = 131
 target = 45
 
 [[topology_policy.counts]]
@@ -70,7 +71,7 @@ recursive = true
 # 29 -> 40: one test file per verification step of the plan's packages 1 and 2 (target raised by the owner).
 # 40 -> 41: test_open_boundary.py, exact-outflow checks of boundary = "open".
 # 41 -> 40: the open-boundary tests folded into test_operator_kernels.py.
-baseline = 41
+baseline = 40
 target = 40
 
 [[topology_policy.counts]]
@@ -149,7 +150,6 @@ description = "Catch runaway modules. This is a tripwire, not a design target: c
 default_max_lines = 1200
 public_facade_max_lines = 500
 public_facades = [
-  "api/__init__.py",
   "benchmarks.py",
   "linear.py",
   "nonlinear.py",
@@ -165,7 +165,8 @@ path = "config.py"
 # 1225 -> 1229: geometry.mirror_ratio and its load-time check.
 # 1229 -> 1241: grid.boundary validated; boundary = "open" refusals at load.
 # 1241 -> 1247: grid.open_wall and grid.sheath_lambda (linearised conducting sheath).
-baseline_lines = 1259
+# 1259 -> 1276: DECK_CHOICES, every enumerated deck option checked at load from one table; EndDampingReference removed.
+baseline_lines = 1276
 target_lines = 1200
 reason = "Each deck dataclass checks its own values at construction, so the load-time checks sit beside the fields they check."
 
@@ -343,7 +344,8 @@ recursive = true
 # 72574 -> 72577: state_sharding with diagnostics is refused.
 # 72008 -> 72038: mirror coefficient from the streaming derivative; Nyquist projection before the B^(1/2) factor.
 # 72607 -> 72201: deprecated run-runtime-* commands, --vmec/--vmex and gkx --plot FILE, R_over_L* aliases, removed-key table.
-baseline = 72201
+# 72201 -> 71678: GKX 1.x root names and their table, run_*_case helpers, end-damping migration, shift_solve_method, vmex boundary report, schema-0 readers, --estimate.
+baseline = 71678
 target = 45000
 
 [[line_budget_policy.counts]]
@@ -408,7 +410,8 @@ recursive = true
 # 65484 -> 65525: two real processes share one species-Hermite mesh and match the serial run.
 # 65525 -> 65576: chunk diagnostics split across two processes reach the host (real processes and in-process).
 # 65576 -> 65457: tests of the removed deprecated commands and aliases migrated to gkx run / gkx scan / gkx plot (and #611).
-baseline = 65457
+# 65457 -> 65070: tests of the removed root names, case helpers and end-damping migration; one parametrised deck-choices test.
+baseline = 65070
 target = 35000
 
 [[line_budget_policy.counts]]

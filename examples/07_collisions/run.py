@@ -34,6 +34,7 @@ import matplotlib.pyplot as plt
 import numpy as np
 
 import gkx
+from gkx.artifacts.plotting import set_plot_style
 
 CASE = Path(__file__).with_name("case.toml")
 OUTPUT = Path("outputs/07_collisions")
@@ -83,7 +84,7 @@ OUTPUT.mkdir(parents=True, exist_ok=True)
 summary = {"ky": case.run.ky, "default": default.summary(), "rows": rows}
 (OUTPUT / "summary.json").write_text(json.dumps(summary, indent=2) + "\n")
 
-gkx.set_plot_style()
+set_plot_style()
 fig, ax = plt.subplots(figsize=(7.5, 3.8))
 height = 0.8 / len(NU)
 for i, nu in enumerate(NU):

@@ -29,6 +29,7 @@ import matplotlib.pyplot as plt
 import numpy as np
 
 import gkx
+from gkx.artifacts.plotting import set_plot_style
 
 CASE = Path(__file__).with_name("case.toml")
 VMEC_INPUT = Path(__file__).parents[1] / "vmec" / "input.NuhrenbergZille_1988_QHS"
@@ -91,7 +92,7 @@ summary = {
 }
 (OUTPUT / "summary.json").write_text(json.dumps(summary, indent=2) + "\n")
 
-gkx.set_plot_style()
+set_plot_style()
 fig, (ax_gamma, ax_mode, ax_qa) = plt.subplots(1, 3, figsize=(13.5, 3.6))
 ax_gamma.plot(scan.ky, scan.gamma, "o-", label=r"$\gamma$")
 ax_gamma.plot(scan.ky, scan.omega, "s--", label=r"$\omega$")

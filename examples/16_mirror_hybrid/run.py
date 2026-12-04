@@ -38,6 +38,7 @@ from vmex.mirror import (  # noqa: E402
 )
 
 import gkx  # noqa: E402
+from gkx.artifacts.plotting import set_plot_style  # noqa: E402
 from gkx.geometry import from_vmex_mirror, write_geometry_netcdf  # noqa: E402
 
 CASE = Path(__file__).with_name("case.toml")
@@ -101,7 +102,7 @@ summary = {
     "omega": np.asarray(scan.omega).tolist(),
 }
 (OUTPUT / "summary.json").write_text(json.dumps(summary, indent=2) + "\n")
-gkx.set_plot_style()
+set_plot_style()
 fig, (ax_b, ax_g) = plt.subplots(1, 2, figsize=(8.6, 3.2))
 z = np.asarray(line.theta)
 ax_b.plot(z, bmag / bmag.min(), "k", label=r"$|B|/B_{min}$")

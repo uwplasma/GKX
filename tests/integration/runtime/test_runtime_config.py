@@ -79,7 +79,6 @@ def test_runtime_defaults_match_reference_contract() -> None:
             "normalization.diagnostic_norm": "rho_star",
             "normalization.flux_scale": 1.0,
             "collisions.p_hyper_m": None,
-            "collisions.damp_ends_amp": None,
             "collisions.damp_ends_widthfrac": 0.125,
             "parallel.strategy": "serial",
             "parallel.axis": "ky",
@@ -108,7 +107,7 @@ def test_load_runtime_from_toml_handles_path_and_species_edge_cases(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setenv("GKX_TEST_ROOT", str(tmp_path))
-    toml = """
+    toml = """schema_version = 1
 species = []
 
 [geometry]
@@ -117,7 +116,7 @@ vmec_file = "$GKX_TEST_ROOT/vmec.nc"
 geometry_file = "$GKX_TEST_MISSING/geom.nc"
 
 [quasilinear]
-channels = "em"
+channels = " ES "
 output_path = "$GKX_TEST_ROOT/ql"
 
 [output]
@@ -137,32 +136,26 @@ axis = " KY "
     assert cfg.species[0].name == "ion"
     assert cfg.geometry.vmec_file == str((tmp_path / "vmec.nc").resolve())
     assert cfg.geometry.geometry_file == "$GKX_TEST_MISSING/geom.nc"
-    assert cfg.quasilinear.channels == ("em",)
+    assert cfg.quasilinear.channels == ("es",)
     assert cfg.quasilinear.output_path == str((tmp_path / "ql").resolve())
     assert cfg.output.restart_to_file == "$GKX_TEST_MISSING/restart.nc"
     assert cfg.parallel.strategy == "serial"
     assert cfg.parallel.axis == "ky"
 
 
-def test_runtime_toml_schema_accepts_v1_and_legacy_but_rejects_other_versions(
-    tmp_path: Path,
-) -> None:
+def test_runtime_toml_schema_is_required_and_only_v1_is_read(tmp_path: Path) -> None:
     path = tmp_path / "case.toml"
     path.write_text("schema_version = 1\n[physics]\n", encoding="utf-8")
     _cfg, raw = load_runtime_from_toml(path)
     assert raw["schema_version"] == 1
 
     path.write_text("[physics]\n", encoding="utf-8")
-    _cfg, raw = load_runtime_from_toml(path)
-    assert "schema_version" not in raw
-
-    for invalid in ('"1"', "true"):
-        path.write_text(f"schema_version = {invalid}\n", encoding="utf-8")
-        with pytest.raises(ValueError, match="must be the integer 1"):
-            load_runtime_from_toml(path)
-    path.write_text("schema_version = 2\n", encoding="utf-8")
-    with pytest.raises(ValueError, match="unsupported GKX TOML schema_version 2"):
+    with pytest.raises(ValueError, match="no schema_version: add schema_version = 1"):
         load_runtime_from_toml(path)
+    for invalid in ('"1"', "true", "2"):
+        path.write_text(f"schema_version = {invalid}\n", encoding="utf-8")
+        with pytest.raises(ValueError, match="unsupported GKX TOML schema_version"):
+            load_runtime_from_toml(path)
 
 
 def test_runtime_toml_refuses_removed_keys_naming_the_replacement(
@@ -337,7 +330,7 @@ def test_shipped_decks_pass_geometry_checks(path: Path) -> None:
 def test_load_runtime_from_toml_rejects_single_species_table(tmp_path: Path) -> None:
     path = tmp_path / "runtime_bad_species.toml"
     path.write_text(
-        """
+        """schema_version = 1
 [species]
 name = "ion"
 """,
@@ -406,7 +399,8 @@ kinetic = true
         for name, charge, mass in (("ion", 1.0, 1.0), ("electron", -1.0, 0.00027248))
     )
     toml = (
-        species
+        "schema_version = 1\n"
+        + species
         + """
 [grid]
 Nx = 1
@@ -711,7 +705,7 @@ def test_output_warm_start_is_opt_in_and_round_trips(tmp_path: Path) -> None:
     assert RuntimeConfig().to_dict()["output"]["warm_start"] is False
 
     path = tmp_path / "warm_on.toml"
-    path.write_text("[output]\nwarm_start = true\n", encoding="utf-8")
+    path.write_text("schema_version = 1\n[output]\nwarm_start = true\n")
     cfg, _data = load_runtime_from_toml(path)
 
     assert cfg.output.warm_start is True
@@ -878,30 +872,29 @@ def test_stellarator_upper_estimate_note_and_cheaper_box() -> None:
     )
 
 
-def test_estimate_flag_short_circuits_before_any_output(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+def test_estimate_command_passes_tier_torflux_and_deck(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], tmp_path
 ) -> None:
-    calls: list[tuple[Path, str | None, str]] = []
+    import sys
 
-    def _fake_print(
-        wout_path: Path, config_arg: str | None, *, target_error: str
-    ) -> None:
-        calls.append((wout_path, config_arg, target_error))
+    from gkx.cli import main
 
-    monkeypatch.setattr(runtime_wout, "_print_resolution_estimate", _fake_print)
+    calls: list[tuple[str, dict]] = []
+    monkeypatch.setattr(
+        runtime_wout,
+        "estimate_resolution",
+        lambda path, **kwargs: calls.append((path, kwargs)) or {},
+    )
+    monkeypatch.setattr(runtime_wout, "format_estimate_table", lambda _est: "TABLE")
     monkeypatch.chdir(tmp_path)
-    with pytest.raises(SystemExit) as excinfo:
-        runtime_wout.wout_shorthand_args("wout_case.nc", None, ["--estimate=preview"])
-    assert excinfo.value.code == 0
-    assert calls and calls[0][2] == "preview"
-    assert list(tmp_path.iterdir()) == []  # no resolved deck, no output dir
-
-
-def test_estimate_flag_defaults_to_standard() -> None:
-    args = ["--out", "x", "--estimate", "--progress"]
-    assert runtime_wout._pop_estimate_flag(args) == "standard"
-    assert args == ["--out", "x", "--progress"]
-    assert runtime_wout._pop_estimate_flag(args) is None
+    argv = ["gkx", "estimate", "w.nc", "--tier", "preview", "--config", "d.toml"]
+    monkeypatch.setattr(sys, "argv", argv)
+    assert main() == 0
+    assert calls == [
+        ("w.nc", {"torflux": None, "target_error": "preview", "deck_path": "d.toml"})
+    ]
+    assert "TABLE" in capsys.readouterr().out
+    assert list(tmp_path.iterdir()) == []  # advisory: nothing written
 
 
 def _electron_ion_case(**changes) -> RuntimeConfig:
@@ -1025,38 +1018,6 @@ def test_cfl_prefactors_follow_the_stepper_and_fall_with_the_moment_count() -> N
     assert rk4[3] == pytest.approx(rk4[1] * 1.73 / 2.1)
     assert "retired" in str(gkx_config.method_error("Euler", ("rk2",)))
     assert "must be one of" in str(gkx_config.method_error("nope", ("rk2",)))
-
-
-@pytest.mark.parametrize(
-    "changes",
-    [
-        dict(source=""),
-        dict(sha256="A" * 64),
-        dict(route="adaptive"),
-        dict(scale_by_dt="yes"),
-        dict(amplitude=-1.0),
-        dict(dt_input=0.0),
-        dict(route="timestep_free", dt_step=0.5),
-        dict(amplitude=1.0e308, dt_input=1.0e-10),
-    ],
-)
-def test_end_damping_reference_validates_its_provenance(changes) -> None:
-    ok = dict(
-        source="ref",
-        sha256="0" * 64,
-        route="fixed_linear",
-        amplitude=1.0,
-        dt_input=0.5,
-        dt_step=0.25,
-        scale_by_dt=True,
-    )
-    assert gkx_config.EndDampingReference(**ok).rate == pytest.approx(8.0)
-    with pytest.raises(ValueError):
-        gkx_config.EndDampingReference(**{**ok, **changes})
-    free = gkx_config.EndDampingReference(
-        **{**ok, "route": "timestep_free", "dt_step": 0.0}
-    )
-    assert free.rate == pytest.approx(2.0)
 
 
 def test_case_validation_collects_every_disagreement() -> None:
@@ -1633,7 +1594,8 @@ def _vmec_deck(tmp_path, grid_extra="", geometry_extra="npol = 1.0"):
     deck = tmp_path / "deck" / "case.toml"
     deck.parent.mkdir(parents=True, exist_ok=True)
     deck.write_text(
-        f'[grid]\n{grid_extra}\n[geometry]\nmodel = "vmec"\nvmec_file = "w.nc"\n'
+        f'schema_version = 1\n[grid]\n{grid_extra}\n[geometry]\nmodel = "vmec"\n'
+        'vmec_file = "w.nc"\n'
         f"torflux = 0.5\n{geometry_extra}\n"
     )
     return deck
@@ -1797,3 +1759,21 @@ def test_deck_run_block_is_the_default_and_explicit_arguments_win(
     with pytest.raises(_Stop):
         gkx.solve(bare)
     assert (seen["ky_target"], seen["Nl"], seen["Nm"]) == (0.3, 4, 8)
+
+
+@pytest.mark.parametrize("option", sorted(gkx_config.DECK_CHOICES), ids=".".join)
+def test_every_enumerated_deck_option_is_checked_at_load(tmp_path, option) -> None:
+    from gkx.workflows.runtime.toml import load_runtime_from_toml
+
+    section, key = option
+    choices, _ = gkx_config.DECK_CHOICES[option]
+    deck = tmp_path / "case.toml"
+    value = next(c for c in choices if c)
+    deck.write_text(f'schema_version = 1\n[{section}]\n{key} = " {value.upper()} "\n')
+    _, data = load_runtime_from_toml(deck)
+    assert data[section][key] == value
+    deck.write_text(f'schema_version = 1\n[{section}]\n{key} = "bogus"\n')
+    with pytest.raises(
+        ValueError, match=rf"\[{section}\] {key} = 'bogus' is not one of"
+    ):
+        load_runtime_from_toml(deck)

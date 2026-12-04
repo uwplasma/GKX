@@ -457,7 +457,6 @@ from scripts.checks.check_package_architecture_manifest import (
 ROOT = REPO_ROOT
 LARGE_MODULE_DIRECT_ROW_MIN_SOURCE_LINES = 2_000
 PUBLIC_PACKAGE_API_INIT_EXCEPTIONS = {
-    "gkx.api",
     "gkx.geometry",
     "gkx.operators",
     "gkx.operators.linear",
@@ -1086,11 +1085,9 @@ COMPARISON_ALLOWED_SOURCE_PREFIXES: tuple[Path, ...] = (
 def test_readme_python_quickstart_imports_exist() -> None:
     """Keep the concise README example on the installed public import surface."""
 
-    from gkx import (
-        CycloneBaseCase,
-        LinearParams,
-        integrate_linear_from_config,
-    )
+    from gkx.config import CycloneBaseCase
+    from gkx.operators.linear.params import LinearParams
+    from gkx.solvers.time_runners import integrate_linear_from_config
     from gkx.core_grid import build_spectral_grid
     from gkx.geometry import SAlphaGeometry
 
@@ -1110,7 +1107,7 @@ def _deck_defaults() -> dict[str, dict[str, object]]:
     import dataclasses
     import inspect
 
-    from gkx.config import EndDampingReference, RuntimeConfig
+    from gkx.config import RuntimeConfig
     from gkx.workflows.linear import run_runtime_linear
     from gkx.workflows.runtime import toml as deck_loader
     from gkx.workflows.runtime.commands import RUNTIME_CASE_FIT_KEYS
@@ -1121,8 +1118,6 @@ def _deck_defaults() -> dict[str, dict[str, object]]:
         if field.name == "source_dir":  # the deck's directory, set by the loader
             continue
         table = cfg.species[0] if field.name == "species" else getattr(cfg, field.name)
-        if table is None:
-            table = EndDampingReference
         tables[field.name] = {
             f.name: getattr(table, f.name, None) for f in dataclasses.fields(table)
         }
@@ -1197,13 +1192,12 @@ def test_reference_decks_set_every_key_at_its_default(deck: Path) -> None:
             unset.setdefault((section, entry), set()).add(found[1])
         elif found := re.match(r"(\w+) = .*# case:", line):
             cased.add((section, entry, found[1]))
-    legacy = {"damp_ends_amp", "damp_ends_scale_by_dt"}
     for name in set(data) - {"schema_version"}:
         for index, table in enumerate(
             data[name] if name == "species" else [data[name]]
         ):
             known = defaults[name]
-            assert set(table) | unset.get((name, index), set()) == set(known) - legacy
+            assert set(table) | unset.get((name, index), set()) == set(known)
             if name in ("run", "fit"):
                 continue
             for key, value in table.items():

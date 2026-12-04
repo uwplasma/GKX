@@ -28,6 +28,7 @@ import matplotlib.pyplot as plt
 import numpy as np
 
 import gkx
+from gkx.artifacts.plotting import set_plot_style
 from gkx.diagnostics.modes import zonal_response
 from gkx.geometry import ensure_flux_tube_geometry_data
 from gkx.runtime import build_runtime_geometry
@@ -102,7 +103,7 @@ summary = {
 }
 (OUTPUT / "summary.json").write_text(json.dumps(summary, indent=2) + "\n")
 
-gkx.set_plot_style()
+set_plot_style()
 fig, (ax_free, ax_coll) = plt.subplots(1, 2, figsize=(10.0, 3.8))
 ax_free.plot(t, collisionless, label="collisionless")
 ax_free.axhline(formula, color="tab:red", linestyle=":", label="Rosenbluth-Hinton")

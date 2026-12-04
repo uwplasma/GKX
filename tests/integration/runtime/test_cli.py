@@ -679,6 +679,7 @@ def _write_grouped_out_nc(path: Path, *, code: str = "gkx", nt: int = 6) -> Path
         for name, size in (("time", nt), ("s", ns), ("ky", nky), ("kx", nkx)):
             root.createDimension(name, size)
         if code == "gkx":
+            root.setncattr("schema_version", 1)
             info = root.createVariable("code_info", "i4", ())
             info[:] = np.int32(1)
             info.setncattr("value", "gkx")

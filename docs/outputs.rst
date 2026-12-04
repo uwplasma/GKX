@@ -115,11 +115,8 @@ When the nonlinear output target ends in ``.out.nc`` (recommended) or another
 This is the format for nonlinear parity, restart, and external
 post-processing.
 
-Each file carries the root attribute ``schema_version = 1``. Readers accept
-files without the attribute (as written by GKX 1.8.2) as legacy schema 0 and
-refuse any other version with an upgrade/migration error. Schema 0 and 1 share
-the same groups, variables, dimensions, dtypes, complex ``ri`` convention,
-dealiased axes, and restart transpose.
+Each file carries the root attribute ``schema_version = 1``; readers refuse a
+file without it or with another version.
 
 The equilibrium shorthand ``gkx wout_XXX.nc`` writes this bundle by default:
 a nonlinear run groups its artifacts under ``./<wout-stem>/`` with

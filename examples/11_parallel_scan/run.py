@@ -18,6 +18,7 @@ from pathlib import Path
 import numpy as np
 
 import gkx
+from gkx.artifacts.plotting import set_plot_style
 
 CASE = Path(__file__).with_name("case.toml")
 OUTPUT = Path("outputs/11_parallel_scan")
@@ -52,7 +53,7 @@ summary = {
     "identical_to_serial": identical,
 }
 (OUTPUT / "summary.json").write_text(json.dumps(summary, indent=2, default=str) + "\n")
-gkx.set_plot_style()
+set_plot_style()
 fig, _ = gkx.plot(parallel)
 fig.savefig(OUTPUT / "parallel_scan.png", dpi=150)
 print(f"wrote {OUTPUT}/summary.json and {OUTPUT}/parallel_scan.png")

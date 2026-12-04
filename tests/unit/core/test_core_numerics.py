@@ -57,7 +57,7 @@ from gkx.workflows.runtime.results import (
     RuntimeNonlinearResult,
 )
 from gkx.diagnostics.modes import ModeSelection
-from gkx.api.prepared import PreparedSimulation, prepare_simulation
+from gkx.api import PreparedSimulation, prepare_simulation
 import jax
 from gkx.core_ky_layout import (
     FULL,
@@ -352,100 +352,40 @@ def test_normalization_and_benchmark_public_contracts() -> None:
     assert benchmarks.ETG_KRYLOV_DEFAULT.omega_sign == -1
 
 
-def test_public_api_facades_and_lazy_import_contracts() -> None:
+def test_public_api_is_the_designed_surface_and_imports_lazily() -> None:
     import subprocess
     import sys
 
     import gkx
-    import gkx.api as public_api
+    from gkx.api import prepare_simulation
+    from gkx.workflows.runtime.results import plot as plot_owner
     from support.paths import REPO_ROOT
 
-    promoted = [
-        "load",
-        "solve",
-        "scan",
-        "plot",
-        "prepare",
-        "PreparedSimulation",
-        "Case",
-        "LinearResult",
-        "NonlinearResult",
-        "ScanResult",
-        "flux_tube_geometry_from_mapping",
-        "solver_objective_vector_from_geometry",
-        "solver_linear_operator_matrix_from_geometry",
-        "solver_scalar_objective_from_vector",
-        "VMEXTransportObjectiveConfig",
-    ]
-    assert public_api.__all__ == promoted
-    assert gkx.__all__ == ["__version__", *promoted]
-    # 353, not 352: PreparedSimulation joins the advertised names, and every
-    # advertised name is also a lazy target -- the registry is the loading
-    # mechanism for the whole surface, not only the compatibility tail.
-    # 349: evicting the parity and sensitivity report builders to
-    # scripts/campaigns removed their four advertised names from the registry.
-    # 260: ARCH-A contraction 1 deleted the report, gate and prototype modules
-    # 86 compatibility names pointed at.
-    # 189: ARCH-C moved the gate, window and calibration report modules to
-    # scripts/checks/_gates, removing their 28 compatibility names.
-    assert len(public_api._EXPORT_TARGETS) == 188
-    assert len(public_api.__all__) == len(set(public_api.__all__))
-    assert set(gkx.__all__) <= set(dir(gkx))
-    # Laziness itself is asserted in the fresh interpreters below, not here:
-    # `__getattr__` caches every name it resolves into the module namespace, so
-    # in this process `dir(gkx)` reports which earlier tests happened to touch
-    # which attribute -- `tests/release` alone imports `LinearParams` off the
-    # root package. What is order-independent here is that the compatibility
-    # names load through the registry without being advertised.
-    assert "LinearParams" in public_api._EXPORT_TARGETS
+    surface = ["load", "solve", "scan", "prepare", "plot", "Case", "LinearResult"]
+    surface += ["NonlinearResult", "ScanResult", "PreparedSimulation"]
+    assert gkx.__all__ == ["__version__", *surface]
+    assert set(gkx._PUBLIC) == set(surface)
     wildcard: dict[str, object] = {}
     exec("from gkx import *", wildcard)
     assert set(wildcard) - {"__builtins__"} == set(gkx.__all__)
-    from gkx.workflows.runtime.results import plot as plot_owner
-
-    assert gkx.plot is public_api.plot is plot_owner
-    assert gkx.prepare is public_api.prepare
-    assert gkx.ExplicitTimeConfig.__name__ == "ExplicitTimeConfig"
-    assert callable(gkx.integrate_nonlinear_explicit_diagnostics)
-    for legacy in (
-        "GridConfig",
+    assert gkx.plot is plot_owner and gkx.prepare is prepare_simulation
+    for removed in (
         "LinearParams",
-        "integrate_nonlinear",
-        "batch_map",
-        "ModeSelection",
-        "growth_fit_figure",
-        "VMEXGKXTransportObjective",
+        "KrylovConfig",
+        "run_linear_case",
+        "set_plot_style",
     ):
-        assert legacy not in gkx.__all__
-        assert getattr(gkx, legacy) is getattr(public_api, legacy)
-    assert "LinearExplicitTimeConfig" not in gkx.__all__
-    assert "integrate_nonlinear_diagnostics" not in gkx.__all__
+        with pytest.raises(AttributeError, match=removed):
+            getattr(gkx, removed)
 
-    root_script = f"""
+    script = f"""
 import sys
 sys.path.insert(0, {str(REPO_ROOT / "src")!r})
 import gkx
-resolved = sorted(set(vars(gkx)) & set(gkx._EXPORT_TARGETS))
-assert resolved == [], resolved
-assert len(gkx.__all__) == 16
-assert set(gkx.__all__) == {{'__version__', 'Case', 'LinearResult', 'NonlinearResult', 'ScanResult', 'load', 'solve', 'scan', 'plot', 'prepare', 'PreparedSimulation', 'flux_tube_geometry_from_mapping', 'solver_objective_vector_from_geometry', 'solver_linear_operator_matrix_from_geometry', 'solver_scalar_objective_from_vector', 'VMEXTransportObjectiveConfig'}}
-assert "numpy" not in sys.modules
-assert "jax" not in sys.modules
+assert not set(vars(gkx)) & set(gkx._PUBLIC)
+assert "numpy" not in sys.modules and "jax" not in sys.modules
 """
-    subprocess.run([sys.executable, "-S", "-c", root_script], check=True)
-
-    api_script = f"""
-import sys
-sys.path.insert(0, {str(REPO_ROOT / "src")!r})
-import gkx.api as api
-resolved = sorted(set(vars(api)) & set(api._EXPORT_TARGETS))
-assert resolved == [], resolved
-assert "numpy" not in sys.modules
-assert "jax" not in sys.modules
-assert "LinearParams" not in api.__all__
-assert "LinearParams" in api._EXPORT_TARGETS
-"""
-    subprocess.run([sys.executable, "-S", "-c", api_script], check=True)
+    subprocess.run([sys.executable, "-S", "-c", script], check=True)
 
 
 def test_gkx3_product_contracts_preserve_identity_immutability_and_arrays() -> None:
@@ -509,7 +449,7 @@ def test_gkx3_workflow_contracts_delegate_to_existing_owners(
     from gkx.config import Case
 
     path = tmp_path / "case.toml"
-    path.write_text('[geometry]\ngeometry_file = "relative.eik"\n', encoding="utf-8")
+    path.write_text('schema_version = 1\n[geometry]\ngeometry_file = "relative.eik"\n')
     case = gkx.load(path)
     assert isinstance(case, Case)
     assert case.geometry.geometry_file == str(tmp_path / "relative.eik")
@@ -534,7 +474,7 @@ def test_gkx3_workflow_contracts_delegate_to_existing_owners(
     patch_runtime(monkeypatch, "run_runtime_linear", fake_linear)
     patch_runtime(monkeypatch, "run_runtime_nonlinear", fake_nonlinear)
     # The public wrapper delegates preparation without owning numerics.
-    from gkx.api.prepared import prepare_simulation
+    from gkx.api import prepare_simulation
 
     assert gkx.prepare is prepare_simulation
     assert "runtime.prepare" in inspect.getsource(prepare_simulation).replace(

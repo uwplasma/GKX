@@ -6,6 +6,8 @@
 # same geometric coefficients. Set GX_PARITY_REF_DIR to the directory holding
 # the reference outputs before running.
 
+schema_version = 1
+
 [[species]]
 name = "ion"
 charge = 1.0

@@ -6,6 +6,8 @@
 # same geometric coefficients. Set GX_PARITY_REF_DIR to the directory holding
 # the reference outputs before running.
 
+schema_version = 1
+
 [[species]]
 name = "ion"
 charge = 1.0
@@ -68,15 +70,6 @@ p_hyper = 4.0
 hypercollisions_const = 0.0
 hypercollisions_kz = 1.0
 damp_ends_widthfrac = 0.125
-
-[damping_reference]
-source = "tools/comparison/fixtures/parity/cyclone_salpha_itg.toml"
-sha256 = "e828bd40f56d63de4c89e8be2a4f11268357ac466034c96087ab1186f93042e6"
-route = "fixed_linear"
-amplitude = 0.1
-dt_input = 0.002
-dt_step = 0.002
-scale_by_dt = false
 
 [normalization]
 contract = "cyclone"

@@ -963,7 +963,7 @@ def load_netcdf_restart_state(
         raise ImportError("netCDF4 is required to load NetCDF restart files") from exc
 
     with Dataset(Path(path), "r") as root:
-        _validate_netcdf_schema_version(root)
+        _validate_netcdf_schema_version(root, required=False)
         if "G" not in root.variables:
             raise ValueError(f"restart file {path} does not contain variable 'G'")
         g_var = root.variables["G"]

@@ -36,6 +36,7 @@ from numpy.polynomial.hermite_e import hermegauss
 from scipy.special import erf
 
 import gkx
+from gkx.artifacts.plotting import set_plot_style
 
 CASE = Path(__file__).with_name("case.toml")
 SHEATH = Path(__file__).with_name("sheath.toml")
@@ -100,7 +101,7 @@ summary = {
 }
 (OUTPUT / "summary.json").write_text(json.dumps(summary, indent=2) + "\n")
 
-gkx.set_plot_style()
+set_plot_style()
 fig, (ax_n, ax_z, ax_w) = plt.subplots(1, 3, figsize=(13.0, 3.4))
 ax_n.plot(t, formula, "k-", lw=2.5, alpha=0.35, label="free streaming (exact)")
 ax_n.plot(t, free, "tab:blue", label=r"GKX, $T_i/T_e = 100$")

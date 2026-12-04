@@ -24,6 +24,7 @@ from pathlib import Path
 import numpy as np
 
 import gkx
+from gkx.artifacts.plotting import set_plot_style
 
 CASE = Path(__file__).with_name("case.toml")
 CASE_KBM = Path(__file__).with_name("case_full.toml")
@@ -69,7 +70,7 @@ summary = {
     },
 }
 (OUTPUT / "summary.json").write_text(json.dumps(summary, indent=2) + "\n")
-gkx.set_plot_style()
+set_plot_style()
 fig, _ = gkx.plot(result)
 fig.savefig(OUTPUT / "electromagnetic.png", dpi=150)
 print(f"wrote {OUTPUT}/summary.json and {OUTPUT}/electromagnetic.png")

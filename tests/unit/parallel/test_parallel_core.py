@@ -56,10 +56,8 @@ def test_parallel_public_api_exports_are_stable() -> None:
         "parallel_identity_report",
     )
 
-    assert set(public_names).isdisjoint(gkx.__all__)
     assert set(public_names) <= set(parallel.__all__)
-    for name in public_names:
-        assert getattr(gkx, name) is getattr(parallel, name)
+    assert not any(hasattr(gkx, name) for name in public_names)
 
 
 def test_parallel_lazy_registry_matches_owner_exports() -> None:
@@ -411,25 +409,6 @@ def test_independent_ensemble_provenance_gate_rejects_empty_and_bad_workloads() 
             [1.0],
             workload="independent_ky_scan",
         )
-
-
-def test_independent_map_identity_helpers_are_exported_at_package_top_level() -> None:
-    import gkx as sgk
-
-    assert (
-        sgk.IndependentEnsembleProvenanceReport
-        is parallel.IndependentEnsembleProvenanceReport
-    )
-    assert sgk.IndependentMapExecutionError is parallel.IndependentMapExecutionError
-    assert sgk.IndependentWorkerMetadata is parallel.IndependentWorkerMetadata
-    assert (
-        sgk.independent_ensemble_provenance_gate
-        is parallel.independent_ensemble_provenance_gate
-    )
-    assert sgk.independent_worker_metadata is parallel.independent_worker_metadata
-    assert (
-        sgk.independent_map_identity_report is parallel.independent_map_identity_report
-    )
 
 
 def test_independent_map_parallel_failures_include_worker_metadata() -> None:

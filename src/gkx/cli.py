@@ -78,6 +78,8 @@ def default_demo_toml_text() -> str:
     return f"""# Reproducer for the no-input `gkx` demo.
 # Run with: gkx gkx_default_linear.toml --progress
 
+schema_version = 1
+
 [[species]]
 name = "ion"
 charge = 1.0
@@ -416,7 +418,10 @@ def _cmd_estimate(args: argparse.Namespace) -> int:
     )
 
     estimate = estimate_resolution(
-        args.equilibrium, torflux=args.torflux, target_error=args.tier
+        args.equilibrium,
+        torflux=args.torflux,
+        target_error=args.tier,
+        deck_path=args.config,
     )
     print(f"equilibrium: {args.equilibrium}")
     print(format_estimate_table(estimate))
@@ -480,6 +485,9 @@ def _add_product_parsers(sub: argparse._SubParsersAction) -> None:
         default="standard",
     )
     estimate.add_argument("--torflux", type=float, default=None)
+    estimate.add_argument(
+        "--config", default=None, help="deck whose settings the estimate starts from"
+    )
     estimate.set_defaults(func=_cmd_estimate)
 
     inspect_p = sub.add_parser(
@@ -567,8 +575,7 @@ def build_parser() -> argparse.ArgumentParser:
         epilog=(
             "Run without arguments for the self-contained linear demo. "
             "Run a VMEC/VMEX equilibrium with: %(prog)s wout_XXX.nc [deck.toml] "
-            "[--linear]; add --estimate to print the minimum-grid estimate and "
-            "exit without running. "
+            "[--linear]. "
             "Plot a saved result with: %(prog)s plot OUTPUT_FILE [--out FIGURE.png]."
         ),
     )

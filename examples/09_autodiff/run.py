@@ -25,7 +25,14 @@ import jax.numpy as jnp
 import matplotlib.pyplot as plt
 import numpy as np
 
-import gkx
+from gkx.artifacts.plotting import set_plot_style
+from gkx.config import CycloneBaseCase, GridConfig
+from gkx.core_grid import build_spectral_grid
+from gkx.geometry import SAlphaGeometry
+from gkx.objectives.autodiff_validation import covariance_diagnostics
+from gkx.operators.linear.cache_builder import build_linear_cache
+from gkx.operators.linear.params import LinearParams, Species, build_linear_params
+from gkx.solvers.linear.integrators import integrate_linear
 
 OUTPUT = Path("outputs/09_autodiff")
 STEPS = 120  # forward-integration steps per observable evaluation
@@ -37,17 +44,17 @@ GUESS = np.array([1.6, 1.1])  # starting guess for the inverse solve
 GN_STEPS = 18  # Gauss-Newton iterations
 DAMPING = 3.0e-3  # Levenberg damping of the Gauss-Newton step
 
-config = gkx.CycloneBaseCase(grid=gkx.GridConfig(Nx=1, Ny=8, Nz=32, Lx=6.28, Ly=6.28))
-grid = gkx.build_spectral_grid(config.grid)
-geometry = gkx.SAlphaGeometry.from_config(config.geometry)
+config = CycloneBaseCase(grid=GridConfig(Nx=1, Ny=8, Nz=32, Lx=6.28, Ly=6.28))
+grid = build_spectral_grid(config.grid)
+geometry = SAlphaGeometry.from_config(config.geometry)
 NL, NM = 2, 2
 initial = jnp.zeros((NL, NM, grid.ky.size, grid.kx.size, grid.z.size), jnp.complex64)
 for index in KY_INDICES:
     initial = initial.at[0, 0, index, 0, :].set(1.0e-3)
-cache = gkx.build_linear_cache(
+cache = build_linear_cache(
     grid,
     geometry,
-    gkx.build_linear_params([gkx.Species(1.0, 1.0, 1.0, 1.0, 2.0, 0.8)], tau_e=1.0),
+    build_linear_params([Species(1.0, 1.0, 1.0, 1.0, 2.0, 0.8)], tau_e=1.0),
     NL,
     NM,
 )
@@ -58,7 +65,7 @@ window = slice(STEPS // 2, None)  # fit gamma and omega over the second half
 def observables(gradients):
     """(gamma, omega) of both modes, as a differentiable function of the gradients."""
 
-    parameters = gkx.LinearParams(
+    parameters = LinearParams(
         charge_sign=jnp.asarray([1.0]),
         density=jnp.asarray([1.0]),
         mass=jnp.asarray([1.0]),
@@ -70,7 +77,7 @@ def observables(gradients):
         fprim=jnp.asarray([gradients[1]]),
         tau_e=1.0,
     )
-    _, phi = gkx.integrate_linear(
+    _, phi = integrate_linear(
         initial, grid, geometry, parameters, dt=DT, steps=STEPS, cache=cache
     )
     t = time[window] - jnp.mean(time[window])
@@ -130,7 +137,7 @@ for _ in range(GN_STEPS):
     else:
         break
 residual = values(gradients) - target
-uq = gkx.covariance_diagnostics(jac_ad, residual, regularization=1.0e-9)
+uq = covariance_diagnostics(jac_ad, residual, regularization=1.0e-9)
 print(f"planted   a/L_Ti = {TRUE[0]:.4f}, a/L_n = {TRUE[1]:.4f}")
 print(f"guess     a/L_Ti = {GUESS[0]:.4f}, a/L_n = {GUESS[1]:.4f}")
 print(
@@ -162,7 +169,7 @@ summary = {
 }
 (OUTPUT / "summary.json").write_text(json.dumps(summary, indent=2) + "\n")
 
-gkx.set_plot_style()
+set_plot_style()
 path = np.asarray(path)
 fig, axes = plt.subplots(2, 2, figsize=(11.0, 7.0))
 axes[0, 0].semilogy(np.maximum(losses, 1.0e-16), "o-")

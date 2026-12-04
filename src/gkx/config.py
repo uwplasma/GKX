@@ -37,6 +37,82 @@ RETIRED_METHODS = {
 }
 
 
+def _one_of(words: str, sep: str | None = None) -> tuple[tuple[str, ...], str | None]:
+    """Accepted values, space separated (``''`` is the empty string)."""
+
+    return tuple("" if w == "''" else w for w in words.split()), sep
+
+
+_METHODS = _one_of(
+    "auto rk2 rk3 rk4 rk4-pi sspx3 imex imex2 imex-ars3 imex-ark3 implicit "
+    "lawson-rk3 lawson-rk4 lawson-rk4-pi"
+)
+_LAGUERRE = _one_of("grid spectral fast spectral_fast spectral-fast")
+
+#: Every enumerated deck option -> (accepted values, separator). The loader
+#: strips and lower-cases each value present in a deck (and, with a separator,
+#: writes "-"/"_" as that separator, as the option's consumer does), stores the
+#: normalized value and refuses anything not listed, before any section is
+#: built. Where an option has several consumers ([time] method, [parallel] axis
+#: and backend) the union is listed; the consumer still refuses a value its
+#: route cannot run.
+DECK_CHOICES: dict[tuple[str, str], tuple[tuple[str, ...], str | None]] = {
+    **{(s, "method"): _METHODS for s in ("time", "run", "scan")},
+    ("time", "collision_operator"): _one_of(
+        "none lenard_bernstein landau sugama improved_sugama coulomb_finite_kperp"
+    ),
+    ("time", "collision_scheme"): _one_of("implicit imex exp sts rkc rkc2"),
+    ("time", "state_sharding"): _one_of(
+        "'' none off false 0 auto ky kx z l m s species"
+    ),
+    ("time", "laguerre_nonlinear_mode"): _LAGUERRE,
+    ("run", "laguerre_mode"): _LAGUERRE,
+    ("time", "run_to"): _one_of("saturation t_max"),
+    ("geometry", "model"): _one_of(
+        "s-alpha salpha analytic slab mirror miller vmec desc gvec imported-netcdf "
+        "imported-nc imported-eik netcdf nc eik vmec-eik desc-eik",
+        "-",
+    ),
+    ("geometry", "geometry_backend"): _one_of("'' auto internal"),
+    ("init", "init_field"): _one_of("density upar tpar tperp qpar qperp all phi"),
+    ("init", "init_file_mode"): _one_of("replace add"),
+    ("physics", "reduced_model"): _one_of("'' gyrokinetic full full-gk"),
+    ("normalization", "contract"): _one_of(
+        "cyclone etg kinetic kinetic_itg kinetic-electron tem kbm"
+    ),
+    ("normalization", "diagnostic_norm"): _one_of("'' none rho_star"),
+    ("expert", "source"): _one_of("'' default phiext_full"),
+    ("quasilinear", "mode"): _one_of("weights saturated"),
+    ("quasilinear", "saturation_rule"): _one_of(
+        "none mixing_length lapillonne_2011 linear_weight "
+        "absolute_growth_mixing_length abs_growth_mixing_length"
+    ),
+    ("quasilinear", "amplitude_normalization"): _one_of(
+        "phi_rms phi_midplane field_energy"
+    ),
+    ("quasilinear", "kperp_average"): _one_of("phi_weighted"),
+    ("quasilinear", "channels"): _one_of("es"),
+    ("parallel", "axis"): _one_of(
+        "ky species_hermite velocity s_m species m hermite s mixed z", "_"
+    ),
+    ("parallel", "backend"): _one_of(
+        "'' auto thread threads process processes electrostatic_species_hermite "
+        "electrostatic_species linear_electrostatic_species streaming_only "
+        "linear_streaming_only streaming_electrostatic "
+        "linear_streaming_electrostatic electrostatic_linear_slices "
+        "linear_electrostatic_slices",
+        "_",
+    ),
+    **{
+        (s, "solver"): _one_of("auto krylov explicit_time time explicit", "_")
+        for s in ("run", "scan")
+    },
+    **{(s, "fit_signal"): _one_of("auto phi density") for s in ("run", "scan", "fit")},
+    ("fit", "mode_method"): _one_of("z_index max project svd"),
+    ("fit", "window_method"): _one_of("stationary loglinear fixed"),
+}
+
+
 def method_error(method: object, allowed) -> ValueError:
     """Error for an unsupported ``method``; retired names point to their replacement."""
 
@@ -617,10 +693,7 @@ class RuntimeCollisionConfig:
     # Reference nonlinear dissipation path: kz-proportional hypercollisions.
     hypercollisions_const: float = 0.0
     hypercollisions_kz: float = 1.0
-    # Legacy per-step strength; only 0 (off) is accepted without a rate.
-    damp_ends_amp: float | None = None
     damp_ends_widthfrac: float = 0.125
-    damp_ends_scale_by_dt: bool = False
     #: Opt-in beta=0 electron-ion model with fixed ion flow (Dougherty only).
     electron_ion: bool = False
 
@@ -915,49 +988,6 @@ class RuntimeRunConfig:
 
 
 @dataclass(frozen=True)
-class EndDampingReference:
-    """Provenance for an explicit conversion, not a physics certification."""
-
-    source: str
-    sha256: str
-    route: str
-    amplitude: float
-    dt_input: float
-    dt_step: float
-    scale_by_dt: bool
-
-    def __post_init__(self) -> None:
-        if (
-            not self.source
-            or len(self.sha256) != 64
-            or any(c not in "0123456789abcdef" for c in self.sha256)
-        ):
-            raise ValueError("damping_reference requires source and lowercase SHA-256")
-        if self.route not in ("fixed_linear", "timestep_free"):
-            raise ValueError(
-                "damping_reference route must be fixed_linear or timestep_free"
-            )
-        if not isinstance(self.scale_by_dt, bool) or any(
-            not math.isfinite(v) or v < 0
-            for v in (self.amplitude, self.dt_input, self.dt_step)
-        ):
-            raise ValueError("invalid damping_reference values")
-        if (self.scale_by_dt and self.dt_input == 0) or (
-            self.route == "fixed_linear" and self.dt_step == 0
-        ):
-            raise ValueError("damping_reference requires positive divisor timesteps")
-        if self.route == "timestep_free" and self.dt_step != 0:
-            raise ValueError("timestep_free reference must have dt_step=0")
-        if not math.isfinite(self.rate):
-            raise ValueError("damping_reference rate overflow")
-
-    @property
-    def rate(self) -> float:
-        rate = self.amplitude / self.dt_input if self.scale_by_dt else self.amplitude
-        return rate / self.dt_step if self.route == "fixed_linear" else rate
-
-
-@dataclass(frozen=True)
 class RuntimeConfig:
     """Unified simulation config for runtime-driven GK runs."""
 
@@ -975,7 +1005,6 @@ class RuntimeConfig:
     quasilinear: RuntimeQuasilinearConfig = RuntimeQuasilinearConfig()
     parallel: RuntimeParallelConfig = RuntimeParallelConfig()
     run: RuntimeRunConfig = RuntimeRunConfig()
-    damping_reference: EndDampingReference | None = None
     source_dir: str | None = dataclasses.field(default=None, compare=False, repr=False)
 
     def to_dict(self) -> Dict[str, Any]:
@@ -996,11 +1025,6 @@ class RuntimeConfig:
             # Emitted only when the deck carried a [run] table. A deck without
             # one round-trips byte-identically; a deck with one stops losing it.
             **({} if self.run.is_empty() else {"run": self.run.to_dict()}),
-            **(
-                {"damping_reference": asdict(self.damping_reference)}
-                if self.damping_reference
-                else {}
-            ),
         }
 
     def replace(self, **changes: Any) -> "RuntimeConfig":
@@ -1188,7 +1212,8 @@ class RuntimeConfig:
 
         target = Path(path)
         target.parent.mkdir(parents=True, exist_ok=True)
-        target.write_text(deck_text(self.to_dict()), encoding="utf-8")
+        data = {"schema_version": DECK_SCHEMA_VERSION, **self.to_dict()}
+        target.write_text(deck_text(data), encoding="utf-8")
         return target
 
 
@@ -1204,6 +1229,10 @@ def _toml_value(value: Any) -> str:
     if isinstance(value, (list, tuple)):
         return "[" + ", ".join(_toml_value(item) for item in value) + "]"
     raise TypeError(f"unsupported resolved-deck value: {value!r}")
+
+
+#: The deck schema every reader and writer uses; a deck must declare it.
+DECK_SCHEMA_VERSION = 1
 
 
 def deck_text(data: dict[str, Any], *, header: tuple[str, ...] = ()) -> str:

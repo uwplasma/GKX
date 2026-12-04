@@ -1671,7 +1671,6 @@ def test_shift_invert_nearest_pair_passes_physical_outer_residual(
         # larger inner space to make that stronger contract portable.
         shift_maxiter=120,
         shift_restart=60,
-        shift_solve_method="batched",
         # The streaming line solve converges the inner FGMRES (44 iterations);
         # the damping diagonal leaves it at 0.19 after 480 on this undamped case.
         shift_preconditioner="hermite-line",
@@ -1703,7 +1702,6 @@ def test_shift_invert_preconditioner_rejects_unconverged_outer_pair(
             shift_tol=1.0e-2,
             shift_maxiter=20,
             shift_restart=10,
-            shift_solve_method="batched",
             shift_preconditioner="hermite-line",
             fallback_method="none",
         )

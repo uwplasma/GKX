@@ -1146,6 +1146,7 @@ def test_load_nonlinear_netcdf_diagnostics_fills_missing_turbulent_heating(
     Dataset = netcdf4.Dataset
     out_nc = tmp_path / "case.out.nc"
     with Dataset(out_nc, "w") as root:
+        root.setncattr("schema_version", 1)
         root.createDimension("time", 2)
         root.createDimension("s", 1)
         grids = root.createGroup("Grids")
@@ -1172,6 +1173,7 @@ def test_load_nonlinear_netcdf_diagnostics_fills_missing_turbulent_heating(
     assert loaded.dt_t.dtype == np.dtype("float64")
     malformed = tmp_path / "bad_timesteps.nc"
     with Dataset(malformed, "w") as root:
+        root.setncattr("schema_version", 1)
         root.createDimension("time", 2)
         root.createDimension("short", 1)
         root.createGroup("Grids").createVariable("time", "f8", ("time",))[:] = [
@@ -1186,6 +1188,10 @@ def test_load_nonlinear_netcdf_diagnostics_fills_missing_turbulent_heating(
     with Dataset(out_nc, "a") as root:
         root.setncattr("schema_version", 2)
     with pytest.raises(ValueError, match="unsupported GKX NetCDF schema_version 2"):
+        load_nonlinear_netcdf_diagnostics(out_nc)
+    with Dataset(out_nc, "a") as root:
+        root.delncattr("schema_version")
+    with pytest.raises(ValueError, match="no schema_version attribute"):
         load_nonlinear_netcdf_diagnostics(out_nc)
 
 
