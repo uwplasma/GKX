@@ -53,7 +53,7 @@ from gkx.config import (
 )
 from gkx.workflows.runtime.toml import load_runtime_from_toml
 from gkx.geometry.vmec_eik import _convert_equilibrium as convert_equilibrium
-from gkx.geometry.vmec_eik import desc_to_wout, gvec_to_wout, write_wout
+from gkx.geometry.vmec_eik import gvec_to_wout, write_wout
 import gkx.geometry.gvec_state as gvec_state
 from gkx.geometry.backend_discovery import geometry_precision
 from gkx.geometry.vmec_eik import (
@@ -2764,8 +2764,6 @@ FILES = {"desc": "qa_small.desc.h5", "gvec": "gvec/GVEC_State_0000_00000000.dat"
 @pytest.fixture(scope="module", params=["desc", "gvec"])
 def converted(request, tmp_path_factory: pytest.TempPathFactory):
     model = request.param
-    if model == "desc":
-        pytest.importorskip(model)
     cache = tmp_path_factory.mktemp(model)
     return model, convert_equilibrium(model, DATA / FILES[model], cache), cache
 
@@ -2862,6 +2860,7 @@ def _tokamak_state(
     r0: float = 6.0,
     a: float = 1.0,
     z_sign: float = 1.0,
+    la2: float = 0.0,
 ) -> Path:
     """GVEC state file of a circular tokamak, R = R0 + a rho cos(theta),
     Z = a rho sin(theta), lambda = 0, Phi = -a^2 rho^2 / 2, in GVEC's layout (GVEC's
@@ -2874,8 +2873,10 @@ def _tokamak_state(
     def fmt(row) -> str:
         return ", ".join(f"{v:23.15E}" for v in row)
 
-    def base(kind: int) -> str:  # nbase, deg, continuity, modes, sin_cos, excl_mn_zero
-        return f"{nb},{deg},{cont},{2 if kind == 2 else 1},{kind},0"
+    def base(
+        kind: int, modes: int = 1
+    ) -> str:  # nbase, deg, cont, modes, sin_cos, excl
+        return f"{nb},{deg},{cont},{modes},{kind},0"
 
     one = np.ones(nb)
     x1 = [f"0, 0, {fmt(r0 * one)}", f"1, 0, {fmt(a * x)}"]
@@ -2883,10 +2884,11 @@ def _tokamak_state(
         "## MHD3D Solution... outputLevel and fileID:", "0000,00000000",
         "## grid: nElems, gridType ##", f"{nel},0", "## grid: sp(0:nElems)", fmt(sp),
         "## global: nfp,degGP,mn_nyq(2),hmap ##", f"{nfp},{deg + 2},5,1,{hmap}",
-        "## X1_base: ##", base(2), "## X2_base: ##", base(x2_kind),
-        "## LA_base: ##", base(1), "## X1: m,n,X1(1:nbase,iMode) ##", *x1,
+        "## X1_base: ##", base(2, 2), "## X2_base: ##", base(x2_kind),
+        "## LA_base: ##", base(1, 1 + (la2 != 0)), "## X1: m,n,X1(1:nbase,iMode) ##", *x1,
         "## X2: m,n,X2(1:nbase,iMode) ##", f"1, 0, {fmt(z_sign * a * x)}",
         "## LA: m,n,LA(1:nbase,iMode) ##", f"1, 0, {fmt(0 * x)}",
+        *([f"2, 0, {fmt(la2 * x)}"] if la2 else []),
         "## at X1_base IP point positions (size nBase): spos,phi,chi,iota,pressure ##",
         *(fmt([r, -(a**2) * r**2 / 2, 0.0, -iota, 0.0]) for r in x),
         "## a_minor,r_major,volume ##", fmt([a, r0, 2 * np.pi**2 * r0 * a**2]),
@@ -3007,10 +3009,39 @@ def test_gvec_run_directory_and_state_object_read_the_last_state(
         gvec_to_wout(SimpleNamespace(statefile=None), tmp_path / "w3.nc")
 
 
-def test_gvec_state_with_a_negative_jacobian_is_refused(tmp_path: Path) -> None:
-    state = _tokamak_state(tmp_path / "T_State_0000_00000000.dat", z_sign=-1.0)
-    with pytest.raises(ValueError, match="Jacobian is not positive"):
+def test_left_handed_gvec_state_gives_the_same_flux_tube(tmp_path: Path) -> None:
+    """Z -> -Z reverses theta (J < 0 everywhere): read with u = -theta, as DESC's
+    VMECIO.save does, the wout is the right-handed one with iota and the flux of the
+    opposite sign, and the flux tube is the same. A Jacobian that changes sign (R < 0
+    inside the plasma) is refused."""
+    tubes = []
+    for sign in (1.0, -1.0):
+        state = _tokamak_state(
+            tmp_path / f"T{sign}_State_0000_00000000.dat", z_sign=sign
+        )
+        wout = gvec_to_wout(state, tmp_path / f"w{sign}.nc", ns=12)
+        with nc.Dataset(wout) as w:
+            tubes.append([np.asarray(w[k][:]) for k in ("rmnc", "zmns", "bmnc")])
+            tubes[-1] += [float(w["iotas"][5]), float(w["phi"][-1])]
+        with _tube(wout, 0.5, tmp_path) as got:
+            tubes[-1] += [np.asarray(got[k][:]) for k in ("bmag", "gds2", "gbdrift")]
+    right, left = tubes
+    for k in (0, 1, 2, 5, 6, 7):
+        np.testing.assert_allclose(left[k], right[k], atol=1e-10, rtol=1e-8)
+    assert (left[3], left[4]) == pytest.approx((-right[3], -right[4]))
+    state = _tokamak_state(tmp_path / "S_State_0000_00000000.dat", r0=0.5)
+    with pytest.raises(ValueError, match="Jacobian changes sign"):
         gvec_to_wout(state, tmp_path / "w.nc", ns=6)
+
+
+def test_gvec_lambda_modes_beyond_x1_reach_the_wout(tmp_path: Path) -> None:
+    """lambda = c rho sin(2 theta) with X1 and X2 at m <= 1: the wout spectrum is the
+    union, so lmns(m = 2) = c sqrt(s) on the half grid."""
+    state = _tokamak_state(tmp_path / "T_State_0000_00000000.dat", la2=0.025)
+    with nc.Dataset(gvec_to_wout(os.fspath(state), tmp_path / "w.nc", ns=12)) as w:
+        m2 = (np.asarray(w["xm"][:]) == 2) & (np.asarray(w["xn"][:]) == 0)
+        s_half = (np.arange(1, 12) - 0.5) / 11
+        np.testing.assert_allclose(w["lmns"][1:, m2][:, 0], 0.025 * np.sqrt(s_half))
 
 
 @pytest.mark.parametrize("iota", [0.5, -0.5])
@@ -3058,101 +3089,6 @@ def test_write_wout_of_a_circular_tokamak_gives_the_analytic_flux_tube(
     assert np.allclose(np.hypot(R - r0, Z), rr, rtol=1e-2)
     label = np.unwrap(np.arctan2(Z, R - r0)) - iota * zeta
     assert np.ptp(label) < 1e-3  # 2.4e-4 rad measured over a 4 pi line
-
-
-# Large-aspect circular tokamak (R0 = 6, a = 1, iota = 0.5): q = 1/iota, B ~ 1/R.
-R0, A, IOTA = 6.0, 1.0, 0.5
-
-
-def _circular(fields, s, th, ze):
-    """VMEC-convention fields on the (s, theta, zeta) tensor grid."""
-
-    r = A * np.sqrt(s)[:, None, None] * np.ones((1, len(th), len(ze)))
-    T = th[None, :, None]
-    R = R0 + r * np.cos(T)
-    full = dict(R=R, Z=r * np.sin(T), lam=0 * R, B=R0 / R, Bv=R0 + 0 * R)
-    full["Bu"] = r**2 * IOTA / R0  # B_theta = r^2 iota / R0
-    return {k: full[k] for k in fields}
-
-
-def _fake_desc(eq_sym: bool = True) -> SimpleNamespace:
-    """DESC's API over the circular tokamak; DESC orders grid nodes (zeta, rho, theta)."""
-
-    own = {
-        "R": "R",
-        "Z": "Z",
-        "lambda": "lam",
-        "|B|": "B",
-        "B_theta": "Bu",
-        "B_zeta": "Bv",
-    }
-
-    class LinearGrid:
-        def __init__(self, rho, theta=1, zeta=1, NFP=1, M=None, N=None):
-            self.rho, self.nth, self.nze, self.nfp = rho, theta, zeta, NFP
-
-    def compute(names, grid=None):
-        if names == "a":
-            return {"a": A}
-        if isinstance(names, str):  # a flux function on rho
-            return {names: IOTA + 0 * grid.rho if names == "iota" else 0 * grid.rho}
-        th = np.linspace(0.0, 2 * np.pi, grid.nth, endpoint=False)
-        ze = np.linspace(0.0, 2 * np.pi / grid.nfp, grid.nze, endpoint=False)
-        got = _circular([own[n] for n in names], grid.rho**2, th, ze)
-        return {n: got[own[n]].transpose(2, 0, 1).ravel() for n in names}
-
-    eq = SimpleNamespace(
-        sym=eq_sym,
-        NFP=1,
-        M=2,
-        N=0,
-        Psi=np.pi * A**2,
-        compute=compute,
-        axis=SimpleNamespace(R_n=np.array([R0])),
-    )
-    io = SimpleNamespace(load=lambda path: [None, eq])  # a family: the last is used
-    return SimpleNamespace(io=io, grid=SimpleNamespace(LinearGrid=LinearGrid))
-
-
-def test_circular_tokamak_through_desc_gives_the_analytic_flux_tube(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """The analytic tokamak read through DESC's API (a stand-in that follows DESC's node
-    order) gives q = 1/iota and the 1/R ripple of |B| on the s = 0.5 surface."""
-
-    wout = tmp_path / "wout.nc"
-    fake = _fake_desc()
-    monkeypatch.setitem(sys.modules, "desc", fake)
-    monkeypatch.setitem(sys.modules, "desc.io", fake.io)
-    monkeypatch.setitem(sys.modules, "desc.grid", fake.grid)
-    desc_to_wout(tmp_path / "eq.h5", wout, ns=12)
-    with nc.Dataset(wout) as w:
-        assert float(w["phi"][-1]) == pytest.approx(np.pi * A**2)
-        assert float(w["Aminor_p"][:]) == pytest.approx(A, rel=1e-6)
-        assert float(w["raxis_cc"][0]) == pytest.approx(R0)
-        # Half-grid flux functions and the (0, 0) harmonics of B_u and B_v.
-        s_half = (np.arange(1, 12) - 0.5) / 11
-        np.testing.assert_allclose(w["iotas"][1:], IOTA)
-        np.testing.assert_allclose(w["bsubvmnc"][1:, 0], R0)
-        np.testing.assert_allclose(w["bsubumnc"][1:, 0], A**2 * s_half * IOTA / R0)
-    with _tube(wout, 0.5, tmp_path) as got:
-        assert float(got["q"][:]) == pytest.approx(1 / IOTA, rel=1e-6)
-        bmag = np.asarray(got["bmag"][:])
-        rr = A * np.sqrt(0.5)
-        assert np.max(bmag) / np.min(bmag) == pytest.approx(
-            (R0 + rr) / (R0 - rr), rel=1e-3
-        )
-
-
-def test_desc_refuses_a_non_symmetric_equilibrium(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    fake = _fake_desc(eq_sym=False)
-    monkeypatch.setitem(sys.modules, "desc", fake)
-    monkeypatch.setitem(sys.modules, "desc.io", fake.io)
-    monkeypatch.setitem(sys.modules, "desc.grid", fake.grid)
-    with pytest.raises(ValueError, match="stellarator-symmetric equilibrium"):
-        desc_to_wout(tmp_path / "eq.h5", tmp_path / "w.nc")
 
 
 def test_conversion_is_cached_by_file_content(
@@ -3261,14 +3197,12 @@ QA_VMEC_GAMMA = {0.2: 0.067817, 0.4: 0.167024}
 QA_GAMMA_RTOL = {"desc": 3e-3, "gvec": 3e-3}  # measured: both within 0.1%
 
 
+@pytest.mark.slow  # two eigensolves per model, about 2 min on a CPU
 @pytest.mark.parametrize("model", ["desc", "gvec"])
 def test_qa_growth_rates_match_vmec(
     model: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    if model == "desc":
-        pytest.importorskip(model)
-    else:  # GVEC states are read without GVEC
-        monkeypatch.setitem(sys.modules, "gvec", None)
+    monkeypatch.setitem(sys.modules, model, None)  # neither reader needs its package
     import gkx
 
     monkeypatch.setenv("GKX_CACHE_DIR", str(tmp_path))
@@ -3281,34 +3215,6 @@ def test_qa_growth_rates_match_vmec(
 def test_missing_equilibrium_file_is_an_error(tmp_path: Path) -> None:
     with pytest.raises(FileNotFoundError, match="nope.h5"):
         convert_equilibrium("desc", tmp_path / "nope.h5", tmp_path)
-
-
-@pytest.mark.parametrize("model", ["desc"])
-def test_missing_optional_package_names_the_extra(
-    model: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    monkeypatch.setitem(sys.modules, model, None)
-    src = tmp_path / "eq"
-    src.write_text("x")
-    with pytest.raises(ImportError) as error:
-        convert_equilibrium(model, src, tmp_path)
-    assert str(error.value).endswith(f'pip install "gkx[{model}]"')
-    # An ImportError inside an installed reader is its own, not a missing extra.
-    (tmp_path / model).mkdir()
-    (tmp_path / model / "__init__.py").write_text("import gkx_absent_dependency")
-    monkeypatch.delitem(sys.modules, model)
-    monkeypatch.syspath_prepend(str(tmp_path))
-    with pytest.raises(ImportError, match="gkx_absent_dependency"):
-        convert_equilibrium(model, src, tmp_path)
-
-
-def test_asymmetric_desc_equilibrium_is_refused(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    pytest.importorskip("desc")
-    monkeypatch.setattr("desc.io.load", lambda path: SimpleNamespace(sym=False))
-    with pytest.raises(ValueError, match="stellarator-symmetric"):
-        desc_to_wout(DATA / FILES["desc"], tmp_path / "w.nc")
 
 
 def test_runtime_routes_desc_and_gvec_through_vmec(

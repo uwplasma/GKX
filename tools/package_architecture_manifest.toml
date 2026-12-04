@@ -349,8 +349,9 @@ recursive = true
 # 72570 -> 72574: a process scan worker prints its own ky lines.
 # 72574 -> 72577: state_sharding with diagnostics is refused.
 # 72008 -> 72038: mirror coefficient from the streaming derivative; Nyquist projection before the B^(1/2) factor.
-# 72607 -> 72653: geometry/gvec_state.py reads GVEC states; the gvec-package converter is removed.
-baseline = 72653
+# 72607 -> 72674: DESC .h5 files read natively (Fourier-Zernike series, profiles, B); the desc-package converter is removed.
+# 72674 -> 72859: geometry/gvec_state.py reads GVEC states; the gvec-package converter and the last reader-import branch are removed.
+baseline = 72859
 target = 45000
 
 [[line_budget_policy.counts]]
@@ -415,8 +416,9 @@ recursive = true
 # 65484 -> 65525: two real processes share one species-Hermite mesh and match the serial run.
 # 65525 -> 65576: chunk diagnostics split across two processes reach the host (real processes and in-process).
 # 65576 -> 65605: missing, older and failing VMEX/DESC/GVEC imports each get their own error.
-# 65605 -> 65702: GVEC states read natively: GVEC's own values, an analytic tokamak state in three bases, refusals; the gvec API stand-ins are removed.
-baseline = 65702
+# 65605 -> 65847: native DESC reader against DESC's own values, analytic tokamaks, file layouts, a wout alone; the desc API stand-ins are removed.
+# 65847 -> 65909: GVEC states read natively: GVEC's own values, an analytic tokamak state in three bases, left-handed states, lambda beyond X1, refusals; the gvec API stand-ins and the missing-extra test are removed.
+baseline = 65909
 target = 35000
 
 [[line_budget_policy.counts]]

@@ -85,10 +85,6 @@ dev = [
   "build",
   "twine",
 ]
-# Optional readers, kept out of the default install: desc-opt caps jax and
-# adds about 30 packages; gvec ships only a Fortran source distribution.
-desc = ["desc-opt"]
-gvec = ["gvec"]
 
 [project.scripts]
 gkx = "gkx.cli:main"
@@ -159,9 +155,6 @@ exclude = ["legacy_archive", "examples", "docs"]
 module = [
   "booz_xform",
   "booz_xform_jax",
-  "desc",
-  "desc.*",
-  "gvec",
   "netCDF4",
   "pandas",
   "scipy",

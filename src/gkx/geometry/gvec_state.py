@@ -19,6 +19,7 @@ python/gvec/quantities.py: B = (iota - d_zeta lambda) Phi' / J e_theta
 from __future__ import annotations
 
 from dataclasses import dataclass
+import os
 from pathlib import Path
 import re
 from typing import Any
@@ -221,44 +222,50 @@ def gvec_to_wout(source: Any, out: str | Path, *, ns: int = 16) -> Path:
     """Write a wout from a GVEC state: its file, its run directory, or an in-memory
     ``gvec.State`` (duck-typed: its ``statefile`` is read).
 
-    VMEC's angles are theta and v = phi = -zeta, so iota, B_v and the edge flux change
-    sign; VMEC's Phi is 2 pi times GVEC's.
+    VMEC's angles are u = theta and v = phi = -zeta, so iota, B_v and the edge flux
+    change sign; VMEC's Phi is 2 pi times GVEC's. GVEC stops on a left-handed state; one
+    with J < 0 everywhere is read with u = -theta (lambda and B_u change sign, iota and
+    the flux keep GVEC's), the rule of DESC's VMECIO.save, so both give VMEC's J < 0.
     """
 
     from gkx.geometry.vmec_eik import write_wout
 
-    if not isinstance(source, (str, Path)):
+    if not isinstance(source, (str, os.PathLike)):
         if getattr(source, "statefile", None) is None:
             raise ValueError("the GVEC state has no state file yet: call its save()")
         source = source.statefile
-    st = read_gvec_state(source)
+    st = read_gvec_state(os.fspath(source))
+    th = np.linspace(0.0, 2 * np.pi, 16, endpoint=False)
+    jac = np.asarray(evaluate_gvec_state(st, [0.25, 0.5, 1.0], th, th / st.nfp)["Jac"])
+    if not (np.all(jac > 0) or np.all(jac < 0)):
+        raise ValueError(f"{st.path.name}: the Jacobian changes sign")
+    u = float(np.sign(jac.flat[0]))  # theta = u * u_vmec
 
     def sample(fields, s, th, ze):
-        ev = {
-            k: np.asarray(v)
-            for k, v in evaluate_gvec_state(st, np.sqrt(s), th, -ze).items()
-        }
-        if not np.all(ev["Jac"] > 0):
-            raise ValueError(f"{st.path.name}: the Jacobian is not positive")
-        got = dict(R=ev["X1"], Z=ev["X2"], lam=ev["LA"], B=ev["mod_B"])
-        got.update(Bu=ev["B_theta"], Bv=-ev["B_zeta"])
+        ev = evaluate_gvec_state(st, np.sqrt(s), u * np.asarray(th), -np.asarray(ze))
+        ev = {k: np.asarray(v) for k, v in ev.items()}
+        if not np.all(u * ev["Jac"] > 0):
+            raise ValueError(f"{st.path.name}: the Jacobian changes sign")
+        got = dict(R=ev["X1"], Z=ev["X2"], lam=u * ev["LA"], B=ev["mod_B"])
+        got.update(Bu=u * ev["B_theta"], Bv=-ev["B_zeta"])
         return {k: got[k] for k in fields}
 
     def profile(col: int, sign: float = 1.0):
         return lambda s: sign * _profile(st, col, np.sqrt(s))
 
+    fields = (st.X1, st.X2, st.LA)  # lambda may carry more modes than R and Z
     axis = (st.X1.m == 0) & (st.X1.n == 0)
     with geometry_precision():
         return write_wout(
             out,
             nfp=st.nfp,
-            mpol=int(st.X1.m.max()) + 1,
-            ntor=int(np.abs(st.X1.n).max()) // st.nfp,
+            mpol=max(int(f.m.max()) for f in fields) + 1,
+            ntor=max(int(np.abs(f.n).max()) for f in fields) // st.nfp,
             ns=ns,
             sample=sample,
-            iota=profile(3, -1.0),
+            iota=profile(3, -u),
             pres=profile(4),
-            phiedge=-2.0 * np.pi * float(_profile(st, 1, 1.0)[0]),
+            phiedge=-u * 2.0 * np.pi * float(_profile(st, 1, 1.0)[0]),
             aminor=st.a_minor,
             raxis=float((_radial(st.sp, st.X1, [0.0]) @ st.X1.coef[:, axis])[0, 0]),
         )
