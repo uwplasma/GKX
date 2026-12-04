@@ -78,7 +78,8 @@ name = "tool_python_files"
 path = "tools"
 pattern = "*.py"
 recursive = true
-baseline = 64726
+# 64726 -> 0: tools/ holds no Python; the old value was a copy of a line count.
+baseline = 0
 target = 0
 
 [[topology_policy.counts]]
@@ -104,7 +105,8 @@ name = "flat_tool_python_files"
 path = "tools"
 pattern = "*.py"
 recursive = false
-baseline = 64726
+# 64726 -> 0: tools/ holds no Python; the old value was a copy of a line count.
+baseline = 0
 target = 0
 
 [layer_policy]
@@ -343,7 +345,8 @@ recursive = true
 # 72574 -> 72577: state_sharding with diagnostics is refused.
 # 72008 -> 72038: mirror coefficient from the streaming derivative; Nyquist projection before the B^(1/2) factor.
 # 72607 -> 72201: deprecated run-runtime-* commands, --vmec/--vmex and gkx --plot FILE, R_over_L* aliases, removed-key table.
-baseline = 72201
+# 72201 -> 72194: field solve rematerialised by jax.checkpoint; removed device_batch/pmap/pjit.
+baseline = 72194
 target = 45000
 
 [[line_budget_policy.counts]]
@@ -408,7 +411,8 @@ recursive = true
 # 65484 -> 65525: two real processes share one species-Hermite mesh and match the serial run.
 # 65525 -> 65576: chunk diagnostics split across two processes reach the host (real processes and in-process).
 # 65576 -> 65457: tests of the removed deprecated commands and aliases migrated to gkx run / gkx scan / gkx plot (and #611).
-baseline = 65457
+# 65457 -> 65529: dt-invariant fit window, halfway k_y tie, jvp = grad through integrate_linear, removed strategy values.
+baseline = 65529
 target = 35000
 
 [[line_budget_policy.counts]]
@@ -416,7 +420,8 @@ name = "tool_python_lines"
 path = "tools"
 pattern = "*.py"
 recursive = true
-baseline = 64726
+# 64726 -> 0: tools/ holds no Python; the old value was a copy of the test count.
+baseline = 0
 target = 0
 
 [[line_budget_policy.counts]]
