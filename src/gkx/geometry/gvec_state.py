@@ -218,7 +218,7 @@ def evaluate_gvec_state(st: GvecState, rho, theta, zeta) -> dict[str, Any]:
     )
 
 
-def gvec_to_wout(source: Any, out: str | Path, *, ns: int = 16) -> Path:
+def gvec_to_wout(source: Any, out: str | Path, *, ns: int | None = None) -> Path:
     """Write a wout from a GVEC state: its file, its run directory, or an in-memory
     ``gvec.State`` (duck-typed: its ``statefile`` is read).
 
@@ -228,7 +228,7 @@ def gvec_to_wout(source: Any, out: str | Path, *, ns: int = 16) -> Path:
     the flux keep GVEC's), the rule of DESC's VMECIO.save, so both give VMEC's J < 0.
     """
 
-    from gkx.geometry.vmec_eik import write_wout
+    from gkx.geometry.vmec_eik import WOUT_SURFACES, write_wout
 
     if not isinstance(source, (str, os.PathLike)):
         if getattr(source, "statefile", None) is None:
@@ -261,7 +261,7 @@ def gvec_to_wout(source: Any, out: str | Path, *, ns: int = 16) -> Path:
             nfp=st.nfp,
             mpol=max(int(f.m.max()) for f in fields) + 1,
             ntor=max(int(np.abs(f.n).max()) for f in fields) // st.nfp,
-            ns=ns,
+            ns=WOUT_SURFACES if ns is None else ns,
             sample=sample,
             iota=profile(3, -u),
             pres=profile(4),

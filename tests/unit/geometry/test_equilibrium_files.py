@@ -293,9 +293,24 @@ def test_the_wout_is_float64_in_a_float32_session(tmp_path: Path) -> None:
         jax.config.update("jax_enable_x64", False)
         single = _wout(desc_to_wout(QA, tmp_path / "a.nc", ns=6))
         assert not jax.config.read("jax_enable_x64")  # the caller's precision is kept
+        eq = read_desc(QA)  # float64 coefficients; the evaluators follow the session
+        assert eq.series["R"][1].dtype == np.float64
+        assert desc_fields(eq, [0.5], [0.0], [0.0])["B"].dtype == jnp.float32
+        jax.config.update("jax_enable_x64", True)
+        assert desc_fields(eq, [0.5], [0.0], [0.0])["B"].dtype == jnp.float64
         jax.config.update("jax_enable_x64", True)
         double = _wout(desc_to_wout(QA, tmp_path / "b.nc", ns=6))
     finally:
         jax.config.update("jax_enable_x64", before)
     for key in ("rmnc", "zmns", "lmns", "bmnc", "iotas"):
         np.testing.assert_array_equal(single[key], double[key])
+
+
+def test_unreadable_paths_name_the_file(tmp_path: Path) -> None:
+    with pytest.raises(IsADirectoryError, match="is a directory, not a DESC"):
+        read_desc(tmp_path)
+    (tmp_path / "x.h5").write_text("not hdf5")
+    with pytest.raises(ValueError, match=r"x\.h5 is not a DESC output"):
+        read_desc(tmp_path / "x.h5")
+    with pytest.raises(FileNotFoundError, match="nope.h5 does not exist"):
+        read_desc(tmp_path / "nope.h5")

@@ -19,15 +19,16 @@ classifiers = [
   "Programming Language :: Python :: 3",
   "Programming Language :: Python :: 3.10",
   "Programming Language :: Python :: 3.11",
+  "Programming Language :: Python :: 3.12",
+  "Programming Language :: Python :: 3.13",
   "Topic :: Scientific/Engineering :: Physics",
 ]
 
 dependencies = [
-  # Python 3.10 tops out at jax 0.6.2, the last release with cp310 wheels.
-  "jax>=0.10.1; python_version >= '3.11'",
-  "jaxlib>=0.10.1; python_version >= '3.11'",
-  "jax>=0.6.2; python_version < '3.11'",
-  "jaxlib>=0.6.2; python_version < '3.11'",
+  # One floor on every Python: 0.6.2 is the last release with cp310 wheels.
+  # equinox (through solvax) excludes jax 0.7.0 and 0.7.1.
+  "jax>=0.6.2",
+  "jaxlib>=0.6.2",
   "tomli; python_version < '3.11'",
   "numpy",
   "matplotlib",
