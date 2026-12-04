@@ -232,7 +232,8 @@ parallel streaming, :math:`\sim v_{te}k_{z,\max}`, about
 :math:`\sqrt{m_i/m_e}\approx 60` times the ion rate. For decks with a light
 kinetic species the controller measures the largest eigenvalue of streaming
 plus the field solve by a 30-step Arnoldi at startup (its 31 Krylov vectors
-stay in host memory, so the device holds one state at a time) and takes it when it
+stay on the device when they fit in half its free memory, otherwise in host
+memory with one state on the device) and takes it when it
 exceeds the GX-parity estimate :math:`v_t k_{z,\max}\max(2\sqrt{N_m},
 \omega_H)`. The estimate misses an electromagnetic electron :math:`m=1` mode
 of the linked box: 702 against 500 on the 16x16x16 tutorial grid at
