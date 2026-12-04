@@ -27,8 +27,8 @@ certification gates and branch selection stay in GKX.
        (``gkx.solvers.nonlinear.imex``)
    * - ``tridiagonal_factor``, ``tridiagonal_solve_factored``
      - batched Hermite-line inverse (``gkx.solvers.linear.implicit``): factored
-       once per preconditioner build, solved by the sequential sweeps on CPU
-       (associative scans over the same factors elsewhere), used by
+       once per preconditioner build and solved by the sequential sweeps on
+       CPU (``lax.linalg.tridiagonal_solve`` elsewhere), used by
        the implicit time-step preconditioner and by the ``hermite-line`` and
        ``field-corrected`` shift-invert preconditioners
    * - ``block_thomas_factor_ops``

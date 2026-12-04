@@ -23,8 +23,8 @@ JAX execution model
 Implicit time steps and shift-invert inner solves use ``solvax.gmres``
 (right-preconditioned FGMRES); nonlinear IMEX reverse mode wraps it in
 ``solvax.linear_solve``, whose implicit-function VJP solves the transposed
-system instead of differentiating the iterations. The Hermite line solve
-factors its lines once with ``solvax.tridiagonal_factor``.
+system instead of differentiating the iterations. On CPU the Hermite line
+solve factors its lines once with ``solvax.tridiagonal_factor``.
 ``solvax.chunked_jacfwd`` bounds memory for
 geometry Jacobians; chunking changes batching, not the columns. Generic
 algebra lives in SOLVAX (the floor is declared once, in ``pyproject.toml``);
@@ -829,12 +829,12 @@ Linear solver options
   choice measured no faster. Nonlinear IMEX takes the diagonal for unset and
   ``"auto"``: on the kinetic-electron deck the line needed 2.5x the GMRES
   iterations at dt 0.001 and did not converge at dt 0.002, where the diagonal
-  did. The line's Hermite systems are factored once per build; an apply runs
-  the two Thomas recurrences as sequential sweeps on CPU (1.2-1.8x faster than
-  an unfactored sweep) and as associative scans (depth :math:`\log_2 N_m`)
-  elsewhere: 37-190 µs per apply on an A100 for :math:`N_m` = 24-128, against
-  300-1750 µs for the sequential sweep, so a line apply costs 0.3-2 operator
-  applies.
+  did. On CPU the line's Hermite systems are factored once per build and
+  applied by sequential sweeps (1.2-1.8x faster than an unfactored sweep); on
+  GPU one batched ``lax.linalg.tridiagonal_solve`` (cuSPARSE ``gtsv2``)
+  replaces the sweep's :math:`2 N_m` sequential kernels: 26-91 µs for 1.5k-6k
+  lines of :math:`N_m` = 32-128 on an A100, where a whole sequential apply
+  took 300-1750 µs.
 - Shift-invert preconditioners (``KrylovConfig.shift_preconditioner``):
   ``"damping"``; ``"hermite-line"`` (FFT in :math:`z` plus a tridiagonal
   Hermite solve of the diagonal-plus-streaming symbol, :math:`O(n)`);
