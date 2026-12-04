@@ -125,7 +125,7 @@ the field response) and :math:`R` the drifts, mirror, drive and collisions.
      - diagonal damping only; streaming stays explicit
    * - ``implicit`` (linear)
      - kinetic electrons at a fixed ``dt`` past the electron-streaming limit
-     - backward Euler; the reported rate is the inverted map, exact per eigenmode (within 0.012% of rk4 on Cyclone to 40x the explicit step, 0.12% / 0.25% / 0.76% on kinetic electrons at 20x / 40x / 100x). Without ``dt`` it takes the largest doubled CFL step at which GMRES converges: 16x (kinetic electrons) and 32x (Cyclone) under the diagonal preconditioner, 64x with ``implicit_preconditioner = "hermite-line"`` on kinetic electrons. An explicit ``dt`` is always kept
+     - backward Euler; the reported rate is the inverted map, exact per eigenmode (within 0.012% of rk4 on Cyclone to 40x the explicit step; 0.13% / 0.28% / 0.69% in gamma on kinetic electrons at 20x / 40x / 100x, where the trace is not one eigenmode over the fit window). Without ``dt`` it takes the largest doubled CFL step at which GMRES converges: 16x (kinetic electrons) and 32x (Cyclone) under the diagonal preconditioner, 64x with ``implicit_preconditioner = "hermite-line"`` on kinetic electrons. An explicit ``dt`` is always kept. At that step, under the default preconditioner, it is 2.7--4.9 times slower than ``rk4`` at the CFL step on these decks (A100 and CPU): it pays only where the explicit step is set by a frequency far above the physics
    * - ``imex-ars3``
      - nonlinear kinetic electrons at 32x32 and up
      - fixed ``dt``, chosen by hand; factor memory and build time
