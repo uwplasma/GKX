@@ -200,7 +200,7 @@ present, is the literature-resolution deck ([examples/](examples)).
 | [08](examples/08_quasilinear) | quasilinear | spectrum and eigenpair derivatives |
 | [09](examples/09_autodiff) | derivatives | growth-rate Jacobian, an inverse problem |
 | [10](examples/10_vmex_optimization) | optimisation | VMEX boundary, linear growth rate |
-| [11](examples/11_parallel_scan) | parallel | `k_y` scan across devices |
+| [11](examples/11_parallel_scan) | parallel | `k_y` scan on worker threads |
 | [12](examples/12_restart_and_analysis) | nonlinear | restart, classify and average a run |
 | [13](examples/13_advanced_time_stepping) | numerics | pinned steppers, `gkx.prepare` |
 | [14](examples/14_zonal_flows) | linear | Rosenbluth-Hinton residual and GAM |

@@ -19,7 +19,7 @@ nu = 0.01
 kinetic = true
 
 [grid]
-Nx = 1  # radial points = kx modes; 1 = single kx = 0 row. A VMEC tube couples kx rows: gamma at ky 0.4 is 0.1016 here, 0.1092 at Nx = 16 and 0.1100 at Nx = 32 with fix aspect (qualitative; case_full uses Nx = 96)
+Nx = 1  # radial points = kx modes; 1 = single kx = 0 row. A VMEC tube couples kx rows: gamma at ky 0.4 is 0.1003 here, 0.1079 at Nx = 16 and 0.1087 at Nx = 32 with fix aspect (qualitative; case_full uses Nx = 96)
 Ny = 12  # binormal points: 7 ky rows, 0 to 1.2 in steps of 0.2; [run] ky picks one
 Nz = 32  # unused while ntheta is set: a VMEC line holds ntheta points in all
 Lx = 62.8  # radial box length in rho_i; unused at Nx = 1 (the kx spacing is 2 pi/Lx)
