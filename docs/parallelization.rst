@@ -42,10 +42,11 @@ When ``auto`` is unset, a nonlinear run in one process with several GPUs
 takes the largest species--Hermite mesh that keeps eight or more Hermite
 moments on every GPU, if its stepper and terms have the named route below;
 otherwise it stays on one device. The run log says which, in a line that
-starts with ``parallel auto:``. The threshold is measured: Cyclone at
-``(Nl, Nm) = (8, 32)`` runs 2.2 times faster on four A100s (eight moments per
-GPU), while HSX at ``(8, 16)`` on four A100s (four per GPU) is 1.6 times
-slower than one. ``auto = true`` takes the largest compatible mesh whatever
+starts with ``parallel auto:``. On four A100s Cyclone at
+``(Nl, Nm) = (8, 32)`` steps 2.2 times faster on the mesh (eight moments per
+GPU), but ``(4, 16)`` and ``(4, 32)`` step 7-12% slower, and collisionless
+HSX at ``(8, 16)`` steps 1.8 times faster at four moments per GPU, so the
+moment count alone does not predict the gain. ``auto = true`` takes the largest compatible mesh whatever
 the moment count; conflicting explicit strategy or axis settings then raise a
 configuration error.
 

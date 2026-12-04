@@ -281,31 +281,29 @@ def default_nonlinear_plan(
         or np.size(cfg.physics.zonal_flow)
         or cfg.time.state_sharding is not None
         or cfg.time.collision_interval != 1
+        or (cfg.parallel.num_devices or 2) < 2  # num_devices = 1 keeps one device
     ):
         return None
     shape = tuple(ctx.G0.shape)
     ns, nm = (shape[0], shape[2]) if len(shape) == 6 else (1, shape[1])
-    for count in reversed(species_hermite_device_counts(ns, nm, limit=len(gpus))):
+    limit = min(len(gpus), cfg.parallel.num_devices or len(gpus))
+    reason = f"fewer than {AUTO_HERMITE_PER_GPU} of Nm = {nm} Hermite moments per GPU"
+    for count in reversed(species_hermite_device_counts(ns, nm, limit=limit)):
         mesh = build_species_hermite_mesh_plan(shape, num_devices=count)
         per_gpu = nm // int(mesh.chunks.get("m", 1))
         plan = NonlinearParallelPlan("species_hermite", gpus[:count], False)
-        if (
-            count >= 2
-            and per_gpu >= AUTO_HERMITE_PER_GPU
-            and _supports_species_hermite_policy(
-                cfg, ctx, policy, method=method, plan=plan
-            )
-        ):
+        if count < 2 or per_gpu < AUTO_HERMITE_PER_GPU:
+            continue
+        if _supports_species_hermite_policy(cfg, ctx, policy, method=method, plan=plan):
             status(
                 f"parallel auto: species x Hermite mesh on {count} of {len(gpus)} "
                 f"GPUs, {per_gpu} Hermite moments per GPU; {_AUTO_OVERRIDE}"
             )
             return plan
-    status(
-        f"parallel auto: one of {len(gpus)} GPUs (the mesh needs a supported "
-        f"explicit run and {AUTO_HERMITE_PER_GPU} or more of Nm = {nm} Hermite "
-        f"moments per GPU); {_AUTO_OVERRIDE}"
-    )
+        reason = (
+            "no named mesh route for this run's stepper and terms (e.g. collisions)"
+        )
+    status(f"parallel auto: one of {len(gpus)} GPUs ({reason}); {_AUTO_OVERRIDE}")
     return None
 
 

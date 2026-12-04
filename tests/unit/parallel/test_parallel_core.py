@@ -960,7 +960,11 @@ def test_unset_auto_takes_the_mesh_at_eight_hermite_moments_per_gpu(
         "parallel auto: " + ("one" if chosen is None else "species")
     )
     assert "GKX_PARALLEL_AUTO=0" in said[0]
+    assert chosen or ("named mesh route" in said[0]) == (not supported)
     assert plan_on("cpu", 32) is None
+    cfg.parallel = RuntimeParallelConfig(num_devices=1)
+    assert plan_on("gpu") is None
+    cfg.parallel = RuntimeParallelConfig()
     assert RuntimeParallelConfig().auto is None and len(said) == 1
     monkeypatch.setenv("GKX_PARALLEL_AUTO", "0")
     assert RuntimeParallelConfig().auto is False
