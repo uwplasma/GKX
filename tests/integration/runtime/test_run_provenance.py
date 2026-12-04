@@ -274,7 +274,7 @@ def test_unwritable_output_folder_fails_before_the_run(
         ["gkx", "run", "--config", str(deck), "--out", str(locked / "d" / "r.out.nc")],
     )
     try:
-        with pytest.raises(PermissionError):
-            main()
+        assert main() == 2  # one line, before any compute, instead of a traceback
     finally:
         locked.chmod(0o700)
+    assert "gkx: error:" in capsys.readouterr().err
