@@ -104,14 +104,21 @@ on one process. ``GKX_DISTRIBUTED=0`` opts out. A Python script calls
 ``jax.distributed.initialize()`` itself, first, and enters the solve on every
 task.
 
-The JAX image has no GKX: install it once into the user base, on a login node,
-with ``shifter --image=nvcr.io/nvidia/jax:26.10-py3 python -m pip install --user gkx``.
+The JAX image has no GKX: install it once into the user base, on a login node.
+The multi-task start-up and ``python -m gkx`` need the next GKX release (2.10.0
+on PyPI has neither); until it is out, install from the repository:
+``shifter --image=nvcr.io/nvidia/jax:26.10-py3 python -m pip install --user
+"gkx @ git+https://github.com/uwplasma/GKX"``. Give each job its own compile
+cache: tasks that share the default ``~/.cache/gkx/jax`` with each other and
+with other jobs read entries another task is still writing, warn about
+truncated entries and compile again.
 
 .. code-block:: bash
 
    #SBATCH -N 2 --ntasks-per-node=4 --gpus-per-node=4 -C gpu
    #SBATCH --image=nvcr.io/nvidia/jax:26.10-py3 --module=gpu,nccl-cu13-plugin
    export XLA_PYTHON_CLIENT_PREALLOCATE=false
+   export GKX_JAX_CACHE_DIR=$SCRATCH/gkx-cache/$SLURM_JOB_ID
    srun -N 2 -n 8 --gpus-per-node=4 --gpu-bind=none shifter python -m gkx case.toml --out run
 
 Each task takes the GPU whose index is its ``SLURM_LOCALID``, so
@@ -180,9 +187,13 @@ species--Hermite mesh. Time per step:
 That is 1.7 and 2.2 times faster on four GPUs than on one, and 2.0 and 2.7
 times on sixteen. About 62% of the kinetic-electron step is the chain solve, so
 the step cannot run more than 2.6 times faster however many tasks share it;
-the rest (the explicit right-hand side) runs whole on every task. The Hermite
-mesh needs eight or more Hermite moments per GPU: at four per GPU (HSX, (8, 16)
-on four GPUs) the step was 85 ms against 54 ms on one GPU. One process with four GPUs
+the rest (the explicit right-hand side) runs whole on every task. What the
+Hermite mesh gains depends on the work per GPU, not on the moment count alone:
+collisionless HSX at (8, 16) steps 1.8 times faster on four GPUs (four moments
+per GPU: 27.4 ms against 50.0 ms), while Cyclone at (4, 32) on four GPUs steps
+12% slower than on one (27.4 ms against 24.4 ms). Decks with collisions do not
+take the mesh's named route and run on whole-state placement, which was slower
+in the one case measured (HSX (8, 16) with collisions: 85 ms against 54 ms). One process with four GPUs
 and the mesh runs as fast as four tasks (27.3 ms). Peak memory per GPU does not
 fall with the mesh: it is set before the first step by the streaming CFL
 estimate on the whole state (11.1 GB here; the steps hold 1.5 GB per GPU on
