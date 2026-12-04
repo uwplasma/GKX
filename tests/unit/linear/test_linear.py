@@ -3237,13 +3237,13 @@ def test_both_gradient_defaults_are_the_shipped_case_in_the_units_the_operator_r
 
 
 def test_no_public_gradient_name_claims_a_normalization_that_is_never_applied():
-    from gkx import api
+    import gkx
     from gkx.config import KineticElectronModelConfig, ModelConfig
     from gkx.operators.linear.params import LinearParams, Species
 
     classes = (LinearParams, Species, ModelConfig, KineticElectronModelConfig)
     named = {field.name for cls in classes for field in dataclasses.fields(cls)} | set(
-        api.__all__
+        gkx.__all__
     )
     offenders = sorted(name for name in named if name.startswith("R_over_L"))
     assert offenders == []
