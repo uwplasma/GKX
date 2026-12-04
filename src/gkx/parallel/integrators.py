@@ -731,7 +731,7 @@ def host_copy(value: Any) -> np.ndarray:
     state that only fits the mesh in shards would not fit there.
     """
 
-    if getattr(value, "is_fully_addressable", True):
+    if not isinstance(getattr(value, "sharding", None), jax.sharding.NamedSharding):
         return np.asarray(value)
     size = value.sharding.shard_shape(value.shape)
     whole = jax.sharding.NamedSharding(

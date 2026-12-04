@@ -1264,6 +1264,21 @@ def test_mesh_never_holds_a_whole_state_on_one_device(monkeypatch, fixed_dt) -> 
         policies.np.linalg, "eigvals", lambda h: eigvals(sharded("krylov", h))
     )
     monkeypatch.setattr(integrators, "check_device_memory", lambda c, *a: check(sharded("run", c), *a))  # fmt: skip
+    full = {
+        str(n): None for n in range(16)
+    }  # a full executable cache evicts its oldest
+    monkeypatch.setattr(integrators, "_EXECUTABLES", full)
+    local_devices = jax.local_devices
+
+    def no_cpu_backend(
+        backend=None,
+    ):  # JAX_PLATFORMS without cpu: start built on device
+        if backend == "cpu":
+            raise RuntimeError("Unknown backend cpu")
+        return local_devices(backend=backend)
+
+    if not fixed_dt:
+        monkeypatch.setattr(jax, "local_devices", no_cpu_backend)
     options = {**_RUN_KWARGS, "Nm": 8, "steps": None, "return_state": True}
     state = run_runtime_nonlinear(replace(cfg, time=replace(cfg.time, run_to="t_max")), **options).state  # fmt: skip
     assert "krylov" in seen and ("run" in seen) == fixed_dt
