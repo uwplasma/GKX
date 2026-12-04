@@ -1,5 +1,3 @@
-schema_version = 1
-
 # Ion-temperature-gradient interchange in a paraxial axisymmetric mirror: a straight
 # axis, B = B0 [1 + (R - 1) sin^2(z / 2 z0)] with mirror ratio R = 4, one cell of
 # length 2 pi z0 = 2 pi a from throat to throat, periodic in z (a closed chain of

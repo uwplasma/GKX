@@ -457,7 +457,6 @@ from scripts.checks.check_package_architecture_manifest import (
 ROOT = REPO_ROOT
 LARGE_MODULE_DIRECT_ROW_MIN_SOURCE_LINES = 2_000
 PUBLIC_PACKAGE_API_INIT_EXCEPTIONS = {
-    "gkx.api",
     "gkx.geometry",
     "gkx.operators",
     "gkx.operators.linear",
@@ -1086,11 +1085,9 @@ COMPARISON_ALLOWED_SOURCE_PREFIXES: tuple[Path, ...] = (
 def test_readme_python_quickstart_imports_exist() -> None:
     """Keep the concise README example on the installed public import surface."""
 
-    from gkx import (
-        CycloneBaseCase,
-        LinearParams,
-        integrate_linear_from_config,
-    )
+    from gkx.config import CycloneBaseCase
+    from gkx.operators.linear.params import LinearParams
+    from gkx.solvers.time_runners import integrate_linear_from_config
     from gkx.core_grid import build_spectral_grid
     from gkx.geometry import SAlphaGeometry
 
@@ -1110,27 +1107,25 @@ def _deck_defaults() -> dict[str, dict[str, object]]:
     import dataclasses
     import inspect
 
-    from gkx.config import EndDampingReference, RuntimeConfig
+    from gkx.config import RuntimeConfig
     from gkx.workflows.linear import run_runtime_linear
     from gkx.workflows.runtime import toml as deck_loader
-    from gkx.workflows.runtime.commands import RUNTIME_CASE_FIT_KEYS
+    from gkx.config import FIT_KEYS
 
     cfg = RuntimeConfig()
     tables: dict[str, dict[str, object]] = {}
     for field in dataclasses.fields(cfg):
-        if field.name == "source_dir":  # the deck's directory, set by the loader
+        if field.name in ("source_dir", "fit"):  # loader-set; [fit] is filled below
             continue
         table = cfg.species[0] if field.name == "species" else getattr(cfg, field.name)
-        if table is None:
-            table = EndDampingReference
         tables[field.name] = {
             f.name: getattr(table, f.name, None) for f in dataclasses.fields(table)
         }
     tables["run"] |= dict.fromkeys(deck_loader.RUNTIME_RUN_KEYS)
     tables["scan"] = dict.fromkeys(deck_loader.RUNTIME_SCAN_KEYS)
     params = inspect.signature(run_runtime_linear).parameters
-    tables["fit"] = {k: params[k].default for k in RUNTIME_CASE_FIT_KEYS}
-    assert set(tables) == set(deck_loader.RUNTIME_TOML_SECTIONS) - {"schema_version"}
+    tables["fit"] = {k: params[k].default for k in FIT_KEYS}
+    assert set(tables) == set(deck_loader.RUNTIME_TOML_SECTIONS)
     return tables
 
 
@@ -1197,13 +1192,12 @@ def test_reference_decks_set_every_key_at_its_default(deck: Path) -> None:
             unset.setdefault((section, entry), set()).add(found[1])
         elif found := re.match(r"(\w+) = .*# case:", line):
             cased.add((section, entry, found[1]))
-    legacy = {"damp_ends_amp", "damp_ends_scale_by_dt"}
-    for name in set(data) - {"schema_version"}:
+    for name in data:
         for index, table in enumerate(
             data[name] if name == "species" else [data[name]]
         ):
             known = defaults[name]
-            assert set(table) | unset.get((name, index), set()) == set(known) - legacy
+            assert set(table) | unset.get((name, index), set()) == set(known)
             if name in ("run", "fit"):
                 continue
             for key, value in table.items():
@@ -2102,7 +2096,7 @@ _RUN_TO_PROMOTED = {
 # audit silently by the same door.
 _NOT_A_GKX_RUNTIME_DECK = {
     "benchmarks/cases/reference_hsx_nonlinear_adiabatic_electrons.toml": (
-        "reference-code input deck, [Dimensions]/[Physics] schema, not a GKX runtime TOML"
+        "reference-code input deck, [Dimensions]/[Physics] tables, not a GKX runtime TOML"
     ),
     "benchmarks/capability_matrix.toml": (
         "capability registry ([metadata]/[capabilities] tables), not a runtime deck"

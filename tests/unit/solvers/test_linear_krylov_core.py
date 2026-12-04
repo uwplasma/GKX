@@ -851,11 +851,10 @@ def test_a_zero_eigenvector_never_certifies(monkeypatch: pytest.MonkeyPatch) -> 
 
 
 def test_default_krylov_config_and_wrapper_resolve_to_auto() -> None:
-    from gkx.api import KrylovConfig
     from gkx.config import RuntimeConfig
+    from gkx.solvers.linear.krylov import KrylovConfig
     from gkx.workflows.runtime.startup import _runtime_default_krylov_config
 
-    assert KrylovConfig is lk.KrylovConfig
     assert KrylovConfig().method == "auto"
     assert KrylovConfig().certify is True
     assert _runtime_default_krylov_config(RuntimeConfig()) == KrylovConfig()

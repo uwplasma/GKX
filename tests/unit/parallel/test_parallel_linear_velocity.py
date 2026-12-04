@@ -466,7 +466,6 @@ from dataclasses import replace
 import jax
 import numpy as np
 
-import gkx
 from gkx.parallel.velocity import (
     build_velocity_sharding_plan,
     curvature_gradb_drift_reference,
@@ -493,7 +492,6 @@ from gkx.parallel.velocity import (
 def test_velocity_sharding_plan_prefers_species_then_hermite_for_6d_state() -> None:
     plan = build_velocity_sharding_plan((2, 4, 8, 16, 4, 32), num_devices=4)
 
-    assert gkx.build_velocity_sharding_plan is build_velocity_sharding_plan
     assert plan.dims == ("s", "l", "m", "ky", "kx", "z")
     assert plan.chunks["s"] == 2
     assert plan.chunks["m"] == 2
@@ -633,8 +631,6 @@ def test_hermite_neighbor_reference_matches_manual_shift() -> None:
     expected_upper[:, :-1, ...] = np.asarray(state)[:, 1:, ...]
     np.testing.assert_allclose(np.asarray(lower), expected_lower)
     np.testing.assert_allclose(np.asarray(upper), expected_upper)
-    assert gkx.hermite_neighbor_reference is hermite_neighbor_reference
-    assert gkx.hermite_neighbor_shard_map is hermite_neighbor_shard_map
 
 
 def test_hermite_neighbor_shard_map_noops_to_reference_for_single_chunk() -> None:
@@ -680,8 +676,6 @@ def test_hermite_shift_reference_matches_manual_offsets() -> None:
     expected_lower2[:, 2:, ...] = np.asarray(state)[:, :-2, ...]
     np.testing.assert_allclose(np.asarray(upper2), expected_upper2)
     np.testing.assert_allclose(np.asarray(lower2), expected_lower2)
-    assert gkx.hermite_shift_reference is hermite_shift_reference
-    assert gkx.hermite_shift_shard_map is hermite_shift_shard_map
 
 
 def test_hermite_shift_shard_map_matches_reference_when_logical_devices_available() -> (
@@ -719,8 +713,6 @@ def test_velocity_field_reduce_reference_matches_manual_sum() -> None:
     reduced = velocity_field_reduce_reference(state, axis="hermite")
 
     np.testing.assert_allclose(np.asarray(reduced), np.asarray(state).sum(axis=1))
-    assert gkx.velocity_field_reduce_reference is velocity_field_reduce_reference
-    assert gkx.velocity_field_reduce_shard_map is velocity_field_reduce_shard_map
 
 
 def test_velocity_field_reduce_shard_map_noops_to_reference_for_single_chunk() -> None:
@@ -964,8 +956,6 @@ def test_electrostatic_phi_reference_matches_production_field_solve() -> None:
     np.testing.assert_allclose(
         np.asarray(observed), np.asarray(phi), rtol=2.0e-6, atol=2.0e-6
     )
-    assert gkx.electrostatic_phi_reference is electrostatic_phi_reference
-    assert gkx.electrostatic_phi_shard_map is electrostatic_phi_shard_map
 
 
 def test_electrostatic_phi_shard_map_noops_to_reference_for_single_chunk() -> None:
@@ -1941,10 +1931,6 @@ def test_mirror_and_curvature_gradb_drift_shard_maps_match_production_terms() ->
     np.testing.assert_allclose(
         np.asarray(drift_observed), np.asarray(drift_expected), rtol=2.0e-6, atol=2.0e-6
     )
-    assert gkx.mirror_drift_reference is mirror_drift_reference
-    assert gkx.mirror_drift_shard_map is mirror_drift_shard_map
-    assert gkx.curvature_gradb_drift_reference is curvature_gradb_drift_reference
-    assert gkx.curvature_gradb_drift_shard_map is curvature_gradb_drift_shard_map
 
 
 def test_mirror_and_curvature_gradb_drift_shard_maps_match_reference_when_logical_devices_available() -> (
@@ -2144,8 +2130,6 @@ def test_diamagnetic_drive_shard_map_matches_production_term() -> None:
     np.testing.assert_allclose(
         np.asarray(observed), np.asarray(expected), rtol=2.0e-6, atol=2.0e-6
     )
-    assert gkx.diamagnetic_drive_reference is diamagnetic_drive_reference
-    assert gkx.diamagnetic_drive_shard_map is diamagnetic_drive_shard_map
 
 
 def test_diamagnetic_drive_shard_map_matches_reference_when_logical_devices_available() -> (
@@ -2265,8 +2249,6 @@ def test_hermite_streaming_ladder_reference_matches_manual_coefficients() -> Non
     expected[0, 1, 0, 0, 0] = 2.0 * np.sqrt(2.0) * (3.0 + 2.0j)
     expected[0, 3, 0, 0, 0] = 2.0 * np.sqrt(3.0) * (3.0 + 2.0j)
     np.testing.assert_allclose(np.asarray(ladder), expected, rtol=1.0e-6, atol=1.0e-6)
-    assert gkx.hermite_streaming_ladder_reference is hermite_streaming_ladder_reference
-    assert gkx.hermite_streaming_ladder_shard_map is hermite_streaming_ladder_shard_map
 
 
 def test_hermite_streaming_ladder_shard_map_noops_to_reference_for_single_chunk() -> (
@@ -2336,8 +2318,6 @@ def test_periodic_streaming_reference_matches_production_streaming_term() -> Non
     np.testing.assert_allclose(
         np.asarray(observed), np.asarray(expected), rtol=1.0e-6, atol=1.0e-6
     )
-    assert gkx.periodic_streaming_reference is periodic_streaming_reference
-    assert gkx.periodic_streaming_shard_map is periodic_streaming_shard_map
 
 
 def test_periodic_streaming_shard_map_noops_to_reference_for_single_chunk() -> None:
@@ -2423,11 +2403,10 @@ def test_linear_rhs_parallel_cached_streaming_only_matches_serial_call_graph() -
     np.testing.assert_allclose(
         np.asarray(phi_sharded), np.asarray(phi_serial), rtol=0.0, atol=0.0
     )
-    assert gkx.linear_rhs_parallel_cached is linear_rhs_parallel_cached
     assert (
-        gkx.linear_rhs_streaming_velocity_sharded(state, cache, params, num_devices=1)[
-            0
-        ].shape
+        linear_parallel.linear_rhs_streaming_velocity_sharded(
+            state, cache, params, num_devices=1
+        )[0].shape
         == state.shape
     )
 
@@ -2479,7 +2458,7 @@ def test_linear_rhs_parallel_cached_matches_serial_call_graph(
     np.testing.assert_allclose(
         np.asarray(sharded), np.asarray(serial), rtol=2.0e-6, atol=2.0e-6
     )
-    entry = getattr(gkx, sharded_name)
+    entry = getattr(linear_parallel, sharded_name)
     extra = {"terms": terms} if backend == "electrostatic_linear_slices" else {}
     observed = entry(state, cache, params, num_devices=1, **extra)[0]
     assert observed.shape == state.shape

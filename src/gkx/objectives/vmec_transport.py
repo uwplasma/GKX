@@ -442,18 +442,14 @@ def _pin_current_optional_backend_paths() -> None:
     preference can otherwise evict the vmex module that owns the traced
     optimization state.  Pinning the currently importable backend paths makes
     the vmex/GKX objective reproducible without requiring users to
-    hand-set environment variables (the historical ``*_VMEX_PATH``
-    environment-variable names are retained).
+    hand-set ``GKX_VMEX_PATH`` or ``GKX_BOOZ_XFORM_JAX_PATH``.
     """
 
-    if not (os.environ.get("GKX_VMEX_PATH") or os.environ.get("VMEX_PATH")):
+    if not os.environ.get("GKX_VMEX_PATH"):
         root = _module_search_root("vmex")
         if root is not None:
             os.environ.setdefault("GKX_VMEX_PATH", str(root))
-    if not (
-        os.environ.get("GKX_BOOZ_XFORM_JAX_PATH")
-        or os.environ.get("BOOZ_XFORM_JAX_PATH")
-    ):
+    if not os.environ.get("GKX_BOOZ_XFORM_JAX_PATH"):
         root = _module_search_root("booz_xform_jax")
         if root is not None:
             os.environ.setdefault("GKX_BOOZ_XFORM_JAX_PATH", str(root))

@@ -369,7 +369,7 @@ def test_cmd_run_handles_load_error_and_dispatches(monkeypatch, capsys) -> None:
     assert _cmd_run(args) == 9
 
 
-def test_cmd_run_honours_fit_signal_from_the_fit_table(monkeypatch) -> None:
+def test_cmd_run_honours_fit_signal_from_the_fit_table(monkeypatch, tmp_path) -> None:
     """``[fit] fit_signal`` is honoured by ``gkx run``, as by the case helpers.
 
     The command path used to filter it out and fit ``auto`` instead, while
@@ -377,11 +377,18 @@ def test_cmd_run_honours_fit_signal_from_the_fit_table(monkeypatch) -> None:
     dropped the same silent way.
     """
 
+    from gkx.workflows.runtime.toml import load_runtime_from_toml
+
+    deck = tmp_path / "case.toml"
+    deck.write_text("[fit]\nwindow = 0.3\n", encoding="utf-8")
+    with pytest.raises(ValueError, match=r"\[fit\].*'window'"):
+        load_runtime_from_toml(deck)
+
     captured: dict[str, object] = {}
     decks: list[dict[str, object]] = []
 
-    def _load_runtime(_path):
-        return RuntimeConfig(), decks[-1]
+    def _load_runtime(_path):  # the loader keeps [fit] on the case
+        return RuntimeConfig(fit=tuple(sorted(decks[-1]["fit"].items()))), decks[-1]
 
     def _run_runtime_linear(_cfg, **kwargs):
         captured.update(kwargs)
@@ -406,10 +413,6 @@ def test_cmd_run_honours_fit_signal_from_the_fit_table(monkeypatch) -> None:
         {"run": {"ky": 0.2, "fit_signal": "density"}, "fit": {"fit_signal": "phi"}}
     )
     with pytest.raises(ValueError, match="fit_signal"):
-        _cmd_run(args)
-
-    decks.append({"run": {"ky": 0.2}, "fit": {"window": 0.3}})
-    with pytest.raises(ValueError, match=r"\[fit\].*'window'"):
         _cmd_run(args)
 
 
@@ -944,7 +947,7 @@ def test_direct_config_shorthand_toml_plus_wout_both_orders_force_vmec_model(
         assert args == ["run", "--config", str(resolved)]
         data = tomllib.loads(resolved.read_text(encoding="utf-8"))
         # Non-VMEC deck geometry is forced onto the supplied equilibrium.
-        assert data["schema_version"] == 1
+        assert "schema_version" not in data
         assert data["geometry"]["model"] == "vmec"
         assert data["geometry"]["vmec_file"] == str(wout.resolve())
         # The rest of the user deck is preserved.
@@ -1145,6 +1148,7 @@ def test_cli_removed_spellings_and_missing_inputs_name_the_fix(
         (["--plot", "x.out.nc"], "use gkx plot OUTPUT_FILE"),
         (["c.toml", "--vmec", "w.nc"], "use gkx wout_XXX.nc"),
         (["--vmex=w.nc"], "use gkx wout_XXX.nc"),
+        (["w.nc", "--estimate=preview"], "use gkx estimate wout_XXX.nc"),
         (["missing.toml"], "'missing.toml' is neither a command (plot, run, scan"),
     ):
         monkeypatch.setattr(sys, "argv", ["gkx", *argv])

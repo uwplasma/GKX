@@ -1671,7 +1671,6 @@ def test_shift_invert_nearest_pair_passes_physical_outer_residual(
         # larger inner space to make that stronger contract portable.
         shift_maxiter=120,
         shift_restart=60,
-        shift_solve_method="batched",
         # The streaming line solve converges the inner FGMRES (44 iterations);
         # the damping diagonal leaves it at 0.19 after 480 on this undamped case.
         shift_preconditioner="hermite-line",
@@ -1703,7 +1702,6 @@ def test_shift_invert_preconditioner_rejects_unconverged_outer_pair(
             shift_tol=1.0e-2,
             shift_maxiter=20,
             shift_restart=10,
-            shift_solve_method="batched",
             shift_preconditioner="hermite-line",
             fallback_method="none",
         )
@@ -3239,13 +3237,13 @@ def test_both_gradient_defaults_are_the_shipped_case_in_the_units_the_operator_r
 
 
 def test_no_public_gradient_name_claims_a_normalization_that_is_never_applied():
-    from gkx import api
+    import gkx
     from gkx.config import KineticElectronModelConfig, ModelConfig
     from gkx.operators.linear.params import LinearParams, Species
 
     classes = (LinearParams, Species, ModelConfig, KineticElectronModelConfig)
     named = {field.name for cls in classes for field in dataclasses.fields(cls)} | set(
-        api.__all__
+        gkx.__all__
     )
     offenders = sorted(name for name in named if name.startswith("R_over_L"))
     assert offenders == []
