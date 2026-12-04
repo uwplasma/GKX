@@ -21,8 +21,8 @@ What you get when you change nothing, and when to change it.
      - no ``dt`` (deck): nonlinear ``auto``, which is ``lawson-rk4-pi`` where the drift is at least 56% of the linear CFL bound and the step cap is at least 2.6 times the ``rk4-pi`` bound step, ``rk4-pi`` elsewhere (:ref:`where it pays <lawson-limits>`); nonlinear kinetic electrons at :math:`\beta \le 3\times10^{-4}` ``imex-ark3`` (adaptive, falls back to ``rk4-pi`` with a warning if its factor check refuses); linear and bare ``TimeConfig()`` ``rk4`` + CFL. A ``dt`` gives ``rk2`` at that step
      - a published step (``rk3`` at fixed ``dt``); a stepper you want regardless of the rule (:ref:`advanced pins <advanced-steppers>`); the speedups are in the table below
    * - Linear growth rates
-     - ``solver`` ``auto``: banded shift-invert, else ``adaptive``, certified
-     - one mode of a hard branch (``shift-invert``)
+     - ``solver`` ``auto``: the time route, the eigensolver only if the fit fails
+     - ``krylov`` (banded shift-invert, else ``adaptive``, certified) for small decks and certification; it costs more than the time route from (4, 8) up (below)
    * - ``ky`` layout
      - ``half`` (``1 + Ny//2`` rows)
      - ``full`` only to read a two-sided array from an older run
@@ -81,11 +81,16 @@ correlation time, at least 20 correlation times).
      - 18900 +- 800 / 19500 +- 1000
 
 Setup (compile and factor build, 30 to 130 s) is a fixed part of each wall time,
-so longer runs gain more. The linear eigensolver ``auto`` is the certified route
-but not faster than the time route at (4, 8) or (12, 24) on one GPU (23 s against
-10 s and 44 s against 10 s, Cyclone ``ky`` 0.3); with kinetic electrons the time
-route without a ``dt`` does not yet integrate (non-finite), so use the eigensolver
-or give a ``dt``.
+so longer runs gain more. The eigensolver (``solver = "krylov"``) is the
+certified route but costs more than the time route at every production size
+measured, Cyclone ``ky`` 0.3: (4, 8) and (12, 24) on one A4000, 23 s against
+10 s and 44 s against 10 s; example 01 at (16, 48) on one A100, 28-37 s against
+3.3 s, on a laptop CPU 137-160 s against 28-40 s, same eigenvalue within 0.08%.
+So the time route (``solver = "auto"``, the default) is the choice for runs and
+scans; take the eigensolver for small decks (examples 02 and 15 at (2, 4)), to
+certify a rate, or for a mode the time route cannot isolate. With kinetic
+electrons the time route without a ``dt`` does not yet integrate (non-finite),
+so use the eigensolver or give a ``dt``.
 
 Choose the time stepper
 -----------------------
@@ -981,8 +986,9 @@ Electromagnetic and KBM
   ``ntheta = 32``. At :math:`\beta=0.015`, :math:`k_y=0.3`, ``nperiod = 2``, ``(16, 48)``,
   :math:`\gamma` is 0.3128, 0.2999, 0.2953 and 0.2920 at ``ntheta`` 32, 48, 64
   and 96, falling as :math:`1/n_\theta^2`; use 64 or more and rerun at 1.5x.
-  ``Nm`` 96 moves it by 0.5%. The comparison with GS2 is in :doc:`validation`
-  (``X-kbm-beta-gs2``).
+  ``Nm`` 96 moves it by 0.5%. The comparison with GS2 is the ``A_parallel``
+  scan of the Cyclone linear growth rates in :doc:`validation` (GS2 within 1%
+  up to ``beta_ref = 0.01``, 5-6% lower on the ballooning branch above it).
 - A time run that stops without a stationary growth window falls back to a
   log-linear window of at least 30% of the samples and warns. Read the slope of
   the late trace before trusting a rate from such a run; an electron-only start
@@ -1326,8 +1332,8 @@ MSER-cut window with the batch-means standard error.
      - -5%
      - 1.46 (shared card)
 
-The QA runs go to ``t = 600`` unless marked. GX gives 7.2 +- 0.8 at (4, 8) and
-7.3 +- 0.9 at (8, 16) on the Cyclone deck (:doc:`validation`).
+The QA runs go to ``t = 600`` unless marked. On the Cyclone deck GX gives
+6.6 +- 0.3 at (4, 8) and the GX paper 7.2 +- 0.8 (:doc:`validation`).
 
 **Decision.**
 

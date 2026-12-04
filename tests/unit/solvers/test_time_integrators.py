@@ -1480,6 +1480,38 @@ def test_integrate_linear_sharded_rejects_nonpositive_steps() -> None:
         )
 
 
+def test_integrate_linear_forward_and_reverse_derivatives_agree() -> None:
+    """jvp == grad == central difference of a late log-amplitude in a/L_T.
+
+    The field solve is rematerialised with jax.checkpoint; the custom_vjp it
+    replaced had no forward rule, so jax.jvp through integrate_linear raised."""
+
+    from gkx.operators.linear.cache_builder import build_linear_cache
+    from gkx.operators.linear.params import Species, build_linear_params
+    from gkx.solvers.linear.integrators import integrate_linear
+
+    cfg = CycloneBaseCase(grid=GridConfig(Nx=1, Ny=8, Nz=16, Lx=6.28, Ly=6.28))
+    grid = build_spectral_grid(cfg.grid)
+    geometry = SAlphaGeometry.from_config(cfg.geometry)
+    shape = (2, 2, grid.ky.size, 1, grid.z.size)
+    G0 = jnp.zeros(shape, jnp.complex128).at[0, 0, 1, 0, :].set(1e-3)
+    species = [Species(1.0, 1.0, 1.0, 1.0, 2.0, 0.8)]
+    base = build_linear_params(species, tau_e=1.0)
+    cache = build_linear_cache(grid, geometry, base, 2, 2)
+
+    def log_amplitude(tprim):
+        params = dataclasses.replace(base, tprim=jnp.reshape(tprim, (1,)))
+        phi = integrate_linear(G0, grid, geometry, params, 0.05, 40, cache=cache)[1]
+        return jnp.log(jnp.abs(phi[-1, 1, 0, 0]))
+
+    x = jnp.asarray(2.2)
+    forward = jax.jvp(log_amplitude, (x,), (jnp.asarray(1.0),))[1]
+    reverse = jax.grad(log_amplitude)(x)
+    central = (log_amplitude(x + 1e-4) - log_amplitude(x - 1e-4)) / 2e-4
+    assert float(forward) == pytest.approx(float(reverse), rel=1e-10)
+    assert float(reverse) == pytest.approx(float(central), rel=1e-6)
+
+
 def test_integrate_linear_sharded_runs_with_mocked_pjit(monkeypatch) -> None:
     calls = {"rhs": 0, "shard": 0, "put": 0}
 

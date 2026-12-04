@@ -78,7 +78,8 @@ name = "tool_python_files"
 path = "tools"
 pattern = "*.py"
 recursive = true
-baseline = 64726
+# 64726 -> 0: tools/ holds no Python; the old value was a copy of a line count.
+baseline = 0
 target = 0
 
 [[topology_policy.counts]]
@@ -104,7 +105,8 @@ name = "flat_tool_python_files"
 path = "tools"
 pattern = "*.py"
 recursive = false
-baseline = 64726
+# 64726 -> 0: tools/ holds no Python; the old value was a copy of a line count.
+baseline = 0
 target = 0
 
 [layer_policy]
@@ -344,7 +346,8 @@ recursive = true
 # 72008 -> 72038: mirror coefficient from the streaming derivative; Nyquist projection before the B^(1/2) factor.
 # 72607 -> 72201: deprecated run-runtime-* commands, --vmec/--vmex and gkx --plot FILE, R_over_L* aliases, removed-key table.
 # 72201 -> 72243: removed spellings and missing inputs fail with one message naming the fix; plot listed in --help.
-baseline = 72243
+# 72243 -> 72236: field solve rematerialised by jax.checkpoint; removed device_batch/pmap/pjit.
+baseline = 72236
 target = 45000
 
 [[line_budget_policy.counts]]
@@ -410,7 +413,9 @@ recursive = true
 # 65525 -> 65576: chunk diagnostics split across two processes reach the host (real processes and in-process).
 # 65576 -> 65457: tests of the removed deprecated commands and aliases migrated to gkx run / gkx scan / gkx plot (and #611).
 # 65457 -> 65474: removed-spelling messages, missing input and a command-named directory.
-baseline = 65474
+# 65474 -> 65546: dt-invariant fit window, halfway k_y tie, jvp = grad through integrate_linear, removed strategy values.
+# 65546 -> 65565: each xdist worker gets its share of OpenBLAS threads.
+baseline = 65565
 target = 35000
 
 [[line_budget_policy.counts]]
@@ -418,7 +423,8 @@ name = "tool_python_lines"
 path = "tools"
 pattern = "*.py"
 recursive = true
-baseline = 64726
+# 64726 -> 0: tools/ holds no Python; the old value was a copy of the test count.
+baseline = 0
 target = 0
 
 [[line_budget_policy.counts]]
