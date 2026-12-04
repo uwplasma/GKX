@@ -265,8 +265,7 @@ path = "workflows/nonlinear.py"
 # 1468 -> 1507: restart controller state.
 # 1507 -> 1516: checkpoints in memory.
 # 1516 -> 1519: state_sharding with diagnostics is refused.
-# 1519 -> 1522: an unset [parallel] auto asks for the default plan.
-baseline_lines = 1522
+baseline_lines = 1519
 target_lines = 1000
 reason = "One nonlinear-runtime dispatcher keeps the solver branches reporting the same result contract; reduce the per-branch duplication rather than splitting the dispatcher."
 
@@ -351,8 +350,8 @@ recursive = true
 # 72570 -> 72574: a process scan worker prints its own ky lines.
 # 72574 -> 72577: state_sharding with diagnostics is refused.
 # 72008 -> 72038: mirror coefficient from the streaming derivative; Nyquist projection before the B^(1/2) factor.
-# 72607 -> 72887: gkx doctor (src/gkx/doctor.py).
-baseline = 72887
+# 72607 -> 72779: gkx doctor (src/gkx/doctor.py).
+baseline = 72779
 target = 45000
 
 [[line_budget_policy.counts]]
@@ -416,9 +415,8 @@ recursive = true
 # 64987 -> 65251: DESC and GVEC converters through API stand-ins on an analytic tokamak; refusal tables; cumulative_trapezoid against SciPy; GX ky spectrum.
 # 65484 -> 65525: two real processes share one species-Hermite mesh and match the serial run.
 # 65525 -> 65576: chunk diagnostics split across two processes reach the host (real processes and in-process).
-# 65576 -> 65620: an unset [parallel] auto against the Hermite moments per GPU, the environment and the deck key.
-# 65620 -> 65706: gkx doctor without GPUs, its anonymized output, its exit status and warnings; the cache, NCCL plugin, install kind and macOS CPU lines.
-baseline = 65706
+# 65576 -> 65683: gkx doctor without GPUs, its anonymized output, its exit status and warnings; the cache, NCCL plugin, install kind (incl. a shadowed wheel), no CPU backend and macOS CPU lines.
+baseline = 65683
 target = 35000
 
 [[line_budget_policy.counts]]

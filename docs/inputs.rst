@@ -798,7 +798,7 @@ rates and departures from the stepper carry a comment (:ref:`common-deck`).
    "``num_devices``","int","unset","Workers or devices to use."
    "``strict_identity``","bool","``true``","Check the parallel result against the serial one."
    "``backend``","str","``""auto""``","Worker kind (``thread``, ``process``) or velocity route; ``auto`` picks."
-   "``auto``","bool","unset","Unset: species--Hermite mesh on the GPUs of one process at 8 or more Hermite moments per GPU, else one device; ``true`` takes the largest mesh; ``false`` one device. ``GKX_PARALLEL_AUTO`` sets it when the deck does not."
+   "``auto``","bool","``false``","Resolve to ``shard_map`` over ``species_hermite`` from the visible devices."
 
 ``[run]``
 ^^^^^^^^^

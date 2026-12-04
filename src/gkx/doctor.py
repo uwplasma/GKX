@@ -21,7 +21,6 @@ import shutil
 import subprocess
 import sys
 from time import perf_counter
-from types import SimpleNamespace
 from typing import Any
 
 from gkx._version import __version__
@@ -51,12 +50,15 @@ def _version(name: str) -> str:
 
 def _install_kind() -> str:
     try:
-        url = metadata.distribution("gkx").read_text("direct_url.json") or "{}"
+        dist = metadata.distribution("gkx")
     except metadata.PackageNotFoundError:
         return "source tree on PYTHONPATH"
-    if json.loads(url).get("dir_info", {}).get("editable"):
-        return "editable install"
-    return "wheel"
+    url = json.loads(dist.read_text("direct_url.json") or "{}")
+    editable = url.get("dir_info", {}).get("editable", False)
+    root = url["url"][7:] if editable else str(dist.locate_file(""))  # file://...
+    if Path(root).resolve() not in Path(__file__).resolve().parents:
+        return f"source tree on PYTHONPATH, shadowing an installed gkx {dist.version}"
+    return "editable install" if editable else "wheel"
 
 
 def _cpu() -> tuple[str, str]:
@@ -132,40 +134,27 @@ def _nccl_plugin() -> str:
     return f"named by NCCL_NET_PLUGIN={named}" if named else "not found"
 
 
-def _auto_choice(deck: str | None, jax: Any) -> list[str]:
-    """Report what an unset ``[parallel] auto`` does with ``deck`` here."""
-
-    from gkx.workflows.runtime.parallel_nonlinear import default_nonlinear_plan
+def _parallel(deck: str | None, jax: Any) -> list[str]:
+    """Report the GPUs of this process and the deck's ``[parallel]`` settings."""
 
     gpus = [d for d in jax.local_devices() if d.platform != "cpu"]
     lines = [f"{len(gpus)} GPU(s) in this process, {jax.process_count()} process(es)"]
     if deck is None:
-        return lines + ["pass a deck (gkx doctor case.toml) to see the choice for it"]
+        return lines + [
+            "pass a deck (gkx doctor case.toml) to see its [parallel] settings"
+        ]
     from gkx.workflows.runtime.startup import _resolve_runtime_hl_dims
     from gkx.workflows.runtime.toml import load
 
     cfg = load(deck)
     cfg, nl, nm = _resolve_runtime_hl_dims(cfg, Nl=None, Nm=None, nonlinear=True)
     ns = sum(1 for sp in cfg.species if sp.kinetic)
-    ctx = SimpleNamespace(
-        G0=SimpleNamespace(shape=(ns, nl, nm, 1, 1, 1)),
-        terms=SimpleNamespace(collisions=float(cfg.physics.collisions)),
-        params=SimpleNamespace(nu=[sp.nu for sp in cfg.species]),
-    )
-    policy = SimpleNamespace(
-        fixed_mode_on=False, source_on=cfg.expert.source != "default"
-    )
-    said: list[str] = []
-    plan = default_nonlinear_plan(
-        cfg, ctx, policy, method=None, status=said.append, devices=gpus
-    )
-    lines.append(f"deck: Ns = {ns}, Nl = {nl}, Nm = {nm}, method = {cfg.time.method}")
-    if said:
-        return lines + said
-    reason = "auto is set in the deck or GKX_PARALLEL_AUTO"
-    if getattr(cfg.parallel, "auto", None) is None:
-        reason = "fewer than two GPUs in this process or several processes"
-    return lines + [f"{'mesh' if plan else 'one device'} ({reason})"]
+    par = cfg.parallel
+    return lines + [
+        f"deck: Ns = {ns}, Nl = {nl}, Nm = {nm}, method = {cfg.time.method}",
+        f"[parallel] strategy = {par.strategy}, auto = {par.auto}, "
+        f"num_devices = {par.num_devices}",
+    ]
 
 
 def _self_test(device: Any, jax: Any) -> str:
@@ -235,21 +224,21 @@ def collect(deck: str | None = None) -> tuple[list[str], list[str], bool]:
     slurm = [f"{k[6:].lower()}={os.environ[k]}" for k in _SLURM if k in os.environ]
     lines += [
         f"Slurm:       {', '.join(slurm) if slurm else 'not in a Slurm job'}",
-        f"jax.distributed: {'initialized' if jax.process_count() > 1 else 'not initialized'}"
-        " (GKX does not start it; a multi-process run initializes it before the solve)",
+        f"jax.distributed: {'initialized' if jax.process_count() > 1 else 'not initialized'}",
         f"NCCL network plugin: {_nccl_plugin()}",
         f"Compile cache: {_cache_line()}",
         "",
-        "Parallel auto:",
-        *(f"  {line}" for line in _auto_choice(deck, jax)),
+        "Parallel:",
+        *(f"  {line}" for line in _parallel(deck, jax)),
         "",
         "Self-test:",
     ]
     passed = True
-    for device in [
-        jax.devices("cpu")[0],
-        *(d for d in jax.local_devices() if d.platform != "cpu"),
-    ]:
+    try:  # JAX_PLATFORMS=cuda leaves no CPU backend
+        cpu = jax.devices("cpu")[:1]
+    except RuntimeError:
+        cpu = []
+    for device in [*cpu, *(d for d in jax.local_devices() if d.platform != "cpu")]:
         try:
             lines.append(f"  {_self_test(device, jax)}")
         except Exception as exc:  # the finding itself
@@ -290,16 +279,6 @@ def collect(deck: str | None = None) -> tuple[list[str], list[str], bool]:
         warnings.append(
             "JAX preallocates 75% of each GPU; set XLA_PYTHON_CLIENT_PREALLOCATE=false "
             "to share a GPU or read true peak memory"
-        )
-    per_node = re.findall(r"\d+", os.environ.get("SLURM_GPUS_PER_NODE", ""))
-    hidden = len(jax.local_devices()) == 1 and backend != "cpu"
-    if "SLURM_STEP_NUM_TASKS" in os.environ and (
-        os.environ.get("SLURM_GPUS_PER_TASK") == "1"
-        or (hidden and per_node and int(per_node[-1]) > 1)
-    ):
-        warnings.append(
-            "this task sees one of the node's GPUs (srun --gpus-per-task=1 or a GPU bind); "
-            "use --gpus-per-node=N --gpu-bind=none for collective GPU runs"
         )
     threads = [
         int(v)

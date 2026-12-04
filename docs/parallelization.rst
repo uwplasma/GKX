@@ -38,29 +38,14 @@ Request the nonlinear mesh explicitly:
    num_devices = 2
    strict_identity = true
 
-When ``auto`` is unset, a nonlinear run in one process with several GPUs
-takes the largest species--Hermite mesh that keeps eight or more Hermite
-moments on every GPU, if its stepper and terms have the named route below;
-otherwise it stays on one device. The run log says which, in a line that
-starts with ``parallel auto:``. The threshold is measured: Cyclone at
-``(Nl, Nm) = (8, 32)`` runs 2.2 times faster on four A100s (eight moments per
-GPU), while HSX at ``(8, 16)`` on four A100s (four per GPU) is 1.6 times
-slower than one. ``auto = true`` takes the largest compatible mesh whatever
-the moment count; conflicting explicit strategy or axis settings then raise a
-configuration error.
+Alternatively, ``[parallel] auto = true`` selects the species--Hermite mesh
+from visible devices. The default ``auto`` is false. Conflicting explicit
+strategy or axis settings raise a configuration error.
 
-.. csv-table:: Defaults and how to change them
-   :header: "What", "Default", "Change it with"
-   :widths: 22, 40, 38
-
-   "Nonlinear run, one process, several GPUs","Species--Hermite mesh at 8 or more Hermite moments per GPU, else one GPU","``[parallel] auto = false`` or ``true``; ``gkx case.toml --set parallel.auto=false``; ``GKX_PARALLEL_AUTO=0`` or ``1``"
-   "Linear ``k_y`` scan","One device, ``k_y`` after ``k_y``","``[parallel] strategy = ""batch""``; ``gkx scan --workers N``"
-   "Compilation cache","On, in ``$XDG_CACHE_HOME/gkx/jax``","``GKX_JAX_CACHE=0``; ``GKX_JAX_CACHE_DIR``"
-
-The deck key wins over the environment variable. ``gkx doctor case.toml``
-prints the machine, the packages, the devices, the relevant environment, this
-choice for the deck and a seconds-long solve-and-gradient check on every
-device; its output is what a support request needs.
+``gkx doctor case.toml`` prints the machine, the packages, the devices, the
+relevant environment, the deck's ``[parallel]`` settings and a seconds-long
+solve-and-gradient check on every device; its output is what a support
+request needs.
 
 The mesh factors devices across species first, then Hermite moments. The
 Hermite block count must divide the Hermite extent exactly, and each block

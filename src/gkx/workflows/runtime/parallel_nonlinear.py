@@ -234,81 +234,6 @@ def resolve_nonlinear_parallel_plan(parallel: Any) -> NonlinearParallelPlan | No
     )
 
 
-# Hermite moments per GPU from which the species-Hermite mesh beats one GPU:
-# Cyclone (Nl, Nm) = (8, 32) on 192 x 64 x 24 runs 2.2 times faster on 4 A100s
-# (8 per GPU); HSX (8, 16) on 4 A100s (4 per GPU) is 1.6 times slower than one
-# (docs/parallelization.rst).
-AUTO_HERMITE_PER_GPU = 8
-_AUTO_OVERRIDE = (
-    "[parallel] auto = false (--set parallel.auto=false, GKX_PARALLEL_AUTO=0) "
-    "keeps one device, auto = true takes every GPU the mesh can use"
-)
-
-
-def default_nonlinear_plan(
-    cfg: Any,
-    ctx: Any,
-    policy: Any,
-    *,
-    method: str | None,
-    status: Callable[[str], None],
-    devices: Any = None,
-) -> NonlinearParallelPlan | None:
-    """Return the plan of an unset ``[parallel] auto``, and print which it is.
-
-    One process with several GPUs runs on the largest species-Hermite mesh
-    that leaves every GPU at least ``AUTO_HERMITE_PER_GPU`` Hermite moments,
-    when the run's stepper and terms have the named route; anything else
-    stays on one device. Without the strict identity gate: the mesh agrees
-    with one GPU to round-off at production size.
-    """
-
-    from gkx.parallel.velocity_plan import (
-        build_species_hermite_mesh_plan,
-        species_hermite_device_counts,
-    )
-
-    gpus = tuple(
-        d
-        for d in (jax.local_devices() if devices is None else devices)
-        if d.platform != "cpu"
-    )
-    if (
-        getattr(cfg.parallel, "auto", False) is not None
-        or jax.process_count() > 1
-        or len(gpus) < 2
-        or cfg.physics.exb_shear != 0.0
-        or np.size(cfg.physics.zonal_flow)
-        or cfg.time.state_sharding is not None
-        or cfg.time.collision_interval != 1
-    ):
-        return None
-    shape = tuple(ctx.G0.shape)
-    ns, nm = (shape[0], shape[2]) if len(shape) == 6 else (1, shape[1])
-    for count in reversed(species_hermite_device_counts(ns, nm, limit=len(gpus))):
-        mesh = build_species_hermite_mesh_plan(shape, num_devices=count)
-        per_gpu = nm // int(mesh.chunks.get("m", 1))
-        plan = NonlinearParallelPlan("species_hermite", gpus[:count], False)
-        if (
-            count >= 2
-            and per_gpu >= AUTO_HERMITE_PER_GPU
-            and _supports_species_hermite_policy(
-                cfg, ctx, policy, method=method, plan=plan
-            )
-        ):
-            status(
-                f"parallel auto: species x Hermite mesh on {count} of {len(gpus)} "
-                f"GPUs, {per_gpu} Hermite moments per GPU; {_AUTO_OVERRIDE}"
-            )
-            return plan
-    status(
-        f"parallel auto: one of {len(gpus)} GPUs (the mesh needs a supported "
-        f"explicit run and {AUTO_HERMITE_PER_GPU} or more of Nm = {nm} Hermite "
-        f"moments per GPU); {_AUTO_OVERRIDE}"
-    )
-    return None
-
-
 def resolve_species_hermite_mesh(
     state: Any, plan: NonlinearParallelPlan
 ) -> NonlinearParallelPlan:
@@ -617,7 +542,6 @@ def _integrate_species_hermite_final_state(
 
 
 __all__ = [
-    "AUTO_HERMITE_PER_GPU",
     "IDENTITY_ATOL",
     "IDENTITY_RTOL",
     "SUPPORTED_NONLINEAR_AXES",
@@ -626,7 +550,6 @@ __all__ = [
     "NonlinearParallelPlan",
     "NonlinearParallelRoutingError",
     "assert_nonlinear_parallel_identity",
-    "default_nonlinear_plan",
     "resolve_nonlinear_parallel_plan",
     "resolve_species_hermite_mesh",
     "shard_nonlinear_state",

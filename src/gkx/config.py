@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import json
 import math
-import os
 
 from dataclasses import asdict, dataclass
 from typing import Any, Dict
@@ -817,15 +816,9 @@ class RuntimeParallelConfig:
     num_devices: int | None = None
     strict_identity: bool = True
     backend: str = "auto"
-    # None: the measured default (gkx.workflows.runtime.parallel_nonlinear,
-    # default_nonlinear_plan); GKX_PARALLEL_AUTO=0/1 sets it when the deck does not.
-    auto: bool | None = None
+    auto: bool = False
 
     def __post_init__(self) -> None:
-        if self.auto is None:
-            env = os.environ.get("GKX_PARALLEL_AUTO", "").strip().lower()
-            flags = {"1": True, "true": True, "0": False, "false": False}
-            object.__setattr__(self, "auto", flags.get(env))
         strategy = str(self.strategy).strip().lower().replace("-", "_")
         strategy_aliases = {
             "none": "serial",

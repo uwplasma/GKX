@@ -111,8 +111,8 @@ def test_doctor_reports_without_private_names_and_fails_only_on_the_self_test(
     monkeypatch, capsys
 ) -> None:
     """``gkx doctor`` prints the support report with zero GPUs: the sections, the
-    choice of ``[parallel] auto`` for a deck, warnings for known traps, and no
-    home path, user or host name; it exits 1 only when the self-test fails."""
+    deck's ``[parallel]`` settings, warnings for known traps, and no home path,
+    user or host name; it exits 1 only when the self-test fails."""
 
     import getpass
     import platform
@@ -131,19 +131,28 @@ def test_doctor_reports_without_private_names_and_fails_only_on_the_self_test(
     monkeypatch.setattr(sys, "argv", ["gkx", "doctor", str(deck)])
     assert main() == 0
     out = capsys.readouterr().out
-    for section in ("JAX devices:", "Parallel auto:", "Self-test:", "Warnings:"):
+    for section in ("JAX devices:", "Parallel:", "Self-test:", "Warnings:"):
         assert section in out
-    assert "Nm = " in out and "passed" in out and "100000 threads" in out
+    assert "Nm = " in out and "strategy = " in out and "passed" in out
+    assert "100000 threads" in out
     assert "GPU is present but JAX runs on the CPU" in out
     for private in (home, platform.node(), getpass.getuser()):
         assert len(private) < 2 or private not in out
     monkeypatch.setattr(jax, "default_backend", lambda: "gpu")
     monkeypatch.setenv("SLURM_STEP_NUM_TASKS", "4")
-    monkeypatch.setenv("SLURM_GPUS_PER_TASK", "1")
     monkeypatch.setattr(doctor, "_self_test", lambda *_: 1 / 0)
     assert doctor.main() == 1
     out = capsys.readouterr().out
-    assert "FAILED" in out and "--gpu-bind=none" in out and "PREALLOCATE" in out
+    assert "FAILED" in out and "step_num_tasks=4" in out and "PREALLOCATE" in out
+    devices = jax.devices  # JAX_PLATFORMS=cuda leaves no CPU backend
+
+    def no_cpu(*backend):
+        if backend == ("cpu",):
+            raise RuntimeError("Unknown backend cpu")
+        return devices(*backend)
+
+    monkeypatch.setattr(jax, "devices", no_cpu)
+    assert doctor.main() == 0 and "Unknown backend" not in capsys.readouterr().out
 
 
 def test_doctor_reports_cache_plugin_install_and_macos_cpu(
@@ -174,18 +183,30 @@ def test_doctor_reports_cache_plugin_install_and_macos_cpu(
         and "found (libnccl-net.so)" in out
     )
 
-    def distribution(name, url=None):
+    src = REPO_ROOT / "src"  # where the gkx under test lives
+
+    def distribution(name, url=None, root=src):
         if url is None:
             raise metadata.PackageNotFoundError(name)
-        return SimpleNamespace(read_text=lambda _file: url)
+        return SimpleNamespace(
+            read_text=lambda _file: url, locate_file=lambda _p: root, version="9.9"
+        )
 
     kinds = []
-    for url in (None, '{"dir_info": {"editable": true}}', "{}"):
+    editable = f'{{"url": "file://{REPO_ROOT}", "dir_info": {{"editable": true}}}}'
+    for url, root in ((None, src), (editable, src), ("{}", src), ("{}", tmp_path)):
         monkeypatch.setattr(
-            doctor.metadata, "distribution", lambda n, u=url: distribution(n, u)
+            doctor.metadata,
+            "distribution",
+            lambda n, u=url, r=root: distribution(n, u, r),
         )
         kinds.append(doctor._install_kind())
-    assert kinds == ["source tree on PYTHONPATH", "editable install", "wheel"]
+    assert kinds == [
+        "source tree on PYTHONPATH",
+        "editable install",
+        "wheel",
+        "source tree on PYTHONPATH, shadowing an installed gkx 9.9",
+    ]
     monkeypatch.setattr(doctor.sys, "platform", "darwin")
     monkeypatch.setattr(
         doctor.subprocess, "run", lambda *a, **k: SimpleNamespace(stdout="7\n")
