@@ -30,6 +30,7 @@ from gkx.parallel import independent_map
 from gkx.solvers.linear.integrators import integrate_linear_diagnostics
 from gkx.solvers.linear.krylov import KrylovConfig
 from gkx.workflows.linear import (
+    _implicit_sampling,
     _normalize_linear_solver_name,
     implicit_scan_time_step,
     run_runtime_linear,
@@ -573,7 +574,7 @@ def _batch_time_config(
         tcfg = replace(tcfg, t_max=float(options.steps) * float(tcfg.dt))
     if options.sample_stride is not None:
         tcfg = replace(tcfg, sample_stride=int(options.sample_stride))
-    return tcfg
+    return _implicit_sampling(tcfg)
 
 
 def _run_batch_diagnostics(

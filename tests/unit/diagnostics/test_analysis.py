@@ -429,13 +429,22 @@ def test_invert_backward_euler_is_exact_for_a_scalar_ode_and_a_rotation() -> Non
         assert invert_backward_euler(*fit_growth_rate(dt * n, sig), dt, dt)[
             :2
         ] == pytest.approx((g, w), abs=1e-9)
-    # dt gamma = 2: 1 - dt lambda leaves the right half-plane; a stride of 4
-    # takes 1.2 rad a step past pi/2 a sample; exp overflows past dt gamma ~ -709.
-    with pytest.raises(ValueError, match="alias"):
-        invert_backward_euler(*fit_growth_rate(n, (1.0 - (2.0 - 0.1j)) ** -n), 1, 1)
-    with pytest.raises(ValueError, match="alias"):
-        invert_backward_euler(0.1, 0.5, 1.0, 4.0)
-    with pytest.raises(ValueError, match="overflows"):
+
+    # One or two steps a sample: the branch is unique, also at dt gamma = 2 and
+    # at 1.75 rad a sample. Three: up to pi/2 a sample. Four or more: never
+    # unique (lambda = -5.8i, true advance 5.6 rad, fits as 0.68 rad).
+    def fit(lam, s):
+        k = s * n
+        return fit_growth_rate(k, (1.0 - lam) ** -k.astype(float))
+
+    for lam, s in ((2.0 - 0.1j, 1), (-1.2j, 2), (-0.3j, 3)):
+        assert invert_backward_euler(*fit(lam, s), 1, s)[:2] == pytest.approx(
+            (lam.real, -lam.imag), abs=1e-9
+        )
+    for lam, s in ((-0.8j, 3), (-5.8j, 4)):
+        with pytest.raises(ValueError, match="alias"):
+            invert_backward_euler(*fit(lam, s), 1, s)
+    with pytest.raises(ValueError, match="overflows"):  # dt gamma below -709
         invert_backward_euler(-800.0, 0.0, 1.0, 1.0)
 
 

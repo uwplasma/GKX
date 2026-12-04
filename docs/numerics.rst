@@ -313,15 +313,23 @@ reports
 
    \lambda = \frac{1 - e^{-\Delta t\,\lambda_\mathrm{fit}}}{\Delta t},
 
-exact for each eigenmode (derived here). Its derivative
+exact for each eigenmode (derived here), and only for one: on a fit that has
+not settled to one mode the map can move the rate further from the eigenvalue
+than the raw fit (Cyclone at :math:`k_y = 0.05`, 1.2 e-folds over the run:
++3.6% against +0.1%), so such a run warns. Its derivative
 :math:`e^{-\Delta t\,\lambda_\mathrm{fit}}` carries the fit's standard errors
-over, and the fit itself stays in the outputs (:doc:`outputs`). The fit knows the
-phase per sample only modulo :math:`2\pi`. With one step per sample that is
-harmless, since :math:`e^{-\Delta t\,\lambda_\mathrm{fit}}` has period
-:math:`2\pi/\Delta t` in :math:`\omega`; with :math:`s` steps per sample a wrong
-branch would change the result. A fit that advances more than :math:`\pi/2` per
-sample is refused (for :math:`s = 1` that is :math:`\Delta t\,\gamma > 1`), as is
-one whose exponential overflows. ``imex``/``imex2`` are not backward Euler on
+over to first order (the fit regresses log amplitude and phase separately, so
+their errors are uncorrelated), and the fit itself stays in the outputs
+(:doc:`outputs`). The fit knows the phase per sample only modulo :math:`2\pi`.
+Where :math:`\mathrm{Re}(1 - \Delta t\,\lambda) > 0` (every damped mode, and
+growth with :math:`\Delta t\,\gamma < 1`) a step advances the phase by less than
+:math:`\pi/2`, so with :math:`s` steps per sample the branch is unique when the
+fitted advance is at most :math:`\pi(2 - s/2)`: always for :math:`s \le 2` (at
+:math:`s = 1` the map has period :math:`2\pi/\Delta t` in :math:`\omega` and needs
+no branch), up to :math:`\pi/2` at :math:`s = 3`, never for :math:`s \ge 4`. A fit
+outside that is refused, as is one whose exponential overflows. The runtime
+samples an implicit run at least every second step (``t_max`` rounded up to
+whole samples), so its fits never meet that refusal. ``imex``/``imex2`` are not backward Euler on
 :math:`L` (only the diagonal damping is implicit, the rest explicit at the CFL
 step) and their split operators do not commute, so no per-mode map exists; their
 fit is reported as measured, as are the explicit and nonlinear IMEX methods'.
@@ -340,7 +348,12 @@ its uncorrected Cyclone rate is 0.2% low at 40 times the explicit step, where
 backward Euler is 12% low. With the map, backward Euler is exact per mode at no
 extra operator application, while the centred step keeps :math:`|z| = 1` on the
 stiff streaming modes that backward Euler damps by :math:`1/|1 - \Delta
-t\,\lambda|`, so it stays the implicit scheme.
+t\,\lambda|`. Backward Euler stays the scheme here, but the question is open:
+the :math:`\theta`-scheme has the exact map
+:math:`\lambda = (z - 1)/(\Delta t\,(1 - \theta + \theta z))` at the same cost, and
+slightly off-centre (:math:`\theta = 0.51`) it damps the stiff streaming modes
+over a fit window while shrinking the :math:`O(\Delta t)` ranking shift above by
+about two orders.
 
 .. _q28-defaults:
 

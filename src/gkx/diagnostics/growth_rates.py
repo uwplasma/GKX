@@ -590,20 +590,23 @@ def invert_backward_euler(
     (``lambda = gamma - i omega``, the fit's convention) by
     ``z = 1 / (1 - dt lambda)``. The fit returns ``lambda_fit`` with
     ``z = exp(dt lambda_fit)``, so ``lambda = (1 - exp(-dt lambda_fit)) / dt``
-    (derived here), exact for each mode. ``exp(-dt lambda_fit)`` has period
-    ``2 pi / dt`` in ``omega``, so with one step per sample the phase branch is
-    immaterial; ``sample_dt = s dt`` fixes ``omega`` only modulo
-    ``2 pi / sample_dt``. A fit advancing more than ``pi / 2`` per sample is
-    refused (with ``s = 1`` that is ``Re(1 - dt lambda) < 0``, i.e.
-    ``dt gamma > 1``). Returns ``(gamma, omega, d lambda / d lambda_fit)``; the
-    last carries the fit's standard errors over.
+    (derived here), exact for each mode. With ``s = sample_dt / dt`` steps per
+    sample the fit fixes the phase per sample only modulo ``2 pi``. Where
+    ``Re(1 - dt lambda) > 0`` (every damped mode, and growth with
+    ``dt gamma < 1``) a step advances the phase by less than ``pi / 2``, so the
+    branch is unique when ``|omega sample_dt| <= pi (2 - s / 2)``: always for
+    ``s <= 2``, up to ``pi / 2`` at ``s = 3``, never for ``s >= 4``, which is
+    refused. Returns ``(gamma, omega, d lambda / d lambda_fit)``; the last carries
+    the fit's standard errors over to first order (the fit regresses log
+    amplitude and phase separately, so their errors are uncorrelated).
     """
 
-    if abs(omega * sample_dt) > 0.5 * np.pi:
+    s = round(sample_dt / dt)
+    if s >= 4 or (s == 3 and abs(omega * sample_dt) > 0.5 * np.pi):
         raise ValueError(
             f"implicit fit advances {abs(omega * sample_dt):.3g} rad per sample "
-            f"(omega {omega:.4g}, sample spacing {sample_dt:.4g}): above pi/2 the "
-            "backward-Euler phase can alias; lower dt or sample_stride"
+            f"over {s} steps (omega {omega:.4g}): the backward-Euler phase can "
+            "alias; use sample_stride <= 3 (at 3, at most pi/2 per sample)"
         )
     with np.errstate(over="ignore"):
         w = np.exp(-dt * complex(gamma, -omega))

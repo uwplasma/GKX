@@ -3956,6 +3956,19 @@ def test_runtime_linear_kinetic_electron_time_route_step_limits() -> None:
         assert run.omega == pytest.approx(time.omega, rel=3e-3)
 
 
+def test_implicit_runs_sample_at_most_every_second_step() -> None:
+    """Two steps a sample keep the backward-Euler phase branch unique; a stride of
+    10 becomes 2 with t_max rounded up to whole samples, other methods keep it."""
+
+    from gkx.workflows.linear import _implicit_sampling
+
+    deck = TimeConfig(t_max=1.1, dt=0.1, sample_stride=10, method="implicit")
+    dense = _implicit_sampling(deck)
+    assert dense.sample_stride == 2 and dense.t_max == pytest.approx(1.2)
+    assert _implicit_sampling(replace(deck, sample_stride=2)).t_max == 1.1
+    assert _implicit_sampling(replace(deck, method="rk4")).sample_stride == 10
+
+
 def test_implicit_cyclone_rate_is_the_inverted_fit_in_runs_scans_and_files(
     tmp_path: Path,
 ) -> None:

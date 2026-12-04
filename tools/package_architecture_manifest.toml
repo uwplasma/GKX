@@ -424,8 +424,8 @@ recursive = true
 # 65576 -> 65610: merge of main (#606) with the implicit step-limit and GMRES-start tests.
 # 65610 -> 65661: implicit start on neutral modes and across its switch; nonlinear IMEX shares that start.
 # 65661 -> 65656: re-measured after merging main (#611) and the review fixes.
-# 65807 -> 65880: backward-Euler inversion on a scalar ODE and a rotation; implicit Cyclone run, scan and files (merge of main).
-baseline = 65880
+# 65807 -> 65889: backward-Euler inversion on a scalar ODE and a rotation, its phase-branch rule by steps per sample; implicit Cyclone run, scan and files (merge of main).
+baseline = 65889
 target = 35000
 
 [[line_budget_policy.counts]]

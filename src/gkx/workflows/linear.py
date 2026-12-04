@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import math
+import warnings
 from dataclasses import dataclass, replace
 from typing import Any, Callable
 
@@ -438,14 +439,29 @@ def _implicit_auto_time_config(
     dt_cfl: float,
     status_callback: _StatusCallback,
 ) -> Any:
-    """Probed implicit step, snapped to ``t_max``; the sample spacing stays explicit."""
+    """Probed implicit step, snapped to ``t_max``; the sample spacing stays explicit
+    up to two steps a sample (:func:`_implicit_sampling`)."""
 
     n_fit = math.ceil(fit_policy.min_points / fit_policy.window_fraction)
     step = _implicit_probe_dt(ctx, tcfg, dt_cfl, tcfg.t_max / n_fit)
     _status(status_callback, f"implicit step {step:.4g} ({step / dt_cfl:.0f}x CFL)")
-    stride = max(1, round(int(tcfg.sample_stride) * dt_cfl / step))
+    stride = min(2, max(1, round(int(tcfg.sample_stride) * dt_cfl / step)))
     n_chunks = math.ceil(tcfg.t_max / (step * stride))
     return replace(tcfg, dt=tcfg.t_max / (n_chunks * stride), sample_stride=stride)
+
+
+def _implicit_sampling(tcfg: Any) -> Any:
+    """At most two implicit steps a sample, ``t_max`` rounded up to whole samples.
+
+    With ``s <= 2`` steps a sample the backward-Euler phase branch is unique
+    (:func:`~gkx.diagnostics.growth_rates.invert_backward_euler`); a denser
+    sampling costs output rows, not steps.
+    """
+
+    if tcfg.method != "implicit" or int(tcfg.sample_stride) <= 2:
+        return tcfg
+    samples = math.ceil(round(tcfg.t_max / tcfg.dt) / 2)
+    return replace(tcfg, sample_stride=2, t_max=samples * 2 * float(tcfg.dt))
 
 
 def implicit_scan_time_step(
@@ -687,6 +703,11 @@ def _fit_linear_time_series(
             diagnostic_norm=ctx.cfg.normalization.diagnostic_norm,
         )
     note = " (fit not settled)" if fit_result.fit_settled is False else ""
+    if note and implicit_dt is not None:
+        # The map is exact for one eigenmode; on a mixture of modes it can move
+        # the rate further from the eigenvalue than the raw fit is.
+        note = " (fit not settled; the backward-Euler inversion assumes one eigenmode)"
+        warnings.warn(f"implicit run{note}; compare gamma_uncorrected", stacklevel=2)
     _status(status_callback, f"fit complete: gamma={gamma:.6f} omega={omega:.6f}{note}")
     return RuntimeLinearResult(
         ky=float(ctx.grid.ky[ctx.selection.ky_index]),
@@ -796,6 +817,7 @@ def _run_linear_runtime_branch(
             )
     elif ctx.solver_key != "explicit_time" or fixed:
         _warn_if_linear_dt_exceeds_cfl(ctx, time_config)
+    time_config = _implicit_sampling(time_config)
     trajectory = _integrate_linear_time_series(
         ctx,
         tcfg=time_config,
@@ -807,7 +829,7 @@ def _run_linear_runtime_branch(
         fit_policy=fit_policy,
         trajectory=trajectory,
         status_callback=status_callback,
-        implicit_dt=None if trajectory.implicit_solve is None else time_config.dt,
+        implicit_dt=time_config.dt if time_config.method == "implicit" else None,
     )
     if ctx.solver_key == "auto" and not _valid_growth(
         result.gamma,
