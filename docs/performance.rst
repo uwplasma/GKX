@@ -149,10 +149,11 @@ clock. Growth rates agree with the one-process scan to 6e-8 relative
      - 3.9 (6%)
      - 3.5 (3%)
 
-In float64 a step takes 726 ms on 8 threads and 302 ms on 64. The adaptive run
-to ``t = 400`` takes about 5,040 steps, so 16 to 20 minutes on the socket.
-Second hardware threads cost time: alternating runs gave 184, 197 and 183 ms on
-the 64 cores and 204, 212 and 230 ms on all 128 threads.
+In float64 a step takes 726 ms on 8 threads and 302 ms on 64. Second hardware
+threads cost time: alternating runs on one node gave 184, 197 and 183 ms on the
+64 cores and 204, 212 and 230 ms on all 128 threads. The deck's adaptive,
+diagnosed run to ``t = 400`` (5,037 steps, ``Q_i = 6.82 +- 0.20``) took 21.4
+minutes with compilation on the 64 cores of another node of the same type.
 
 Where the time goes (``perf`` on the 64-thread run): about half in XLA's fused
 elementwise kernels and almost all the rest in the DUCC FFT library that
