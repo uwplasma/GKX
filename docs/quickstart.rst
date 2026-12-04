@@ -16,8 +16,10 @@ or install the development checkout:
    cd GKX
    pip install -e .            # or -e ".[dev]" for the test, lint and docs tools
 
-GKX needs Python 3.10 or later. The extras ``desc`` and ``gvec`` add the DESC
-and GVEC equilibrium readers (:doc:`geometry`).
+GKX needs Python 3.10 or later. Analytic geometries, VMEC and VMEX wout files
+and GX-style geometry files need nothing more; the extras ``desc`` and ``gvec``
+add the DESC and GVEC readers and ``pip install vmex`` the in-memory VMEX states
+(:doc:`geometry`).
 
 First run
 ---------
