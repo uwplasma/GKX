@@ -413,9 +413,10 @@ recursive = true
 # 64987 -> 65251: DESC and GVEC converters through API stand-ins on an analytic tokamak; refusal tables; cumulative_trapezoid against SciPy; GX ky spectrum.
 # 65484 -> 65525: two real processes share one species-Hermite mesh and match the serial run.
 # 65525 -> 65576: chunk diagnostics split across two processes reach the host (real processes and in-process).
+# 65576 -> 65619: test processes clear JAX's caches above 3 GB resident, once per GB of growth; the species-Hermite jit is reused (re-measured after merging main).
 # 65576 -> 65630: a capped chunked nonlinear run ends at its step budget or at t_max; only the detector reports saturation; deck step caps reach t_max.
 # 65630 -> 65645: merge of main (#611); a capped run ends on a rejected chunk, at steps * dt, or refuses when every step was rejected.
-baseline = 65645
+baseline = 65619
 target = 35000
 
 [[line_budget_policy.counts]]
