@@ -500,8 +500,9 @@ def _pack_imported_geometry_data(
 
 
 # HDF5, under netCDF4, is not thread-safe: thread-pool scan workers that open
-# geometry files at the same time crash the process. Every netCDF access in the
-# geometry path takes this lock.
+# geometry files at the same time crash the process. Geometry loading, wout
+# probing and the Miller and VMEC eik generation (wout reads and DESC/GVEC
+# conversion included) take this lock.
 NETCDF_LOCK = threading.RLock()
 
 

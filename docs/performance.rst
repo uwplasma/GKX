@@ -60,7 +60,7 @@ call in a process includes compilation; the warm call repeats it.
      - below 0.3 GB
    * - same
      - A100, float64
-     - 7.7 s
+     - 7.7 s (own process, after the float32 one on the same node)
      - 2.5 s
      - 0.19 ms
      - below 0.3 GB
@@ -82,8 +82,8 @@ The decks are those of :doc:`validation` (comparison with GX, GS2 and stella).
 A warm nonlinear call also carries about 1.7 s of setup before the first step
 (geometry, initial condition, host handoffs), which dominates short runs.
 
-On the node's 64-core EPYC 7763 (JAX CPU backend, float32) GKX is not yet
-competitive: the linear case takes 37 s warm and the nonlinear case 20 min
+On the node's EPYC 7763 (JAX CPU backend, float32, one process on all 128
+hardware threads, unpinned) GKX is not yet competitive: the linear case takes 37 s warm and the nonlinear case 20 min
 (first call, about 0.24 s per step), 18 and 35 times the A100 cost per step.
 CPU speed and its scaling with cores are open work.
 

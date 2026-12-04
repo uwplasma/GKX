@@ -1217,6 +1217,33 @@ def test_generate_runtime_vmec_eik_default_cache_policy(
         assert Path(kwargs["output_path"]) == expected_out
 
 
+def test_vmec_geometry_netcdf_access_from_threads(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """HDF5 is not thread-safe: thread scan workers on a VMEC deck share NETCDF_LOCK."""
+    from concurrent.futures import ThreadPoolExecutor
+
+    from gkx.workflows.runtime.wout import _wout_nfp, is_wout_file
+
+    def write(*, output_path, request):  # stands in for the eik writer
+        _write_minimal_eik_cache(Path(output_path))
+        return Path(output_path)
+
+    cfg = _vmec_runtime_cfg(tmp_path, geometry_file=None)
+    cached = tmp_path / "cached.eik.nc"
+    _write_minimal_eik_cache(cached)
+    _patch_default_vmec_cache(monkeypatch, cached, backend=True, mock_gen=write)
+
+    def worker(k: int) -> bool:
+        out = tmp_path / f"own{k % 8}.eik.nc"
+        assert generate_runtime_vmec_eik(cfg) == cached.resolve()  # cache read
+        assert generate_runtime_vmec_eik(cfg, output_path=out, force=True) == out
+        return is_wout_file(out) or _wout_nfp(out) is not None
+
+    with ThreadPoolExecutor(8) as pool:
+        assert not any(pool.map(worker, range(400)))
+
+
 @pytest.mark.parametrize(
     ("backend", "expected_message"),
     [("mystery", "Unknown geometry backend")],

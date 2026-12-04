@@ -135,7 +135,7 @@ def linear_figure(d: dict) -> plt.Figure:
 
 
 def _fmt_time(s: float) -> str:
-    if s < 100:
+    if s < 600:
         return f"{s:.1f} s" if s < 10 else f"{s:.0f} s"
     if s < 5400:
         return f"{s / 60:.0f} min"

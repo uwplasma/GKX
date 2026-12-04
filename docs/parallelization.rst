@@ -22,11 +22,13 @@ result ordering. A runtime linear scan can request workers through TOML:
    backend = "auto"
 
 ``backend`` also accepts ``"thread"`` and ``"process"``. This policy runs
-separate solver calls; it does not partition one distribution array. The
-workers are threads or processes of one JAX process and run on its default
-device; for one GPU per run, start one process per GPU (for example one
-``srun`` task per GPU). Choose worker counts that fit both device memory and
-host resources.
+separate solver calls; it does not partition one distribution array. Thread
+workers share the calling process and its default device; process workers are
+spawned interpreters that each take their own default device, the same GPU.
+Spawned workers re-import the calling script, so guard its entry point with
+``if __name__ == "__main__":``. For one GPU per run, start one process per GPU
+(for example one ``srun`` task per GPU). Choose worker counts that fit both
+device memory and host resources.
 
 Nonlinear species--Hermite mesh
 -------------------------------
@@ -118,8 +120,10 @@ GPU nodes with one 64-core AMD EPYC 7763 and four NVIDIA A100-SXM4-80GB, joined
 by HPE Slingshot 11; JAX 0.12.1 with NCCL; one process per GPU started by
 ``srun`` and ``jax.distributed.initialize``, December 2026. Nonlinear Cyclone
 grid ``192 x 64 x 24``, ``Nl = 4``, fixed-step ``rk4``, diagnostics off,
-persistent compilation cache off. Each point is a warm call at two horizons;
-their difference gives the cost per step and the remainder the cost per call.
+persistent compilation cache off. Each point is one warm call at each of two
+horizons; their difference gives the cost per step and the remainder the cost
+per call. At ``Nm = 48`` the two horizons differ by about 4 s, so a 0.5 s
+spread in the cost per call moves the cost per step by about 15%.
 
 .. list-table:: Cost per step in ms (speedup) and per call in s
    :header-rows: 1
@@ -171,8 +175,9 @@ carries a fixed cost that the serial route does not, which outweighs the step
 savings below a few hundred steps. Most of it is compilation repeated on every
 call: with the persistent compilation cache on (the default, see
 :doc:`performance`) the 100-step call on two GPUs at ``Nm = 48`` takes 6.0 s
-instead of 11.0 s. Every process still reaches the serial peak device memory
-(8.9 GB at ``Nm = 48``, 34.6 GB at ``Nm = 192``), so the mesh does not extend
+instead of 11.0 s. Process 0, the only one whose peak was recorded, still
+reaches the serial peak device memory (8.9 GB at ``Nm = 48``, 34.5 GB at
+``Nm = 192``), so the mesh does not extend
 the problem size past what one GPU holds (about ``Nm = 400`` at this grid on
 80 GB). At the production ``(4, 8)`` the halo send/receive and field all-reduce
 kernels take 32% of the GPU kernel time on two GPUs (Nsight Systems), and a

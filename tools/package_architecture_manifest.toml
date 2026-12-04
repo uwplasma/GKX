@@ -412,8 +412,8 @@ recursive = true
 # 64987 -> 65251: DESC and GVEC converters through API stand-ins on an analytic tokamak; refusal tables; cumulative_trapezoid against SciPy; GX ky spectrum.
 # 65484 -> 65525: two real processes share one species-Hermite mesh and match the serial run.
 # 65525 -> 65576: chunk diagnostics split across two processes reach the host (real processes and in-process).
-# 65576 -> 65625: concurrent geometry loads and eik writers (threads, processes), the memory check across processes and with no device, the closure coefficient across M = 344.
-baseline = 65625
+# 65576 -> 65652: concurrent geometry loads and Miller/VMEC eik writers (threads, processes), the memory check across processes and with no device, the closure coefficient across M = 344.
+baseline = 65652
 target = 35000
 
 [[line_budget_policy.counts]]

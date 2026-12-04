@@ -677,7 +677,8 @@ communication outweigh the extra cores at this size.
 
    Wall time of the cost table. GKX and GX: one NVIDIA A100 GPU. GS2 and
    stella: MPI ranks of one AMD EPYC 7763 CPU, 4 cores for the linear run and
-   64 for the nonlinear step rate; hatched bars are extrapolated from that rate.
+   64 for the nonlinear step rate. Their solid bars are the measured 400-step
+   runs; the hatched parts are extrapolated from that step rate.
 
 Nonlinear Cyclone. The deck of the GX paper uses
 ``(Nx, Ny, Nz) = (192, 64, 24)``, ``y0 = 28.2`` and adiabatic electrons, with

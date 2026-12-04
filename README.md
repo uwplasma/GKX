@@ -63,7 +63,7 @@ of the GX paper, run twice: ion-temperature-gradient (ITG) turbulence with
 Boltzmann electrons, and its electron-scale image (ETG) with Boltzmann ions. Both
 grow the same linear mode [Jenko et al. 2000]. Zonal flows break the ITG mode
 into eddies; ETG keeps radial streamers and does not saturate in this box. The
-ITG heat flux is Q_i = 6.8 +- 0.2 gyro-Bohm units, against 6.6 +- 0.3 from GX
+ITG heat flux is Q_i = 6.8 +- 0.2 gyro-Bohm units, against 7.0 +- 0.2 from GX
 and 7.2 +- 0.8 in the GX paper [Mandell et al. 2024]
 ([validation](docs/validation.rst)).
 
