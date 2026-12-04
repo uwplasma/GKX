@@ -46,6 +46,7 @@ from types import SimpleNamespace
 import json
 import numpy as np
 import os
+import re
 import pytest
 
 
@@ -164,55 +165,26 @@ def test_runtime_toml_schema_accepts_v1_and_legacy_but_rejects_other_versions(
         load_runtime_from_toml(path)
 
 
-def test_runtime_toml_rejects_removed_diffrax_time_keys(tmp_path: Path) -> None:
-    """A deck that still selects Diffrax must fail loudly, not be ignored."""
-
-    path = tmp_path / "case.toml"
-
-    path.write_text(
-        "schema_version = 1\n[time]\nt_max = 1.0\nuse_diffrax = true\n",
-        encoding="utf-8",
-    )
-    with pytest.raises(ValueError, match="'use_diffrax'") as excinfo:
-        load_runtime_from_toml(path)
-    message = str(excinfo.value)
-    assert "no longer ships" in message
-    # The message has to name the native replacement, not just the removal.
-    assert "method" in message
-
-    # A deck that only carries the tuning keys must fail the same way.
-    path.write_text(
-        'schema_version = 1\n[time]\ndiffrax_solver = "Tsit5"\n'
-        "diffrax_max_steps = 20000\n",
-        encoding="utf-8",
-    )
-    with pytest.raises(ValueError, match="diffrax_solver") as excinfo:
-        load_runtime_from_toml(path)
-    assert "diffrax_max_steps" in str(excinfo.value)
-
-    # Selecting the native owner explicitly still loads.
-    path.write_text(
-        'schema_version = 1\n[time]\nt_max = 1.0\nmethod = "rk4"\n',
-        encoding="utf-8",
-    )
-    cfg, _raw = load_runtime_from_toml(path)
-    assert cfg.time.method == "rk4"
-
-
-def test_runtime_toml_removed_keys_load_at_their_old_default_and_refuse_others(
+def test_runtime_toml_refuses_removed_keys_naming_the_replacement(
     tmp_path: Path,
 ) -> None:
-    """Resolved decks of older versions carry removed keys at their old value."""
+    """A removed deck key fails with its replacement named, at any value."""
 
     path = tmp_path / "case.toml"
-    path.write_text(
-        "schema_version = 1\n[physics]\nz_ion = 1.0\n[time]\nsave_state = false\n",
-        encoding="utf-8",
-    )
-    load_runtime_from_toml(path)
-    path.write_text("schema_version = 1\n[physics]\ntau_fac = 2.0\n", encoding="utf-8")
-    with pytest.raises(ValueError, match=r"\[physics\] tau_fac"):
-        load_runtime_from_toml(path)
+    for body, expected in (
+        ("[time]\nuse_diffrax = true\n", r"\[time\] use_diffrax \(.*method"),
+        ("[time]\ndiffrax_max_steps = 20000\n", r"t_max / dt"),
+        ("[physics]\ntau_fac = 2.0\n", r"\[physics\] tau_fac \(\[physics\] tau_e\)"),
+        # Older resolved decks wrote these at their old value; that is refused too.
+        ("[physics]\nz_ion = 1.0\n[time]\nsave_state = false\n", r"z_ion.*save_state"),
+    ):
+        path.write_text("schema_version = 1\n" + body, encoding="utf-8")
+        with pytest.raises(ValueError, match="removed deck key") as excinfo:
+            load_runtime_from_toml(path)
+        assert re.search(expected, str(excinfo.value)), str(excinfo.value)
+
+    path.write_text('schema_version = 1\n[time]\nmethod = "rk4"\n', encoding="utf-8")
+    assert load_runtime_from_toml(path)[0].time.method == "rk4"
 
 
 def test_runtime_toml_rejects_misspelled_keys_and_sections(tmp_path: Path) -> None:
@@ -1219,13 +1191,7 @@ def test_estimate_floor_counts_npol_turns_of_a_vmec_line(monkeypatch, tmp_path) 
     )  # 16 points per turn, not per deck nperiod
 
 
-def test_wout_flag_parsing_and_output_prefix_rules(tmp_path, monkeypatch) -> None:
-    args = ["--vmex=a.nc", "run", "--vmec", "b.nc"]
-    assert runtime_wout.extract_wout_flag_value(args) == "b.nc"
-    assert args == ["run"]
-    with pytest.raises(SystemExit, match="requires an equilibrium FILE"):
-        runtime_wout.extract_wout_flag_value(["--vmec"])
-
+def test_wout_output_prefix_rules(tmp_path, monkeypatch) -> None:
     assert runtime_wout._flag_value(["--out=x", "--n"], "--out") == "x"
     assert runtime_wout._flag_value(["--out"], "--out") is None
     monkeypatch.chdir(tmp_path)
@@ -1634,8 +1600,6 @@ def test_the_common_deck_is_the_documented_turbulence_default(tmp_path) -> None:
     ],
 )
 def test_nonlinear_example_optional_time_controls_parse(relative, tmp_path):
-    import re
-
     text = (REPO_ROOT / relative).read_text()
     path = tmp_path / "case.toml"
     path.write_text(text)

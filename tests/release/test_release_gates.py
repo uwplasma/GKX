@@ -1071,7 +1071,7 @@ COMPARISON_CODE_PATTERN = re.compile(
     r"\bGX\b|\bgx\b|gx_|_gx|GX-reference|comparison-code"
 )
 # The gate keeps the comparison code out of the physics, not out of the two
-# files that exist to read its output. ``gkx --plot`` accepts a bundle written
+# files that exist to read its output. ``gkx plot`` accepts a bundle written
 # by another code so a cross-code comparison is one command rather than a
 # bespoke script, and a reader cannot describe what it parses without naming
 # it. Confining that to a reader plus the registry that selects it is the
@@ -2547,7 +2547,7 @@ def test_run_to_audit_discovery_sees_a_deck_that_only_the_flags_reveal() -> None
 # ---- every shipped deck loads through the public API ----------------------
 #
 # The CLI never calls ``RuntimeConfig.validate``; the Python facade does. So a
-# deck could run fine under ``gkx run-runtime-nonlinear`` and raise under
+# deck could run fine under ``gkx run`` and raise under
 # ``gkx.load``, and five shipped decks did -- including
 # ``runtime_cyclone_nonlinear.toml``, which the README advertises as the
 # nonlinear example. They set ``nonlinear = true`` and left ``linear`` at its

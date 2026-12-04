@@ -236,12 +236,6 @@ target_lines = 1000
 reason = "One runtime I/O owner keeps summaries, tables, restart packing, and diagnostic reload consistent; reduce repeated serializers without restoring format-specific modules."
 
 [[complexity_policy.exceptions]]
-path = "runtime.py"
-baseline_lines = 1120
-target_lines = 500
-reason = "Public runtime facade; the overage is the exploded __all__ list, so shrink it by removing exports rather than by splitting the facade."
-
-[[complexity_policy.exceptions]]
 path = "workflows/nonlinear.py"
 # 1192 -> 1210: explicit chunk retry at half the CFL factor.
 # 1210 -> 1229: runaway criterion, retry warning and uniform chunk horizon.
@@ -348,7 +342,8 @@ recursive = true
 # 72570 -> 72574: a process scan worker prints its own ky lines.
 # 72574 -> 72577: state_sharding with diagnostics is refused.
 # 72008 -> 72038: mirror coefficient from the streaming derivative; Nyquist projection before the B^(1/2) factor.
-baseline = 72607
+# 72607 -> 72201: deprecated run-runtime-* commands, --vmec/--vmex and gkx --plot FILE, R_over_L* aliases, removed-key table.
+baseline = 72201
 target = 45000
 
 [[line_budget_policy.counts]]
@@ -412,7 +407,8 @@ recursive = true
 # 64987 -> 65251: DESC and GVEC converters through API stand-ins on an analytic tokamak; refusal tables; cumulative_trapezoid against SciPy; GX ky spectrum.
 # 65484 -> 65525: two real processes share one species-Hermite mesh and match the serial run.
 # 65525 -> 65576: chunk diagnostics split across two processes reach the host (real processes and in-process).
-baseline = 65576
+# 65576 -> 65466: tests of the removed deprecated commands and aliases migrated to gkx run / gkx scan / gkx plot.
+baseline = 65466
 target = 35000
 
 [[line_budget_policy.counts]]

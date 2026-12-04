@@ -336,7 +336,7 @@ def attach_preloaded_runtime_config(
 
     The generic ``run`` dispatcher inspects a config to choose linear or
     nonlinear execution. Passing the loaded object forward avoids a second TOML
-    parse while direct subcommands remain self-contained.
+    parse; ``gkx scan`` loads its own.
     """
 
     setattr(args, _PRELOADED_RUNTIME_CONFIG_ATTR, cfg)
@@ -533,9 +533,9 @@ def plot_saved_output_command(
     *,
     plot_saved_output: Callable[..., Path],
 ) -> int:
-    """Render a saved runtime artifact from the top-level ``--plot`` command."""
+    """Render a saved runtime artifact from the ``gkx plot`` command."""
 
-    usage = "usage: gkx plot OUTPUT_FILE [--out FIGURE.png]; legacy usage: gkx --plot OUTPUT_FILE [--out FIGURE.png]"
+    usage = "usage: gkx plot OUTPUT_FILE [--out FIGURE.png]"
     if {"-h", "--help"} & set(argv[1:]):
         print(usage)
         return 0
@@ -555,7 +555,7 @@ def plot_saved_output_command(
 
 
 def run_runtime_linear_command(args: Any) -> int:
-    """Execute the runtime-linear subcommand after parser dispatch."""
+    """Execute ``gkx run`` on a linear deck."""
 
     cfg, data = _prepare_runtime_command_config(
         args,
@@ -619,7 +619,7 @@ def run_runtime_linear_command(args: Any) -> int:
 
 
 def scan_runtime_linear_command(args: Any) -> int:
-    """Execute the runtime-linear ky-scan subcommand after parser dispatch."""
+    """Execute ``gkx scan``."""
 
     cfg, data = _prepare_runtime_command_config(
         args,
@@ -695,7 +695,7 @@ def _write_resolved_nonlinear_deck(
 
 
 def run_runtime_nonlinear_command(args: Any) -> int:
-    """Execute the runtime-nonlinear subcommand after parser dispatch."""
+    """Execute ``gkx run`` on a nonlinear deck."""
 
     cfg, data = _prepare_runtime_command_config(
         args,

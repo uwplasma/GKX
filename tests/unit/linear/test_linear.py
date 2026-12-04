@@ -100,7 +100,6 @@ import gkx.operators.linear.moments as linear_moments
 import gkx.operators.linear.streaming as streaming_operators
 import dataclasses
 import tomllib
-import warnings
 from support.paths import REPO_ROOT
 
 
@@ -3252,42 +3251,15 @@ def test_no_public_gradient_name_claims_a_normalization_that_is_never_applied():
     assert offenders == []
 
 
-def test_the_retired_names_still_work_and_say_why_they_are_wrong():
-    from gkx.operators.linear.params import (
-        DEPRECATED_LINEAR_PARAM_ALIASES,
-        LinearParams,
-    )
+def test_the_retired_r_over_l_names_are_refused():
+    """``R_over_L*`` held a/L values under an R/L name; the keyword no longer exists."""
 
-    assert DEPRECATED_LINEAR_PARAM_ALIASES == {
-        "R_over_LTi": "tprim",
-        "R_over_Ln": "fprim",
-        "R_over_LTe": "tprim_e",
-    }
+    from gkx.operators.linear.params import LinearParams
 
-    with warnings.catch_warnings(record=True) as caught:
-        warnings.simplefilter("always")
-        params = LinearParams(R_over_LTi=6.9, R_over_Ln=2.2, R_over_LTe=1.0)
-    assert params.tprim == 6.9
-    assert params.fprim == 2.2
-    assert params.tprim_e == 1.0
-    assert len(caught) == 3
-    assert all(issubclass(w.category, DeprecationWarning) for w in caught)
-    # The warning has to name the unit, not just the replacement: a caller who
-    # passed 6.9 meant R/L_T and is now getting a/L_T.
-    assert "a/L" in str(caught[0].message)
-
-    with warnings.catch_warnings(record=True) as caught:
-        warnings.simplefilter("always")
-        assert params.R_over_LTi == 6.9
-    assert len(caught) == 1
-
-    # dataclasses.replace routes through __init__, so the alias survives it.
-    with warnings.catch_warnings(record=True) as caught:
-        warnings.simplefilter("always")
-        replaced = dataclasses.replace(params, R_over_Ln=3.0)
-    assert replaced.fprim == 3.0
-    assert replaced.tprim == 6.9
-    assert len(caught) == 1
+    for name in ("R_over_LTi", "R_over_Ln", "R_over_LTe"):
+        with pytest.raises(TypeError, match=name):
+            LinearParams(**{name: 6.9})
+        assert not hasattr(LinearParams(), name)
 
 
 # ---- from test_dimits_threshold_extraction.py ----
