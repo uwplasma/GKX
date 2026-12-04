@@ -2718,6 +2718,8 @@ def integrate_nonlinear_cached(
     return_fields: bool = True,
     collision_operator: CollisionOperator | None = None,
     return_solve_stats: bool = False,
+    implicit_restart: int = 20,
+    implicit_preconditioner: str | None = None,
 ) -> tuple[Any, ...] | jnp.ndarray:
     """Integrate the nonlinear system using a cached geometry object.
 
@@ -2752,6 +2754,8 @@ def integrate_nonlinear_cached(
             laguerre_mode=laguerre_mode,
             show_progress=show_progress,
             return_solve_stats=True,
+            implicit_restart=implicit_restart,
+            implicit_preconditioner=implicit_preconditioner,
         )
         head = (G_out, fields_t) if return_fields else (G_out,)
         if return_solve_stats:
@@ -2806,6 +2810,8 @@ def integrate_nonlinear(
     return_fields: bool = True,
     collision_operator: CollisionOperator | None = None,
     return_solve_stats: bool = False,
+    implicit_restart: int = 20,
+    implicit_preconditioner: str | None = None,
 ) -> tuple[Any, ...] | jnp.ndarray:
     """Integrate the nonlinear system using built-in cache construction.
 
@@ -2834,6 +2840,8 @@ def integrate_nonlinear(
         return_fields=return_fields,
         collision_operator=collision_operator,
         return_solve_stats=return_solve_stats,
+        implicit_restart=implicit_restart,
+        implicit_preconditioner=implicit_preconditioner,
     )
 
 
