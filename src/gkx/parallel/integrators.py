@@ -24,7 +24,7 @@ from gkx.operators.linear.params import (
 )
 from gkx.config import method_error
 from gkx.solvers.nonlinear.diagnostics import nonlinear_rhs_cached
-from gkx.solvers.nonlinear.explicit import _explicit_stage_update
+from gkx.solvers.nonlinear.explicit import _explicit_stage_update, cached_jit
 from gkx.core_ky_layout import source_ny_full
 from gkx.operators.nonlinear.projection import _make_compressed_real_fft_projector
 from gkx.terms.config import FieldState, TermConfig
@@ -718,7 +718,36 @@ def stage_from_host(value: Any, sharding: Any) -> Any:
         if not arrays:
             raise ValueError("placement normalization requires an addressable shard")
         return jax.make_array_from_single_device_arrays(value.shape, sharding, arrays)
-    return jax.device_put(np.asarray(jax.device_get(value)), sharding)
+    # Each process copies only its own shards from host memory: device_put of a
+    # host array onto a mesh spanning processes held N + 1 whole copies per device.
+    host = np.asarray(jax.device_get(value))
+    return jax.make_array_from_callback(host.shape, sharding, host.__getitem__)
+
+
+def host_copy(value: Any) -> np.ndarray:
+    """Whole array in this process's host memory, one shard on the devices at a time.
+
+    ``process_allgather`` replicates the whole array on every device first; a
+    state that only fits the mesh in shards would not fit there.
+    """
+
+    if getattr(value, "is_fully_addressable", True):
+        return np.asarray(value)
+    size = value.sharding.shard_shape(value.shape)
+    whole = jax.sharding.NamedSharding(
+        value.sharding.mesh, jax.sharding.PartitionSpec()
+    )
+    take = jax.jit(
+        lambda a, at: jax.lax.dynamic_slice(a, at, size), out_shardings=whole
+    )
+    out = np.empty(value.shape, value.dtype)
+    for index in {
+        tuple(s.indices(n)[0] for s, n in zip(index, value.shape, strict=True))
+        for index in value.sharding.devices_indices_map(value.shape).values()
+    }:
+        at = tuple(slice(i, i + n) for i, n in zip(index, size, strict=True))
+        out[at] = np.asarray(take(value, np.asarray(index, dtype=np.int32)))
+    return out
 
 
 def _reject_unsharded_hermite_terms(term_cfg, params, plan) -> None:
@@ -876,6 +905,8 @@ def _species_hermite_mapped(
     return local_step, (index_array,) + sharded, (index_spec,) + specs, state_spec
 
 
+_EXECUTABLES: dict[str, Any] = {}
+
 # jax < 0.7 cannot join the field solve's lax.cond branches under vma checking.
 _CHECK_VMA = jax.__version_info__ >= (0, 7)
 _TRACE_NAMES = ("Wg_t", "Wphi_t", "heat_flux_t", "particle_flux_t")
@@ -1005,9 +1036,8 @@ def _prepare_nonlinear_species_hermite(
     from jax.sharding import NamedSharding
 
     compiled = jax.jit(mapped)
+    keyed = cached_jit(mapped)
     sharding = NamedSharding(mesh, state_spec)
-
-    aot: dict[Any, Any] = {}
 
     def execute(model_operands, value):
         args = (
@@ -1019,14 +1049,17 @@ def _prepare_nonlinear_species_hermite(
             # there is no executable of its own to check.
             final, stacked = compiled(*args)
         else:
-            key = str(jax.tree_util.tree_map(lambda a: (a.shape, a.dtype), args))
-            if key not in aot:
-                # Compile once per shape and dtype and run that executable: the
-                # check costs no second compile.
-                aot[key] = compiled.lower(*args).compile()
+            # One executable per graph, constants and devices, kept across calls
+            # (each call builds a new closure); the check costs no second compile.
+            key = keyed.key(*args)
+            executable = _EXECUTABLES.get(key) or compiled.lower(*args).compile()
+            if key is not None and key not in _EXECUTABLES:
+                if len(_EXECUTABLES) >= 16:
+                    _EXECUTABLES.pop(next(iter(_EXECUTABLES)))
+                _EXECUTABLES[key] = executable
             # Free memory changes between calls, so every call is checked.
-            check_device_memory(aot[key], mesh.devices, device_budget_bytes)
-            final, stacked = aot[key](*args)
+            check_device_memory(executable, mesh.devices, device_budget_bytes)
+            final, stacked = executable(*args)
         traces = dict(zip(_TRACE_NAMES, stacked, strict=True)) if record else {}
         return SpeciesHermiteRun(
             state=final,
@@ -1086,6 +1119,41 @@ def _prepare_species_hermite_rhs(
         return mapped(stage_from_host(state, sharding), *operands)
 
     return jax.tree_util.Partial(execute, leaves), sharding
+
+
+def mesh_streaming_operator(state: Any) -> Callable[..., Any] | None:
+    """Apply the CFL streaming operator on ``state``'s species x Hermite mesh.
+
+    Returns the ``mesh_operator`` of ``measured_streaming_frequency``, or ``None``
+    off the mesh. Each device applies the run's named RHS to its own shards, so the
+    31-vector Krylov basis is never whole on a device. Compiled once per deck and
+    placement; the RHS operands span every process, so they are arguments.
+    """
+
+    from gkx.parallel.state import species_hermite_state_spec
+    from gkx.parallel.velocity_plan import build_species_hermite_mesh_plan
+
+    placed = not isinstance(state, jax.core.Tracer) and np.ndim(state) == 6
+    sharding: Any = getattr(state, "sharding", None) if placed else None
+    mesh: Any = getattr(sharding, "mesh", None)
+    if getattr(mesh, "axis_names", None) != ("s", "m") or not sharding.is_equivalent_to(
+        jax.sharding.NamedSharding(mesh, species_hermite_state_spec(6)), 6
+    ):
+        return None
+
+    def build(keep, cache, params, terms, shape, dtype):
+        rhs, _ = _prepare_species_hermite_rhs(
+            jax.ShapeDtypeStruct(shape, dtype),
+            cache,
+            params,
+            terms=terms,
+            plan=build_species_hermite_mesh_plan(shape, num_devices=mesh.size),
+            devices=list(mesh.devices.flat),
+        )
+        apply = cached_jit(lambda G, rhs: keep * rhs(keep * G)[0])
+        return (lambda G: apply(G, rhs)), sharding
+
+    return build
 
 
 def _project_local(value, projector, dtype):
