@@ -351,8 +351,8 @@ recursive = true
 # 72570 -> 72574: a process scan worker prints its own ky lines.
 # 72574 -> 72577: state_sharding with diagnostics is refused.
 # 72008 -> 72038: mirror coefficient from the streaming derivative; Nyquist projection before the B^(1/2) factor.
-# 72607 -> 72875: gkx doctor (src/gkx/doctor.py).
-baseline = 72875
+# 72607 -> 72885: gkx doctor (src/gkx/doctor.py).
+baseline = 72885
 target = 45000
 
 [[line_budget_policy.counts]]
@@ -417,8 +417,8 @@ recursive = true
 # 65484 -> 65525: two real processes share one species-Hermite mesh and match the serial run.
 # 65525 -> 65576: chunk diagnostics split across two processes reach the host (real processes and in-process).
 # 65576 -> 65620: an unset [parallel] auto against the Hermite moments per GPU, the environment and the deck key.
-# 65620 -> 65655: gkx doctor without GPUs, its anonymized output and its exit status.
-baseline = 65655
+# 65620 -> 65659: gkx doctor without GPUs, its anonymized output and its exit status, and the CPU-only GPU warning.
+baseline = 65659
 target = 35000
 
 [[line_budget_policy.counts]]

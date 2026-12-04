@@ -261,12 +261,22 @@ def collect(deck: str | None = None) -> tuple[list[str], list[str], bool]:
         jax.default_backend(),
         tuple(int(x) for x in re.findall(r"\d+", jax.__version__)[:3]),
     )
-    if backend == "cpu" and (
-        shutil.which("nvidia-smi") or Path("/dev/nvidia0").exists()
+    platforms = os.environ.get("JAX_PLATFORMS", "")
+    if (
+        backend == "cpu"
+        and not (platforms and not re.search("cuda|gpu", platforms))
+        and (shutil.which("nvidia-smi") or Path("/dev/nvidia0").exists())
     ):
+        plugin = any(
+            _version(f"jax-cuda{v}-plugin") != "not installed" for v in (12, 13)
+        )
         warnings.append(
-            "an NVIDIA GPU is present but JAX runs on the CPU: install the CUDA "
-            'JAX wheel (pip install "jax[cuda12]" or "jax[cuda13]")'
+            "an NVIDIA GPU is present but JAX runs on the CPU: "
+            + (
+                "the CUDA plugin is installed, so check the driver and CUDA_VISIBLE_DEVICES"
+                if plugin
+                else 'install the CUDA JAX wheel (pip install "jax[cuda12]" or "jax[cuda13]")'
+            )
         )
     if (0, 5) <= version < (0, 8, 2) and backend == "cpu":
         warnings.append(

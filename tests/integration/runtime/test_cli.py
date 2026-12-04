@@ -124,6 +124,9 @@ def test_doctor_reports_without_private_names_and_fails_only_on_the_self_test(
     home = str(Path.home())
     monkeypatch.setenv("GKX_JAX_CACHE_DIR", f"{home}/{getpass.getuser()}-cache")
     monkeypatch.setenv("OMP_NUM_THREADS", "100000")
+    monkeypatch.delenv("JAX_PLATFORMS", raising=False)
+    which = doctor.shutil.which
+    monkeypatch.setattr(doctor.shutil, "which", lambda n: n == "nvidia-smi" or which(n))
     deck = REPO_ROOT / "examples/03_nonlinear_tokamak/case_full.toml"
     monkeypatch.setattr(sys, "argv", ["gkx", "doctor", str(deck)])
     assert main() == 0
@@ -131,6 +134,7 @@ def test_doctor_reports_without_private_names_and_fails_only_on_the_self_test(
     for section in ("JAX devices:", "Parallel auto:", "Self-test:", "Warnings:"):
         assert section in out
     assert "Nm = " in out and "passed" in out and "100000 threads" in out
+    assert "GPU is present but JAX runs on the CPU" in out
     for private in (home, platform.node(), getpass.getuser()):
         assert len(private) < 2 or private not in out
     monkeypatch.setattr(jax, "default_backend", lambda: "gpu")
