@@ -418,8 +418,8 @@ recursive = true
 # 65630 -> 65645: merge of main (#611); a capped run ends on a rejected chunk, at steps * dt, or refuses when every step was rejected.
 # 65576 -> 65605: missing, older and failing VMEX/DESC/GVEC imports each get their own error.
 # 65605 -> 65600: re-measured after merging main (#611).
-# 65722 -> 65775: merge of main (#602, #603, #605, #611); the end layer damps g, its spectrum against the closed form of the g and h layers.
-baseline = 65775
+# 65722 -> 65776: merge of main (#602, #603, #605, #611); the end layer damps g, its spectrum against the closed form of the g and h layers.
+baseline = 65776
 target = 35000
 
 [[line_budget_policy.counts]]
