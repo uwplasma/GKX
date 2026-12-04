@@ -133,11 +133,12 @@ def _validate_runtime_schema_version(data: dict[str, Any]) -> None:
         )
 
 
-# Removed deck keys and what replaces each. The unknown-key check would refuse
-# them too; this table only names the replacement in the error.
+# Removed deck keys (section, key) and values (section, key, value), and what
+# replaces each. The unknown-key and unknown-value checks would refuse them too;
+# this table only names the replacement in the error.
 _DIFFRAX = 'the Diffrax integrators are gone: method = "rk2", "rk3", "rk4" or "sspx3"'
 _UNREAD = "no code read it: delete it"
-_REMOVED_KEYS: dict[tuple[str, str], str] = {
+_REMOVED_KEYS: dict[tuple[str, ...], str] = {
     **{("time", key): _DIFFRAX for key in ("use_diffrax", "diffrax_solver")},
     ("time", "diffrax_adaptive"): "fixed_dt = false (nonlinear adaptive step)",
     **{("time", key): "dt" for key in ("diffrax_rtol", "diffrax_atol")},
@@ -157,6 +158,10 @@ _REMOVED_KEYS: dict[tuple[str, str], str] = {
             ("quasilinear", "write_spectrum"),
         )
     },
+    **{
+        ("parallel", "strategy", value): 'strategy = "batch" (it ran one serial worker)'
+        for value in ("device_batch", "pmap", "pjit")
+    },
 }
 
 
@@ -164,9 +169,11 @@ def _refuse_removed_keys(data: dict[str, Any]) -> None:
     """Raise on removed deck keys, naming what replaces each."""
 
     gone = [
-        f"[{section}] {key} ({why})"
-        for (section, key), why in _REMOVED_KEYS.items()
-        if isinstance(data.get(section), dict) and key in data[section]
+        f"[{section}] {' = '.join([key, *map(repr, value)])} ({why})"
+        for (section, key, *value), why in _REMOVED_KEYS.items()
+        if isinstance(data.get(section), dict)
+        and key in data[section]
+        and value in ([], [data[section][key]])
     ]
     if gone:
         raise ValueError("removed deck key(s): " + "; ".join(gone))
