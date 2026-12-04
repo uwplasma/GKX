@@ -618,7 +618,7 @@ def direct_config_shorthand_args(
     args = list(argv)
     wout_arg: str | None = None
     config_arg: str | None = None
-    while args and not args[0].startswith("-") and Path(args[0]).exists():
+    while args and not args[0].startswith("-") and Path(args[0]).is_file():
         if is_wout_file(args[0]):
             if wout_arg is not None:
                 break

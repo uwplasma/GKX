@@ -1132,15 +1132,32 @@ def test_cli_inspect_reports_a_missing_summary(tmp_path, capsys, monkeypatch) ->
     assert "no summary beside" in capsys.readouterr().err
 
 
-def test_cli_removed_command_spellings_are_refused(capsys, monkeypatch) -> None:
-    """The retired ``run-runtime-*`` spellings exit with argparse's choice list."""
+def test_cli_removed_spellings_and_missing_inputs_name_the_fix(
+    capsys, monkeypatch, tmp_path: Path
+) -> None:
+    """A removed spelling names its replacement; a missing input says it is missing."""
 
-    for name in ("run-runtime-linear", "scan-runtime-linear", "run-runtime-nonlinear"):
-        monkeypatch.setattr(sys, "argv", ["gkx", name, "--config", "case.toml"])
-        with pytest.raises(SystemExit) as exit_info:
-            main()
-        assert exit_info.value.code == 2
-        assert "invalid choice" in capsys.readouterr().err
+    monkeypatch.chdir(tmp_path)
+    for argv, expected in (
+        (["run-runtime-linear", "--config", "c.toml"], "use gkx run --config"),
+        (["run-runtime-nonlinear", "--config", "c.toml"], "use gkx run --config"),
+        (["scan-runtime-linear", "--config", "c.toml"], "use gkx scan --config"),
+        (["--plot", "x.out.nc"], "use gkx plot OUTPUT_FILE"),
+        (["c.toml", "--vmec", "w.nc"], "use gkx wout_XXX.nc"),
+        (["--vmex=w.nc"], "use gkx wout_XXX.nc"),
+        (["missing.toml"], "'missing.toml' is neither a command (plot, run, scan"),
+    ):
+        monkeypatch.setattr(sys, "argv", ["gkx", *argv])
+        assert main() == 2
+        assert expected in capsys.readouterr().err, argv
+
+
+def test_cli_command_name_is_not_read_as_a_path(monkeypatch, tmp_path: Path) -> None:
+    """A directory named like a command must not be opened as a deck."""
+
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "scan").mkdir()
+    assert _direct_config_shorthand_args(["scan", "--config", "d.toml"]) is None
 
 
 # ---- from test_runtime_helpers.py ----

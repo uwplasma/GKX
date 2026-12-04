@@ -112,8 +112,7 @@ def load_toml(path: str | Path) -> dict:
             raise ValueError(
                 f"{path} is {binary}, not a TOML input file. If this is a VMEC "
                 "equilibrium, it was not recognised as one: check that it "
-                "carries the wout variables (rmnc, zmns, xm, xn), or pass it "
-                "with --vmec to say so explicitly."
+                "carries the wout variables (rmnc, zmns, xm, xn)."
             ) from exc
         raise ValueError(
             f"{path} is not valid UTF-8, so it cannot be a TOML input file."
