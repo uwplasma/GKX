@@ -122,11 +122,8 @@ def pytest_collection_modifyitems(config, items) -> None:
 
 
 #: Resident size above which a test process drops JAX's compiled programs.
-#: A long-lived pytest-xdist worker otherwise keeps every program it compiled:
-#: three workers of the first wide-coverage group grew past 12 GB on a 4-CPU
-#: Linux host, and 16 GB hosted runners stopped responding mid-group.
-#: Cleared at this size, with the freed heap handed back, a worker peaks near
-#: 4 GB and the group stays under 10 GB.
+#: A pytest-xdist worker otherwise keeps every program it compiled; cleared at
+#: this size, three workers stay under 10 GB on a 16 GB runner.
 WORKER_RESIDENT_LIMIT = 3 * 2**30
 
 
@@ -141,21 +138,25 @@ def _resident() -> int | None:
         return None
 
 
-def pytest_runtest_teardown(item, nextitem) -> None:
+def pytest_runtest_logfinish(nodeid, location) -> None:
     """Clear JAX's caches once this process holds more than the limit.
 
-    Reads ``/proc/self/statm``, so it acts on Linux only (CI); elsewhere it is
-    a no-op. ``malloc_trim`` returns the freed heap to the system. When a clear
+    Runs after pytest has released the finished test's fixture values, which
+    every ``pytest_runtest_teardown`` implementation still sees. Reads
+    ``/proc/self/statm``, so it acts on Linux only (CI); elsewhere it is a
+    no-op. ``malloc_trim`` returns the freed heap to the system. When a clear
     cannot bring the process under the limit (live arrays, fragmentation), the
     next clear waits for another 1 GB of growth instead of following every test
-    (+38% suite time measured). Tests compile again what they need, from the
-    persistent cache when one is configured.
+    (+38% suite time measured); that floor drops again once the process shrinks
+    below it. Tests compile again what they need, from the persistent cache
+    when one is configured.
     """
 
     resident = _resident()
-    if resident is None or resident <= max(
-        WORKER_RESIDENT_LIMIT, _CLEARED_AT[0] + 2**30
-    ):
+    if resident is None:
+        return
+    _CLEARED_AT[0] = min(_CLEARED_AT[0], resident)
+    if resident <= max(WORKER_RESIDENT_LIMIT, _CLEARED_AT[0] + 2**30):
         return
     jax.clear_caches()
     gc.collect()
