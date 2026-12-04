@@ -153,7 +153,7 @@ def test_cli_without_args_runs_default_demo(
     assert run_kwargs["solver"] == "time"
     assert run_kwargs["sample_stride"] == 50
     assert run_kwargs["show_progress"] is True
-    assert (tmp_path / "gkx_default_linear.png").exists()
+    assert (tmp_path / "gkx_default_linear.plot.png").exists()
     assert (tmp_path / "gkx_default_linear.toml").exists()
     assert (tmp_path / "gkx_default_linear.summary.json").exists()
 
@@ -815,7 +815,7 @@ def test_cli_nonlinear_run_does_not_shade_a_rejected_window(
     assert _cmd_run_runtime_nonlinear(_nonlinear_namespace(out=str(bundle))) == 0
 
     assert captured["window"] is None
-    assert captured["warning_window"] is None
+    assert "warning_window" not in captured  # no resolution advice on a transient
     assert "not saturated; diagnostic only" in str(captured["title"])
 
 
@@ -1100,6 +1100,33 @@ def test_cli_validate_reports_a_missing_file_rather_than_raising(
     monkeypatch.setattr(sys, "argv", ["gkx", "validate", str(tmp_path / "absent.toml")])
     assert main() == 1
     assert "not runnable" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("name", ["examples/absent.toml", "wout_absent.nc"])
+def test_cli_names_a_missing_input_file(name, tmp_path, capsys, monkeypatch) -> None:
+    """A deck that is not on disk is reported as such, not as an unknown command."""
+
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(sys, "argv", ["gkx", name])
+    assert main() == 2
+    assert capsys.readouterr().err == f"gkx: no such file: {name}\n"
+
+
+def test_cli_reports_an_input_mistake_in_one_line(capsys, monkeypatch) -> None:
+    """A misspelt solver stops the run with the valid names and no traceback."""
+
+    cfg = RuntimeConfig()
+    patch_runtime(monkeypatch, "load_runtime_from_toml", lambda _path: (cfg, {}))
+    monkeypatch.setattr(
+        "gkx.cli.run_runtime_linear_command",
+        lambda args: _normalize_linear_solver_name(args.solver),
+    )
+    monkeypatch.setattr(
+        sys, "argv", ["gkx", "run", "--config", "case.toml", "--solver", "krylof"]
+    )
+    assert main() == 2
+    err = capsys.readouterr().err
+    assert err.startswith("gkx: error: solver must be one of") and "krylof" in err
 
 
 @pytest.mark.parametrize(

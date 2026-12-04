@@ -54,9 +54,9 @@ DEFAULT_DEMO_SETTINGS: dict[str, float | int | str] = {
 
 
 def default_demo_plot_path() -> Path:
-    """Return the figure path produced by the no-input executable."""
+    """Return the figure path: ``<base>.plot.png``, as ``gkx plot`` names it."""
 
-    return Path("gkx_default_linear.png")
+    return Path("gkx_default_linear.plot.png")
 
 
 def default_demo_artifact_base() -> Path:
@@ -184,7 +184,7 @@ def _print_intro(toml_path: Path) -> None:
     print(
         "gkx: no input given, running the built-in Cyclone ITG demo "
         f"(ky={settings['ky']}, Nl={settings['Nl']}, Nm={settings['Nm']}, "
-        f"{settings['method']}, {settings['steps']} steps; about 15 s).",
+        f"{settings['method']}, {settings['steps']} steps; about half a minute).",
         flush=True,
     )
     print(f"gkx: input written to {toml_path}", flush=True)
@@ -670,7 +670,8 @@ def build_parser() -> argparse.ArgumentParser:
         prog=Path(sys.argv[0]).name if sys.argv else "gkx",
         description="Run, diagnose, and plot GKX simulations.",
         epilog=(
-            "Run without arguments for the self-contained linear demo. "
+            "Run without arguments for the self-contained linear demo, and a "
+            "deck with: %(prog)s deck.toml [any 'run' option]. "
             "Run a VMEC/VMEX equilibrium with: %(prog)s wout_XXX.nc [deck.toml] "
             "[--linear] (aliases: --vmec/--vmex FILE); add --estimate to print "
             "the minimum-grid estimate and exit without running. "
@@ -700,19 +701,19 @@ def main() -> int:
 
         return plot_saved_output_command(argv, plot_saved_output=plot_saved_output)
 
+    if argv[0].endswith((".toml", ".nc")) and not Path(argv[0]).exists():
+        print(f"gkx: no such file: {argv[0]}", file=sys.stderr)
+        return 2
     if argv[0] == "run" and argv[1:2] and argv[1].endswith(".toml"):
         argv = ["run", "--config", *argv[1:]]  # gkx run case.toml
-    shorthand_args = _direct_config_shorthand_args(argv)
-    if shorthand_args is not None:
-        parser = build_parser()
-        args = parser.parse_args(shorthand_args)
+    try:
+        args = build_parser().parse_args(_direct_config_shorthand_args(argv) or argv)
+        if args.cmd is None:
+            return run_default_linear_demo()
         return args.func(args)
-
-    parser = build_parser()
-    args = parser.parse_args(argv)
-    if args.cmd is None:
-        return run_default_linear_demo()
-    return args.func(args)
+    except (ValueError, OSError) as exc:  # an input mistake: one line, no traceback
+        print(f"gkx: error: {exc}", file=sys.stderr)
+        return 2
 
 
 def _warn_if_invoked_deprecated(args: argparse.Namespace) -> None:
