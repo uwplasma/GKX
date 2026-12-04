@@ -52,7 +52,9 @@ A nonlinear run stops when heat flux, field energy and free energy are
 stationary, or reports that it did not, and writes figures, a restartable NetCDF
 bundle and the resolved deck. [Inputs](docs/inputs.rst) lists every deck key;
 [guidance](docs/guidance.rst) the defaults and the settings for kinetic electrons
-and electromagnetic runs.
+and electromagnetic runs. `gkx doctor case.toml` reports the machine, the
+packages and the devices for a support request
+([parallelization](docs/parallelization.rst)).
 
 ## What GKX does
 
