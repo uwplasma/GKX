@@ -19,7 +19,7 @@ python examples/01_linear_tokamak/run.py
 | Directory | What it shows |
 |---|---|
 | [`01_linear_tokamak/`](01_linear_tokamak) | Cyclone ITG growth-rate scan and eigenfunction; velocity-resolution and eigensolver check; the same mode in Miller geometry (`case_miller.toml`) |
-| [`02_linear_stellarator/`](02_linear_stellarator) | the same in an HSX-like VMEC stellarator, and one QA equilibrium from VMEC, DESC and GVEC files |
+| [`02_linear_stellarator/`](02_linear_stellarator) | the same in an HSX-like VMEC stellarator, and one QA equilibrium from a VMEC wout, a DESC output (`case_desc.toml`) and a GVEC state (`case_gvec.toml`), growth rates within 0.6% |
 | [`03_nonlinear_tokamak/`](03_nonlinear_tokamak) | nonlinear Cyclone ITG; a run to saturation with the saturation verdict and the window mean and standard error |
 | [`04_nonlinear_stellarator/`](04_nonlinear_stellarator) | nonlinear ITG in the stellarator flux tube |
 | [`05_kinetic_electrons/`](05_kinetic_electrons) | kinetic electrons, tokamak and QA stellarator, per-species `Nl`/`Nm`; the adaptive `imex-ark3` default against pinned `rk4-pi` and `imex-ars3` |
@@ -38,7 +38,7 @@ python examples/01_linear_tokamak/run.py
 | [`18_open_mirror/`](18_open_mirror) | an open mirror cell: the trapped fraction kept against the mirror ratio, collisional loss, and electrons the sheath reflects (`absorbing.toml`, `sheath.toml`) |
 
 Steps 02, 04 and 05 (stellarator) need a VMEC `wout` from [`vmec/`](vmec). If
-it is missing, the script solves it once with `vmex` (`pip install vmex`) or stops with a message. `vmec/generate_wouts.sh` builds all
+it is missing, the script solves it once with `vmex` (`pip install vmex`) or stops with a message. The DESC and GVEC rows of step 02 need `pip install "gkx[desc]"` and `"gkx[gvec]"`; without them the script runs the VMEC rows only. `vmec/generate_wouts.sh` builds all
 of them. `common_input.toml` is the deck behind `gkx wout_XXX.nc`; it lists only the keys that differ from the defaults, and the decks here start from it and comment each departure from its stepper and end-damping choice.
 [`reference_inputs/`](reference_inputs) holds a linear, a nonlinear and a
 kinetic-electron electromagnetic deck that set every key at its default, one
