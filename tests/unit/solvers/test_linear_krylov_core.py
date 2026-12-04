@@ -442,8 +442,8 @@ def test_hermite_line_inverts_additive_diagonal_and_streaming_symbol() -> None:
 
 
 @pytest.mark.skipif(
-    jax.__version_info__ < (0, 7),
-    reason="jax 0.6 cannot linear_transpose solvax's scan-based Thomas solve",
+    jax.__version_info__ < (0, 10),
+    reason="jax < 0.10 cannot linear_transpose solvax's scan-based Thomas solve",
 )
 @pytest.mark.parametrize("weight", [0.0, 0.4, 1.0])
 @pytest.mark.parametrize("linked", [False, True])
