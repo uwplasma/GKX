@@ -107,6 +107,41 @@ def test_version_exposed():
     assert __version__ == _project_version()
 
 
+def test_doctor_reports_without_private_names_and_fails_only_on_the_self_test(
+    monkeypatch, capsys
+) -> None:
+    """``gkx doctor`` prints the support report with zero GPUs: the sections, the
+    choice of ``[parallel] auto`` for a deck, warnings for known traps, and no
+    home path, user or host name; it exits 1 only when the self-test fails."""
+
+    import getpass
+    import platform
+
+    import jax
+
+    import gkx.doctor as doctor
+
+    home = str(Path.home())
+    monkeypatch.setenv("GKX_JAX_CACHE_DIR", f"{home}/{getpass.getuser()}-cache")
+    monkeypatch.setenv("OMP_NUM_THREADS", "100000")
+    deck = REPO_ROOT / "examples/03_nonlinear_tokamak/case_full.toml"
+    monkeypatch.setattr(sys, "argv", ["gkx", "doctor", str(deck)])
+    assert main() == 0
+    out = capsys.readouterr().out
+    for section in ("JAX devices:", "Parallel auto:", "Self-test:", "Warnings:"):
+        assert section in out
+    assert "Nm = " in out and "passed" in out and "100000 threads" in out
+    for private in (home, platform.node(), getpass.getuser()):
+        assert len(private) < 2 or private not in out
+    monkeypatch.setattr(jax, "default_backend", lambda: "gpu")
+    monkeypatch.setenv("SLURM_STEP_NUM_TASKS", "4")
+    monkeypatch.setenv("SLURM_GPUS_PER_TASK", "1")
+    monkeypatch.setattr(doctor, "_self_test", lambda *_: 1 / 0)
+    assert doctor.main() == 1
+    out = capsys.readouterr().out
+    assert "FAILED" in out and "--gpu-bind=none" in out and "PREALLOCATE" in out
+
+
 def test_cli_without_args_runs_default_demo(
     capsys, monkeypatch, tmp_path: Path
 ) -> None:

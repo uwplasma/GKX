@@ -54,7 +54,8 @@ bundle and the resolved deck. [Inputs](docs/inputs.rst) lists every deck key;
 [guidance](docs/guidance.rst) the defaults and the settings for kinetic electrons
 and electromagnetic runs. With several GPUs a nonlinear run splits velocity
 space over them where that is measured to be faster; `--set parallel.auto=false`
-or `GKX_PARALLEL_AUTO=0` keeps one ([parallelization](docs/parallelization.rst)).
+or `GKX_PARALLEL_AUTO=0` keeps one, and `gkx doctor case.toml` reports the
+choice and the machine ([parallelization](docs/parallelization.rst)).
 
 ## What GKX does
 

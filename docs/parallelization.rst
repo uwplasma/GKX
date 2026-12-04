@@ -57,7 +57,10 @@ configuration error.
    "Linear ``k_y`` scan","One device, ``k_y`` after ``k_y``","``[parallel] strategy = ""batch""``; ``gkx scan --workers N``"
    "Compilation cache","On, in ``$XDG_CACHE_HOME/gkx/jax``","``GKX_JAX_CACHE=0``; ``GKX_JAX_CACHE_DIR``"
 
-The deck key wins over the environment variable.
+The deck key wins over the environment variable. ``gkx doctor case.toml``
+prints the machine, the packages, the devices, the relevant environment, this
+choice for the deck and a seconds-long solve-and-gradient check on every
+device; its output is what a support request needs.
 
 The mesh factors devices across species first, then Hermite moments. The
 Hermite block count must divide the Hermite extent exactly, and each block
