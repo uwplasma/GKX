@@ -1744,3 +1744,22 @@ def test_collision_interval_applies_the_split_every_nth_step_with_n_dt() -> None
     np.testing.assert_allclose(np.asarray(out[0]), 1.0)
     np.testing.assert_allclose(np.asarray(out[1]), 1.0)
     np.testing.assert_allclose(np.asarray(out[2]), 0.7, rtol=1e-6)  # 3 * dt
+
+
+def test_cached_jit_keys_the_constants_of_a_nested_cached_jit() -> None:
+    """A cached_jit called inside another is a jit equation that keeps its own
+    constants. They are part of the key: two closures over different parameters
+    returned the first one's result (the chain-factor probes of two decks that
+    differ only in k_par scale shared one executable)."""
+
+    from gkx.solvers.nonlinear.explicit import cached_jit
+
+    def outer(scale):
+        factor = jnp.full(3, scale)
+        inner = cached_jit(lambda x: x * factor)
+        return cached_jit(lambda x: inner(x) + 1.0)
+
+    x = jnp.ones(3)
+    first, second = outer(1.0001)(x), outer(1.0)(x)
+    np.testing.assert_allclose(np.asarray(first), 2.0001)
+    np.testing.assert_allclose(np.asarray(second), 2.0)
