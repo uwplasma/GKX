@@ -567,10 +567,9 @@ def _resolve_auto_stepper(
 def _nonlinear_cfl_margin(
     cfg: RuntimeConfig, ctx: _RunContext, *, Nl: int, Nm: int
 ) -> tuple[float, float, np.ndarray] | None:
-    """Estimate the adaptive no-diamagnetic-drive CFL bound when available.
+    """Estimate the no-diamagnetic-drive CFL bound of the explicit terms.
 
-    A fixed explicit step also carries the end absorber, measured as the
-    adaptive controller does (``_build_nonlinear_cfl_bounds``).
+    Every IMEX method steps streaming implicitly; a fixed explicit step adds the end absorber.
     """
 
     from gkx.geometry import ensure_flux_tube_geometry_data
@@ -586,7 +585,8 @@ def _nonlinear_cfl_margin(
             ),
             dtype=float,
         )
-        explicit = not str(cfg.time.method).startswith("imex")
+        explicit = str(cfg.time.method) not in {"imex", *IMEX_CHAIN_METHODS}
+        omega[2] *= explicit
         if cfg.time.fixed_dt and explicit and float(ctx.terms.end_damping) != 0.0:
             cache = build_linear_cache(ctx.grid, geom, ctx.params, Nl=Nl, Nm=Nm)
             omega[2] = max(
