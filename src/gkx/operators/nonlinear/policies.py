@@ -772,9 +772,11 @@ def build_nonlinear_imex_operator(
             params,
             dt,
             linear_terms,
-            # Unset stays diagonal here: the line choice of "auto" is measured
-            # on linear runs only.
-            implicit_preconditioner or "diag",
+            # Unset and "auto" are the diagonal here: on nonlinear kinetic-electron
+            # IMEX steps the Hermite line took 2.5x the GMRES iterations, or stalled.
+            "diag"
+            if implicit_preconditioner in (None, "auto")
+            else implicit_preconditioner,
         )
     )
     return IMEXLinearOperator(

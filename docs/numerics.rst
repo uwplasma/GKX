@@ -23,8 +23,9 @@ JAX execution model
 Implicit time steps and shift-invert inner solves use ``solvax.gmres``
 (right-preconditioned FGMRES); nonlinear IMEX reverse mode wraps it in
 ``solvax.linear_solve``, whose implicit-function VJP solves the transposed
-system instead of differentiating the iterations. The Hermite line solve uses
-``solvax.tridiagonal_solve``. ``solvax.chunked_jacfwd`` bounds memory for
+system instead of differentiating the iterations. The Hermite line solve
+factors its lines once with ``solvax.tridiagonal_factor``.
+``solvax.chunked_jacfwd`` bounds memory for
 geometry Jacobians; chunking changes batching, not the columns. Generic
 algebra lives in SOLVAX (the floor is declared once, in ``pyproject.toml``);
 state layout, linked-boundary assembly, preconditioner coefficients, branch
@@ -803,19 +804,37 @@ also when a linear run keeps only a subset of ``ky`` rows.
 Linear solver options
 ---------------------
 
-- Batched ``ky`` scans: ``ky_batch>1`` integrates several ``ky`` at once;
-  ``fixed_batch_shape=True`` pads the last batch to avoid recompiling.
+- Combined ``ky`` scans: ``gkx.runtime.run_runtime_scan(..., batch_ky=True)``
+  (CLI ``--batch-ky``, or ``[parallel] strategy = "combined_ky"``) integrates
+  every ``ky`` of a time-integration scan as one state in one compiled pass.
 - Implicit preconditioners (``implicit_preconditioner``): ``"auto"``,
   ``"diag"``/``"physics"``/``"block"``, ``"damping"``, ``"pas"``,
   ``"pas-coarse"``, ``"hermite-line"``, ``"hermite-line-coarse"``,
   ``"identity"``. The diagonal inverts collisions and the *z*-local drift;
-  ``"hermite-line"`` inverts streaming exactly but the drift only through its
-  *z*-mean. ``"auto"`` takes the line when
-  :math:`\max v_{th} |k_\parallel| \sqrt{2 N_m} > \max_z |\omega_d - \langle
-  \omega_d\rangle_z|` (both per unit ``dt``) and the diagonal otherwise:
-  kinetic electrons and the mirror cell get the line, ion-scale tokamak runs
-  on a sheared ballooning line the diagonal, where the averaged drift stalls
-  the line at large ``dt``.
+  ``"hermite-line"`` inverts streaming exactly but the rest of the diagonal
+  (drift, collisions) only through its mean along the line, the whole chain on
+  a linked boundary. ``"auto"`` is a heuristic: it takes the line when
+  :math:`\max v_{th} |k_\parallel| \lambda_{N_m} > \max |D - \langle D \rangle|`,
+  with :math:`D` the diagonal, :math:`\langle D\rangle` the mean the line uses
+  and :math:`\lambda_{N_m}` the largest root of the Hermite polynomial
+  :math:`He_{N_m}` (the spectral radius of the streaming ladder; 12.7 at
+  :math:`N_m` = 48), and the diagonal otherwise. Both sides scale with ``dt``,
+  so the choice does not depend on it, although the faster preconditioner can:
+  on the stellarator deck at production resolution the diagonal is 4% faster
+  on an A100 and 1.2-1.3x faster on CPU at dt 0.05, the line 4-5x faster at dt
+  0.5. Kinetic electrons and the mirror cell get the line, ion-scale tokamak
+  runs on a sheared ballooning line the diagonal, where the averaged drift
+  stalls the line at large ``dt``. The maximum over species decides, so with
+  kinetic electrons the ions take the line too; giving each species its own
+  choice measured no faster. Nonlinear IMEX takes the diagonal for unset and
+  ``"auto"``: on the kinetic-electron deck the line needed 2.5x the GMRES
+  iterations at dt 0.001 and did not converge at dt 0.002, where the diagonal
+  did. The line's Hermite systems are factored once per build; an apply runs
+  the two Thomas recurrences as sequential sweeps on CPU (1.2-1.8x faster than
+  an unfactored sweep) and as associative scans (depth :math:`\log_2 N_m`)
+  elsewhere: 37-190 µs per apply on an A100 for :math:`N_m` = 24-128, against
+  300-1750 µs for the sequential sweep, so a line apply costs 0.3-2 operator
+  applies.
 - Shift-invert preconditioners (``KrylovConfig.shift_preconditioner``):
   ``"damping"``; ``"hermite-line"`` (FFT in :math:`z` plus a tridiagonal
   Hermite solve of the diagonal-plus-streaming symbol, :math:`O(n)`);

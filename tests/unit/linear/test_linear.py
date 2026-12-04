@@ -1578,28 +1578,142 @@ def test_implicit_preconditioner_hermite_line_shape_and_finite(cyclone_world):
     assert jnp.all(jnp.isfinite(jnp.imag(y)))
 
 
-@pytest.mark.parametrize(("vth", "expected"), [(1.0, "diag"), (60.0, "hermite-line")])
-def test_implicit_preconditioner_auto_picks_by_streaming_vs_drift_spread(
-    cyclone_world, vth, expected
-):
-    """``auto`` is the diagonal for Cyclone ions (the drift varies along the
-    ballooning line more than ions stream) and the Hermite line at the
-    electron thermal speed sqrt(m_i/m_e) ~ 60 (streaming dominates)."""
+# Cyclone ions (first) with kinetic electrons at sqrt(m_i/m_e) = 60 ion v_th.
+_TWO_SPECIES = dict(
+    zip(
+        "charge_sign density mass temp vth rho tz fprim tprim".split(),
+        zip(
+            (1, 1, 1, 1, 1, 1, 1, 2.2, 6.9),
+            (-1, 1, 1 / 3600, 1, 60, 1 / 60, -1, 2.2, 6.9),
+        ),
+    )
+)
 
-    _cfg, grid, geom = cyclone_world(  # example 01's three-turn linked line
+
+@pytest.fixture
+def cyclone_line(cyclone_world):
+    """Example 01's three-turn linked Cyclone line at (Nl, Nm) = (2, 8), with a
+    ky = 0 row, a random right-hand side ``x`` and ``make(**params)`` for the
+    ``(G0, cache, params)`` triple at the given ``LinearParams`` overrides (one
+    species per entry of ``tz``)."""
+
+    _cfg, grid, geom = cyclone_world(
         Nx=1, Ny=8, y0=10.0, ntheta=8, nperiod=2, Lx=62.8, boundary="linked"
     )
-    params = LinearParams(vth=vth, kpar_scale=float(geom.gradpar()))
-    Nl, Nm = 2, 8
-    cache = build_linear_cache(grid, geom, params, Nl, Nm)
     dtype = jnp.complex128 if _x64_enabled() else jnp.complex64
-    G0 = jnp.zeros((1, Nl, Nm, grid.ky.size, 1, grid.z.size), dtype=dtype)
-    x = jax.random.normal(jax.random.PRNGKey(0), (G0.size,)).astype(dtype)
-    auto, chosen = (
-        _build_implicit_operator(G0, cache, params, 0.1, LinearTerms(), p)[4](x)
-        for p in ("auto", expected)
+
+    def make(**overrides):
+        params = LinearParams(**({"kpar_scale": float(geom.gradpar())} | overrides))
+        ns = np.size(params.tz)
+        G0 = jnp.zeros((ns, 2, 8, grid.ky.size, 1, grid.z.size), dtype=dtype)
+        return G0, build_linear_cache(grid, geom, params, 2, 8), params
+
+    def x(G0):
+        return jax.random.normal(jax.random.PRNGKey(0), (G0.size,)).astype(dtype)
+
+    return SimpleNamespace(grid=grid, geom=geom, x=x, make=make)
+
+
+@pytest.mark.parametrize(
+    ("overrides", "streaming", "line"),
+    [
+        ({"vth": 1.0}, 1.0, False),  # Cyclone ions: drift spread 36.8 > 10.7
+        ({"vth": 60.0}, 1.0, True),  # electron thermal speed sqrt(m_i/m_e)
+        ({"omega_d_scale": 0.0}, 1.0, True),  # no drift (slab): streaming wins
+        ({}, 0.0, False),  # no streaming term: the line has nothing to add
+        ({"kpar_scale": 0.0, "omega_d_scale": 0.0}, 1.0, False),  # 0 = 0: tie
+        (_TWO_SPECIES, 1.0, True),  # kinetic electrons: the faster species decides
+    ],
+)
+def test_implicit_preconditioner_auto_picks_by_streaming_vs_drift_spread(
+    cyclone_line, overrides, streaming, line
+):
+    """``auto`` takes the Hermite line only where streaming outweighs the drift
+    the line averages along z, and then equals it to rounding (and equals the
+    diagonal otherwise); explicit names are honoured unchanged."""
+
+    G0, cache, params = cyclone_line.make(**overrides)
+    terms = LinearTerms(streaming=streaming)
+    auto, diag, herm = (
+        _build_implicit_operator(G0, cache, params, 0.1, terms, p)[4](
+            cyclone_line.x(G0)
+        )
+        for p in ("auto", "diag", "hermite-line")
     )
-    np.testing.assert_array_equal(np.asarray(auto), np.asarray(chosen))
+    chosen = herm if line else diag
+    scale = 50 * jnp.finfo(G0.dtype).eps * jnp.max(jnp.abs(chosen))
+    np.testing.assert_allclose(np.asarray(auto), np.asarray(chosen), rtol=0, atol=scale)
+    assert bool(jnp.all(jnp.isfinite(auto)))
+    if streaming and overrides.get("kpar_scale") != 0.0:  # the pick is visible
+        assert float(jnp.max(jnp.abs(herm - diag))) > 1e3 * float(scale)
+
+
+@pytest.mark.parametrize("boundary", ["periodic", "linked"])
+def test_hermite_line_parallel_recurrence_matches_thomas_sweep(
+    cyclone_world, monkeypatch, boundary
+):
+    """The accelerator branch (Thomas recurrences as associative scans) and the
+    CPU branch (SOLVAX's sequential sweeps on the same factors) agree to
+    rounding on periodic and linked lines, ky = 0 row included."""
+
+    _cfg, grid, geom = cyclone_world(
+        Nx=4, Ny=6, Nz=8, Lx=6.28, Ly=6.28, boundary=boundary
+    )
+    params = LinearParams(vth=30.0, nu=0.05, kpar_scale=float(geom.gradpar()))
+    dtype = jnp.complex128 if _x64_enabled() else jnp.complex64
+    G0 = jnp.zeros((1, 2, 6, grid.ky.size, grid.kx.size, grid.z.size), dtype=dtype)
+    cache = build_linear_cache(grid, geom, params, 2, 6)
+    x = jax.random.normal(jax.random.PRNGKey(1), (G0.size,)).astype(dtype)
+
+    def line(on_cpu):  # take one branch of jax.lax.platform_dependent on any backend
+        monkeypatch.setattr(
+            jax.lax,
+            "platform_dependent",
+            lambda *a, cpu, default: (cpu if on_cpu else default)(*a),
+        )
+        return _build_implicit_operator(
+            G0, cache, params, 0.3, LinearTerms(), "hermite-line"
+        )[4](x)
+
+    sweep, parallel = line(True), line(False)
+    scale = 50 * jnp.finfo(dtype).eps * jnp.max(jnp.abs(sweep))
+    np.testing.assert_allclose(
+        np.asarray(parallel), np.asarray(sweep), rtol=0, atol=scale
+    )
+    assert float(jnp.max(jnp.abs(parallel - sweep))) > 0.0  # a different evaluation
+
+
+def test_implicit_auto_solve_jvp_and_vmap_over_the_choice(cyclone_line):
+    """Under ``jit``, ``jvp`` and a ``vmap`` whose batch straddles the choice
+    (v_th = 1 picks the diagonal, 60 the line) an ``auto`` solve equals the
+    solve with the preconditioner each element picks, and its tangent matches
+    a centred difference. Reverse mode is not available on this route: GMRES
+    is a ``while_loop`` (nonlinear IMEX has its own implicit VJP)."""
+
+    G0, cache, _ = cyclone_line.make()
+    G0 = G0.at[0, 0, 0, 1:, 0, :].set(1e-3)
+
+    def energy(vth, prec):
+        params = LinearParams(vth=vth, kpar_scale=float(cyclone_line.geom.gradpar()))
+        G, _ = integrate_linear(
+            G0, cyclone_line.grid, cyclone_line.geom, params, dt=0.1, steps=2,
+            cache=cache, method="implicit", implicit_preconditioner=prec,
+        )  # fmt: skip
+        return jnp.sum(jnp.abs(G) ** 2)
+
+    vth = jnp.asarray([1.0, 60.0], dtype=jnp.real(G0).dtype)
+    batched = jax.jit(jax.vmap(lambda v: energy(v, "auto")))(vth)
+    picked = jnp.stack([energy(vth[0], "diag"), energy(vth[1], "hermite-line")])
+    np.testing.assert_allclose(np.asarray(batched), np.asarray(picked), rtol=1e-5)
+    v = vth[1]
+    _, tangent = jax.jit(lambda v: jax.jvp(lambda u: energy(u, "auto"), (v,), (1.0,)))(
+        v
+    )
+    h = 1e-3 * v
+    fd = (energy(v + h, "auto") - energy(v - h, "auto")) / (2 * h)
+    np.testing.assert_allclose(
+        float(tangent), float(fd), rtol=1e-3 if _x64_enabled() else 1e-2
+    )
 
 
 def test_implicit_preconditioner_linked_hermite_line_coarse_shape_and_finite(
