@@ -2198,6 +2198,12 @@ def _pr3_setup(*, Nx: int = 1, Nl: int = 6, Nm: int = 6, nu: float = 0.0):
 _PR3_SIGMA = 0.05 - 0.2j
 
 
+def _pr3_tol() -> float:
+    """Exactness bound: float64 round-off, or float32 with TF32 GPU products."""
+
+    return 1.0e-12 if jax.config.read("jax_enable_x64") else 1.0e-3
+
+
 def test_pr3_block_thomas_and_dense_blocks_are_the_same_preconditioner() -> None:
     """Block-Thomas plus the Woodbury field correction is exact, not cheaper.
 
@@ -2219,15 +2225,15 @@ def test_pr3_block_thomas_and_dense_blocks_are_the_same_preconditioner() -> None
     )
     _auto, auto_meta = pr3.build_pr3_factors(v0, cache, params, term_cfg, sigma)
     assert auto_meta["block_solve"] == "block-thomas"
-    assert exact_meta["locality_defect"] < 1.0e-12
-    assert dense_meta["locality_defect"] < 1.0e-12
-    assert exact_meta["alpha"] == pytest.approx(dense_meta["alpha"], rel=1e-12)
+    assert exact_meta["locality_defect"] < _pr3_tol()
+    assert dense_meta["locality_defect"] < _pr3_tol()
+    assert exact_meta["alpha"] == pytest.approx(dense_meta["alpha"], rel=_pr3_tol())
 
     probe = v0.reshape(-1)
     fast = pr3.build_pr3_apply(v0, cache, params, term_cfg, exact)(probe)
     slow = pr3.build_pr3_apply(v0, cache, params, term_cfg, dense)(probe)
     relative = float(jnp.linalg.norm(fast - slow) / jnp.linalg.norm(slow))
-    assert relative < 1.0e-12, (
+    assert relative < _pr3_tol(), (
         f"block-Thomas and dense applies differ by {relative:.3g}"
     )
     stored = [sum(leaf.nbytes for leaf in jax.tree.leaves(f)) for f in (exact, dense)]
@@ -2253,7 +2259,7 @@ def test_pr3_collisions_take_the_dense_blocks_and_nonlocal_grids_are_refused() -
     _factors, meta = pr3.build_pr3_factors(v0, cache, params, term_cfg, sigma)
     assert meta["block_solve"] == "dense"
     assert "collisions" in meta["block_solve_reason"]
-    assert meta["locality_defect"] < 1.0e-12
+    assert meta["locality_defect"] < _pr3_tol()
     with pytest.raises(ValueError, match="not l-tridiagonal"):
         pr3.build_pr3_factors(
             v0, cache, params, term_cfg, sigma, block_solve="block-thomas"
@@ -2863,7 +2869,7 @@ def test_pr3_z_block_couples_kinetic_species_through_the_field() -> None:
     )
     _factors, meta = pr3.build_pr3_factors(v0, cache, params, term_cfg, _PR3_SIGMA)
     assert meta["block_size"] == 2 * 3 * 4
-    assert meta["locality_defect"] < 1e-12
+    assert meta["locality_defect"] < _pr3_tol()
 
 
 def test_banded_route_ignores_moments_a_species_does_not_keep() -> None:

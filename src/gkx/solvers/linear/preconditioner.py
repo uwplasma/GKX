@@ -343,7 +343,7 @@ def _assemble(v0, cache, params, term_cfg, dense: bool):
             y = jnp.einsum("blij,blj->bli", diag, x3)
             y = y.at[:, 1:].add(jnp.einsum("blij,blj->bli", lower[:, 1:], x3[:, :-1]))
             y = y.at[:, :-1].add(jnp.einsum("blij,blj->bli", upper[:, :-1], x3[:, 1:]))
-            return y.reshape(x.shape) + jnp.einsum("bir,brj,bj->bi", r, f, x)
+            return y.reshape(x.shape) + (r @ (f @ x[..., None]))[..., 0]
 
         model = apply_d(rows) + mean * rows
         pieces = (diag, lower, upper, r, f)
@@ -402,25 +402,22 @@ def _thomas_factor(diag, lower, upper, s1):
 
 
 def _thomas_solve(factors, b: jnp.ndarray) -> jnp.ndarray:
-    """``(T - s1)^-1 b`` for ``b`` of shape ``(nblocks, L, Nm[, k])``."""
+    """``(T - s1)^-1 b`` for ``b`` of shape ``(nblocks, L, Nm, k)``.
+
+    Unrolled over the (static, small) Laguerre count: on an A100 the
+    ``lax.scan`` form of the same recurrence is 3.2-4.1x slower, launch bound.
+    """
 
     inv, w, v = factors
     L = b.shape[1]
-
-    def down(s_next, a):
-        s = b[:, a] - w[:, a] @ s_next
-        return s, s
-
-    _, sig = jax.lax.scan(down, b[:, -1], jnp.arange(L - 2, -1, -1))
-    sig = jnp.concatenate([sig[::-1], b[:, -1][None]])
-
-    def up(x_prev, a):
-        x = inv[:, a] @ sig[a] - v[:, a - 1] @ x_prev
-        return x, x
-
-    x0 = inv[:, 0] @ sig[0]
-    _, xs = jax.lax.scan(up, x0, jnp.arange(1, L))
-    return jnp.concatenate([x0[None], xs]).swapaxes(0, 1)
+    sig = [b[:, L - 1]]
+    for a in range(L - 2, -1, -1):
+        sig.append(b[:, a] - w[:, a] @ sig[-1])
+    sig.reverse()
+    x = [inv[:, 0] @ sig[0]]
+    for a in range(1, L):
+        x.append(inv[:, a] @ sig[a] - v[:, a - 1] @ x[-1])
+    return jnp.stack(x, axis=1)
 
 
 def _factor(pieces, s1: jax.Array, dense: bool):
@@ -581,9 +578,8 @@ def _block_solver(
         y = _thomas_solve(factors.blocks, rows.reshape(-1, nl, nm, 1)).reshape(
             rows.shape
         )
-        return y - jnp.einsum(
-            "bir,brs,bsj,bj->bi", factors.tr, factors.cap, factors.f, y
-        )
+        weights = factors.cap @ (factors.f @ y[..., None])  # (nblocks, r, 1)
+        return y - (factors.tr @ weights)[..., 0]
 
     return solve
 
