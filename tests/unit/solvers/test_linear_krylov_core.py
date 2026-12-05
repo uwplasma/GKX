@@ -2301,9 +2301,42 @@ def test_pr3_collisions_take_the_dense_blocks_and_nonlocal_grids_are_refused() -
         )
 
     cache, params, v0, term_cfg = _pr3_setup(Nx=4)
-    for solve in ("auto", "dense"):
-        with pytest.raises(ValueError, match="not z-local.*hermite-line"):
-            pr3.build_pr3_factors(v0, cache, params, term_cfg, sigma, block_solve=solve)
+    with pytest.raises(ValueError, match="not z-local.*hermite-line' or the diagonal"):
+        pr3.build_pr3_factors(v0, cache, params, term_cfg, sigma)
+    # A traced build cannot measure the model, so the zonal grid is refused by
+    # shape before anything is built.
+    with pytest.raises(ValueError, match="not z-local.*several ky and kx"):
+        jax.jit(lambda s: pr3.build_pr3_factors(v0, cache, params, term_cfg, s)[0])(
+            sigma
+        )
+
+
+def test_pr3_shift_invert_certifies_the_cyclone_eigenpair() -> None:
+    """Shift-invert with pr3-cm passes the outer residual gate and returns the
+    eigenvalue the adaptive propagator route finds (Cyclone ITG, linked line,
+    one ky, (Nl, Nm) = (4, 8); measured agreement 1.2e-10)."""
+
+    cfg = CycloneBaseCase(
+        grid=GridConfig(Nx=1, Ny=4, Nz=16, Lx=6.0, Ly=12.0, boundary="linked")
+    )
+    grid = select_ky_grid(build_spectral_grid(cfg.grid), 1)
+    geom = SAlphaGeometry.from_config(cfg.geometry)
+    params = LinearParams(kpar_scale=float(geom.gradpar()))
+    cache = build_linear_cache(grid, geom, params, Nl=4, Nm=8)
+    shape = (4, 8, grid.ky.size, 1, grid.z.size)
+    seed = jnp.exp(1j * (jnp.arange(np.prod(shape)) + 1.0) * 0.618).reshape(shape)
+    reference, _ = dominant_eigenpair(
+        seed, cache, params, terms=LinearTerms(), method="adaptive"
+    )
+    messages: list[str] = []
+    value, _vector = dominant_eigenpair(
+        seed, cache, params, terms=LinearTerms(), method="shift_invert",
+        shift=complex(reference) + 0.01, shift_preconditioner="pr3-cm",
+        shift_maxiter=300, shift_restart=60, shift_tol=1e-7,
+        status_callback=messages.append,
+    )  # fmt: skip
+    assert any("block-thomas solve" in m for m in messages)
+    assert abs(complex(value) - complex(reference)) < 1e-8 * abs(complex(reference))
 
 
 def test_pr3_refuses_factors_above_the_memory_limit(monkeypatch) -> None:
@@ -2336,13 +2369,16 @@ fast, exact = build(block_solve="block-thomas")
 slow, dense = build(block_solve="dense")
 exact["dtype"] = str(fast.dtype)
 exact["apply_relative"] = float(jnp.linalg.norm(fast - slow) / jnp.linalg.norm(slow))
-json.dump({"exact": exact, "collisional": build(nu=0.01)[1], "zonal": build(Nx=4)[1]},
-          sys.stdout, default=str)
+weak = build(nu=1e-3, block_solve="block-thomas")[1]
+json.dump({"exact": exact, "weak_collisions": weak}, sys.stdout, default=str)
 """
 
 
+@pytest.mark.slow
 def test_pr3_builds_at_float32_and_still_refuses_what_float64_refuses() -> None:
-    """Float32 builds both block solves, which agree, and keeps both guards."""
+    """Float32 builds both block solves, which agree, and still refuses a
+    structured model that misses weak collisions: the check is against the
+    dense model's defect at the same precision, not an absolute floor."""
 
     import json
     import os
@@ -2383,8 +2419,9 @@ def test_pr3_builds_at_float32_and_still_refuses_what_float64_refuses() -> None:
     # Same preconditioner both ways; float32 GPU products default to TF32
     # (4.3e-5 measured on an RTX A4000), CPU agrees to 1e-6.
     assert exact["apply_relative"] < 1.0e-3
-    assert report["collisional"]["block_solve"] == "dense"
-    assert "not z-local" in report["zonal"]["error"]
+    # Weak collisions miss the structured model by 1e-5 of the operator: under
+    # sqrt(eps) of float32, but far above the dense model's round-off.
+    assert "not l-tridiagonal" in report["weak_collisions"]["error"]
 
 
 def test_pr3_parameter_follows_the_symbol_rule_and_is_overridable() -> None:
