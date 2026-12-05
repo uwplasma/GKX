@@ -1575,21 +1575,20 @@ def test_runtime_nonlinear_adaptive_dt(method, monkeypatch) -> None:
 
     import gkx.solvers.nonlinear.diagnostics as backend
 
-    prepare = backend._cached_explicit_diagnostics
+    prepare = backend.prepare_nonlinear_explicit_diagnostics
     calls = []
 
     def observe(*args, **kwargs):
-        prepared = prepare(*args, **kwargs)
-        calls.append(id(prepared))
-        return prepared
+        calls.append(kwargs)
+        return prepare(*args, **kwargs)
 
-    monkeypatch.setattr(backend, "_cached_explicit_diagnostics", observe)
+    monkeypatch.setattr(backend, "prepare_nonlinear_explicit_diagnostics", observe)
     cfg = replace(
         cfg,
         time=replace(cfg.time, t_max=0.3, dt=0.001, dt_max=0.001, run_to="t_max"),
     )
     res = run_runtime_nonlinear(cfg, ky_target=0.2, Nl=3, Nm=4)
-    assert len(calls) >= 3 and len(set(calls)) == 1
+    assert len(calls) == 1 and len(res.t) >= 300  # three chunks, one compiled scan
     assert np.all(np.diff(res.t) > 0)
     assert res.t[-1] == pytest.approx(0.3)
 
@@ -3947,7 +3946,7 @@ def test_zero_species_nu_admits_declared_custom_collisions() -> None:
     )
 
 
-def test_runtime_linear_kinetic_electron_time_route_without_dt_is_finite() -> None:
+def test_runtime_linear_kinetic_electron_time_route_step_limits() -> None:
     # No dt: the time route used dt = 0.1, far over the electron CFL (~700), and
     # overflowed; it takes the CFL-stable step. nperiod 1: the deck's 2 is unsettled by t=12.
     cfg, _ = load_runtime_from_toml(
@@ -3968,6 +3967,16 @@ def test_runtime_linear_kinetic_electron_time_route_without_dt_is_finite() -> No
     krylov = run_runtime_linear(cfg, solver="krylov", **kw)
     assert np.isfinite(time.gamma)
     assert time.gamma == pytest.approx(krylov.gamma, rel=0.08)
+    # Backward Euler is A-stable: dt = 0.026, 20x the measured streaming step 1.3e-3,
+    # is refused for rk2 and keeps (gamma, omega) to 0.33% and 1.6% for implicit,
+    # the shift 1/(1 - dt lambda) predicts (+0.27%, +1.5%).
+    big = replace(cfg.time, dt=0.026, fixed_dt=True, sample_stride=1)
+    with pytest.raises(ValueError, match="CFL-stable step 0.001757"):
+        run_runtime_linear(replace(cfg, time=replace(big, method="rk2")), **kw)
+    big = replace(cfg, time=replace(big, method="implicit"))
+    implicit = run_runtime_linear(big, solver="time", **kw)
+    assert implicit.gamma == pytest.approx(time.gamma, rel=0.005)
+    assert implicit.omega == pytest.approx(time.omega, rel=0.02)
 
 
 def test_runtime_imex_chunks_share_one_scan_and_end_on_a_short_final_chunk() -> None:
@@ -4003,6 +4012,66 @@ def test_runtime_imex_chunks_share_one_scan_and_end_on_a_short_final_chunk() -> 
     assert short.summary()["status"] == "ok"
     assert short.summary()["chain_factor_residual"] < 1.0e-6
     assert short.summary()["rejected_steps"] == 0
+
+
+def test_chunked_nonlinear_run_ends_at_its_step_cap_or_at_t_max(monkeypatch) -> None:
+    # A capped adaptive run counts its horizon as steps * dt, but its CFL steps are
+    # shorter: the budget ran out first and the next chunk, given no steps, raised
+    # "produced no time samples" (the Cyclone deck's stale [run] steps did this
+    # from the CLI, which reads it as --steps, at t = 16 of t_max = 400).
+    import gkx.workflows.nonlinear as nonlinear
+    import gkx.workflows.runtime.chunks as chunks
+
+    deck = REPO_ROOT / "benchmarks/cases/cyclone_nonlinear_miller.toml"
+    cfg, _ = load_runtime_from_toml(deck)
+    time = replace(cfg.time, t_max=1.0, chunk_steps=4, run_to="t_max")
+    cfg = replace(cfg, grid=replace(cfg.grid, Nx=8, Ny=8, Nz=8, ntheta=8), time=time)
+    capped = run_runtime_nonlinear(cfg, Nl=2, Nm=4, steps=6, dt=1.0)
+    assert 0.0 < capped.t[-1] < 1.0  # six CFL steps, far short of 6 * dt
+    assert run_runtime_nonlinear(cfg, Nl=2, Nm=4).t[-1] == pytest.approx(1.0)
+    # Steps longer than dt (rk4-pi without dt_max): the run ends at steps * dt.
+    short = run_runtime_nonlinear(cfg, Nl=2, Nm=4, steps=6, dt=1.0e-3)
+    assert short.t[-1] == pytest.approx(6.0e-3)
+    # One step, rejected: the run ends where it started, as the single scan does.
+    assert run_runtime_nonlinear(cfg, Nl=2, Nm=4, steps=1, dt=1.0).t[-1] == 0.0
+
+    # A budget spent by a chunk whose steps were all rejected ends the run there.
+    shift, calls = chunks._offset_chunk_diagnostics_time, []
+
+    def reject_second_chunk(diag, *, offset):
+        calls.append(offset)
+        if len(calls) == 2:  # every sample at the chunk's start time, dt 0
+            diag = replace(diag, t=0 * diag.t, dt_t=0 * diag.dt_t)
+        return shift(diag, offset=offset)
+
+    monkeypatch.setattr(chunks, "_offset_chunk_diagnostics_time", reject_second_chunk)
+    stalled = run_runtime_nonlinear(cfg, Nl=2, Nm=4, steps=8, dt=1.0)
+    assert len(calls) == 2 and stalled.t[-1] == pytest.approx(calls[1])
+    monkeypatch.undo()
+
+    # A spent budget is not a saturation verdict; a detector stop before the
+    # budget still is. Stand-in detector: saturated once t >= t_sat.
+    def detector(t_sat):
+        return lambda t, q, final: {"saturated": t[-1] >= t_sat, "stop": t[-1] >= t_sat}
+
+    sat_cfg = replace(cfg, time=replace(time, run_to="saturation"))
+    for t_sat, saturated in ((99.0, False), (0.05, True)):
+        monkeypatch.setattr(
+            nonlinear, "_saturation_stop_condition", lambda *a: detector(t_sat)
+        )
+        out = run_runtime_nonlinear(sat_cfg, Nl=2, Nm=4, steps=12, dt=1.0)
+        assert bool(out.saturation["saturated"]) is saturated
+        assert bool(out.t[-1] < 0.1) is saturated  # the 12-step budget reaches t ~ 0.8
+    # Progress lines show the detector, but a t_max run never reports its verdict.
+    monkeypatch.undo()
+    monkeypatch.setattr(nonlinear, "_saturation_check", lambda *a: detector(0.0))
+    status = type(
+        "Status", (), {"__call__": lambda *a: None, "update": lambda *a: None}
+    )
+    out = run_runtime_nonlinear(
+        cfg, Nl=2, Nm=4, steps=12, dt=1.0, status_callback=status()
+    )
+    assert out.saturation is None and out.t[-1] > 0.1
 
 
 def test_chain_imex_accepted_above_the_float64_gate_is_reported_uncertified(
