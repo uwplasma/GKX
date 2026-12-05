@@ -123,9 +123,9 @@ the field response) and :math:`R` the drifts, mirror, drive and collisions.
    * - ``imex``, ``imex2``
      - linear runs with stiff collisions or hypercollisions
      - diagonal damping only; streaming stays explicit
-   * - ``implicit`` (linear; backward Euler, GMRES)
-     - a fixed ``dt`` far past the explicit limit: with the ``auto`` preconditioner (``pr3-cm`` at large steps) on an A100, 3.2x faster than ``rk4`` on the collisional production deck at dt 1.0, 12x on the stellarator deck at dt 0.5, 1.4x on the mirror at dt 1.0, even on Cyclone, 2x on the TEM benchmark at dt 0.01 on an RTX A4000 (with the Hermite line, which ``auto`` keeps there); kinetic electrons at modest ``Nm`` converge to 100 times the explicit step with the Hermite line
-     - first order in ``dt``; without ``dt`` it takes the explicit step. 1.6x slower than ``rk4`` with kinetic electrons at production size; on the electromagnetic KBM production deck ``pr3-cm`` converges at dt 0.05-0.2 but is 2.6-3.1x slower than ``rk4``; on an EPYC host ``pr3-cm`` costs 20-50 operator applies and Cyclone runs 1.5x slower than ``rk4``
+   * - ``implicit`` (linear)
+     - kinetic electrons at a fixed ``dt`` past the electron-streaming limit
+     - explicit ``rk4`` is faster for linear runs today: at the probed step and the default preconditioner, ``implicit`` took 2--5 times the wall time of ``rk4`` at the CFL step on these decks (A100 and CPU), so it pays only where the explicit step is set by a frequency far above the physics. Backward Euler; the reported rate is the inverted map, exact per eigenmode (within 0.012% of rk4 on Cyclone to 40x the explicit step; 0.13% / 0.28% / 0.69% in gamma on kinetic electrons at 20x / 40x / 100x, against an rk4 fit over 6 <= t <= 12 that is itself 2.6% from the eigenvalue because the trace is not yet one eigenmode there; over 12 <= t <= 24 the gap is about 0.01%). Without ``dt`` it takes the largest doubled CFL step at which GMRES converges: 16x (kinetic electrons) and 32x (Cyclone) under the diagonal preconditioner, 64x with ``implicit_preconditioner = "hermite-line"`` on kinetic electrons. An explicit ``dt`` is always kept, and the run is refused if GMRES does not converge there (``solver = "auto"`` does not fall back to the eigensolver on that refusal)
    * - ``imex-ars3``
      - nonlinear kinetic electrons at 32x32 and up
      - fixed ``dt``, chosen by hand; factor memory and build time
