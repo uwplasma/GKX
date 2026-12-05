@@ -466,8 +466,15 @@ recursive = true
 # 66253 -> 66364: merge of feat/desc-native-reader (the DESC sign test) with the GVEC reader tests, and B -> -B and NFP -> 1 through the GVEC reader at alpha = 0.4.
 # 66481 -> 66592: merge of feat/desc-native-reader (main #604) with the GVEC reader tests.
 # 66576 -> 66687: merge of feat/desc-native-reader (main #618) with the GVEC reader.
-# 66739 -> 66740: the Boltzmann-ion deck contract test, measured after merging main.
-baseline = 66740
+# 65576 -> 65599: no shipped deck asks for a k_y halfway between two grid rows.
+# 65883 -> 65906: merge of main (#601-#605, #610).
+# 65906 -> 65916: the k_y gate counts the zonal row, refuses a linear request beyond the grid, takes |k_y| and skips an explicit k_y = 0.
+# 65923 -> 65956: merge of main (#612) with the k_y tie gate.
+# 66151 -> 66184: merge of main (#604) with the k_y tie gate.
+# 66246 -> 66279: merge of main (#618) with the k_y tie gate.
+# 66279 -> 66304: the k_y gate's helper is tested on the zonal-row tie and the grid end; nonlinear decks held to their dealiased rows.
+# 66797 -> 66798: the Boltzmann-ion deck contract test, measured after merging main.
+baseline = 66798
 target = 35000
 
 [[line_budget_policy.counts]]
