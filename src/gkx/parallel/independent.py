@@ -559,14 +559,12 @@ def _cpu_sort_key(cpu: int, sysfs: str = "/sys/devices/system/cpu") -> tuple[int
 
 def _affinity() -> list[int] | None:
     """This process's CPUs where the OS can pin them (Linux), else ``None``."""
-
     get = getattr(os, "sched_getaffinity", None)
     return sorted(get(0)) if get and hasattr(os, "sched_setaffinity") else None
 
 
 def _set_cpus(cpus: list[int]) -> None:
     """Pin, then re-apply the two-to-three-CPU Eigen guard of ``import gkx``."""
-
     from gkx import _cpu_thread_defaults
 
     getattr(os, "sched_setaffinity")(0, cpus)
@@ -578,49 +576,87 @@ def worker_cpu_shares(
     workers: int,
     key: Callable[[int], tuple[int, ...]] | None = None,
 ) -> list[list[int]]:
-    """Split ``cpus`` into ``workers`` disjoint contiguous shares in cache order.
-
-    On a 64-core AMD EPYC 7763 (eight 8-core L3 domains, two threads per core)
-    eight workers get one L3 domain each; SMT siblings never land in two shares.
-    """
-
+    """``workers`` disjoint contiguous shares of ``cpus`` in cache order: on an AMD
+    EPYC 7763 eight workers get one L3 domain each, SMT siblings kept together."""
     ordered = sorted(cpus, key=key or _cpu_sort_key)
     count = max(1, min(int(workers), len(ordered)))
     return [[int(c) for c in share] for share in np.array_split(ordered, count)]
 
 
-def cpu_cache_domains() -> int:
-    """Last-level-cache domains in this process's affinity mask (1 off Linux)."""
+def _domains(cpus: Sequence[int], smt: bool = True) -> list[list[int]]:
+    """``cpus`` by last-level cache, most CPUs first; ``smt=False``: one thread
+    per core, a CPU of unknown core (no sysfs topology) being its own core."""
+    keys = {c: _cpu_sort_key(c) for c in sorted(cpus)}
+    if not smt:
+        cores: dict[tuple[int, ...], int] = {}
+        for c, k in keys.items():
+            cores.setdefault(k[:2] if k[1] >= 0 else (c,), c)
+        keys = {c: keys[c] for c in sorted(cores.values())}
+    groups: dict[int, list[int]] = {}
+    for c, k in keys.items():
+        groups.setdefault(k[0], []).append(c)
+    return sorted(groups.values(), key=lambda g: (-len(g), g[0]))
 
-    return len({_cpu_sort_key(cpu)[0] for cpu in _affinity() or [0]})
+
+def _owns_host(cpus: Sequence[int]) -> bool:
+    """A smaller mask (login node, shared Slurm allocation, taskset) is someone's choice."""
+    return len(cpus) == os.cpu_count()
+
+
+_CLAIMED: list[int] = []  # lock descriptors, held until the process exits
+
+
+def _claim(domains: Sequence[Sequence[int]]) -> bool:
+    """Lock all ``domains`` without waiting, or none, so GKX processes on one
+    host pin to different domains; another user's lock opens read-only."""
+    import fcntl
+    import tempfile
+
+    fds: list[int] = []
+    try:
+        for domain in domains:
+            path = os.path.join(tempfile.gettempdir(), f"gkx-cpu{domain[0]}.lock")
+            try:
+                fds.append(os.open(path, os.O_RDONLY))
+            except FileNotFoundError:
+                fds.append(os.open(path, os.O_RDONLY | os.O_CREAT, 0o644))
+            fcntl.flock(fds[-1], fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError:
+        for fd in fds:
+            os.close(fd)
+        return False
+    _CLAIMED.extend(fds)
+    return True
 
 
 def limit_cpu_threads(
     count: int | None = None, *, smt: bool = True
 ) -> list[int] | None:
-    """Keep this process on ``count`` CPUs, cache domain by cache domain; Linux only.
+    """Keep this process on ``count`` CPUs, largest cache domain first; Linux only.
 
-    ``count=None`` keeps the first last-level-cache domain of the affinity mask
-    (one 8-core complex and its SMT siblings on an AMD EPYC 7763; the whole
-    socket where one L3 serves every core), ``count=0`` every domain.
-    ``smt=False`` keeps one hardware thread per core. XLA:CPU sizes its thread
-    pool from the mask when the JAX backend starts, so this works only before
-    the first JAX computation; afterwards, and off Linux, it changes nothing and
-    returns ``None``.
-    """
-
-    from jax._src import xla_bridge
-
-    cpus = _affinity()
-    if cpus is None or xla_bridge.backends_are_initialized():
+    ``count=0`` keeps the whole mask, ``smt=False`` one thread per core.
+    ``count=None`` (``gkx run``/``scan``) acts only on a mask that is the whole
+    host and on domains no other GKX process holds: one free L3 domain (8 cores
+    and siblings on an EPYC 7763), or with ``smt=False`` every core if all are
+    free. Only before the first JAX computation; else returns ``None``."""
+    try:  # private; present in jax 0.6.2 through 0.12.1
+        from jax._src.xla_bridge import backends_are_initialized as started
+    except ImportError:
         return None
-    order = _cpu_sort_key
-    cpus = sorted(cpus, key=lambda c: (order(c)[0], c))
-    if not smt:  # the lowest-numbered thread of each core
-        cores = {order(c)[:2]: c for c in reversed(cpus)}
-        cpus = [c for c in cpus if cores[order(c)[:2]] == c]
-    first = order(cpus[0])[0]
-    keep = [c for c in cpus if order(c)[0] == first] if count is None else cpus
+    cpus = _affinity()
+    if cpus is None or started():
+        return None
+    domains = _domains(cpus, smt)
+    if count is None:
+        if not _owns_host(cpus):
+            return None
+        if smt:  # the first free one
+            domains = next(([d] for d in domains if _claim([d])), [])
+        elif not _claim(domains):
+            domains = []
+        if not domains:
+            return None
+    keep = [c for d in domains for c in d]
     keep = keep[: max(1, int(count))] if count else keep
     _set_cpus(keep)
     return keep
@@ -628,7 +664,6 @@ def limit_cpu_threads(
 
 def jax_runs_on_cpu() -> bool:
     """Whether JAX will pick its CPU backend, decided without starting one."""
-
     import importlib.util
     import pkgutil
 
@@ -641,28 +676,25 @@ def jax_runs_on_cpu() -> bool:
 
 
 def scan_workers(args: Any, *, split: bool) -> dict[str, Any]:
-    """``gkx scan`` workers from ``--workers``, ``--parallel-executor``, ``--cpu-threads``.
-
-    Unset on the JAX CPU backend, a scan that may split (cold, serial
-    ``[parallel]``, not ``--batch-ky``) runs one process per last-level-cache
-    domain, eight on a 64-core EPYC 7763, each pinned to its domain; a single
-    worker keeps the process in one domain.
-    """
-
-    cpu = jax_runs_on_cpu()
+    """``gkx scan`` workers: unset, on a CPU host the process owns with every domain
+    free, a cold serial scan runs one pinned process per last-level-cache domain
+    (eight on an EPYC 7763); else one worker placed by ``limit_cpu_threads()``.
+    Processes are the default only where they can be pinned (Linux)."""
+    cpus = _affinity() if jax_runs_on_cpu() else None  # None: nothing to pin
     workers = getattr(args, "workers", None)
     executor = getattr(args, "parallel_executor", None)
-    if getattr(args, "cpu_threads", None):
+    if getattr(args, "cpu_threads", None) is not None:
         limit_cpu_threads(args.cpu_threads)
-    elif workers is None and cpu:
-        workers = (
-            cpu_cache_domains() if split and not getattr(args, "batch_ky", False) else 1
-        )
-        if workers == 1:
+    elif workers is None and cpus is not None:
+        domains = _domains(cpus)
+        many = split and not getattr(args, "batch_ky", False) and len(domains) > 1
+        if many and _owns_host(cpus) and _claim(domains):
+            workers = len(domains)
+        else:
             limit_cpu_threads()
     return {
         "workers": int(workers or 1),
-        "parallel_executor": str(executor or ("process" if cpu else "thread")),
+        "parallel_executor": str(executor or ("process" if cpus else "thread")),
     }
 
 
@@ -670,13 +702,8 @@ _PINNED: list[int] = []
 
 
 def _pin_worker_process(workers: int) -> None:
-    """Give this spawned worker its own CPU share before its JAX backend starts.
-
-    XLA:CPU sizes its thread pool from the affinity mask when the backend is
-    created, so ``workers`` unpinned processes would each start a pool as wide
-    as the machine. Linux only; elsewhere the mask is left alone.
-    """
-
+    """Pin a spawned worker to its own CPU share before its backend starts, which
+    sizes the XLA:CPU pool from the mask (else each is machine-wide). Linux only."""
     import multiprocessing
 
     cpus = _affinity()
@@ -684,7 +711,7 @@ def _pin_worker_process(workers: int) -> None:
         return
     slot = (multiprocessing.current_process()._identity or (1,))[0] - 1
     # At most one cache domain each: a linear k_y runs 1.8x slower on two.
-    share = worker_cpu_shares(cpus, max(workers, cpu_cache_domains()))[slot % workers]
+    share = worker_cpu_shares(cpus, max(workers, len(_domains(cpus))))[slot % workers]
     _set_cpus(share)
     _PINNED.extend(share)
 

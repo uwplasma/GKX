@@ -56,7 +56,8 @@ affinity mask at the first JAX computation. More threads do not make a run
 faster: one ``k_y`` of the linear Cyclone deck carries about 0.5 MB of state,
 and its kernels are too small to share across cache domains; the nonlinear
 step is bound by memory traffic and by FFT data movement. GKX therefore places
-threads itself on Linux:
+threads itself on Linux, when the process's mask is every CPU of the host (an
+exclusive node, a workstation, ``srun`` with the whole node):
 
 * ``gkx run`` of a linear deck keeps the JAX CPU backend in one
   last-level-cache domain (one 8-core complex and its SMT siblings on an AMD
@@ -67,7 +68,15 @@ threads itself on Linux:
   them, and ``[parallel] strategy = "batch"`` with ``backend = "process"`` does
   the same from a script. Process workers re-import the calling script, which
   therefore needs an ``if __name__ == "__main__":`` guard.
-* ``--cpu-threads N`` overrides the placement. From Python,
+* GKX processes on one host do not share a domain: each takes a free one (a
+  lock file per domain in the temporary directory, released when the process
+  exits); a nonlinear run or a multi-process scan needs every domain free.
+  When none is free, the process is left as it started.
+* A smaller mask is someone's choice and is kept: a login node's (some CPUs
+  are held back), a shared Slurm allocation, ``taskset`` or ``srun -c N
+  --cpu-bind``.
+* ``--cpu-threads N`` overrides the placement within the current mask, largest
+  cache domain first; ``--cpu-threads 0`` keeps every CPU. From Python,
   ``gkx.parallel.limit_cpu_threads`` does the same before the first JAX
   computation.
 
@@ -79,7 +88,8 @@ End to end, from process start to exit with import, geometry and compilation,
 Outside the CLI, start a process with ``taskset -c 0-7`` (or ``srun
 --cpu-bind``) to the same effect; the mask must be in place before JAX starts.
 macOS has no affinity call: it keeps one pool for all cores, and a scan stays
-in one process unless ``--workers`` asks for more.
+in one process, with ``--workers`` as threads unless ``--parallel-executor
+process`` asks for processes.
 
 Measured on one AMD EPYC 7763 (64 cores, 128 hardware threads, four NUMA
 domains, eight 32 MB L3 domains) of a NERSC Perlmutter GPU node with

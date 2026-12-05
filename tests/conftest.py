@@ -164,6 +164,15 @@ def pytest_runtest_logfinish(nodeid, location) -> None:
     _CLEARED_AT[0] = _resident() or 0
 
 
+@pytest.fixture(autouse=True)
+def _test_processes_are_never_pinned(monkeypatch) -> None:
+    """``gkx run``/``gkx scan`` called in-process must not narrow a test worker's CPUs."""
+
+    import gkx.parallel.independent as independent
+
+    monkeypatch.setattr(independent, "_owns_host", lambda cpus: False)
+
+
 def pytest_report_header(config) -> str:
     """Record which precision the suite ran at, for anyone reading the log."""
 

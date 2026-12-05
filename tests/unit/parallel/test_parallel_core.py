@@ -1538,9 +1538,15 @@ def _epyc(cpu: int) -> tuple[int, int, int]:
     return ((cpu % 64) // 8, cpu % 64, cpu)
 
 
-def test_cpu_shares_and_pinning_keep_cache_domains_and_cores(monkeypatch) -> None:
+OWNS_HOST = parallel_batch._owns_host  # conftest makes every test process a guest
+
+
+def test_cpu_shares_and_pinning_keep_cache_domains_and_cores(
+    monkeypatch, tmp_path
+) -> None:
     import multiprocessing
     import os
+    import tempfile
     from types import SimpleNamespace
     from jax._src import xla_bridge
 
@@ -1555,27 +1561,52 @@ def test_cpu_shares_and_pinning_keep_cache_domains_and_cores(monkeypatch) -> Non
     assert all({c % 64 for c in s} == {c - 64 for c in s if c > 63} for s in sixteen)
     assert shares([4, 5], 3, key=lambda c: (c,)) == [[4], [5]]
     masks: list[list[int]] = []
-    monkeypatch.setattr(
-        os, "sched_getaffinity", lambda pid: set(range(128)), raising=False
-    )
+    mask = set(range(128))
+    monkeypatch.setattr(os, "sched_getaffinity", lambda pid: mask, raising=False)
     monkeypatch.setattr(
         os, "sched_setaffinity", lambda pid, c: masks.append(list(c)), raising=False
     )
+    monkeypatch.setattr(os, "cpu_count", lambda: 128)
+    monkeypatch.setattr(parallel_batch, "_owns_host", OWNS_HOST)
+    monkeypatch.setattr(tempfile, "gettempdir", lambda: str(tmp_path))
+    monkeypatch.setattr(parallel_batch, "_CLAIMED", [])
     monkeypatch.setattr(parallel_batch, "_cpu_sort_key", _epyc)
     monkeypatch.setattr(xla_bridge, "backends_are_initialized", lambda: False)
     limit = parallel_batch.limit_cpu_threads
-    assert limit() == [*range(8), *range(64, 72)] and limit(10) == [*range(8), 64, 65]
-    assert limit(0, smt=False) == list(range(64))
+    assert limit(10) == [*range(8), 64, 65] and limit(0, smt=False) == list(range(64))
+    # Automatic: one free domain each, so a second GKX process takes the next one
+    # (a held lock stands for it); one thread per core only when every domain is free.
+    assert limit() == [*range(8), *range(64, 72)]
+    assert limit() == [*range(8, 16), *range(72, 80)]
+    assert limit(None, smt=False) is None
+    for fd in parallel_batch._CLAIMED:
+        os.close(fd)
+    parallel_batch._CLAIMED.clear()
+    assert limit(None, smt=False) == list(range(64))
+    for fd in parallel_batch._CLAIMED:
+        os.close(fd)
+    # A mask that is not the whole host (login node, taskset, shared allocation)
+    # is left alone; an explicit count still applies, largest domain first.
+    mask.difference_update(range(6))
+    assert limit() is None and len(masks) == 5
+    assert limit(8) == [*range(8, 16)] and len(masks) == 6
+    # Without sysfs topology every CPU is its own core: nothing dropped.
+    monkeypatch.setattr(parallel_batch, "_cpu_sort_key", lambda c: (-1, -1, c))
+    assert limit(0, smt=False) == sorted(mask)
+    monkeypatch.setattr(parallel_batch, "_cpu_sort_key", _epyc)
     # The third of three spawned workers takes the third L3 domain, once.
+    mask.update(range(6))
     monkeypatch.setattr(parallel_batch, "_PINNED", [])
     monkeypatch.setattr(
         multiprocessing, "current_process", lambda: SimpleNamespace(_identity=(3,))
     )
     parallel_batch._pin_worker_process(3)
     parallel_batch._pin_worker_process(3)
-    assert sorted(masks[3]) == [*range(16, 24), *range(80, 88)] and len(masks) == 4
+    assert sorted(masks[-1]) == [*range(16, 24), *range(80, 88)] and len(masks) == 8
     monkeypatch.setattr(xla_bridge, "backends_are_initialized", lambda: True)
-    assert limit(8) is None and len(masks) == 4
+    assert limit(8) is None and len(masks) == 8
+    monkeypatch.delattr(xla_bridge, "backends_are_initialized")
+    assert limit(8) is None  # a JAX without the probe: leave the mask alone
     # A process task travels as bytes and is unpickled after the pin.
     meta = parallel_batch.independent_worker_metadata(2, workers=2, executor="process")
     tasks = parallel_batch._independent_map_tasks(abs, (-3, 4), meta)

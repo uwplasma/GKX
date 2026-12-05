@@ -589,8 +589,9 @@ def _add_cpu_threads_flag(cmd: argparse.ArgumentParser) -> None:
         "--cpu-threads",
         type=int,
         default=None,
-        help="CPUs for the JAX CPU backend, one cache domain first (Linux). "
-        "Default: one last-level-cache domain for linear runs, one thread per core for nonlinear",
+        help="CPUs for the JAX CPU backend, largest cache domain first; 0 keeps every "
+        "CPU (Linux). Default, on a host the process has to itself: one free "
+        "last-level-cache domain for linear runs, one thread per core for nonlinear",
     )
 
 
@@ -599,12 +600,12 @@ def _place_cpu_threads(args: argparse.Namespace, *, linear: bool) -> None:
 
     from gkx.parallel import independent
 
-    if getattr(args, "cpu_threads", None):
+    if getattr(args, "cpu_threads", None) is not None:
         independent.limit_cpu_threads(args.cpu_threads)
     elif (
         independent.jax_runs_on_cpu()
     ):  # nonlinear: every core, SMT siblings measured 13% slower
-        independent.limit_cpu_threads(None if linear else 0, smt=linear)
+        independent.limit_cpu_threads(None, smt=linear)
 
 
 def _add_generic_run_parser(sub: argparse._SubParsersAction) -> None:

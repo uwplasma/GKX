@@ -426,7 +426,8 @@ recursive = true
 # 65661 -> 65656: re-measured after merging main (#611) and the review fixes.
 # 65576 -> 65669: CPU shares, pinning before the backend starts (gkx.cli starts none), and the scan/run placement defaults.
 # 65807 -> 65905: merge of main (#601-#605) with the CPU placement tests.
-baseline = 65905
+# 65905 -> 65956: placement only on a whole-host mask, one lock per cache domain, no-sysfs cores, test processes never pinned, --cpu-threads 0.
+baseline = 65956
 target = 35000
 
 [[line_budget_policy.counts]]
