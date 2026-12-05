@@ -52,7 +52,6 @@ from gkx.operators.moments import (
     zonal_phi_mode_kxt,
 )
 from gkx.operators.nonlinear.collisions import (
-    NonlinearCollisionSplitPolicy,
     _apply_collision_split,
     _collision_damping,
     collision_rate_bound,
@@ -378,7 +377,7 @@ class PreparedExplicitNonlinearDiagnostics:
         return jnp.asarray(diag_out.t), diag_out, G_final, fields_final
 
 
-# Largest dt * |eigenvalue| of the once-per-step collision update (Euler's limit is 2).
+# Largest dt * |eigenvalue| of the collision operator an adaptive explicit step takes.
 _COLLISION_EULER_LIMIT = 1.0
 _EXPLICIT_OPTION_FIELDS = tuple(_ExplicitDiagnosticOptions.__annotations__)
 
@@ -511,25 +510,23 @@ def _build_explicit_runtime_policies(
         cfl_frequency_components_fn=cfl_components,
     )
 
-    def build_policy(split: bool | None) -> NonlinearCollisionSplitPolicy:
-        return build_nonlinear_collision_split_policy(
-            prepared.cache,
-            params,
-            prepared.term_cfg,
-            prepared.real_dtype,
-            squeeze_species=prepared.G0.ndim == 5,
-            collision_split=split,
-            collision_damping_fn=_collision_damping,
-            split_collisions=method not in IMEX_CHAIN_METHODS,
-        )
-
-    collision_policy = build_policy(collision_split)
+    collision_policy = build_nonlinear_collision_split_policy(
+        prepared.cache,
+        params,
+        prepared.term_cfg,
+        prepared.real_dtype,
+        squeeze_species=prepared.G0.ndim == 5,
+        collision_split=collision_split,
+        collision_damping_fn=_collision_damping,
+        split_collisions=method not in IMEX_CHAIN_METHODS,
+    )
     leaves = jax.tree_util.tree_leaves((prepared.cache, params))
     if collision_policy.collision_terms is not None and not any(
         isinstance(x, jax.core.Tracer) for x in leaves
     ):
-        # Forward Euler once per step is stable for dt * rate < 2, and no CFL bound
-        # includes the collision rate (it grows with Nm and a light species' nu).
+        # No CFL bound includes the collision rate (it grows with Nm and a light
+        # species' nu): an adaptive step keeps dt * rate <= 1, inside forward
+        # Euler's limit (split) and the RK stages' real-axis limits (2 to 2.8).
         terms, cache = collision_policy.collision_terms, prepared.cache
         rate = collision_rate_bound(
             lambda G: nonlinear_rhs_cached(G, cache, params, terms)[0].astype(G.dtype),
@@ -537,9 +534,7 @@ def _build_explicit_runtime_policies(
         )
         if not fixed_dt or rate * collision_interval * dt <= _COLLISION_EULER_LIMIT:
             collision_policy = replace(collision_policy, rate=rate)
-        elif collision_split is None:  # fixed step too long for it: back in the stages
-            collision_policy = build_policy(False)
-        else:
+        elif collision_policy.active:
             raise ValueError(
                 f"collision_split = true: dt * collision rate = {rate * dt:.3g} exceeds "
                 f"{_COLLISION_EULER_LIMIT} (forward Euler); reduce dt or unset it"
