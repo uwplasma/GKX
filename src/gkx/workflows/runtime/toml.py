@@ -31,12 +31,6 @@ from gkx.config import (
 )
 
 RUNTIME_TOML_SCHEMA_VERSION = 1
-EXECUTABLE_TOML_SHORTHAND_COMMANDS = {
-    "run",
-    "run-runtime-linear",
-    "scan-runtime-linear",
-    "run-runtime-nonlinear",
-}
 
 
 # Leading bytes of the binary formats a user is most likely to hand the CLI by
@@ -118,8 +112,7 @@ def load_toml(path: str | Path) -> dict:
             raise ValueError(
                 f"{path} is {binary}, not a TOML input file. If this is a VMEC "
                 "equilibrium, it was not recognised as one: check that it "
-                "carries the wout variables (rmnc, zmns, xm, xn), or pass it "
-                "with --vmec to say so explicitly."
+                "carries the wout variables (rmnc, zmns, xm, xn)."
             ) from exc
         raise ValueError(
             f"{path} is not valid UTF-8, so it cannot be a TOML input file."
@@ -139,82 +132,43 @@ def _validate_runtime_schema_version(data: dict[str, Any]) -> None:
         )
 
 
-# Time keys that selected the removed Diffrax integrator family, mapped to the
-# native replacement a deck should use instead. The dataclass merge silently
-# drops keys it does not recognise, so a deck that still selects Diffrax would
-# otherwise run on a different integrator without saying so.
-_REMOVED_TIME_KEYS: dict[str, str] = {
-    "use_diffrax": (
-        "the native explicit integrator is the only time-integration owner; "
-        'delete the key and select the scheme with method = "rk2"/"rk3"/"rk4"'
-    ),
-    "diffrax_solver": (
-        'select the native tableau with method = "rk2", "rk3", "rk4", or "sspx3"'
-    ),
-    "diffrax_adaptive": (
-        "the native linear owner is fixed-step; set dt from the reported CFL "
-        "bound, and use the nonlinear adaptive policy through fixed_dt = false"
-    ),
-    "diffrax_rtol": "the native fixed-step owner is controlled by dt, not a tolerance",
-    "diffrax_atol": "the native fixed-step owner is controlled by dt, not a tolerance",
-    "diffrax_max_steps": "the native owner runs t_max / dt steps with no step ceiling",
-}
-
-
-def _validate_removed_time_keys(data: dict[str, Any]) -> None:
-    """Reject decks that still select the removed Diffrax integrator family."""
-
-    time_section = data.get("time")
-    if not isinstance(time_section, dict):
-        return
-    present = [key for key in _REMOVED_TIME_KEYS if key in time_section]
-    if not present:
-        return
-    details = "; ".join(f"{key}: {_REMOVED_TIME_KEYS[key]}" for key in present)
-    raise ValueError(
-        "[time] "
-        + ", ".join(repr(key) for key in present)
-        + " selected the Diffrax integrator, which GKX no longer ships. "
-        + details
-        + "."
-    )
-
-
-# Deck keys no code read, with the value older resolved decks wrote for each.
-_REMOVED_KEYS: dict[str, dict[str, Any]] = {
-    "geometry": {"geometry_helper_python": None, "geometry_helper_repo": None},
-    "physics": {"tau_fac": None, "z_ion": 1.0},
-    "expert": {"dealias_kz": False},
-    "time": {"save_state": False},
-    "parallel": {"profile": False},
-    "quasilinear": {"species": "all", "delta_ky": "auto", "write_spectrum": True},
-}
-
-
-def _drop_removed_keys(data: dict[str, Any]) -> None:
-    """Drop removed keys at their old value (older resolved decks write them); refuse others."""
-
-    gone = []
-    for section, keys in _REMOVED_KEYS.items():
-        table = data.get(section) or {}
-        gone += [
-            f"[{section}] {key}"
-            for key, old in keys.items()
-            if key in table and table.pop(key) != old
-        ]
-    if gone:
-        raise ValueError(
-            "removed deck key(s) that no code read: "
-            + ", ".join(gone)
-            + "; delete them (the temperature ratio is [physics] tau_e)"
+# Removed deck keys and what replaces each. The unknown-key check would refuse
+# them too; this table only names the replacement in the error.
+_DIFFRAX = 'the Diffrax integrators are gone: method = "rk2", "rk3", "rk4" or "sspx3"'
+_UNREAD = "no code read it: delete it"
+_REMOVED_KEYS: dict[tuple[str, str], str] = {
+    **{("time", key): _DIFFRAX for key in ("use_diffrax", "diffrax_solver")},
+    ("time", "diffrax_adaptive"): "fixed_dt = false (nonlinear adaptive step)",
+    **{("time", key): "dt" for key in ("diffrax_rtol", "diffrax_atol")},
+    ("time", "diffrax_max_steps"): "t_max / dt",
+    ("physics", "tau_fac"): "[physics] tau_e",
+    **{
+        key: _UNREAD
+        for key in (
+            ("geometry", "geometry_helper_python"),
+            ("geometry", "geometry_helper_repo"),
+            ("physics", "z_ion"),
+            ("expert", "dealias_kz"),
+            ("time", "save_state"),
+            ("parallel", "profile"),
+            ("quasilinear", "species"),
+            ("quasilinear", "delta_ky"),
+            ("quasilinear", "write_spectrum"),
         )
+    },
+}
 
 
-def toml_shorthand_command(data: dict[str, Any]) -> str:
-    """Return the executable command used for direct TOML path shorthand."""
+def _refuse_removed_keys(data: dict[str, Any]) -> None:
+    """Raise on removed deck keys, naming what replaces each."""
 
-    _ = data
-    return "run"
+    gone = [
+        f"[{section}] {key} ({why})"
+        for (section, key), why in _REMOVED_KEYS.items()
+        if isinstance(data.get(section), dict) and key in data[section]
+    ]
+    if gone:
+        raise ValueError("removed deck key(s): " + "; ".join(gone))
 
 
 def resolve_runtime_path(value: str | None, *, base_dir: Path) -> str | None:
@@ -543,8 +497,7 @@ def load_runtime_from_toml(path: str | Path) -> tuple[RuntimeConfig, dict]:
     path = Path(path)
     data = load_toml(path)
     _validate_runtime_schema_version(data)
-    _validate_removed_time_keys(data)
-    _drop_removed_keys(data)
+    _refuse_removed_keys(data)
     reject_unknown_keys(str(path), data, RUNTIME_TOML_SECTIONS)
     for name, allowed in (("run", RUNTIME_RUN_KEYS), ("scan", RUNTIME_SCAN_KEYS)):
         if isinstance(data.get(name), dict):

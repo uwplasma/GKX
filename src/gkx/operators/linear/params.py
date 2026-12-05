@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import warnings
 from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING, Any, Callable, Iterable
 
@@ -17,7 +16,6 @@ __all__ = [
     "BUILTIN_COLLISION_OPERATORS",
     "COLLISION_OPERATOR_NAMES",
     "DAMP_ENDS_LAYER_TRANSITS",
-    "DEPRECATED_LINEAR_PARAM_ALIASES",
     "linear_params_for_geometry",
     "LinearParams",
     "LinearTerms",
@@ -55,60 +53,12 @@ class Species:
     closure: float = 0.0
 
 
-#: Retired :class:`LinearParams` field names, mapped to what replaced them. The
-#: old names said ``R/L``; the values they held were always ``a/L``. Kept
-#: working -- as constructor keywords and as attributes, both warning -- because
-#: ``LinearParams`` is public API.
-DEPRECATED_LINEAR_PARAM_ALIASES: dict[str, str] = {
-    "R_over_LTi": "tprim",
-    "R_over_Ln": "fprim",
-    "R_over_LTe": "tprim_e",
-}
-
 #: Default end-absorber strength: e-folds per thermal transit of the fastest
 #: kinetic species across one damping layer (:meth:`LinearParams.end_damping_rate`).
 DAMP_ENDS_LAYER_TRANSITS = 30.0
 
 
-def _warn_alias(old: str, new: str) -> None:
-    warnings.warn(
-        f"LinearParams.{old} is deprecated; use {new}. The operator consumes "
-        f"a/L gradients (the TOML 'tprim'/'fprim'), never R/L, so the old name "
-        f"asserted a normalization that was never applied -- a value passed as "
-        f"R/L needs dividing by R/a.",
-        DeprecationWarning,
-        stacklevel=3,
-    )
-
-
-def _with_deprecated_aliases(aliases: dict[str, str]):
-    """Keep retired field names working as constructor keywords and attributes."""
-
-    def decorate(cls):
-        base_init = cls.__init__
-
-        def __init__(self, *args, **kwargs):
-            for old, new in aliases.items():
-                if old in kwargs:
-                    _warn_alias(old, new)
-                    kwargs[new] = kwargs.pop(old)
-            base_init(self, *args, **kwargs)
-
-        cls.__init__ = __init__
-        for old, new in aliases.items():
-
-            def read(self, _old=old, _new=new):
-                _warn_alias(_old, _new)
-                return getattr(self, _new)
-
-            setattr(cls, old, property(read))
-        return cls
-
-    return decorate
-
-
 @jax.tree_util.register_pytree_node_class
-@_with_deprecated_aliases(DEPRECATED_LINEAR_PARAM_ALIASES)
 @dataclass(frozen=True)
 class LinearParams:
     r"""Parameters for the linear gyrokinetic operator (supports multi-species arrays).

@@ -4,12 +4,15 @@ from __future__ import annotations
 
 from collections.abc import Callable, Iterable
 from dataclasses import asdict, dataclass, field
+from functools import partial
+import operator
 from typing import Any
 
 import jax
 import numpy as np
 import jax.numpy as jnp
-from solvax import map_independent
+from jax.sharding import Mesh
+from solvax import chunk_map, map_independent
 from collections import Counter
 from collections.abc import Sequence
 from typing import Literal, TypeVar
@@ -892,14 +895,11 @@ def pad_to_multiple(values: jnp.ndarray, multiple: int) -> tuple[jnp.ndarray, in
     return jnp.concatenate([arr, tail], axis=0), n
 
 
-def _concat_batch_outputs(outputs: list[Any]) -> Any:
-    """Concatenate a sequence of batched array or pytree outputs."""
+@partial(jax.jit, static_argnums=(1, 2, 3))
+def _compiled_chunk_map(arr, fn, chunk_size, mesh):
+    """One compiled program per ``(fn, chunk_size, mesh)``, reused across calls."""
 
-    if not outputs:
-        raise ValueError("cannot concatenate an empty batch output list")
-    return jax.tree_util.tree_map(
-        lambda *parts: jnp.concatenate(parts, axis=0), *outputs
-    )
+    return chunk_map(fn, arr, chunk_size=chunk_size, mesh=mesh)
 
 
 def batch_map(
@@ -912,41 +912,40 @@ def batch_map(
     """Map ``fn`` over independent inputs with optional multi-device batching.
 
     This helper is intended for embarrassingly parallel physics workloads such
-    as linear ``k_y`` scans, parameter sweeps, and UQ ensembles. It preserves
-    numerical identity with ``jax.vmap(fn)(values)`` while allowing the leading
-    batch axis to be distributed over available devices when more than one
-    device is supplied.
+    as linear ``k_y`` scans, parameter sweeps, and UQ ensembles. It is
+    :func:`solvax.chunk_map`: ``batch_size`` items are mapped at a time
+    (``None`` maps all of them in one ``vmap``), and with more than one device
+    the leading axis is split over a one-axis device mesh, each device taking
+    ``ceil(batch_size / n_devices)`` items per chunk. The map is compiled and
+    equals ``jax.jit(jax.vmap(fn))`` to rounding: bitwise for elementwise ``fn``
+    or ``batch_size=None``; a chunked contraction (a matrix product or solve) can
+    differ in the last bit, on CPU in float32 and on GPU in both precisions.
     """
 
     arr = jnp.asarray(values)
     if arr.shape[0] == 0:
         raise ValueError("values must contain at least one item")
-    chunk_size = int(arr.shape[0] if batch_size is None else batch_size)
-    if chunk_size < 1:
-        raise ValueError("batch_size must be >= 1")
-
+    if batch_size is not None:
+        try:
+            batch_size = operator.index(batch_size)
+        except TypeError:
+            raise TypeError(
+                f"batch_size must be an integer or None, got {batch_size!r}"
+            ) from None
+        if batch_size < 1:
+            raise ValueError("batch_size must be >= 1")
     device_list = list(devices) if devices is not None else list(jax.devices())
-    chunks = jnp.array_split(arr, int(np.ceil(arr.shape[0] / chunk_size)), axis=0)
-    if len(device_list) < 2:
-        return _concat_batch_outputs([jax.vmap(fn)(chunk) for chunk in chunks])
-
-    ndev = len(device_list)
-    per_device = max(1, int(np.ceil(chunk_size / ndev)))
-    pmapped = jax.pmap(lambda shard: jax.vmap(fn)(shard), devices=device_list)
-    outputs = []
-    for chunk in chunks:
-        padded, original_n = pad_to_multiple(chunk, ndev * per_device)
-        sharded = padded.reshape((ndev, per_device) + tuple(padded.shape[1:]))
-        mapped = pmapped(sharded)
-        outputs.append(
-            jax.tree_util.tree_map(
-                lambda leaf: jnp.asarray(leaf).reshape(
-                    (ndev * per_device,) + tuple(jnp.asarray(leaf).shape[2:])
-                )[:original_n],
-                mapped,
-            )
-        )
-    return _concat_batch_outputs(outputs)
+    chunk, mesh = batch_size, None
+    if len(device_list) > 1:
+        chunk = None if batch_size is None else -(-batch_size // len(device_list))
+        mesh = Mesh(np.asarray(device_list), ("batch",))
+    try:
+        hash(fn)
+    except (
+        TypeError
+    ):  # e.g. an eq dataclass or a module holding arrays: compile per call
+        return jax.jit(lambda a: chunk_map(fn, a, chunk_size=chunk, mesh=mesh))(arr)
+    return _compiled_chunk_map(arr, fn, chunk, mesh)
 
 
 def batch_map_identity_report(
@@ -958,7 +957,7 @@ def batch_map_identity_report(
     atol: float = 1e-12,
     rtol: float = 1e-10,
 ) -> ParallelIdentityReport:
-    """Compare ``batch_map`` against ``vmap`` and return a CI-ready gate report."""
+    """Compare ``batch_map`` against compiled ``vmap``; return a CI-ready gate report."""
 
     arr = jnp.asarray(values)
     if arr.shape[0] == 0:
@@ -966,7 +965,7 @@ def batch_map_identity_report(
     device_list = list(devices) if devices is not None else list(jax.devices())
     requested = max(1, len(device_list))
     observed = batch_map(fn, arr, batch_size=batch_size, devices=device_list)
-    reference = jax.vmap(fn)(arr)
+    reference = jax.jit(jax.vmap(fn))(arr)
     return parallel_identity_report(
         reference,
         observed,
