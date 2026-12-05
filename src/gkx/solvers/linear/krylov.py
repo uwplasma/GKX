@@ -84,10 +84,10 @@ class KrylovConfig:
     # Peaceman-Rachford parameter; None takes the scalar symbol-bound rule
     # ``alpha = -sqrt(s1 d)``, which that row measured as good as a per-rung scan
     # at Nz=96. ``shift_precond_block_solve`` picks how its z-local block is
-    # inverted: "auto" takes the exact block-Thomas plus Sherman-Morrison solve
-    # when the block really is l-tridiagonal plus rank one and the dense batched
-    # inverse when it is not, "block-thomas" refuses instead of falling back, and
-    # "dense" is the control the fallback measures against.
+    # inverted: "auto" takes block-Thomas plus a Woodbury correction of rank one
+    # per active field unless collisions or the mu grid couple the Laguerre
+    # index (then the dense batched inverse), "block-thomas" refuses instead of
+    # falling back, and "dense" is the control the fallback measures against.
     shift_precond_alpha: float | complex | None = None
     shift_precond_block_solve: str = "auto"
     shift_selection: str = "targeted"

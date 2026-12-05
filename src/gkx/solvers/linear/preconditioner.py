@@ -65,8 +65,8 @@ import numpy as np
 
 from gkx.operators.linear.cache_model import LinearCache
 from gkx.operators.linear.params import (
+    PR3_PRECOND_NAMES,
     LinearParams,
-    LinearTerms,
     linear_terms_to_term_config,
 )
 from gkx.terms.assembly import (
@@ -88,18 +88,21 @@ __all__ = [
     "pr3_or",
 ]
 
-# Accepted spellings of this preconditioner, kept next to the implementation so
-# the shift-invert and implicit dispatchers share one source.
-PR3_PRECOND_NAMES: frozenset[str] = frozenset(
-    {"pr3-cm", "pr3_cm", "pr3", "peaceman-rachford", "peaceman_rachford"}
-)
 PR3_BLOCK_SOLVE_CHOICES: tuple[str, ...] = ("auto", "block-thomas", "dense")
 PR3_SWEEPS: int = 3
 # Factor storage above which pr3-cm is refused (and never picked by "auto").
 PR3_MAX_FACTOR_BYTES: int = 4 * 2**30
-# The block model must reproduce the z-local operator to this relative error,
-# floored at sqrt(eps): float32 GPU products default to TF32.
+# A block model within this relative error of the operator is accepted outright;
+# above it, it is held to 10x the dense model's defect (the round-off floor at
+# the working precision), and a dense defect above max(this, sqrt(eps)) means
+# the operator is not z-local (float32 GPU products default to TF32).
 _LOCALITY_DEFECT_TOL: float = 1.0e-8
+_NOT_Z_LOCAL = (
+    "the pr3-cm preconditioner splits the operator into a spectral streaming "
+    "half and a z-local half, and this operator's non-streaming part is not "
+    "z-local (zonal rows under adiabatic electrons); use 'hermite-line' or the "
+    "diagonal preconditioner "
+)
 
 
 class Pr3Factors(NamedTuple):
@@ -164,21 +167,26 @@ def _streaming_terms(term_cfg: TermConfig) -> TermConfig:
     return replace(term_cfg, **dict.fromkeys(off.split(), 0.0))
 
 
-def _magnetic(params: LinearParams, term_cfg: TermConfig) -> bool:
-    """Whether A_par or B_par can be non-zero (beta and a magnetic switch on)."""
+def _on(value: Any, structural: bool) -> bool:
+    """Whether ``value`` is non-zero; a traced value takes the deck's structure.
 
-    switches = _static_off(term_cfg.apar) and _static_off(term_cfg.bpar)
-    return not (switches or _static_off(params.beta))
-
-
-def _static_off(value: Any) -> bool:
-    """Whether the host can see ``value`` is zero (a JVP tracer shows its primal)."""
+    A JVP tracer shows its primal; any other tracer hides its value, and then
+    ``structural`` (what the cache recorded when it was built) decides, so a
+    ``jit`` over the parameters keeps the deck's structured path.
+    """
 
     while isinstance(value, jax.core.Tracer) and hasattr(value, "primal"):
         value = value.primal
-    return not isinstance(value, jax.core.Tracer) and bool(
-        np.all(np.asarray(value) == 0.0)
-    )
+    if isinstance(value, jax.core.Tracer):
+        return structural
+    return bool(np.any(np.asarray(value) != 0.0))
+
+
+def _magnetic(cache: LinearCache, params: LinearParams, term_cfg: TermConfig) -> bool:
+    """Whether A_par or B_par can be non-zero (beta and a magnetic switch on)."""
+
+    switches = _on(term_cfg.apar, True) or _on(term_cfg.bpar, True)
+    return switches and _on(params.beta, cache.rates_on[1])
 
 
 def _needs_dense(
@@ -187,13 +195,13 @@ def _needs_dense(
     """Whether the z-block can leave the Laguerre-tridiagonal form.
 
     Collision conservation and the nodal mu-grid operator couple every
-    Laguerre index; anything the host cannot see is off counts as on.
+    Laguerre index.
     """
 
-    collisions_off = _static_off(term_cfg.collisions) or (
-        _static_off(params.nu) and getattr(params, "_nu_ei", None) is None
+    rates = getattr(params, "_nu_ei", None) is not None or _on(
+        params.nu, cache.rates_on[0]
     )
-    return bool(getattr(cache, "mu_grid", False)) or not collisions_off
+    return bool(cache.mu_grid) or (_on(term_cfg.collisions, True) and rates)
 
 
 def pr3_factor_bytes(state_shape: tuple[int, ...], dtype: Any, dense: bool) -> int:
@@ -539,7 +547,12 @@ def build_pr3_factors(
             else "block is l-tridiagonal plus the active fields"
         )
     )
-    tol = max(_LOCALITY_DEFECT_TOL, float(jnp.finfo(jnp.real(v0).dtype).eps) ** 0.5)
+    inputs = jax.tree.leaves((v0, cache, params, term_cfg, sigma, alpha))
+    if any(isinstance(x, jax.core.Tracer) for x in inputs) and min(v0.shape[-3:-1]) > 1:
+        # Traced inputs cannot be checked against the operator, so the one
+        # known non-z-local case is refused by shape: ky = 0 rows with kx != 0.
+        raise ValueError(_NOT_Z_LOCAL + "(a traced build with several ky and kx).")
+    floor = max(_LOCALITY_DEFECT_TOL, float(jnp.finfo(jnp.real(v0).dtype).eps) ** 0.5)
     while True:
         nbytes = pr3_factor_bytes(v0.shape, v0.dtype, dense)
         if nbytes > PR3_MAX_FACTOR_BYTES:
@@ -549,36 +562,38 @@ def build_pr3_factors(
                 "'hermite-line' or diagonal preconditioner at this size"
             )
         a = jnp.asarray(0.0 if alpha is None else alpha)
+        args = (v0, cache, params, term_cfg, sigma, a)
         factors, defect, radius = _build(
-            v0,
-            cache,
-            params,
-            term_cfg,
-            sigma,
-            a,
-            dense=dense,
-            explicit_alpha=alpha is not None,
+            *args, dense=dense, explicit_alpha=alpha is not None
         )
-        if isinstance(defect, jax.core.Tracer) or float(defect) <= tol:
+        traced = any(
+            isinstance(x, jax.core.Tracer)
+            for x in jax.tree.leaves((factors, defect, radius))
+        )
+        if traced or float(defect) <= _LOCALITY_DEFECT_TOL:
             break
-        if dense:
-            raise ValueError(
-                "the pr3-cm preconditioner splits the operator into a spectral "
-                "streaming half and a z-local half, and this operator's non-"
-                "streaming part is not z-local: the dense block model reproduces "
-                f"it only to relative {float(defect):.3e} against a {tol:.1e} "
-                "tolerance. Use 'hermite-line' or 'field-corrected' instead."
-            )
+        # The dense blocks are exact up to round-off: their defect is the noise
+        # floor a structured model is held to, at the working precision.
+        affordable = pr3_factor_bytes(v0.shape, v0.dtype, True) <= PR3_MAX_FACTOR_BYTES
+        noise = (
+            float(defect)
+            if dense
+            else float(_build(*args, dense=True, explicit_alpha=True)[1])
+            if affordable
+            else floor / 10.0
+        )
+        if noise > floor:
+            raise ValueError(_NOT_Z_LOCAL + f"(relative {noise:.3e} > {floor:.1e}).")
+        if dense or float(defect) <= max(_LOCALITY_DEFECT_TOL, 10.0 * noise):
+            break
         if block_solve == "block-thomas":
             raise ValueError(
                 "shift_precond_block_solve='block-thomas' was requested but the "
                 "z-local block is not l-tridiagonal plus the field part: the model "
                 f"misses the operator by relative {float(defect):.3e}"
             )
-        dense, reason = (
-            True,
-            f"dense: the tridiagonal model missed by {float(defect):.2e}",
-        )
+        dense = True
+        reason = f"dense: the tridiagonal model missed by {float(defect):.2e}"
     meta: dict[str, Any] = {
         "block_solve": "dense" if dense else "block-thomas",
         "block_solve_reason": reason,
@@ -590,7 +605,7 @@ def build_pr3_factors(
             x.size * x.dtype.itemsize for x in jax.tree.leaves(factors)
         ),
     }
-    if not isinstance(defect, jax.core.Tracer):
+    if not traced:
         alpha_c, s1_c = complex(factors.alpha), complex(factors.s1)
         meta.update(
             alpha=[alpha_c.real, alpha_c.imag],
@@ -648,7 +663,7 @@ def build_pr3_apply(
     shape = _block_shape(tuple(int(s) for s in v0.shape))
     nl, nm = shape[1], shape[2]
     params, cache = _frozen((params, cache))
-    if _magnetic(params, term_cfg):
+    if _magnetic(cache, params, term_cfg):
         # The streaming half keeps its A_par (and B_par) coupling through a
         # Woodbury correction over the line's field points (Appendix C of
         # arXiv:2611.00675): without it the shielded electron m = 1
@@ -679,26 +694,40 @@ def build_pr3_apply(
 
 
 def pr3_implicit_preconditioner(
-    G: jnp.ndarray,
+    state: Any,
     cache: LinearCache,
     params: LinearParams,
-    term_cfg: TermConfig | LinearTerms,
-    dt: jax.Array,
+    take: jax.Array | None = None,
 ) -> Callable[[jnp.ndarray], jnp.ndarray]:
-    """``-(1/dt) pr3(sigma = 1/dt)`` ~ ``(I - dt A)^-1`` for the implicit step."""
+    """``-(1/dt) pr3(sigma = 1/dt)`` ~ ``(I - dt A)^-1`` for an implicit state.
 
-    tc = term_cfg
-    tc = tc if isinstance(tc, TermConfig) else linear_terms_to_term_config(tc)
-    sigma = jax.lax.stop_gradient(1.0 / jnp.asarray(dt, G.dtype))
-    G, cache, params = _frozen((G, cache, params))
-    factors, _meta = build_pr3_factors(G, cache, params, tc, sigma)
+    A traced ``take`` builds the factors inside ``lax.cond``, so a step that
+    does not take pr3-cm does not compute them (it still holds zeros of their
+    size; under ``vmap`` with a batched ``take`` both branches run).
+    """
+
+    tc = linear_terms_to_term_config(state.terms)
+    sigma = jax.lax.stop_gradient(1.0 / jnp.asarray(state.dt_val, state.G.dtype))
+    G, cache, params = _frozen((state.G, cache, params))
+
+    def build(_: Any) -> Pr3Factors:
+        return build_pr3_factors(G, cache, params, tc, sigma)[0]
+
+    if take is None:
+        factors = build(None)
+    else:
+        zeros = jax.tree.map(
+            lambda a: jnp.zeros(a.shape, a.dtype), jax.eval_shape(build, None)
+        )
+        factors = jax.lax.cond(take, build, lambda _: zeros, None)
     apply = build_pr3_apply(G, cache, params, tc, factors)
     return lambda x_flat: (-sigma * apply(x_flat)).astype(x_flat.dtype)
 
 
 # ``auto`` takes pr3-cm where the diagonal it would pick leaves out dt-scaled
-# streaming above 1.5, or the line leaves out a dt-scaled drift spread above 4
-# (measured on examples 01, 02, 05-07, 15 and the TEM benchmark).
+# streaming above AUTO_PR3_LEFT_OUT[0], or the line a dt-scaled drift spread
+# above AUTO_PR3_LEFT_OUT[1]: a heuristic set on examples 01, 02, 05-07, 15 and
+# the TEM benchmark (docs/numerics.rst).
 AUTO_PR3_LEFT_OUT: tuple[float, float] = (1.5, 4.0)
 
 
@@ -706,30 +735,32 @@ def pr3_or(
     cheap: Callable[[jnp.ndarray], jnp.ndarray],
     line: jax.Array,
     left_out: jax.Array,
-    G: jnp.ndarray,
+    state: Any,
     cache: LinearCache,
     params: LinearParams,
-    term_cfg: TermConfig | LinearTerms,
-    dt: jax.Array,
 ) -> Callable[[jnp.ndarray], jnp.ndarray]:
     """``auto``: pr3-cm when ``left_out`` exceeds the bound for the ``cheap`` pick
     (``line`` true: the Hermite line), ``cheap`` otherwise.
 
     pr3-cm needs one ``kx`` (zonal rows couple z) and factors under the memory
-    limit; a traced ``left_out`` builds both and picks with ``lax.cond``.
+    limit; a traced ``left_out`` picks with ``lax.cond``.
     """
 
+    G, tc = state.G, linear_terms_to_term_config(state.terms)
     take = left_out > jnp.where(line, *AUTO_PR3_LEFT_OUT[::-1])
     concrete = not isinstance(take, jax.core.Tracer)
+    dense = _needs_dense(cache, params, tc)
     if (
         G.shape[-2] != 1
-        or pr3_factor_bytes(G.shape, G.dtype, dense=False) > PR3_MAX_FACTOR_BYTES
+        or pr3_factor_bytes(G.shape, G.dtype, dense) > PR3_MAX_FACTOR_BYTES
         or (concrete and not bool(take))
     ):
         return cheap
     try:
-        pr3 = pr3_implicit_preconditioner(G, cache, params, term_cfg, dt)
-    except ValueError:  # not z-local after all
+        pr3 = pr3_implicit_preconditioner(
+            state, cache, params, None if concrete else take
+        )
+    except ValueError:  # refused: not z-local
         return cheap
     if concrete:
         return pr3

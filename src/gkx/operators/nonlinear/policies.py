@@ -16,6 +16,7 @@ from gkx.core_ky_layout import HALF, source_ky_layout, source_ny_full
 from gkx.solvers.linear.implicit import _build_implicit_operator
 from gkx.operators.linear.cache_model import LinearCache
 from gkx.operators.linear.params import (
+    PR3_PRECOND_NAMES,
     LinearParams,
     _resolve_implicit_preconditioner,
     term_config_to_linear_terms,
@@ -764,6 +765,11 @@ def build_nonlinear_imex_operator(
     del compressed_real_fft
     term_cfg = terms or TermConfig()
     linear_terms = term_config_to_linear_terms(term_cfg)
+    if _resolve_implicit_preconditioner(implicit_preconditioner) in PR3_PRECOND_NAMES:
+        raise ValueError(
+            "implicit_preconditioner='pr3-cm' is for linear implicit runs (one kx, "
+            "no zonal rows); nonlinear IMEX takes 'diag' or 'hermite-line'"
+        )
     if build_implicit_operator_fn is None:
         build_implicit_operator_fn = _build_implicit_operator
     G, shape, _size, dt_val, precond_op, matvec, squeeze_species = (
