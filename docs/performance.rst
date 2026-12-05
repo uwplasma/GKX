@@ -119,8 +119,9 @@ affinity mask at the first JAX computation. More threads do not make a run
 faster: one ``k_y`` of the linear Cyclone deck carries about 0.5 MB of state,
 and its kernels are too small to share across cache domains; the nonlinear
 step is bound by memory traffic and by FFT data movement. GKX therefore places
-threads itself on Linux, when the process's mask is every CPU of the host (an
-exclusive node, a workstation, ``srun`` with the whole node):
+threads itself on Linux, but only when the process owns its cores: its mask is
+every CPU of the host and Slurm has not bound it (a workstation, an exclusive
+node under ``srun --cpu-bind=none``):
 
 * ``gkx run`` of a linear deck keeps the JAX CPU backend in one
   last-level-cache domain (one 8-core complex and its SMT siblings on an AMD
@@ -135,9 +136,10 @@ exclusive node, a workstation, ``srun`` with the whole node):
   lock file per domain in the temporary directory, released when the process
   exits); a nonlinear run or a multi-process scan needs every domain free.
   When none is free, the process is left as it started.
-* A smaller mask is someone's choice and is kept: a login node's (some CPUs
-  are held back), a shared Slurm allocation, ``taskset`` or ``srun -c N
-  --cpu-bind``.
+* A mask someone set is kept: a login node's (some CPUs are held back), a
+  shared Slurm allocation, ``taskset``, and any ``srun`` binding, including
+  the default one on NERSC Perlmutter. GKX then prints one line,
+  ``gkx: CPU mask kept (N CPUs); opt in: --cpu-threads 8``.
 * ``--cpu-threads N`` overrides the placement within the current mask, largest
   cache domain first; ``--cpu-threads 0`` keeps every CPU. From Python,
   ``gkx.parallel.limit_cpu_threads`` does the same before the first JAX

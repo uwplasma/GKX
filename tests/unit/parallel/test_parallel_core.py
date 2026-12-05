@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 import sys
 from importlib import import_module
 from types import SimpleNamespace
@@ -1586,7 +1587,7 @@ OWNS_HOST = parallel_batch._owns_host  # conftest makes every test process a gue
 
 
 def test_cpu_shares_and_pinning_keep_cache_domains_and_cores(
-    monkeypatch, tmp_path
+    monkeypatch, tmp_path, capsys
 ) -> None:
     import multiprocessing
     import os
@@ -1614,6 +1615,8 @@ def test_cpu_shares_and_pinning_keep_cache_domains_and_cores(
     monkeypatch.setattr(parallel_batch, "_owns_host", OWNS_HOST)
     monkeypatch.setattr(tempfile, "gettempdir", lambda: str(tmp_path))
     monkeypatch.setattr(parallel_batch, "_CLAIMED", [])
+    monkeypatch.setattr(parallel_batch, "_HINTED", [])
+    monkeypatch.delenv("SLURM_CPU_BIND_TYPE", raising=False)
     monkeypatch.setattr(parallel_batch, "_cpu_sort_key", _epyc)
     monkeypatch.setattr(xla_bridge, "backends_are_initialized", lambda: False)
     limit = parallel_batch.limit_cpu_threads
@@ -1633,6 +1636,12 @@ def test_cpu_shares_and_pinning_keep_cache_domains_and_cores(
     # is left alone; an explicit count still applies, largest domain first.
     mask.difference_update(range(6))
     assert limit() is None and len(masks) == 5
+    assert "opt in: --cpu-threads 8" in capsys.readouterr().out  # said once
+    mask.update(range(6))
+    monkeypatch.setenv("SLURM_CPU_BIND_TYPE", "mask_cpu:")  # a Slurm binding is kept
+    assert limit() is None and len(masks) == 5 and capsys.readouterr().out == ""
+    monkeypatch.delenv("SLURM_CPU_BIND_TYPE")
+    mask.difference_update(range(6))
     assert limit(8) == [*range(8, 16)] and len(masks) == 6
     # Without sysfs topology every CPU is its own core: nothing dropped.
     monkeypatch.setattr(parallel_batch, "_cpu_sort_key", lambda c: (-1, -1, c))
@@ -1666,3 +1675,77 @@ def test_cpu_shares_and_pinning_keep_cache_domains_and_cores(
             SimpleNamespace(config=SimpleNamespace(jax_platforms=platforms)),
         )
         assert parallel_batch.jax_runs_on_cpu() is cpu
+
+
+_PLACE = """
+import json, os, sys
+import gkx.parallel.independent as ind
+full = sorted(os.sched_getaffinity(0))
+if sys.argv[1] == "narrow":
+    os.sched_setaffinity(0, full[:1])
+kept = ind.limit_cpu_threads(0 if sys.argv[1] == "zero" else None)
+print(json.dumps([kept, sorted(os.sched_getaffinity(0)), full]), flush=True)
+sys.stdin.read()  # hold the domain lock until told
+"""
+
+
+@pytest.mark.skipif(not hasattr(os, "sched_setaffinity"), reason="Linux affinity")
+def test_cpu_placement_with_real_affinity_and_locks(tmp_path) -> None:
+    """Real sched_setaffinity and flock in fresh processes: a narrowed mask is kept
+    and the opt-in printed; ``--cpu-threads 0`` keeps every CPU; two concurrent
+    processes never share a cache domain; the test process is never narrowed."""
+
+    import argparse
+    import json
+    import subprocess
+
+    import gkx.cli as cli
+
+    env = {**os.environ, "TMPDIR": str(tmp_path)}  # private domain locks
+    env.pop("SLURM_CPU_BIND_TYPE", None)
+
+    def start(mode: str):
+        return subprocess.Popen(
+            [sys.executable, "-c", _PLACE, mode],
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            text=True,
+            env=env,
+        )
+
+    def result(proc) -> tuple[list[int] | None, list[int], list[int], str]:
+        lines: list[str] = []
+        while not (line := proc.stdout.readline()).startswith("["):
+            assert line, proc.communicate("")  # the process died: show why
+            lines.append(line)
+        return (*json.loads(line), "".join(lines))
+
+    narrow, zero = start("narrow"), start("zero")
+    kept, mask, full, hint = result(narrow)
+    assert kept is None and mask == full[:1] and "--cpu-threads" in hint
+    kept, mask, full, _ = result(zero)
+    assert kept == mask == full
+    first = start("auto")
+    k1, m1, full, _ = result(first)
+    second = start("auto")
+    k2, m2, _, _ = result(second)
+    for proc in (narrow, zero, first, second):
+        proc.communicate("")
+    assert not set(k1 or []) & set(k2 or [])  # disjoint, or left alone
+    assert (k1 is None) or m1 == k1
+    before = os.sched_getaffinity(0)
+    cli._place_cpu_threads(argparse.Namespace(cpu_threads=None), linear=True)
+    assert os.sched_getaffinity(0) == before
+
+
+def test_scan_workers_are_processes_only_where_they_can_be_pinned() -> None:
+    """macOS has no affinity call: ``--workers 4`` stays four threads there."""
+
+    import argparse
+
+    args = argparse.Namespace(workers=4, cpu_threads=None, parallel_executor=None)
+    pinnable = hasattr(os, "sched_setaffinity") and parallel_batch.jax_runs_on_cpu()
+    assert parallel_batch.scan_workers(args, split=True) == {
+        "workers": 4,
+        "parallel_executor": "process" if pinnable else "thread",
+    }

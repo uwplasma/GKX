@@ -599,11 +599,13 @@ def _domains(cpus: Sequence[int], smt: bool = True) -> list[list[int]]:
 
 
 def _owns_host(cpus: Sequence[int]) -> bool:
-    """A smaller mask (login node, shared Slurm allocation, taskset) is someone's choice."""
-    return len(cpus) == os.cpu_count()
+    """Not a smaller mask (login node, shared allocation, taskset) nor a Slurm binding."""
+    bind = os.environ.get("SLURM_CPU_BIND_TYPE", "none").strip(",")
+    return len(cpus) == os.cpu_count() and bind in ("", "none")
 
 
 _CLAIMED: list[int] = []  # lock descriptors, held until the process exits
+_HINTED: list[int] = []
 
 
 def _claim(domains: Sequence[Sequence[int]]) -> bool:
@@ -636,9 +638,10 @@ def limit_cpu_threads(
 
     ``count=0`` keeps the whole mask, ``smt=False`` one thread per core.
     ``count=None`` (``gkx run``/``scan``) acts only on a mask that is the whole
-    host and on domains no other GKX process holds: one free L3 domain (8 cores
-    and siblings on an EPYC 7763), or with ``smt=False`` every core if all are
-    free. Only before the first JAX computation; else returns ``None``."""
+    host, not bound by Slurm, and on domains no other GKX process holds: one
+    free L3 domain (8 cores and siblings on an EPYC 7763), or with ``smt=False``
+    every core if all are free; otherwise it prints how to opt in, once. Only
+    before the first JAX computation; else returns ``None``."""
     try:  # private; present in jax 0.6.2 through 0.12.1
         from jax._src.xla_bridge import backends_are_initialized as started
     except ImportError:
@@ -649,12 +652,15 @@ def limit_cpu_threads(
     domains = _domains(cpus, smt)
     if count is None:
         if not _owns_host(cpus):
-            return None
-        if smt:  # the first free one
+            domains = []
+        elif smt:  # the first free one
             domains = next(([d] for d in domains if _claim([d])), [])
         elif not _claim(domains):
             domains = []
-        if not domains:
+        if not domains:  # someone else's mask or cores: keep it, say how to opt in
+            if not _HINTED:
+                _HINTED.append(len(cpus))
+                print(f"gkx: CPU mask kept ({len(cpus)} CPUs); opt in: --cpu-threads 8")
             return None
     keep = [c for d in domains for c in d]
     keep = keep[: max(1, int(count))] if count else keep
@@ -692,10 +698,8 @@ def scan_workers(args: Any, *, split: bool) -> dict[str, Any]:
             workers = len(domains)
         else:
             limit_cpu_threads()
-    return {
-        "workers": int(workers or 1),
-        "parallel_executor": str(executor or ("process" if cpus else "thread")),
-    }
+    executor = executor or ("process" if cpus else "thread")
+    return {"workers": int(workers or 1), "parallel_executor": str(executor)}
 
 
 _PINNED: list[int] = []
@@ -706,8 +710,7 @@ def _pin_worker_process(workers: int) -> None:
     sizes the XLA:CPU pool from the mask (else each is machine-wide). Linux only."""
     import multiprocessing
 
-    cpus = _affinity()
-    if _PINNED or cpus is None:
+    if _PINNED or (cpus := _affinity()) is None:
         return
     slot = (multiprocessing.current_process()._identity or (1,))[0] - 1
     # At most one cache domain each: a linear k_y runs 1.8x slower on two.

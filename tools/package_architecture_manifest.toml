@@ -353,7 +353,8 @@ recursive = true
 # 72008 -> 72038: mirror coefficient from the streaming derivative; Nyquist projection before the B^(1/2) factor.
 # 72607 -> 72639: CPU placement: one L3 domain per linear run and per pinned scan process.
 # 72639 -> 72673: merge of main (#604).
-baseline = 72673
+# 72673 -> 72676: placement keeps a Slurm-bound mask and says how to opt in, once.
+baseline = 72676
 target = 45000
 
 [[line_budget_policy.counts]]
@@ -436,7 +437,8 @@ recursive = true
 # 65883 -> 66032: merge of main (#610) with the CPU placement tests.
 # 65923 -> 66072: merge of main (#612) with the CPU placement tests.
 # 66151 -> 66300: merge of main (#604) with the CPU placement tests.
-baseline = 66300
+# 66300 -> 66383: placement with real affinity calls and locks in fresh processes (Linux), a Slurm binding kept, scan executors where pinning exists.
+baseline = 66383
 target = 35000
 
 [[line_budget_policy.counts]]
