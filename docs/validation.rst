@@ -849,10 +849,10 @@ bean tube (``alpha = 0``, ``s = 0.64``) of the W7-X high-mirror equilibrium with
      - 1.94 +- 0.01
      - 0.63
      - 46 min
-   * - GKX ``(8, 16)``, probe, ``t_paper = 300-1245`` only
-     - 1.92 +- 0.04 (``(6, 12)``: 2.04 +- 0.04)
-     - 0.73
-     - 86 min, 80 GB A100
+   * - GKX ``(8, 16)``, probe, two seeds
+     - 1.80 +- 0.03
+     - 0.78
+     - 83 min, 80 GB A100
    * - GKX ``(4, 8)``, ``Nz = 64``
      - 2.70 +- 0.07
      - 0.18
@@ -866,12 +866,11 @@ bean tube (``alpha = 0``, ``s = 0.64``) of the W7-X high-mirror equilibrium with
      -
      -
 
-At ``(4, 8)`` GKX lies 5% above GENE and 15% above stella; at ``(6, 12)``, and at
-``(8, 16)`` over the part of the window it reached, it falls to 1.9-2.0, 14% below
-stella and 21% below GENE, while the zonal share of ``|phi|^2`` rises from 0.23 to
-0.65-0.73. Their codes resolve velocity on 60 x 24 grids; GKX's Hermite-Laguerre
-ladder is not converged at ``(4, 8)`` and has not been shown converged beyond
-``(6, 12)``, so this benchmark is not reproduced to better than about 20%.
+At ``(4, 8)`` GKX lies 5% above GENE and 15% above stella; at ``(6, 12)`` and
+``(8, 16)`` it falls to 1.94 and 1.80, 14-20% below stella and 21-27% below GENE,
+while the zonal share of ``|phi|^2`` rises from 0.26 to 0.63 and 0.78. Their codes resolve velocity on 60 x 24 grids; GKX's Hermite-Laguerre
+ladder still moves from ``(6, 12)`` to ``(8, 16)``, so this benchmark is not
+reproduced: GKX is about 20% below the two codes and not converged.
 Halving ``Nz`` raises the flux by 5%, the narrower ``fix aspect`` box lowers it by
 4%; a single earlier run in that box (3.4 over the window, 2.9 over
 ``t_paper = 500-1900``) sat in a burst. The probe of the ETG section does not move
