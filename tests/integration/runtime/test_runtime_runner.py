@@ -1066,7 +1066,8 @@ def test_prepare_runtime_nonlinear_reuses_existing_execution_contract(
     )
     for _ in range(2):
         t, diagnostics, state, _fields = simulation.run()
-        assert len(t) > 1 and float(t[-1]) == pytest.approx(0.1)
+        # the run ends on the first step at or past t_max, not on a shortened one
+        assert len(t) > 1 and 0.1 <= float(t[-1]) < 0.1 + float(diagnostics.dt_t[-1])
         np.testing.assert_allclose(t, direct.t)
         np.testing.assert_allclose(state, direct.state)
         np.testing.assert_allclose(
