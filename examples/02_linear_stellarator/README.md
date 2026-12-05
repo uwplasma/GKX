@@ -4,8 +4,8 @@
 equilibrium (`case.toml`, VMEC wout made with vmex) and then runs one Landreman-Paul
 QA equilibrium from three files: a VMEC wout, a DESC output (`case_desc.toml`) and a
 GVEC state (`case_gvec.toml`). DESC and GVEC are converted to a wout once and cached;
-that path is not differentiable. They need `pip install "gkx[desc]"` and
-`pip install "gkx[gvec]"`; without them the script runs the VMEC rows only.
+that path is not differentiable. GKX reads the DESC file itself; GVEC needs
+`pip install "gkx[gvec]"`, and without it the script runs the VMEC and DESC rows only.
 
 ```
 python run.py

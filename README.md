@@ -163,7 +163,7 @@ nonlinear Cyclone run to t = 400 (54 s with compilation); GX takes 15 s and
 | s-alpha (default), Miller, slab, mirror cell | `model = "s-alpha"`, `"miller"`, `"slab"`, `"mirror"` | `pip install gkx` |
 | VMEC or VMEX wout (`.nc`) | `[geometry] equilibrium_file` | `pip install gkx` |
 | GX-style geometry file (`*.eik.nc`) | `model = "eik"`, `geometry_file` | `pip install gkx` |
-| DESC equilibrium (`.h5`) | `equilibrium_file` | `pip install "gkx[desc]"` |
+| DESC equilibrium (`.h5`), or in memory | `equilibrium_file`; `gkx.geometry.desc_to_wout(eq, path)` | `pip install gkx` |
 | GVEC state (`GVEC_State_*.dat`, `parameter.ini` beside it) | `equilibrium_file` | `pip install "gkx[gvec]"` |
 | VMEX state in memory, differentiable; VMEX stellarator-mirror line | `gkx.geometry.from_vmex`, `from_vmex_mirror` | `pip install vmex` |
 
