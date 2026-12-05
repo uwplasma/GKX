@@ -161,6 +161,12 @@ def test_a_written_mirror_line_runs_as_the_analytic_deck(tmp_path) -> None:
             getattr(loaded, f"{name}_profile"), getattr(sampled, f"{name}_profile")
         )
     assert float(loaded.gradpar()) == float(sampled.gradpar()) == 1.0 / Z0
+    # HDF5 is not thread-safe; thread-pool scan workers load geometry concurrently.
+    from concurrent.futures import ThreadPoolExecutor
+
+    with ThreadPoolExecutor(8) as pool:
+        lines = list(pool.map(load_imported_geometry_netcdf, [path] * 32))
+    assert all(np.array_equal(g.bmag_profile, loaded.bmag_profile) for g in lines)
     imported = case.replace(
         geometry=replace(
             case.geometry, model="imported-netcdf", geometry_file=str(path)

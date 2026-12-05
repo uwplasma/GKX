@@ -6,9 +6,8 @@ green than on whether it makes the code's claims more checkable.
 
 ## Set up an environment that will not lie to you
 
-Use a fresh virtual environment. `pyproject.toml` sets the JAX floor:
-**jax >= 0.10.1** on Python 3.11 and later, jax >= 0.6.2 on Python 3.10 (the
-last jax release with Python 3.10 wheels).
+Use a fresh virtual environment. `pyproject.toml` sets the JAX floor,
+**jax >= 0.6.2** on every Python (the last jax release with Python 3.10 wheels).
 
 ```bash
 python -m venv env
