@@ -114,8 +114,9 @@ to within 6% ([validation](docs/validation.rst)).
 <img src="docs/_static/zonal_flows.webp" width="760" alt="Flux-surface-averaged potential of a zonal flow against time: the geodesic acoustic mode oscillation and the Rosenbluth-Hinton residual, collisionless and with collisions">
 
 A zonal flow rings at the geodesic acoustic mode and settles to the
-Rosenbluth-Hinton residual [Rosenbluth and Hinton 1998], 0.093 against 0.0916
-from theory (`python examples/14_zonal_flows/run.py`, [validation](docs/validation.rst)).
+Rosenbluth-Hinton residual [Rosenbluth and Hinton 1998]: 0.096 at
+(Nl, Nm) = (6, 16) (`python examples/14_zonal_flows/run.py`) and 0.093 at (12, 36)
+([validation](docs/validation.rst)), against 0.0916 from theory.
 
 ### Collisions
 
