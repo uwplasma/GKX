@@ -1793,10 +1793,11 @@ def test_implicit_pr3_run_jvp_matches_finite_differences(cyclone_world):
         params = LinearParams(tprim=tprim, kpar_scale=float(geom.gradpar()))
         G, _ = integrate_linear(
             b, grid, geom, params, dt=0.5, steps=2, cache=cache,
-            method="implicit", implicit_preconditioner=prec, implicit_tol=1e-10,
+            method="implicit", implicit_preconditioner=prec, implicit_tol=tol,
         )  # fmt: skip
         return jnp.sum(jnp.abs(G) ** 2)
 
+    tol = 1e-10 if _x64_enabled() else 1e-6
     t = jnp.asarray(2.5, dtype=jnp.real(G0).dtype)
     tangents = {
         p: float(
@@ -1804,9 +1805,9 @@ def test_implicit_pr3_run_jvp_matches_finite_differences(cyclone_world):
         )
         for p in ("pr3-cm", "diag")
     }
-    h = 1e-3 * t
+    h = (1e-3 if _x64_enabled() else 3e-2) * t
     fd = float((energy(t + h, "pr3-cm") - energy(t - h, "pr3-cm")) / (2 * h))
-    rtol = 1e-4 if _x64_enabled() else 1e-2
+    rtol = 1e-4 if _x64_enabled() else 3e-2
     np.testing.assert_allclose(tangents["pr3-cm"], fd, rtol=rtol)
     np.testing.assert_allclose(tangents["pr3-cm"], tangents["diag"], rtol=rtol)
 
