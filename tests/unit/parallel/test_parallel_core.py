@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import sys
 from importlib import import_module
 from types import SimpleNamespace
 
@@ -15,8 +16,7 @@ import pytest
 
 import gkx
 import gkx.parallel as parallel
-import gkx.parallel.independent as parallel_batch
-from dataclasses import replace
+from dataclasses import dataclass, replace
 import gkx.workflows.nonlinear as nonlinear_workflow
 from gkx.core_grid import build_spectral_grid
 from gkx.operators.linear.cache_builder import build_linear_cache
@@ -113,6 +113,51 @@ def test_batch_map_matches_vmap_for_pytree_outputs_single_device() -> None:
         observed,
         expected,
     )
+
+
+@pytest.mark.skipif(
+    len(jax.devices()) < 2,
+    reason="needs XLA_FLAGS=--xla_force_host_platform_device_count=4",
+)
+@pytest.mark.parametrize("batch_size", [None, 3, 5])
+def test_batch_map_over_devices_is_vmap_with_a_nondividing_tail(batch_size) -> None:
+    values = jnp.linspace(0.1, 0.9, 7)
+
+    def fn(x):
+        return {"mode": jnp.asarray([x, x**2, jnp.sin(x)]), "flux": x**3 + 0.5}
+
+    observed = parallel.batch_map(fn, values, batch_size=batch_size)
+    jax.tree_util.tree_map(
+        lambda obs, exp: np.testing.assert_array_equal(
+            np.asarray(obs), np.asarray(exp)
+        ),
+        observed,
+        jax.jit(jax.vmap(fn))(values),
+    )
+
+
+def test_batch_map_takes_a_callable_that_cannot_be_hashed() -> None:
+    @dataclass
+    class Scale:  # eq=True leaves it unhashable, like a module holding arrays
+        a: float
+
+        def __call__(self, x):
+            return self.a * x
+
+    values = jnp.linspace(0.1, 0.9, 7)
+    observed = parallel.batch_map(Scale(2.0), values, batch_size=3)
+    np.testing.assert_array_equal(np.asarray(observed), np.asarray(2.0 * values))
+
+
+def test_batch_map_takes_an_integer_batch_size_on_every_path() -> None:
+    values = jnp.linspace(0.1, 0.9, 7)
+    np.testing.assert_array_equal(
+        np.asarray(parallel.batch_map(jnp.sin, values, batch_size=np.int64(3))),
+        np.asarray(jax.jit(jax.vmap(jnp.sin))(values)),
+    )
+    for devices in (jax.devices()[:1], [object(), object()]):
+        with pytest.raises(TypeError, match="integer"):
+            parallel.batch_map(jnp.sin, values, batch_size=3.0, devices=devices)
 
 
 def test_parallel_identity_report_records_tree_errors_and_metadata() -> None:
@@ -227,29 +272,6 @@ def test_pad_to_multiple_noops_when_already_aligned_and_split_empty() -> None:
     assert original_n == 4
     assert np.allclose(np.asarray(padded), np.asarray(values))
     assert parallel.split_evenly(np.asarray([]), 3) == []
-
-
-def test_batch_map_multi_device_branch_preserves_vmap_identity(monkeypatch) -> None:
-    def fake_pmap(fn, devices):
-        assert len(devices) == 2
-
-        def mapped(sharded):
-            return jnp.stack([fn(shard) for shard in sharded], axis=0)
-
-        return mapped
-
-    monkeypatch.setattr(parallel_batch.jax, "pmap", fake_pmap)
-    values = jnp.linspace(0.0, 1.0, 5)
-
-    def fn(x):
-        return jnp.asarray([x, x + 1.0])
-
-    observed = parallel.batch_map(
-        fn, values, batch_size=3, devices=[object(), object()]
-    )
-    expected = jax.vmap(fn)(values)
-
-    assert np.allclose(np.asarray(observed), np.asarray(expected))
 
 
 def test_parallel_helpers_reject_invalid_inputs() -> None:
@@ -1207,6 +1229,42 @@ def test_shard_map_nonlinear_run_matches_serial_diagnostics(
         np.testing.assert_allclose(model_gradients[1][1], fd, rtol=1e-3, atol=1e-10)
 
 
+@pytest.mark.parametrize("axis", [None, "species_hermite"])
+def test_a_chunked_run_compiles_one_chunk_scan(axis: str | None) -> None:
+    """Three chunks and a short last one lower the chunk scan (``run_keyed``) once,
+    serial and on the mesh; a persistent-cache hit cannot hide a lowering."""
+
+    cfg = _live_cfg()
+    time = replace(cfg.time, fixed_dt=True, run_to="t_max", chunk_steps=3)
+    cfg = replace(cfg, grid=replace(cfg.grid, Nz=8), time=time)
+    options = {**_RUN_KWARGS, "Nl": 2, "dt": 0.0125, "steps": 11, "return_state": True}
+    if axis is not None:
+        _require_devices(2)
+        serial = run_runtime_nonlinear(cfg, **options)
+        cfg = replace(
+            cfg,
+            parallel=RuntimeParallelConfig(
+                strategy="shard_map", axis=axis, num_devices=2, strict_identity=False
+            ),
+        )
+    lowered, counting = [], [True]
+
+    def listen(event: str, _duration: float, **_kwargs: object) -> None:
+        frame = sys._getframe()
+        while frame is not None and frame.f_code.co_name != "run_keyed":
+            frame = frame.f_back
+        if counting and frame and event.endswith("jaxpr_to_mlir_module_duration"):
+            lowered.append(event)
+
+    jax.monitoring.register_event_duration_secs_listener(listen)
+    chunked = run_runtime_nonlinear(cfg, **options)
+    counting.clear()  # jax < 0.7 cannot unregister a listener
+    assert len(lowered) == 1
+    np.testing.assert_allclose(chunked.t, 0.0125 * np.arange(1, 12), atol=1.0e-12)
+    if axis is not None:
+        np.testing.assert_allclose(chunked.state, serial.state, rtol=0.0, atol=5.0e-6)
+
+
 def _inject_shard_perturbation(monkeypatch) -> None:
     """Offset the sharded initial state far above the identity tolerance.
 
@@ -1449,6 +1507,13 @@ def test_check_device_memory_skips_backends_that_report_nothing() -> None:
     assert (
         check_device_memory(NS(memory_analysis=lambda: stats), [reporting], 112) == 100
     )
+    # Another process's device cannot report memory (JAX raises); it is skipped,
+    # the process's own devices are still checked, and no device checks nothing.
+    remote = NS(process_index=1, memory_stats=lambda: 1 / 0)
+    assert check_device_memory(NS(memory_analysis=lambda: stats), [remote]) == 100
+    with pytest.raises(MemoryError):
+        check_device_memory(NS(memory_analysis=lambda: stats), [remote, reporting])
+    assert check_device_memory(NS(memory_analysis=lambda: stats), []) == 100
 
 
 def _analysis(argument: int = 100, output: int = 50, temp: int = 50):

@@ -104,4 +104,3 @@ nonlinear = 1.0
 [run]
 ky = 0.3
 # No Nl/Nm: the kinetic-electron fallback, ions (4, 8) and electrons (4, 48).
-steps = 200

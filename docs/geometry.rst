@@ -1,6 +1,45 @@
 Geometry
 ========
 
+Inputs and what each one needs
+------------------------------
+
+``pip install gkx`` reads every input below except the last three rows, which
+need one more package each.
+
+.. list-table::
+   :header-rows: 1
+   :widths: 45 30 25
+
+   * - Input
+     - Selected by
+     - Install
+   * - s-alpha (default), Miller, slab, mirror cell
+     - ``geometry.model``
+     - ``pip install gkx``
+   * - VMEC or VMEX wout (``.nc``)
+     - ``geometry.equilibrium_file``
+     - ``pip install gkx``
+   * - GX-style geometry file (``*.eik.nc``)
+     - ``model = "eik"``, ``geometry_file``
+     - ``pip install gkx``
+   * - DESC equilibrium (``.h5``)
+     - ``geometry.equilibrium_file``
+     - ``pip install "gkx[desc]"``
+   * - GVEC state (``GVEC_State_*.dat`` with ``parameter.ini``)
+     - ``geometry.equilibrium_file``
+     - ``pip install "gkx[gvec]"``
+   * - VMEX state in memory (differentiable), VMEX stellarator-mirror line
+     - ``gkx.geometry.from_vmex``, ``from_vmex_mirror``
+     - ``pip install vmex``
+
+Without the package, loading such an input stops with an ``ImportError`` that
+names the command to run. The readers stay optional because of what they pull
+in: ``desc-opt`` 0.17.4 caps ``jax <= 0.12.0.1`` (so it downgrades the jax that
+``pip install gkx`` resolves) and adds 32 packages, about 45 MB of wheels
+besides jax; ``gvec`` 1.5.1 has no wheels on PyPI and builds from Fortran
+source, which needs a Fortran compiler, CMake and the netCDF library.
+
 S-alpha flux-tube model
 -----------------------
 
@@ -255,7 +294,8 @@ directory with no ``parameter.ini`` and several ``.ini`` files is an error. The
 other ``[geometry]`` keys (``torflux``, ``alpha``, ``npol``) mean what they mean
 for VMEC. ``examples/02_linear_stellarator`` runs one QA equilibrium from all three
 files; at ``ky = 0.4`` the growth rates are 0.16762 (VMEC), 0.16712 (DESC, -0.3%)
-and 0.16710 (GVEC, -0.3%). GKX samples the equilibrium on 16 flux surfaces in the code's own
+and 0.16710 (GVEC, -0.3%), the frequencies 0.08502, 0.08512 (+0.1%) and 0.08449
+(-0.6%). GKX samples the equilibrium on 16 flux surfaces in the code's own
 straight-field-line angles, Fourier analyses ``R``, ``Z``, ``lambda``, ``|B|`` and
 the covariant ``B`` components in the VMEC convention, and writes a
 stellarator-symmetric WOUT in the user cache (``$GKX_CACHE_DIR``, else
@@ -263,9 +303,9 @@ stellarator-symmetric WOUT in the user cache (``$GKX_CACHE_DIR``, else
 every coefficient, so DESC and GVEC runs use the same Boozer transform, the
 same flux-tube cut and the same equal-arc remapping as VMEC runs. GVEC runs
 with ``zeta = -phi``; the converter flips the signs of iota, the toroidal flux
-and the covariant ``B_zeta`` to match. Both packages are optional
-(``pip install "gkx[desc]"`` or ``"gkx[gvec]"``) and are imported only when the
-model is selected. Asymmetric equilibria are not supported.
+and the covariant ``B_zeta`` to match. Both packages are optional (see the
+table at the top of this page) and are imported only when such a file is read.
+Asymmetric equilibria are not supported.
 
 Validated on the Landreman-Paul precise QA (nfp 2, s = 0.5) and a finite-beta
 D-shaped tokamak against the VMEC wout the DESC fit (L = 16) and the GVEC state
@@ -417,6 +457,11 @@ largest real part of the full spectrum is below :math:`-10^{-5}`, and below
 :math:`2\times10^{-11}` with hypercollisions off as well. At
 :math:`a/L_T=2.49` the mode is weak (:math:`\gamma\lesssim0.04`) and is not
 converged at :math:`(24,24)`.
+
+.. image:: _static/mirror_hybrid.webp
+   :alt: Field strength and curvature drift along a closed line of a VMEX
+         stellarator-mirror hybrid; ITG growth rate and frequency against k_y
+   :width: 100%
 
 The racetrack before the equilibrium solve (mirror ratio 1.78, sharp
 leg-to-return transitions) has a drive-free floor of 0.015-0.065 with

@@ -1145,6 +1145,7 @@ def test_mixed_species_hermite_electrostatic_rhs_matches_serial_production_route
         for name in ("mirror", "curvature", "gradb", "diamagnetic")
     }
     term_cases["collision_free_electrostatic"] = _electrostatic_slice_terms()
+    compiled = linear_parallel_streaming._species_hermite_rhs._cache_size()
     for name, active_terms in term_cases.items():
         expected_term_rhs, expected_term_phi = linear_rhs_cached(
             state,
@@ -1178,6 +1179,8 @@ def test_mixed_species_hermite_electrostatic_rhs_matches_serial_production_route
             atol=6e-6,
             err_msg=name,
         )
+    # Terms are operands, not constants: every term case reuses one program.
+    assert linear_parallel_streaming._species_hermite_rhs._cache_size() == compiled
 
     dissipative_params = replace(
         params,

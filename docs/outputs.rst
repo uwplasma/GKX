@@ -84,6 +84,14 @@ When ``[output].path`` or ``--out`` is a plain prefix such as
 A target that already ends in ``.json`` or ``.csv`` is used as that file's
 exact name, and the other sidecars take its stem.
 
+A ``method = "implicit"`` run reports in ``gamma`` and ``omega`` the
+eigenvalue recovered from its backward-Euler trace (:doc:`numerics`). The fit
+before that map is kept as ``gamma_uncorrected`` and ``omega_uncorrected``,
+with the step as ``implicit_dt``: in ``*.summary.json`` and
+``RuntimeLinearResult``, and for a scan as two more ``*.scan.csv`` columns and
+the ``RuntimeLinearScanResult`` arrays. They are ``null`` (absent from the CSV)
+for every other method.
+
 On an open line (``grid.boundary = "open"``) the linear diagnostics record, every
 sample, the particle, energy and free-energy flux out through each wall
 (``RuntimeLinearResult.wall_flux``, shape ``(t, quantity, wall, s, ky, kx)``, wall 0

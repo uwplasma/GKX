@@ -367,6 +367,7 @@ def _runtime_linear_scan_summary(
     warm_start = getattr(result, "warm_start", None)
     if isinstance(warm_start, dict):
         summary["warm_start"] = warm_start
+    summary["implicit_dt"] = getattr(result, "implicit_dt", None)
     return summary
 
 
@@ -518,6 +519,10 @@ def _runtime_linear_summary(result: Any) -> dict[str, Any]:
         "omega_stderr": _optional_float(getattr(result, "omega_stderr", None)),
         "fit_r2": _optional_float(getattr(result, "fit_r2", None)),
         "fit_settled": getattr(result, "fit_settled", None),
+        **{
+            key: _optional_float(getattr(result, key, None))
+            for key in ("implicit_dt", "gamma_uncorrected", "omega_uncorrected")
+        },
         "selection": {
             "ky_index": int(result.selection.ky_index),
             "kx_index": int(result.selection.kx_index),
@@ -651,11 +656,11 @@ def write_runtime_linear_scan_artifacts(out: str | Path, result: Any) -> dict[st
             ql_payloads=ql_payloads,
         ),
     )
-    _write_csv(
-        targets.scan_path,
-        ["ky", "gamma", "omega"],
-        [arrays.ky, arrays.gamma, arrays.omega],
-    )
+    names = ["ky", "gamma", "omega", "gamma_uncorrected", "omega_uncorrected"]
+    raw = [getattr(result, name, None) for name in names[3:]]
+    cols = [arrays.ky, arrays.gamma, arrays.omega]
+    cols += [] if raw[0] is None else [np.asarray(r, dtype=float) for r in raw]
+    _write_csv(targets.scan_path, names[: len(cols)], cols)
     paths = {"summary": str(targets.summary_path), "scan": str(targets.scan_path)}
     ql_spectrum = _write_quasilinear_scan_spectrum(
         base=targets.base,

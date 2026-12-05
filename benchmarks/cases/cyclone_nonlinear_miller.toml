@@ -81,4 +81,3 @@ diagnostic_norm = "rho_star"
 ky = 0.3
 Nl = 4
 Nm = 8
-steps = 200

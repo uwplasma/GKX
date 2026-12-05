@@ -92,6 +92,12 @@ a CPU; ``pip install vmex``) and stops with a message if ``vmex`` is absent.
 builds a nonlinear deck for any equilibrium and writes the resolved deck so the
 run can be repeated with ``gkx <deck>.toml``.
 
+The script then runs one Landreman-Paul QA equilibrium from a VMEC ``wout``, a
+DESC output (``case_desc.toml``) and a GVEC state (``case_gvec.toml``) and prints
+the three growth rates; they agree to 0.6% (:doc:`geometry`). The DESC and GVEC
+rows need ``pip install "gkx[desc]"`` and ``"gkx[gvec]"`` and are skipped without
+them.
+
 3. Nonlinear turbulence, tokamak
 --------------------------------
 

@@ -20,6 +20,7 @@ from gkx.workflows.runtime.toml import (
 )
 from gkx.core_grid import build_spectral_grid
 from gkx.geometry import FluxTubeGeometryLike
+from gkx.geometry.flux_tube import NETCDF_LOCK
 from gkx.geometry.core import (
     apply_geometry_grid_defaults,
     ensure_flux_tube_geometry_data,
@@ -313,7 +314,7 @@ def is_wout_file(path: str | Path) -> bool:
     from netCDF4 import Dataset
 
     try:
-        with Dataset(path, "r") as ds:
+        with NETCDF_LOCK, Dataset(path, "r") as ds:
             variables = set(ds.variables)
             if all(name in variables for name in WOUT_SIGNATURE_VARIABLES):
                 return True
@@ -329,7 +330,7 @@ def _wout_nfp(path: Path) -> int | None:
     from netCDF4 import Dataset
 
     try:
-        with Dataset(path, "r") as ds:
+        with NETCDF_LOCK, Dataset(path, "r") as ds:
             return int(ds.variables["nfp"][()])
     except (OSError, KeyError, ValueError):
         return None
