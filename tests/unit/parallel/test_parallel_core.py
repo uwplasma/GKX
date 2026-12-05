@@ -16,8 +16,7 @@ import pytest
 
 import gkx
 import gkx.parallel as parallel
-import gkx.parallel.independent as parallel_batch
-from dataclasses import replace
+from dataclasses import dataclass, replace
 import gkx.workflows.nonlinear as nonlinear_workflow
 from gkx.core_grid import build_spectral_grid
 from gkx.operators.linear.cache_builder import build_linear_cache
@@ -116,6 +115,40 @@ def test_batch_map_matches_vmap_for_pytree_outputs_single_device() -> None:
         observed,
         expected,
     )
+
+
+@pytest.mark.skipif(
+    len(jax.devices()) < 2,
+    reason="needs XLA_FLAGS=--xla_force_host_platform_device_count=4",
+)
+@pytest.mark.parametrize("batch_size", [None, 3, 5])
+def test_batch_map_over_devices_is_vmap_with_a_nondividing_tail(batch_size) -> None:
+    values = jnp.linspace(0.1, 0.9, 7)
+
+    def fn(x):
+        return {"mode": jnp.asarray([x, x**2, jnp.sin(x)]), "flux": x**3 + 0.5}
+
+    observed = parallel.batch_map(fn, values, batch_size=batch_size)
+    jax.tree_util.tree_map(
+        lambda obs, exp: np.testing.assert_array_equal(
+            np.asarray(obs), np.asarray(exp)
+        ),
+        observed,
+        jax.jit(jax.vmap(fn))(values),
+    )
+
+
+def test_batch_map_takes_a_callable_that_cannot_be_hashed() -> None:
+    @dataclass
+    class Scale:  # eq=True leaves it unhashable, like a module holding arrays
+        a: float
+
+        def __call__(self, x):
+            return self.a * x
+
+    values = jnp.linspace(0.1, 0.9, 7)
+    observed = parallel.batch_map(Scale(2.0), values, batch_size=3)
+    np.testing.assert_array_equal(np.asarray(observed), np.asarray(2.0 * values))
 
 
 def test_parallel_identity_report_records_tree_errors_and_metadata() -> None:
@@ -230,29 +263,6 @@ def test_pad_to_multiple_noops_when_already_aligned_and_split_empty() -> None:
     assert original_n == 4
     assert np.allclose(np.asarray(padded), np.asarray(values))
     assert parallel.split_evenly(np.asarray([]), 3) == []
-
-
-def test_batch_map_multi_device_branch_preserves_vmap_identity(monkeypatch) -> None:
-    def fake_pmap(fn, devices):
-        assert len(devices) == 2
-
-        def mapped(sharded):
-            return jnp.stack([fn(shard) for shard in sharded], axis=0)
-
-        return mapped
-
-    monkeypatch.setattr(parallel_batch.jax, "pmap", fake_pmap)
-    values = jnp.linspace(0.0, 1.0, 5)
-
-    def fn(x):
-        return jnp.asarray([x, x + 1.0])
-
-    observed = parallel.batch_map(
-        fn, values, batch_size=3, devices=[object(), object()]
-    )
-    expected = jax.vmap(fn)(values)
-
-    assert np.allclose(np.asarray(observed), np.asarray(expected))
 
 
 def test_parallel_helpers_reject_invalid_inputs() -> None:
