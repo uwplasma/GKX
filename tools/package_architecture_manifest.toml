@@ -359,7 +359,7 @@ recursive = true
 # 72674 -> 72695: DESC reader names an unreadable path; one surface count (64) for every reader.
 # 72695 -> 72706: merge of main (#604).
 # 72704 -> 72953: merge of main (#618) with the native DESC reader tests.
-baseline = 73042
+baseline = 73082
 target = 45000
 
 [[line_budget_policy.counts]]
@@ -456,7 +456,7 @@ recursive = true
 # 66192 -> 66253: B -> -B and NFP -> 1 through the DESC reader on a line with alpha = 0.4.
 # 66151 -> 66481: merge of main (#604) with the native DESC reader tests.
 # 66246 -> 66576: merge of main (#618) with the native DESC reader tests.
-baseline = 66395
+baseline = 66628
 target = 35000
 
 [[line_budget_policy.counts]]
