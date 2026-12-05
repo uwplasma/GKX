@@ -58,7 +58,8 @@ recursive = true
 # 129 -> 130: gkx.case_paths (deck-relative overrides, field-line length checks).
 # 130 -> 131: gkx/__main__.py so that python -m gkx runs the CLI.
 # 131 -> 132: operators/linear/open_boundary.py, characteristic streaming between open-line walls.
-baseline = 132
+# 132 -> 133: gkx/doctor.py, the environment report behind gkx doctor.
+baseline = 133
 target = 45
 
 [[topology_policy.counts]]
@@ -130,6 +131,7 @@ benchmarking_shared = 6
 workflows = 7
 runtime = 7
 cli = 8
+doctor = 8
 api = 8
 
 [cohesion_policy]
@@ -207,6 +209,7 @@ path = "solvers/nonlinear/diagnostics.py"
 # 2921 -> 2933: the kept block for every operator and stepper; eligibility replaces the refusals.
 # 2933 -> 2937: rejected steps and chain residual.
 # 2937 -> 2951: a short last chunk runs the cached full-length scan with a step limit.
+# 2937 -> 2945: the final-state IMEX route passes the implicit preconditioner and restart length.
 baseline_lines = 2951
 target_lines = 1200
 reason = "The explicit and IMEX diagnostic drivers, the state integrators and the cached RHS share one set of kernels and options; the split modules only forwarded names to each other."
@@ -232,7 +235,8 @@ reason = "One NetCDF schema owner keeps dimensions, geometry, diagnostics, resta
 [[complexity_policy.exceptions]]
 path = "artifacts/io.py"
 # 1151 -> 1155: open-line wall-flux sidecar.
-baseline_lines = 1155
+# 1155 -> 1160: implicit runs save the fit before the backward-Euler inversion.
+baseline_lines = 1160
 target_lines = 1000
 reason = "One runtime I/O owner keeps summaries, tables, restart packing, and diagnostic reload consistent; reduce repeated serializers without restoring format-specific modules."
 
@@ -350,7 +354,10 @@ recursive = true
 # 72570 -> 72574: a process scan worker prints its own ky lines.
 # 72574 -> 72577: state_sharding with diagnostics is refused.
 # 72008 -> 72038: mirror coefficient from the streaming derivative; Nyquist projection before the B^(1/2) factor.
-baseline = 72607
+# 72607 -> 72644: backward-Euler map, probed implicit step and two-step implicit sampling (merge of main).
+# 72704 -> 72725: the CFL Arnoldi basis stays on the host when it does not fit on the device (after merging main).
+# 72725 -> 73042: gkx doctor without GPUs, anonymized output, exit status, warnings, cache/NCCL/install-kind lines (after merging main).
+baseline = 73042
 target = 45000
 
 [[line_budget_policy.counts]]
@@ -426,7 +433,12 @@ recursive = true
 # 65661 -> 65656: re-measured after merging main (#611) and the review fixes.
 # 65576 -> 65652: concurrent geometry loads and Miller/VMEC eik writers (threads, processes), the memory check across processes and with no device, the closure coefficient across M = 344.
 # 65883 -> 65923: a chunked run, serial and on the mesh, lowers its chunk scan once (after merging main).
-baseline = 65923
+# 65883 -> 66111: implicit "auto" choice and its edge cases, sweep/batched equality of the line solve (Nm = 2 included), rows outside the chain cover, IMEX preconditioner routing (merge of main).
+# 65883 -> 65978: backward-Euler inversion on a scalar ODE and a rotation, its phase-branch rule by steps per sample, two-step sampling; implicit Cyclone run, scan and files (merge of main).
+# 66246 -> 66265: the CFL Arnoldi basis stays on the host when it does not fit on the device (after merging main).
+# 66265 -> 66267: banded_fits reads a device this process owns (after merging main).
+# 66267 -> 66374: gkx doctor without GPUs, anonymized output, exit status, warnings, cache/NCCL/install-kind lines (after merging main).
+baseline = 66374
 target = 35000
 
 [[line_budget_policy.counts]]
