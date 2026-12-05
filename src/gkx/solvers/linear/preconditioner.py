@@ -673,7 +673,7 @@ def pr3_implicit_preconditioner(
 
 # ``auto`` takes pr3-cm where the line or diagonal it would pick leaves out a
 # dt-scaled stiffness above this (measured on examples 01, 02, 05-07, 15).
-AUTO_PR3_LEFT_OUT: float = 2.0
+AUTO_PR3_LEFT_OUT: float = 1.5
 
 
 def pr3_or(

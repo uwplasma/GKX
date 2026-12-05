@@ -123,6 +123,9 @@ the field response) and :math:`R` the drifts, mirror, drive and collisions.
    * - ``imex``, ``imex2``
      - linear runs with stiff collisions or hypercollisions
      - diagonal damping only; streaming stays explicit
+   * - ``implicit`` (backward Euler, GMRES), ``auto`` preconditioner
+     - linear ion-scale, collisional, stellarator and mirror decks at 20-400x the explicit step: on an A100, 3.2x faster than ``rk4`` on the collisional production deck (dt 1.0), 12x on the stellarator deck (dt 0.5), 1.4x on the mirror (dt 1.0), even on Cyclone; ``auto`` takes ``pr3-cm`` there
+     - rates from the backward-Euler map; 1.6x slower than ``rk4`` with kinetic electrons at production size, no convergence on the electromagnetic KBM production deck; on an EPYC host ``pr3-cm`` costs 20-50 operator applies and Cyclone runs 1.5x slower than ``rk4``
    * - ``imex-ars3``
      - nonlinear kinetic electrons at 32x32 and up
      - fixed ``dt``, chosen by hand; factor memory and build time

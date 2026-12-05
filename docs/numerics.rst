@@ -839,11 +839,11 @@ Linear solver options
 - ``"pr3-cm"`` in the implicit step is :math:`-\tfrac{1}{dt}` times the
   shift-invert ``pr3-cm`` at :math:`\sigma = 1/dt` (below): the line and the
   exact *z*-local block, so it inverts streaming and the *z*-dependent drift
-  together. It costs PR3_APPLY operator applies per GMRES iteration and cuts
+  together. It costs 4-15 operator applies per GMRES iteration on an A100 and 20-50 on an EPYC host and cuts
   the iterations 1.3-17x against the better of the line and the diagonal,
   including the large steps where neither converges (Cyclone at dt 0.5,
   collisional and mirror decks). ``"auto"`` takes it where the line or
-  diagonal it would otherwise pick leaves out a dt-scaled stiffness above 2
+  diagonal it would otherwise pick leaves out a dt-scaled stiffness above 1.5
   (the drift spread the line averages, or the streaming the diagonal omits)
   and the grid has one :math:`k_x` (no zonal rows to couple *z*); at smaller
   steps the cheap pick is faster. It does not converge on the electromagnetic
@@ -901,9 +901,9 @@ part from one response and one transposed field solve; the factorization from
 ``s1 = sigma/2 - alpha``, the only shift-dependent piece. The factors carry
 ``stop_gradient``, so differentiating a preconditioned solve never
 differentiates them. At production size (Cyclone, :math:`(N_l, N_m, N_z)` =
-(16, 48, 96)) the setup is SETUP_A100 on an A100 including compilation and
-SETUP_AGAIN once compiled (a new ``dt`` reuses the compiled setup), against
-32 s for the former host build on the EPYC host (15.6 s of it a batched SVD
+(16, 48, 96)) the setup is 0.4-2.8 s on an A100 including compilation and
+12-21 ms once compiled (a new ``dt`` reuses the compiled setup), against
+32-35 s for the former host build (15.6 s of it a batched SVD
 that only checked the field part was rank one, 6.5 s of operator probes, 4 s
 of power iteration) and 123 s for the two-species electromagnetic deck. The
 block-Thomas substitution runs as ``lax.scan`` on CPU and unrolled on GPU,
