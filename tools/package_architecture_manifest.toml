@@ -433,7 +433,8 @@ recursive = true
 # 66065 -> 66076: a non-cubic2 DESC spline is refused naming the method; the DESC growth-rate test runs in CI.
 # 65883 -> 66152: merge of main (#610) with the native DESC reader tests.
 # 65923 -> 66192: merge of main (#612) with the native DESC reader tests.
-baseline = 66192
+# 66192 -> 66253: B -> -B and NFP -> 1 through the DESC reader on a line with alpha = 0.4.
+baseline = 66253
 target = 35000
 
 [[line_budget_policy.counts]]

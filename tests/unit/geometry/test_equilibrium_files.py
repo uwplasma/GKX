@@ -163,6 +163,67 @@ def test_a_left_handed_equilibrium_is_the_same_plasma_with_b_reversed(
         np.testing.assert_allclose(left[key], -right[key], atol=1e-13)
 
 
+def test_reversed_field_and_one_field_period_keep_the_flux_tube(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The wout-route invariants through the reader, on the QA fixture at alpha = 0.4
+    (no stellarator symmetry about the line's centre): theta -> -theta with iota ->
+    -iota is B -> -B, which negates gds21, gbdrift0 and cvdrift0 only (GKX's x -> -x
+    mirror, #332; 4e-13 measured); NFP -> 1 changes nothing beyond sampling. The wouts carry no ``signgs``, which a
+    wout reader takes as VMEC's -1: both handednesses are written in VMEC's frame."""
+
+    from dataclasses import replace
+
+    import gkx.geometry.vmec_eik as vmec_eik
+    from gkx.workflows.runtime.startup import build_runtime_geometry
+    from gkx.workflows.runtime.toml import load_runtime_from_toml
+
+    eq = read_desc(QA)
+    odd = {"R": lambda m: m < 0, "Z": lambda m: m < 0, "L": lambda m: m >= 0}
+    flipped = SimpleNamespace(
+        **{
+            **vars(eq),
+            "series": {
+                x: (m, np.where(odd[x](m[:, 1]), -c, c))
+                for x, (m, c) in eq.series.items()
+            },
+            "iota": lambda r: -eq.iota(r),
+        }
+    )
+    one = SimpleNamespace(
+        **{
+            **vars(eq),
+            "series": {
+                x: (np.c_[m[:, :2], m[:, 2] * eq.nfp], c)
+                for x, (m, c) in eq.series.items()
+            },
+            "nfp": 1,
+            "N": eq.N * eq.nfp,
+        }
+    )
+    monkeypatch.setattr(vmec_eik, "read_desc", lambda source, index=-1: source)
+    monkeypatch.setenv("GKX_CACHE_DIR", str(tmp_path))
+    deck = Path(__file__).parents[3] / "examples/02_linear_stellarator/case_desc.toml"
+    cfg, _ = load_runtime_from_toml(deck)
+    names = ("bmag", "bgrad", "gds2", "gds21", "gds22", "cv", "gb", "cv0", "gb0")
+    tubes = []
+    for k, source in enumerate((eq, flipped, one)):
+        wout = desc_to_wout(source, tmp_path / f"w{k}.nc", ns=16)
+        geo = replace(cfg.geometry, model="vmec", vmec_file=str(wout), alpha=0.4)
+        g = build_runtime_geometry(replace(cfg, geometry=geo))
+        tubes.append({n: np.asarray(getattr(g, f"{n}_profile")) for n in names})
+    base, reversed_b, one_period = tubes
+    for n in names:
+        peak = np.abs(base[n]).max()
+        sign = -1 if n in ("gds21", "cv0", "gb0") else 1
+        np.testing.assert_allclose(reversed_b[n], sign * base[n], atol=1e-11 * peak)
+        # 6e-6 measured (the derivative bgrad): |B| and B_u, B_v are sampled on a
+        # zeta grid of 4 N + 2 points per period, which one period of 4 N nfp + 2
+        # points does not reproduce, so their non-band-limited parts alias apart.
+        np.testing.assert_allclose(one_period[n], base[n], atol=2e-5 * peak)
+    assert np.abs(base["gds21"]).max() > 1e-3  # the mirror is visible on this line
+
+
 def test_current_profile_gives_the_ampere_iota() -> None:
     """Ampere's law around the circular section: mu0 I = oint B_theta dtheta, so with
     I = I1 rho^2, iota = mu0 I1 sqrt(R0^2 - r^2) / (2 Psi) (r = A rho)."""
