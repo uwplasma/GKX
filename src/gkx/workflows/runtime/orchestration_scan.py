@@ -610,6 +610,8 @@ def _run_batch_diagnostics(
         record_hl_energy=False,
         show_progress=show_progress,
         collision_operator=collision_operator,
+        implicit_restart=int(tcfg.implicit_restart),
+        implicit_preconditioner=tcfg.implicit_preconditioner,
         **request,
     )
     # One GMRES solve covers every ky: an unconverged step refuses the whole scan.

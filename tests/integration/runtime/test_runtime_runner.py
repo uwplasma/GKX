@@ -4042,6 +4042,30 @@ def test_implicit_auto_falls_back_to_krylov_and_probes_the_run_operator() -> Non
             np.testing.assert_array_equal(np.asarray(a), np.asarray(b))
 
 
+def test_combined_ky_scan_passes_the_deck_implicit_options(monkeypatch) -> None:
+    """[time] implicit_restart and implicit_preconditioner reach the combined-ky
+    integrator, as they reach the single-run one (TimeConfig carries no other
+    implicit option)."""
+
+    import gkx.workflows.runtime.orchestration_scan as scan_mod
+
+    seen: dict = {}
+
+    def capture(*args, **kwargs):
+        seen.update(kwargs)
+        raise LookupError("captured")
+
+    monkeypatch.setattr(scan_mod, "integrate_linear_diagnostics", capture)
+    cfg, _ = load_runtime_from_toml(REPO_ROOT / "examples/01_linear_tokamak/case.toml")
+    time = TimeConfig(t_max=1.0, dt=0.5, method="implicit", implicit_restart=7)
+    time = replace(time, implicit_preconditioner="hermite-line")
+    cfg = replace(cfg, grid=replace(cfg.grid, ntheta=8), time=time)
+    with pytest.raises(LookupError, match="captured"):
+        run_runtime_scan(cfg, [0.3], Nl=2, Nm=4, solver="time", batch_ky=True)
+    assert seen["implicit_restart"] == 7
+    assert seen["implicit_preconditioner"] == "hermite-line"
+
+
 def test_runtime_imex_chunks_share_one_scan_and_end_on_a_short_final_chunk() -> None:
     # A chunk after the first reused no scan, rebuilt its own factor and then
     # failed on the retuned one (UnexpectedTracerError) from the third chunk on.
