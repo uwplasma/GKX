@@ -14,11 +14,9 @@ from gkx.config import (
     RuntimeConfig,
 )
 from gkx.workflows.runtime.toml import (
-    EXECUTABLE_TOML_SHORTHAND_COMMANDS,
     RUNTIME_TOML_SCHEMA_VERSION,
     load_toml,
     resolve_runtime_path,
-    toml_shorthand_command,
     load_runtime_from_toml,
 )
 from gkx.core_grid import build_spectral_grid
@@ -289,7 +287,6 @@ def estimate_resolution(
 
 
 WOUT_SIGNATURE_VARIABLES = ("rmnc", "zmns", "xm", "xn")
-WOUT_FLAG_NAMES = ("--vmec", "--vmex")
 DEFAULT_LINEAR_KY_VALUES = (0.1, 0.2, 0.3, 0.4, 0.55, 0.7, 0.85, 1.0)
 
 #: Fixed step for the shorthand linear scan. Half the measured 0.019 bound
@@ -380,30 +377,6 @@ def default_wout_deck_path() -> Path:
     raise FileNotFoundError(
         "default deck common_input.toml not found in gkx package data or examples/"
     )
-
-
-def extract_wout_flag_value(args: list[str]) -> str | None:
-    """Pop ``--vmec``/``--vmex`` alias flags from ``args``, returning the file."""
-
-    value: str | None = None
-    index = 0
-    while index < len(args):
-        arg = args[index]
-        flag = next(
-            (f for f in WOUT_FLAG_NAMES if arg == f or arg.startswith(f + "=")),
-            None,
-        )
-        if flag is None:
-            index += 1
-            continue
-        if arg == flag:
-            if index + 1 >= len(args):
-                raise SystemExit(f"gkx: {flag} requires an equilibrium FILE argument")
-            args.pop(index)
-            value = args.pop(index)
-        else:
-            value = args.pop(index).split("=", 1)[1]
-    return value
 
 
 def resolved_deck_text(data: dict[str, Any], *, wout_path: Path) -> str:
@@ -624,7 +597,7 @@ def wout_shorthand_args(
         shipped=config_arg is None,
     )
 
-    command = "scan-runtime-linear" if linear else "run"
+    command = "scan" if linear else "run"
     return [command, "--config", str(resolved_path), *extra]
 
 
@@ -636,18 +609,17 @@ def direct_config_shorthand_args(
     """Return parser arguments for ``gkx case.toml`` / ``gkx wout_XXX.nc`` shorthand.
 
     Leading positionals may be a runtime TOML deck and/or a VMEC/VMEX wout
-    equilibrium (in either order); ``--vmec FILE``/``--vmex FILE`` are explicit
-    aliases for the wout positional. A wout argument routes through the
+    equilibrium (in either order). A wout argument routes through the
     equilibrium shorthand, which writes a fully-resolved deck next to the
     grouped outputs before dispatch.
     """
 
-    if not argv or argv[0] in EXECUTABLE_TOML_SHORTHAND_COMMANDS:
+    if not argv or argv[0] == "run":
         return None
     args = list(argv)
-    wout_arg = extract_wout_flag_value(args)
+    wout_arg: str | None = None
     config_arg: str | None = None
-    while args and not args[0].startswith("-") and Path(args[0]).exists():
+    while args and not args[0].startswith("-") and Path(args[0]).is_file():
         if is_wout_file(args[0]):
             if wout_arg is not None:
                 break
@@ -662,5 +634,5 @@ def direct_config_shorthand_args(
         )
     if config_arg is None:
         return None
-    command = toml_shorthand_command(load_toml_func(config_arg))
-    return [command, "--config", config_arg, *args]
+    load_toml_func(config_arg)  # fail here, naming the file, if it is not TOML
+    return ["run", "--config", config_arg, *args]
