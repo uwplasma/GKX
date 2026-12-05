@@ -728,7 +728,7 @@ def pr3_implicit_preconditioner(
 # streaming above AUTO_PR3_LEFT_OUT[0], or the line a dt-scaled drift spread
 # above AUTO_PR3_LEFT_OUT[1]: a heuristic set on examples 01, 02, 05-07, 15 and
 # the TEM benchmark (docs/numerics.rst).
-AUTO_PR3_LEFT_OUT: tuple[float, float] = (1.5, 4.0)
+AUTO_PR3_LEFT_OUT: tuple[float, float] = (1.5, 4.3)
 
 
 def pr3_or(

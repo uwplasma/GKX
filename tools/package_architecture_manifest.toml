@@ -431,7 +431,8 @@ recursive = true
 # 65883 -> 65923: a chunked run, serial and on the mesh, lowers its chunk scan once (after merging main).
 # 65883 -> 66111: implicit "auto" choice and its edge cases, sweep/batched equality of the line solve (Nm = 2 included), rows outside the chain cover, IMEX preconditioner routing (merge of main).
 # 65883 -> 65978: backward-Euler inversion on a scalar ODE and a rotation, its phase-branch rule by steps per sample, two-step sampling; implicit Cyclone run, scan and files (merge of main).
-baseline = 66246
+# 66246 -> 66275: pr3-cm under vmap and jit over dt and parameters, its shift-invert eigenpair, nonlinear IMEX refusal.
+baseline = 66275
 target = 35000
 
 [[line_budget_policy.counts]]

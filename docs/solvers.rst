@@ -144,9 +144,11 @@ the jitted solve as an operand.
    the dense batched inverse.
 
 An eager build checks the block model against the z-local operator on a random
-vector, to ``max(1e-8, sqrt(eps))`` (float32 GPU products default to TF32): a structured model that misses falls back to
-the dense blocks under ``"auto"``, and an operator that is not z-local (zonal
-rows under adiabatic electrons) is refused. Factors above
+vector: a structured model is held to 10 times the dense model's defect at the
+working precision, a structure the rule misjudged falls back to the dense
+blocks under ``"auto"``, and an operator the dense blocks do not reproduce
+(zonal rows under adiabatic electrons) is refused. A traced build refuses a
+state with several ``ky`` and ``kx`` by shape. Factors above
 ``PR3_MAX_FACTOR_BYTES`` (4 GiB) are refused.
 
 Measured on the shipped Cyclone deck (``examples/01_linear_tokamak/case_full.toml``)
