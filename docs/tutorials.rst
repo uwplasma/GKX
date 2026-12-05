@@ -95,8 +95,7 @@ run can be repeated with ``gkx <deck>.toml``.
 The script then runs one Landreman-Paul QA equilibrium from a VMEC ``wout``, a
 DESC output (``case_desc.toml``) and a GVEC state (``case_gvec.toml``) and prints
 the three growth rates; they agree to 0.6% (:doc:`geometry`). GKX reads the
-DESC file itself; the GVEC row needs ``pip install "gkx[gvec]"`` and is skipped
-without it.
+DESC and GVEC files itself.
 
 3. Nonlinear turbulence, tokamak
 --------------------------------

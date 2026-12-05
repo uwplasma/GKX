@@ -83,7 +83,7 @@ contract = "cyclone"
 diagnostic_norm = "rho_star"
 
 [run]
-ky = 0.3  # k_y rho_i of the selected mode, the nearest dealiased row (spacing 0.0355)
+ky = 0.1773  # k_y rho_i of the selected mode: the last dealiased row, 5 x 0.0355
 Nl = 2  # Laguerre moments (v_perp); default 4; tutorial size
 Nm = 4  # Hermite moments (v_par); default 8; tutorial size
 

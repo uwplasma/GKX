@@ -59,7 +59,8 @@ recursive = true
 # 130 -> 131: gkx/__main__.py so that python -m gkx runs the CLI.
 # 131 -> 132: operators/linear/open_boundary.py, characteristic streaming between open-line walls.
 # 132 -> 133: gkx/doctor.py, the environment report behind gkx doctor.
-baseline = 133
+# 132 -> 133: geometry/gvec_state.py, GVEC state files read without GVEC.
+baseline = 134
 target = 45
 
 [[topology_policy.counts]]
@@ -361,8 +362,11 @@ recursive = true
 # 72674 -> 72695: DESC reader names an unreadable path; one surface count (64) for every reader.
 # 72695 -> 72706: merge of main (#604).
 # 72704 -> 72953: merge of main (#618) with the native DESC reader tests.
-# 73082 -> 73075: field solve rematerialised by jax.checkpoint; removed device_batch/pmap/pjit.
-baseline = 73075
+# 72695 -> 72880: geometry/gvec_state.py reads GVEC states; the gvec-package converter and the last reader-import branch are removed.
+# 72706 -> 72891: merge of feat/desc-native-reader (main #604) with the GVEC state reader.
+# 72953 -> 73138: merge of feat/desc-native-reader (main #618) with the GVEC reader.
+# 73267 -> 73260: field solve rematerialised by jax.checkpoint; removed device_batch/pmap/pjit.
+baseline = 73260
 target = 45000
 
 [[line_budget_policy.counts]]
@@ -459,8 +463,20 @@ recursive = true
 # 66192 -> 66253: B -> -B and NFP -> 1 through the DESC reader on a line with alpha = 0.4.
 # 66151 -> 66481: merge of main (#604) with the native DESC reader tests.
 # 66246 -> 66576: merge of main (#618) with the native DESC reader tests.
-# 66628 -> 66719: dt-invariant fit window, halfway k_y tie, jvp = grad through integrate_linear, removed strategy values, OpenBLAS threads per xdist worker.
-baseline = 66719
+# 65858 -> 65918: GVEC states read natively: GVEC's own values, an analytic tokamak state in three bases, left-handed states, lambda beyond X1, refusals; the gvec API stand-ins and the missing-extra test are removed.
+# 66192 -> 66252: merge of feat/desc-native-reader (main through #612, the DESC review fixes) with the native GVEC reader tests.
+# 66253 -> 66364: merge of feat/desc-native-reader (the DESC sign test) with the GVEC reader tests, and B -> -B and NFP -> 1 through the GVEC reader at alpha = 0.4.
+# 66481 -> 66592: merge of feat/desc-native-reader (main #604) with the GVEC reader tests.
+# 66576 -> 66687: merge of feat/desc-native-reader (main #618) with the GVEC reader.
+# 65576 -> 65599: no shipped deck asks for a k_y halfway between two grid rows.
+# 65883 -> 65906: merge of main (#601-#605, #610).
+# 65906 -> 65916: the k_y gate counts the zonal row, refuses a linear request beyond the grid, takes |k_y| and skips an explicit k_y = 0.
+# 65923 -> 65956: merge of main (#612) with the k_y tie gate.
+# 66151 -> 66184: merge of main (#604) with the k_y tie gate.
+# 66246 -> 66279: merge of main (#618) with the k_y tie gate.
+# 66279 -> 66304: the k_y gate's helper is tested on the zonal-row tie and the grid end; nonlinear decks held to their dealiased rows.
+# 66797 -> 66888: dt-invariant fit window, halfway k_y tie, jvp = grad through integrate_linear, removed strategy values, OpenBLAS threads per xdist worker.
+baseline = 66888
 target = 35000
 
 [[line_budget_policy.counts]]
