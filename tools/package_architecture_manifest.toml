@@ -425,7 +425,8 @@ recursive = true
 # 65661 -> 65656: re-measured after merging main (#611) and the review fixes.
 # 65576 -> 65652: concurrent geometry loads and Miller/VMEC eik writers (threads, processes), the memory check across processes and with no device, the closure coefficient across M = 344.
 # 65883 -> 65926: the objective vector's omega has the runtime's sign on a Cyclone k_y.
-baseline = 65926
+# 65926 -> 65947: a scan keeps each k_y's fit quality; a zero signal raises.
+baseline = 65947
 target = 35000
 
 [[line_budget_policy.counts]]

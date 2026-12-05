@@ -368,12 +368,15 @@ def _scan_result_from_worker_results(
             "quasilinear_state_extraction": bool(ql_payloads),
         }
     )
+    r2 = [getattr(res, "fit_r2", None) for res in results]
     return RuntimeLinearScanResult(
         ky=ky_arr,
         gamma=gamma,
         omega=omega,
         quasilinear=tuple(ql_payloads) if ql_payloads else None,
         parallel=parallel_payload,
+        fit_r2=np.asarray([np.nan if v is None else float(v) for v in r2]),
+        fit_settled=tuple(getattr(res, "fit_settled", None) for res in results),
     )
 
 

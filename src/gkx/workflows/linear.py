@@ -566,6 +566,12 @@ def _fit_linear_time_series(
         min_amp_fraction=fit_policy.min_amp_fraction,
         window_method=fit_policy.window_method,
     )
+    if not np.any(np.abs(np.asarray(fit_result.signal)) > 0.0):
+        raise RuntimeError(
+            f"the {fit_result.fit_signal_used} signal of the selected mode is "
+            "identically zero, so it has no growth rate: check init_amp and the "
+            "requested k_y"
+        )
     if ctx.fit_key == "auto":
         _status(
             status_callback,
