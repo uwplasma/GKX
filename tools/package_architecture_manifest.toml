@@ -438,8 +438,9 @@ recursive = true
 # 66246 -> 66265: the CFL Arnoldi basis stays on the host when it does not fit on the device (after merging main).
 # 66265 -> 66267: banded_fits reads a device this process owns (after merging main).
 # 66267 -> 66374: gkx doctor without GPUs, anonymized output, exit status, warnings, cache/NCCL/install-kind lines (after merging main).
-# 66374 -> 66457: circular Miller and VMEC tubes reduce to s-alpha (after merging main).
-baseline = 66457
+# 66374 -> 66395: batch_map: unhashable callables, integer batch_size on every path (after merging main).
+# 66395 -> 66478: circular Miller and VMEC tubes reduce to s-alpha (after merging main).
+baseline = 66478
 target = 35000
 
 [[line_budget_policy.counts]]
