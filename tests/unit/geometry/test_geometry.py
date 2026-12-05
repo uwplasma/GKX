@@ -53,7 +53,7 @@ from gkx.config import (
 )
 from gkx.workflows.runtime.toml import load_runtime_from_toml
 from gkx.geometry.vmec_eik import _convert_equilibrium as convert_equilibrium
-from gkx.geometry.vmec_eik import desc_to_wout, gvec_to_wout, write_wout
+from gkx.geometry.vmec_eik import gvec_to_wout, write_wout
 from gkx.geometry.vmec_eik import (
     build_vmec_geometry_request,
     generate_runtime_vmec_eik,
@@ -2811,7 +2811,8 @@ FILES = {"desc": "qa_small.desc.h5", "gvec": "gvec/GVEC_State_0000_00000000.dat"
 @pytest.fixture(scope="module", params=["desc", "gvec"])
 def converted(request, tmp_path_factory: pytest.TempPathFactory):
     model = request.param
-    pytest.importorskip(model)
+    if model == "gvec":
+        pytest.importorskip(model)
     cache = tmp_path_factory.mktemp(model)
     return model, convert_equilibrium(model, DATA / FILES[model], cache), cache
 
@@ -2937,45 +2938,6 @@ class _Field:
         return _Field(self.values.sum(-1))
 
 
-def _fake_desc(eq_sym: bool = True) -> SimpleNamespace:
-    """DESC's API over the circular tokamak; DESC orders grid nodes (zeta, rho, theta)."""
-
-    own = {
-        "R": "R",
-        "Z": "Z",
-        "lambda": "lam",
-        "|B|": "B",
-        "B_theta": "Bu",
-        "B_zeta": "Bv",
-    }
-
-    class LinearGrid:
-        def __init__(self, rho, theta=1, zeta=1, NFP=1, M=None, N=None):
-            self.rho, self.nth, self.nze, self.nfp = rho, theta, zeta, NFP
-
-    def compute(names, grid=None):
-        if names == "a":
-            return {"a": A}
-        if isinstance(names, str):  # a flux function on rho
-            return {names: IOTA + 0 * grid.rho if names == "iota" else 0 * grid.rho}
-        th = np.linspace(0.0, 2 * np.pi, grid.nth, endpoint=False)
-        ze = np.linspace(0.0, 2 * np.pi / grid.nfp, grid.nze, endpoint=False)
-        got = _circular([own[n] for n in names], grid.rho**2, th, ze)
-        return {n: got[own[n]].transpose(2, 0, 1).ravel() for n in names}
-
-    eq = SimpleNamespace(
-        sym=eq_sym,
-        NFP=1,
-        M=2,
-        N=0,
-        Psi=np.pi * A**2,
-        compute=compute,
-        axis=SimpleNamespace(R_n=np.array([R0])),
-    )
-    io = SimpleNamespace(load=lambda path: [None, eq])  # a family: the last is used
-    return SimpleNamespace(io=io, grid=SimpleNamespace(LinearGrid=LinearGrid))
-
-
 def _fake_gvec(symmetry=("_cos_", "_sin_", "_sin_")) -> SimpleNamespace:
     """GVEC's API over the circular tokamak in GVEC's convention zeta = -phi."""
 
@@ -3020,25 +2982,17 @@ class _Dataset(dict):
     __getattr__ = dict.__getitem__
 
 
-@pytest.mark.parametrize("source", ["desc", "gvec"])
-def test_circular_tokamak_through_desc_and_gvec_gives_the_analytic_flux_tube(
-    source: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+def test_circular_tokamak_through_gvec_gives_the_analytic_flux_tube(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """The analytic tokamak read through DESC's and GVEC's APIs (stand-ins that follow
-    each code's node order and angle convention) gives q = 1/iota and the 1/R ripple of
-    |B| on the s = 0.5 surface."""
+    """The analytic tokamak read through GVEC's API (a stand-in that follows its node
+    order and angle convention) gives q = 1/iota and the 1/R ripple of |B| on the
+    s = 0.5 surface."""
 
     wout = tmp_path / "wout.nc"
-    if source == "desc":
-        fake = _fake_desc()
-        monkeypatch.setitem(sys.modules, "desc", fake)
-        monkeypatch.setitem(sys.modules, "desc.io", fake.io)
-        monkeypatch.setitem(sys.modules, "desc.grid", fake.grid)
-        desc_to_wout(tmp_path / "eq.h5", wout, ns=12)
-    else:
-        monkeypatch.setitem(sys.modules, "gvec", _fake_gvec())
-        (tmp_path / "parameter.ini").write_text("")
-        gvec_to_wout(tmp_path / "GVEC_State_0.dat", wout, ns=12)
+    monkeypatch.setitem(sys.modules, "gvec", _fake_gvec())
+    (tmp_path / "parameter.ini").write_text("")
+    gvec_to_wout(tmp_path / "GVEC_State_0.dat", wout, ns=12)
     with nc.Dataset(wout) as w:
         assert float(w["phi"][-1]) == pytest.approx(np.pi * A**2)
         assert float(w["Aminor_p"][:]) == pytest.approx(A, rel=1e-6)
@@ -3057,15 +3011,9 @@ def test_circular_tokamak_through_desc_and_gvec_gives_the_analytic_flux_tube(
         )
 
 
-def test_desc_and_gvec_refuse_a_non_symmetric_equilibrium(
+def test_gvec_refuses_a_non_symmetric_equilibrium(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    fake = _fake_desc(eq_sym=False)
-    monkeypatch.setitem(sys.modules, "desc", fake)
-    monkeypatch.setitem(sys.modules, "desc.io", fake.io)
-    monkeypatch.setitem(sys.modules, "desc.grid", fake.grid)
-    with pytest.raises(ValueError, match="stellarator-symmetric equilibrium"):
-        desc_to_wout(tmp_path / "eq.h5", tmp_path / "w.nc")
     monkeypatch.setitem(sys.modules, "gvec", _fake_gvec(("_cos_", "_sincos_", "_sin_")))
     (tmp_path / "parameter.ini").write_text("")
     with pytest.raises(ValueError, match="stellarator-symmetric state"):
@@ -3077,7 +3025,8 @@ def test_conversion_is_cached_by_file_content(
 ) -> None:
     calls = []
 
-    def fake(src: Path, out: Path) -> Path:
+    def fake(src: Path, out: Path, ns: int) -> Path:
+        assert ns == 64  # one surface count for every reader (WOUT_SURFACES)
         calls.append(out)
         out.write_text("wout")
         return out
@@ -3114,7 +3063,7 @@ def test_conversion_restores_the_x64_flag(
 ) -> None:
     """Importing DESC turns x64 on; the run after the conversion keeps its precision."""
 
-    def fake(src: Path, out: Path) -> Path:
+    def fake(src: Path, out: Path, ns: int) -> Path:
         jax.config.update("jax_enable_x64", not before)
         out.write_text("wout")
         return out
@@ -3205,11 +3154,15 @@ QA_VMEC_GAMMA = {0.2: 0.067817, 0.4: 0.167024}
 QA_GAMMA_RTOL = {"desc": 3e-3, "gvec": 3e-3}  # measured: both within 0.1%
 
 
-@pytest.mark.parametrize("model", ["desc", "gvec"])
+# The DESC case (a file alone gives the VMEC growth rates) runs in CI: 10-30 s on a CPU.
+@pytest.mark.parametrize(
+    "model", ["desc", pytest.param("gvec", marks=pytest.mark.slow)]
+)
 def test_qa_growth_rates_match_vmec(
     model: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    pytest.importorskip(model)
+    if model == "gvec":
+        pytest.importorskip(model)
     import gkx
 
     monkeypatch.setenv("GKX_CACHE_DIR", str(tmp_path))
@@ -3224,7 +3177,7 @@ def test_missing_equilibrium_file_is_an_error(tmp_path: Path) -> None:
         convert_equilibrium("desc", tmp_path / "nope.h5", tmp_path)
 
 
-@pytest.mark.parametrize("model", ["desc", "gvec"])
+@pytest.mark.parametrize("model", ["gvec"])
 def test_missing_optional_package_names_the_extra(
     model: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -3241,15 +3194,6 @@ def test_missing_optional_package_names_the_extra(
     monkeypatch.syspath_prepend(str(tmp_path))
     with pytest.raises(ImportError, match="gkx_absent_dependency"):
         convert_equilibrium(model, src, tmp_path)
-
-
-def test_asymmetric_desc_equilibrium_is_refused(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    pytest.importorskip("desc")
-    monkeypatch.setattr("desc.io.load", lambda path: SimpleNamespace(sym=False))
-    with pytest.raises(ValueError, match="stellarator-symmetric"):
-        desc_to_wout(DATA / FILES["desc"], tmp_path / "w.nc")
 
 
 def test_asymmetric_gvec_state_is_refused(tmp_path: Path) -> None:

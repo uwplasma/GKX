@@ -59,8 +59,8 @@ recursive = true
 # 130 -> 131: gkx/__main__.py so that python -m gkx runs the CLI.
 # 131 -> 132: operators/linear/open_boundary.py, characteristic streaming between open-line walls.
 # 132 -> 133: gkx/doctor.py, the environment report behind gkx doctor.
-# 132 -> 131: the gkx/api package (188-name root table) becomes the module gkx/api.py.
-baseline = 133
+# 133 -> 132: the gkx/api package (188-name root table) becomes the module gkx/api.py.
+baseline = 132
 target = 45
 
 [[topology_policy.counts]]
@@ -72,7 +72,7 @@ recursive = true
 # 29 -> 40: one test file per verification step of the plan's packages 1 and 2 (target raised by the owner).
 # 40 -> 41: test_open_boundary.py, exact-outflow checks of boundary = "open".
 # 41 -> 40: the open-boundary tests folded into test_operator_kernels.py.
-baseline = 40
+baseline = 41
 target = 40
 
 [[topology_policy.counts]]
@@ -357,9 +357,12 @@ recursive = true
 # 72201 -> 72243: removed spellings and missing inputs fail with one message naming the fix; plot listed in --help.
 # 72243 -> 72249: merge of main (#604).
 # 72704 -> 72496: merge of main (#618) into the removal of deprecated commands and aliases.
-# 72243 -> 71711: GKX 1.x root names and their table, run_*_case helpers, end-damping migration, shift_solve_method, vmex boundary report, schema-0 readers, --estimate; deck choices table and Case.fit added.
-# 71711 -> 71673: the deck/file version marker and its readers, set_plot_style (figures styled in a local context).
-baseline = 73042
+# 72607 -> 72674: DESC .h5 files read natively (Fourier-Zernike series, profiles, B); the desc-package converter is removed.
+# 72674 -> 72695: DESC reader names an unreadable path; one surface count (64) for every reader.
+# 72695 -> 72706: merge of main (#604).
+# 72704 -> 72953: merge of main (#618) with the native DESC reader tests.
+# 73082 -> 72512: GKX 1.x root names and their table, run_*_case helpers, end-damping migration, deck/file version marker, set_plot_style, shift_solve_method, vmex boundary report, --estimate; deck choices table and Case.fit added.
+baseline = 72512
 target = 45000
 
 [[line_budget_policy.counts]]
@@ -448,9 +451,16 @@ recursive = true
 # 65923 -> 65826: merge of main (#612) into the removal of deprecated commands and aliases.
 # 66151 -> 66054: merge of main (#604) into the removal of deprecated commands and aliases.
 # 66246 -> 66149: merge of main (#618) into the removal of deprecated commands and aliases.
-# 65474 -> 65126: tests of the removed root names, case helpers and end-damping migration; deck-choices and solve/run fit-table tests added.
-# 65126 -> 65101: schema_version lines out of test decks; one load-and-round-trip gate for every shipped deck.
-baseline = 66395
+# 65600 -> 65858: native DESC reader against DESC's own values, analytic tokamaks, file layouts, a wout alone; the desc API stand-ins are removed.
+# 65807 -> 66065: merge of main (#601-#605) with the native DESC reader tests.
+# 66065 -> 66076: a non-cubic2 DESC spline is refused naming the method; the DESC growth-rate test runs in CI.
+# 65883 -> 66152: merge of main (#610) with the native DESC reader tests.
+# 65923 -> 66192: merge of main (#612) with the native DESC reader tests.
+# 66192 -> 66253: B -> -B and NFP -> 1 through the DESC reader on a line with alpha = 0.4.
+# 66151 -> 66481: merge of main (#604) with the native DESC reader tests.
+# 66246 -> 66576: merge of main (#618) with the native DESC reader tests.
+# 66628 -> 66255: tests of those removals; deck-choices, fit-table and shipped-deck round-trip gates added.
+baseline = 66255
 target = 35000
 
 [[line_budget_policy.counts]]
