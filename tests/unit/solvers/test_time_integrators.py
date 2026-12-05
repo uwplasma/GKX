@@ -43,6 +43,7 @@ import gkx.solvers.linear.implicit as implicit_linear
 import gkx.solvers.linear.krylov_algorithms as krylov_algorithms
 import gkx.solvers.nonlinear.imex as imex_module
 import gkx.solvers.time_explicit as eti
+import gkx.solvers.nonlinear.diagnostics as nonlinear_diagnostics
 import gkx.solvers.time_explicit as explicit_diagnostics
 import jax
 import jax.numpy as jnp
@@ -1359,6 +1360,36 @@ def test_integrate_nonlinear_from_config_rejects_ungated_z_state_sharding():
 
     with pytest.raises(ValueError, match="z FFT axis"):
         integrate_nonlinear_from_config(G, grid, geom, params, cfg.time)
+
+
+def test_integrate_nonlinear_from_config_imex_honours_implicit_settings(monkeypatch):
+    """The final-state IMEX route passes the deck's preconditioner and restart
+    length to the implicit solve, as the diagnosed route does."""
+
+    seen = {}
+
+    def spy(*args, **kwargs):
+        seen.update(kwargs)
+        raise RuntimeError("stop")
+
+    monkeypatch.setattr(nonlinear_diagnostics, "integrate_nonlinear_imex_cached", spy)
+    grid_cfg = GridConfig(Nx=1, Ny=4, Nz=4, Lx=6.0, Ly=6.0)
+    time_cfg = TimeConfig(
+        t_max=0.1,
+        dt=0.1,
+        method="imex",
+        implicit_preconditioner="hermite-line",
+        implicit_restart=7,
+    )
+    cfg = CycloneBaseCase(grid=grid_cfg, time=time_cfg)
+    grid = build_spectral_grid(cfg.grid)
+    G = jnp.zeros((2, 2, int(grid.ky.size), 1, 4), dtype=jnp.complex64)
+    with pytest.raises(RuntimeError, match="stop"):
+        integrate_nonlinear_from_config(
+            G, grid, SAlphaGeometry.from_config(cfg.geometry), LinearParams(), cfg.time
+        )
+    assert seen["implicit_preconditioner"] == "hermite-line"
+    assert seen["implicit_restart"] == 7
 
 
 def test_integrate_linear_from_config_applies_selected_collision_operator():
