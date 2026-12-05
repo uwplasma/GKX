@@ -96,7 +96,7 @@ name = "flat_test_python_files"
 path = "tests"
 pattern = "*.py"
 recursive = false
-baseline = 1
+baseline = 66301
 target = 1
 
 [[topology_policy.counts]]
@@ -353,7 +353,8 @@ recursive = true
 # 72574 -> 72577: state_sharding with diagnostics is refused.
 # 72008 -> 72038: mirror coefficient from the streaming derivative; Nyquist projection before the B^(1/2) factor.
 # 72607 -> 72644: backward-Euler map, probed implicit step and two-step implicit sampling (merge of main).
-baseline = 72704
+# 72704 -> 72725: the CFL Arnoldi basis stays on the host when it does not fit on the device (after merging main).
+baseline = 72725
 target = 45000
 
 [[line_budget_policy.counts]]
@@ -431,8 +432,10 @@ recursive = true
 # 65883 -> 65923: a chunked run, serial and on the mesh, lowers its chunk scan once (after merging main).
 # 65883 -> 66111: implicit "auto" choice and its edge cases, sweep/batched equality of the line solve (Nm = 2 included), rows outside the chain cover, IMEX preconditioner routing (merge of main).
 # 65883 -> 65978: backward-Euler inversion on a scalar ODE and a rotation, its phase-branch rule by steps per sample, two-step sampling; implicit Cyclone run, scan and files (merge of main).
-# 66246 -> 66273: Lenard-Bernstein Hermite decay keeps each explicit stepper's order; adaptive collision cap in the stages and split.
-baseline = 66273
+# 66246 -> 66265: the CFL Arnoldi basis stays on the host when it does not fit on the device (after merging main).
+# 66265 -> 66267: banded_fits reads a device this process owns (after merging main).
+# 66267 -> 66301: Lenard-Bernstein Hermite decay keeps each explicit stepper's order; adaptive collision cap in the stages and split (after merging main).
+baseline = 66301
 target = 35000
 
 [[line_budget_policy.counts]]
