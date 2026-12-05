@@ -130,8 +130,7 @@ carry the charge, mass, density, temperature, and gradient inputs:
   :math:`Z_s / T_s`, for the charge-temperature coupling.
 - ``tprim`` / ``fprim``: normalized gradients for each species,
   :math:`a/L_T` and :math:`a/L_n`. These are the only gradient units the
-  operator consumes. The legacy names ``R_over_LTi`` / ``R_over_Ln`` are
-  accepted as aliases with a ``DeprecationWarning``. Use the :math:`R/L = R_0 \, (a/L)` conversion above
+  operator consumes. Use the :math:`R/L = R_0 \, (a/L)` conversion above
   when quoting a result against literature values.
 
 For adiabatic closures, ``tau_e`` provides the ratio between the kinetic
