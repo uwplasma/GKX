@@ -105,8 +105,11 @@ Each process keeps on its devices only its shards of the state and of
 state-sized temporaries. The initial condition, and a restart, is built in host
 memory and every process copies its own Hermite blocks to its devices. The
 streaming-frequency estimate that bounds the explicit step (an Arnoldi
-iteration with 31 state-sized vectors, run for linked boxes with an end
-absorber and for kinetic electrons) runs on the mesh. ``return_state = true``
+iteration with 31 state-sized vectors) runs on the mesh when it runs: for a
+light kinetic species, and for an end absorber strong enough to set the step.
+When a device cannot hold its basis, every process skips it alike; a
+fixed-step run then reports its CFL margin from the analytic bound with a
+warning. ``return_state = true``
 copies the state to every host one shard at a time. Each host therefore holds
 one complete state per process in host memory, while device memory per GPU
 falls with the number of GPUs. The linear-operator tables, the fields and the
@@ -158,14 +161,14 @@ processes agree to 0.1%).
      - 4.5 GB; 29 (5.6); 2.8
      - 3.2 GB; 23 (7.0); 2.7
      - 2.3 GB; 20 (8.2); 2.6
-   * - 384 x 128, ``Nm = 240`` (about 170 GB)
+   * - 384 x 128, ``Nm = 240`` (about 170 GB in all)
      - does not fit
      - does not fit
      - 41.8 GB; 232; 8.1
      - 21.2 GB; 136; 6.3
      - 14.4 GB; 100; 5.7
      - 10.9 GB; 80; 5.4
-   * - 768 x 256, ``Nm = 240`` (about 690 GB)
+   * - 768 x 256, ``Nm = 240`` (about 690 GB in all)
      - does not fit
      - does not fit
      - does not fit
@@ -175,13 +178,15 @@ processes agree to 0.1%).
 
 Memory per GPU falls as one over the number of GPUs: the product of GPUs and
 memory per GPU stays within 10% of the serial peak at ``Nm = 192`` and within 4%
-across 4 to 16 GPUs for the larger boxes. Most of it is the 31-vector Arnoldi
-basis of the streaming-frequency estimate, about three times what the step
-itself needs: on eight GPUs the 768 x 256 box runs its steps (56.5 GB per GPU)
-but not that estimate, so a fixed-step run skips its step-margin report and an
-adaptive run does not fit. The cost per call is below the serial one: the step
-is compiled once per process and kept, and the estimate takes 1.4 to 2.1 s on
-two to four GPUs at ``Nm = 192`` against 4.4 s serially.
+across 4 to 16 GPUs for the larger boxes. These runs use the deck's end
+absorber with the streaming-frequency estimate running; most of their memory is
+its 31-vector basis, about three times what the step itself needs. On eight
+GPUs the 768 x 256 box runs its steps (56.5 GB per GPU) but not that estimate,
+so a fixed-step run takes the analytic CFL margin and an adaptive run does not
+fit. Where the estimate does not run, the peak is the step's, about a third of
+these values. The cost per call is below the serial one: the step is compiled
+once per process and kept, and the estimate takes 1.4 to 2.1 s on two to four
+GPUs at ``Nm = 192`` against 4.4 s serially.
 
 The step stops shortening when a GPU holds a few Hermite moments (three to six
 at ``Nm = 48`` beyond one node): the field solve and the perpendicular
@@ -189,7 +194,7 @@ transforms, which do not depend on ``Nm``, run on every GPU, and every stage
 exchanges fields and halos, across the network between nodes. A larger
 perpendicular box per moment scales further: at 384 x 128 the parallel
 efficiency relative to four GPUs is 85% on 8, 77% on 12 and 73% on 16; at
-768 x 256 it is 95% from 12 to 16 GPUs. At the production ``(4, 8)`` the halo
+768 x 256 it is 93% from 12 to 16 GPUs. At the production ``(4, 8)`` the halo
 send/receive and field all-reduce kernels take 32% of the GPU kernel time on
 two GPUs (Nsight Systems).
 

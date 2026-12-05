@@ -1239,16 +1239,7 @@ def test_mesh_never_holds_a_whole_state_on_one_device(monkeypatch, fixed_dt) -> 
     import gkx.parallel.integrators as integrators
 
     _require_devices(2)
-    mesh = RuntimeParallelConfig(
-        strategy="shard_map", axis="species_hermite", num_devices=2, strict_identity=False
-    )  # fmt: skip
-    cfg = _live_cfg(mesh)
-    cfg = replace(
-        cfg,
-        grid=replace(cfg.grid, boundary="linked"),
-        terms=replace(cfg.terms, end_damping=1.0),
-        time=replace(cfg.time, fixed_dt=fixed_dt, diagnostics=not fixed_dt),
-    )
+    cfg = _linked_mesh_cfg(fixed_dt)
     before, seen = {id(a) for a in jax.live_arrays()}, []
 
     def sharded(where, value):
@@ -1281,9 +1272,78 @@ def test_mesh_never_holds_a_whole_state_on_one_device(monkeypatch, fixed_dt) -> 
     if not fixed_dt:
         monkeypatch.setattr(jax, "local_devices", no_cpu_backend)
     options = {**_RUN_KWARGS, "Nm": 8, "steps": None, "return_state": True}
-    state = run_runtime_nonlinear(replace(cfg, time=replace(cfg.time, run_to="t_max")), **options).state  # fmt: skip
+    state = run_runtime_nonlinear(cfg, **options).state  # fmt: skip
     assert "krylov" in seen and ("run" in seen) == fixed_dt
     assert np.isfinite(np.asarray(state)).all()
+
+
+def test_a_serial_run_keeps_the_callers_default_device(monkeypatch) -> None:
+    _require_devices(2)
+    seen, build = [], nonlinear_workflow._build_initial_condition
+
+    def recorded(*args, **kwargs):
+        seen.append(jnp.zeros(()).devices())
+        return build(*args, **kwargs)
+
+    monkeypatch.setattr(nonlinear_workflow, "_build_initial_condition", recorded)
+    with jax.default_device(jax.devices()[1]):
+        run_runtime_nonlinear(_nonlinear_cfg(), **_RUN_KWARGS)
+    assert seen == [{jax.devices()[1]}]
+
+
+def _linked_mesh_cfg(fixed_dt: bool) -> RuntimeConfig:
+    mesh = RuntimeParallelConfig(
+        strategy="shard_map", axis="species_hermite", num_devices=2, strict_identity=False
+    )  # fmt: skip
+    cfg = _live_cfg(mesh)
+    time = replace(
+        cfg.time, fixed_dt=fixed_dt, diagnostics=not fixed_dt, run_to="t_max"
+    )
+    return replace(
+        cfg,
+        grid=replace(cfg.grid, boundary="linked"),
+        terms=replace(cfg.terms, end_damping=1.0),
+        time=time,
+    )
+
+
+def test_mesh_streaming_frequency_is_the_serial_one(monkeypatch) -> None:
+    """The sharded Arnoldi (end absorber included) gives the serial eigenvalue."""
+    from gkx.operators.nonlinear import policies
+
+    _require_devices(2)
+    pairs, measure = [], policies.measured_streaming_frequency
+
+    def both(*args, mesh_operator=None, **kwargs):
+        value = measure(*args, mesh_operator=mesh_operator, **kwargs)
+        if mesh_operator is not None:
+            pairs.append((value, measure(*args, **kwargs)))
+        return value
+
+    monkeypatch.setattr(policies, "measured_streaming_frequency", both)
+    run_runtime_nonlinear(_linked_mesh_cfg(True), **{**_RUN_KWARGS, "Nm": 8, "steps": None})  # fmt: skip
+    assert pairs and pairs[0][0] > 0
+    np.testing.assert_allclose(*np.asarray(pairs).T, rtol=1e-10)
+
+
+def test_a_non_finite_shard_stops_the_mesh_run(monkeypatch) -> None:
+    import gkx.parallel.integrators as integrators
+
+    _require_devices(2)
+    prepare = integrators._prepare_nonlinear_species_hermite
+
+    def poisoned(*args, **kwargs):
+        run = prepare(*args, **kwargs)
+
+        def nan_in_the_last_block(G):
+            out = run(G)
+            return replace(out, state=out.state.at[:, :, -1].set(jnp.nan))
+
+        return nan_in_the_last_block
+
+    monkeypatch.setattr(integrators, "_prepare_nonlinear_species_hermite", poisoned)
+    with pytest.raises(FloatingPointError, match="non-finite state"):
+        run_runtime_nonlinear(_linked_mesh_cfg(True), **{**_RUN_KWARGS, "Nm": 8, "steps": None})  # fmt: skip
 
 
 _SHARD_TASK = """

@@ -219,6 +219,33 @@ def _project_out(v: jnp.ndarray, w: jnp.ndarray) -> tuple[jnp.ndarray, jnp.ndarr
     return c, w - c * v
 
 
+def _require_basis_memory(shape: tuple, dtype: Any, sharding: Any, k: int) -> None:
+    """Refuse the estimate on every process alike when a device cannot hold it.
+
+    About ``k + 10`` state blocks per device at the peak (the basis, the operator
+    and its temporaries; measured on A100). An out-of-memory error on one process
+    inside the sharded iteration would leave the others waiting in its
+    collectives, so the decision is agreed before the first one.
+    """
+
+    from jax.experimental.multihost_utils import process_allgather
+
+    block = shape if sharding is None else sharding.shard_shape(shape)
+    need = (k + 10) * int(np.prod(block)) * np.dtype(dtype).itemsize
+    devices = (
+        jax.local_devices()[:1] if sharding is None else sharding.addressable_devices
+    )
+    stats = [device.memory_stats() or {} for device in devices]
+    fits = all(s["bytes_limit"] - s.get("bytes_in_use", 0) >= need for s in stats if "bytes_limit" in s)  # fmt: skip
+    if sharding is not None and jax.process_count() > 1:
+        fits = bool(process_allgather(np.asarray(fits)).all())
+    if not fits:
+        raise MemoryError(
+            f"the streaming-frequency estimate needs about {need / 1e9:.1f} GB per "
+            f"device for its {k + 1}-vector Krylov basis"
+        )
+
+
 def measured_streaming_frequency(
     params: LinearParams,
     cache: LinearCache,
@@ -307,10 +334,12 @@ def measured_streaming_frequency(
     def start():
         return jax.random.normal(jax.random.PRNGKey(0), shape).astype(dtype) * keep
 
+    sharding = None
     if mesh_operator is not None:
         op, sharding = mesh_operator(keep, cache, params, terms, shape, dtype)
         start = jax.jit(start, out_shardings=sharding)
     k = _STREAMING_ARNOLDI_STEPS
+    _require_basis_memory(shape, dtype, sharding, k)
     v = start()
     basis = [v / jnp.linalg.norm(v)]
     hess = np.zeros((k + 1, k), dtype=complex)

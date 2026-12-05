@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import os
 import warnings
 from collections.abc import Callable
@@ -354,7 +355,11 @@ def _prepare_context(
     status("building initial condition")
     # On a mesh the state is built in host memory and each process places only
     # its own shards: no device holds the whole state.
-    with jax.default_device(_host_device() if mesh is not None else None):
+    with (
+        jax.default_device(_host_device())
+        if mesh is not None
+        else contextlib.nullcontext()
+    ):
         G0 = _build_initial_condition(
             grid,
             geom,
@@ -579,11 +584,18 @@ def _resolve_auto_stepper(
 
 
 def _nonlinear_cfl_margin(
-    cfg: RuntimeConfig, ctx: _RunContext, *, Nl: int, Nm: int
+    cfg: RuntimeConfig,
+    ctx: _RunContext,
+    *,
+    Nl: int,
+    Nm: int,
+    skipped: list[str] | None = None,
 ) -> tuple[float, float, np.ndarray] | None:
     """Estimate the no-diamagnetic-drive CFL bound of the explicit terms.
 
-    Every IMEX method steps streaming implicitly; a fixed explicit step adds the end absorber.
+    Every IMEX method steps streaming implicitly; a fixed explicit step adds the end
+    absorber. If its measured frequency fails, the reason goes to ``skipped`` and
+    the analytic bound is kept; without ``skipped`` there is no margin.
     """
 
     from gkx.geometry import ensure_flux_tube_geometry_data
@@ -602,7 +614,10 @@ def _nonlinear_cfl_margin(
         )
         explicit = str(cfg.time.method) not in {"imex", *IMEX_CHAIN_METHODS}
         omega[2] *= explicit
-        if cfg.time.fixed_dt and explicit and float(ctx.terms.end_damping) != 0.0:
+    except Exception:
+        return None
+    if cfg.time.fixed_dt and explicit and float(ctx.terms.end_damping) != 0.0:
+        try:  # without the estimate the analytic bound is still a margin
             cache = build_linear_cache(ctx.grid, geom, ctx.params, Nl=Nl, Nm=Nm)
             omega[2] = max(
                 omega[2],
@@ -612,8 +627,10 @@ def _nonlinear_cfl_margin(
                     mesh_operator=mesh_streaming_operator(ctx.G0),
                 ),
             )  # fmt: skip
-    except Exception:
-        return None
+        except Exception as exc:
+            if skipped is None:
+                return None
+            skipped.append(f"{type(exc).__name__}: {str(exc).splitlines()[0][:200]}")
     if str(cfg.time.method) in LAWSON_METHODS:  # the drift is advanced exactly
         omega[:2] = 0.0
     wmax = float(np.sum(omega))
@@ -637,7 +654,8 @@ def _report_nonlinear_cfl_margin(
     Keep unsafe deck choices visible in logs; return the analytic CFL frequency.
     """
 
-    margin = _nonlinear_cfl_margin(cfg, ctx, Nl=Nl, Nm=Nm)
+    skipped: list[str] = []
+    margin = _nonlinear_cfl_margin(cfg, ctx, Nl=Nl, Nm=Nm, skipped=skipped)
     if margin is None:
         return None
     bound, ratio, omega = margin
@@ -645,7 +663,19 @@ def _report_nonlinear_cfl_margin(
     status(
         f"CFL margin: dt={ctx.dt:.4g} bound={bound:.4g} ratio={ratio:.2f}x "
         f"(streaming {100.0 * float(omega[2]) / total:.0f}% of the bound)"
+        + "".join(
+            f"; streaming-frequency estimate not run ({s}), analytic bound"
+            for s in skipped
+        )
     )
+    if skipped and bool(cfg.time.fixed_dt):
+        warnings.warn(
+            f"the measured streaming frequency (end absorber amplified by the field "
+            f"solve) could not be computed ({skipped[0]}); the fixed-step CFL margin "
+            f"uses the analytic bound {bound:.4g}, which can be too large",
+            RuntimeWarning,
+            stacklevel=2,
+        )
     if not bool(cfg.time.fixed_dt) or ratio <= FIXED_DT_CFL_WARN_RATIO:
         return total
     warnings.warn(

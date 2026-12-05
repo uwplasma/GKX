@@ -304,6 +304,8 @@ def cached_jit(fn: Callable[..., Any]) -> Callable[..., Any]:
     digest, or ``None`` when ``fn`` closes over an outer trace.
     """
 
+    # The memo sees avals, not placement: each wrapper serves one preparation, so
+    # one mesh. The digest below includes the devices for the shared table.
     memo: dict[Any, tuple[str, Callable[..., Any], Any]] = {}
 
     def resolve(args: tuple[Any, ...]) -> tuple[str, Callable[..., Any], Any] | None:

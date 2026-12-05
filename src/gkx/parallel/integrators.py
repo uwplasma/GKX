@@ -739,7 +739,11 @@ def host_copy(value: Any) -> np.ndarray:
     from jax.experimental.multihost_utils import broadcast_one_to_all
 
     if not isinstance(getattr(value, "sharding", None), jax.sharding.NamedSharding):
-        return np.asarray(value)
+        if getattr(value, "is_fully_addressable", True):
+            return np.asarray(value)
+        from jax.experimental.multihost_utils import process_allgather
+
+        return np.asarray(process_allgather(value, tiled=True))  # other shardings
 
     def key(index):  # slices are unhashable before Python 3.12
         return tuple(s.indices(n) for s, n in zip(index, value.shape, strict=True))
