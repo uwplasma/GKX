@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
 from typing import Any
 from support.helpers import requires_paired_solvax
 from support.paths import REPO_ROOT
@@ -1898,3 +1899,45 @@ def test_solver_objective_selector_and_geometry_context_refuse_bad_inputs():
             sampled(6),
             spectral_grid=one_ky,
         )
+
+
+def test_objective_frequency_has_the_sign_of_the_runtime_frequency() -> None:
+    """The objective vector's omega equals the runtime eigen solve's on one Cyclone
+    k_y (same geometry, grid, parameters and terms): both report -Im(lambda), so the
+    ITG mode propagates in the ion diamagnetic direction with omega > 0 (Dimits et
+    al., Phys. Plasmas 7, 969 (2000), Fig. 1)."""
+
+    from gkx.workflows.runtime.toml import load_runtime_from_toml
+    from gkx.workflows.linear import (
+        _prepare_linear_runtime_context,
+        run_runtime_linear,
+    )
+
+    cfg, _ = load_runtime_from_toml(REPO_ROOT / "examples/01_linear_tokamak/case.toml")
+    cfg = replace(cfg, grid=replace(cfg.grid, ntheta=8, nperiod=1))
+    kw = dict(n_laguerre=2, n_hermite=6)
+    ctx = _prepare_linear_runtime_context(
+        cfg,
+        ky_target=0.3,
+        solver="krylov",
+        fit_signal="phi",
+        return_state=False,
+        initial_state=None,
+        status_callback=None,
+        **kw,
+    )
+    runtime = run_runtime_linear(cfg, ky_target=0.3, Nl=2, Nm=6, solver="krylov")
+    vector = solver_objective_vector_from_geometry(
+        ensure_flux_tube_geometry_data(ctx.geom, ctx.grid.z),
+        spectral_grid=ctx.grid,
+        params_linear=ctx.params,
+        terms=ctx.terms,
+        **kw,
+    )
+    gamma, omega = (
+        float(vector[SOLVER_OBJECTIVE_NAMES.index(k)]) for k in ("gamma", "omega")
+    )
+    rel = 1e-4 if jax.config.read("jax_enable_x64") else 1e-2
+    assert runtime.omega > 0.0
+    assert gamma == pytest.approx(runtime.gamma, rel=rel)
+    assert omega == pytest.approx(runtime.omega, rel=rel)
