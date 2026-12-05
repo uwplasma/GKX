@@ -685,8 +685,9 @@ On the kinetic-electron Cyclone deck of example 05 (uniform :math:`(4, 48)`,
 on a 4x4x8 cut of it the :math:`A_\parallel` direction is damped at only
 0.16 of :math:`\nu_{end}` (0.002 at :math:`\beta = 0.01`). The :math:`g` layer has the eigenvalues
 :math:`-\nu_{end}d` exactly, with no field gain. The explicit nonlinear
-steppers measure the radius of streaming plus the layer by Arnoldi (1576 on
-that deck) and bound the step by it.
+steppers bound the step by the Arnoldi radius of streaming plus the layer when
+twice the rate reaches the analytic streaming bound (1576 on that deck when
+forced); below that a layer slower than streaming only lowers the radius.
 
 Vary the end-damping rate and parallel domain together when checking a linked
 boundary. Report the rate, width and timestep policy in cross-code comparisons.

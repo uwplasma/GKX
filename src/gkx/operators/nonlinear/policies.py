@@ -233,7 +233,9 @@ def measured_streaming_frequency(
     rate and bounds an explicit linear step too. ``absorber_vs`` (an analytic
     streaming bound) adds the end absorber: it damps ``g``, so its eigenvalues
     are ``-nu_end d(z)`` with no field gain, and it is skipped when twice its
-    peak rate stays below that bound (the radius then grows by at most 12%).
+    peak rate stays below that bound: a layer slower than streaming lowers the
+    radius (0.995 to 0.952 of it at rate / radius 0.25 to 0.9 on a 4x4x8
+    kinetic-electron box, dense spectrum).
     Otherwise only for decks with a light kinetic species (v_t ratio > 4), and
     not even then with ``absorber_only``; returns 0 otherwise or when the cache
     is traced.

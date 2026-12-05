@@ -612,24 +612,20 @@ value over ``k_y rho_i = 0.2`` to ``0.5``.
 The adiabatic Cyclone growth rate at ``k_y rho_i = 0.3`` is 0.1255 (GKX, GX),
 0.1254 (GS2) and 0.1252 (stella). GKX and GX share the Hermite-Laguerre model
 and agree to 0.1% for ``k_y rho_i >= 0.2``. GS2 and stella lie 1% below them at
-``k_y rho_i = 0.4`` and 3.5% at 0.6, and with kinetic electrons they stay
-within 6%. In the ``A_parallel`` scan GS2 is within 1% up to ``beta_ref = 0.01``
-and 5-6% lower on the ballooning branch above it. On W7-X, stella is 2-4% below
+``k_y rho_i = 0.4`` and 3.5% at 0.6. On W7-X, stella is 2-4% below
 for ``k_y rho_i >= 1``; for ``k_y rho_i <= 0.6`` near-degenerate modes make the
 fitted branch depend on the code.
 
-These GKX columns were run with the end layer on :math:`h`, as GX does. With
-the layer on :math:`g` (:ref:`end-damping`) at the same resolution
-(``nperiod`` 2), the kinetic-electron rates change by -3% at
-``k_y rho_i = 0.1`` and by +0.9%, +0.5%, 0.0% and -0.5% at 0.3 to 0.6
-(0.2356, 0.2681, 0.2593, 0.2225); the adiabatic rates by less than 0.01%. The
-``A_parallel`` scan at ``k_y rho_i = 0.3`` gives 0.2177, 0.1677, 0.2489 and
-0.5857 at ``beta_ref`` = 0.005 to 0.02 (+2.5%, +1.6%, -20%, -1.4%): at 0.015
-the ballooning mode is not converged in line length at ``nperiod`` 2 on either
-layer. At ``nperiod`` 3, the 5 turns of the GS2 and stella runs, the two
-layers agree within 1% on the ITG branch and at ``beta_ref`` 0.005 and 0.02;
-the ballooning mode at 0.015 is 0.317 on :math:`g` and 0.339 on :math:`h`
-(0.323 and 0.334 at ``nperiod`` 5; GS2 0.294).
+Kinetic electrons and the ``A_parallel`` scan are compared at matched line
+length: GKX, GS2 and stella run 5 poloidal turns (GKX ``nperiod = 3``, Nz 160;
+the kinetic ballooning mode is not converged at 3 turns, :doc:`guidance`); the
+GX column is its 3-turn run, which damps :math:`h` at the line ends. Against
+GKX, GS2 is 0.3-3% and stella 2.6-5.3% lower from ``k_y rho_i = 0.2`` to 0.6.
+In the ``A_parallel`` scan at ``k_y rho_i = 0.3`` GS2 is within 1% at
+``beta_ref = 0.005`` and 6-7% lower from 0.01 to 0.02 (0.294 against 0.317 at
+0.015; at GS2's 48 points per turn and ``(16, 48)`` GKX gives 0.304); GX is
+within 1% except at 0.01 (-6%). The GKX columns are the initial-value route at
+``(12, 48)``, 32 points per turn (rk4, dt 8e-4 to t = 40), on an RTX A4000.
 
 Cost. The linear time is one ``k_y`` to ``t v_ti/a = 60`` (GS2 and stella:
 the same physical time), taken from the initial-value route for GKX and GX. The
@@ -657,7 +653,7 @@ stella master ``8fa139e8``.
      - 55,296
      - 2.1 s (11 s with compilation)
      - 35 s (54 s with compilation)
-     - 6.8 +- 0.2
+     - 7.0 +- 0.1
      - 0.1255
    * - GX
      - one A100
@@ -707,14 +703,12 @@ Nonlinear Cyclone. The deck of the GX paper uses
 * GS2 halves its time step to 0.01 (code units) at the first peak under its
   default CFL control; stella keeps 0.02.
 
-GKX reaches ``t v_ti/a = 400`` in 35 s with the default end damping
-(``Q_i = 6.8 +- 0.2``, end layer on :math:`h`) and GX in 136 s (``7.0 +- 0.2``;
-the paper gives 7.2 +- 0.8). With the end layer on :math:`g`, six seeds on an
-A100 give ``6.96 +- 0.12`` (``6.87 +- 0.10`` with the layer on :math:`h` in the
-same runs; paired difference ``+0.09 +- 0.14``). An earlier five-seed study on
-:math:`h` gave a mean of 6.8, with standard error 0.1 over seeds and
-seed-to-seed standard deviation 0.3, and the same mean with 0.1 pinned
-(:ref:`common-deck`). The time-series error bar
+GKX reaches ``t v_ti/a = 400`` in 35 s with the default end damping and GX in
+136 s (``7.0 +- 0.2``; the paper gives 7.2 +- 0.8). The GKX heat flux is the
+mean of six seeds (1-5 and 22, the deck's), each averaged over ``t = 100``-400,
+with the standard error over seeds: ``Q_i = 7.0 +- 0.1`` (6.96 +- 0.12;
+seed-to-seed standard deviation 0.28). The trace in the figure is seed 22. An end
+damping pinned at 0.1 gives the same mean within that error (:ref:`common-deck`). The time-series error bar
 of one realisation does not cover the rare quiet, zonally dominated spells of a
 deck this close to the Dimits threshold [Dimits00]_. GKX takes about 5,040 steps of 7.0 ms (mean step 0.079), GX about
 15,500 of 8.3 ms (step 0.026). On 64 ranks

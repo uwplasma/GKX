@@ -86,7 +86,9 @@ particular is what motivates several GKX design choices.
 
 The GX v2 entries are read from its development branches (``feature/gx-v2``
 and ``gx-v2-damp-g``, November 2026); the release branch ``gx`` has the
-Laguerre basis and Dougherty collisions. Two entries deserve qualification. The collision row counts *selectable models*,
+Laguerre basis and Dougherty collisions.
+
+Two entries deserve qualification. The collision row counts *selectable models*,
 not fidelity: a Dougherty operator that is well converged can be a better
 physical answer than a Coulomb operator that is not, and Hoffmann, Frei & Ricci
 [Hoffmann23]_ found the choice of collision model has little effect on the ITG

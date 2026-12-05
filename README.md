@@ -104,8 +104,8 @@ k_y rho_i = 0.26-1.05 ([example 16](examples/16_mirror_hybrid/run.py)).
 <img src="docs/_static/four_code_linear.png" width="860" alt="Growth rate, real frequency and growth-rate deviation from GKX for GKX, GX, GS2 and stella: Cyclone with adiabatic and kinetic electrons, a finite-beta scan, and W7-X">
 
 The adiabatic Cyclone growth rate at k_y rho_i = 0.3 is 0.1255 in GKX and GX,
-0.1254 in GS2 and 0.1252 in stella; kinetic-electron and finite-beta cases agree
-to within 6% ([validation](docs/validation.rst)).
+0.1254 in GS2 and 0.1252 in stella; at matched line length GS2 and stella are
+within 5% with kinetic electrons and GS2 within 7% at finite beta ([validation](docs/validation.rst)).
 
 ### Zonal flows
 
