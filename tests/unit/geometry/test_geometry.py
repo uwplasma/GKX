@@ -3085,6 +3085,57 @@ def test_left_handed_gvec_state_gives_the_same_flux_tube(tmp_path: Path) -> None
         gvec_to_wout(state, tmp_path / "w.nc", ns=6)
 
 
+def test_reversed_field_and_one_field_period_keep_the_gvec_flux_tube(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The wout-route invariants through the GVEC reader, on the QA state at alpha =
+    0.4 (no stellarator symmetry about the line's centre): theta -> -theta with
+    iota -> -iota (J < 0, read with u = -theta) is B -> -B, which negates gds21,
+    gbdrift0 and cvdrift0 only (GKX's x -> -x mirror, #332; 3e-13); NFP -> 1 changes
+    nothing beyond sampling. The wouts carry no ``signgs``, which a wout reader
+    takes as VMEC's -1: both handednesses are written in VMEC's frame."""
+
+    from gkx.workflows.runtime.startup import build_runtime_geometry
+
+    st = gvec_state.read_gvec_state(DATA / FILES["gvec"])
+
+    def flip(f, odd: float):  # f(-theta, zeta): (m, n) -> (m, -n), sines negated
+        key = {(m, n, s): i for i, (m, n, s) in enumerate(zip(f.m, f.n, f.sin))}
+        coef = np.zeros_like(np.asarray(f.coef))
+        for i, (m, n, s) in enumerate(zip(f.m, f.n, f.sin)):
+            j = key[(m, -n, s)] if m > 0 else i
+            coef[:, j] = (-1 if s and m > 0 else 1) * odd * np.asarray(f.coef)[:, i]
+        return replace(f, coef=coef)
+
+    profiles = np.array(st.profiles)
+    profiles[:, 3] *= -1
+    flipped = replace(
+        st, X1=flip(st.X1, 1), X2=flip(st.X2, 1), LA=flip(st.LA, -1), profiles=profiles
+    )
+    states = {"base": st, "flipped": flipped, "one": replace(st, nfp=1)}
+    monkeypatch.setattr(gvec_state, "read_gvec_state", lambda path: states[path])
+    monkeypatch.setenv("GKX_CACHE_DIR", str(tmp_path))
+    cfg, _ = load_runtime_from_toml(
+        REPO_ROOT / "examples/02_linear_stellarator/case_gvec.toml"
+    )
+    names = ("bmag", "bgrad", "gds2", "gds21", "gds22", "cv", "gb", "cv0", "gb0")
+    tubes = []
+    for key in states:
+        wout = gvec_to_wout(key, tmp_path / f"{key}.nc", ns=16)
+        geo = replace(cfg.geometry, model="vmec", vmec_file=str(wout), alpha=0.4)
+        g = build_runtime_geometry(replace(cfg, geometry=geo))
+        tubes.append({n: np.asarray(getattr(g, f"{n}_profile")) for n in names})
+    base, reversed_b, one_period = tubes
+    for n in names:
+        peak = np.abs(base[n]).max()
+        sign = -1 if n in ("gds21", "cv0", "gb0") else 1
+        np.testing.assert_allclose(reversed_b[n], sign * base[n], atol=1e-11 * peak)
+        # 6e-6 measured (bgrad): the per-period zeta sampling of |B| and B_u, B_v
+        # aliases differently over one period of nfp times the points.
+        np.testing.assert_allclose(one_period[n], base[n], atol=2e-5 * peak)
+    assert np.abs(base["gds21"]).max() > 1e-3  # the mirror is visible on this line
+
+
 def test_gvec_lambda_modes_beyond_x1_reach_the_wout(tmp_path: Path) -> None:
     """lambda = c rho sin(2 theta) with X1 and X2 at m <= 1: the wout spectrum is the
     union, so lmns(m = 2) = c sqrt(s) on the half grid."""
