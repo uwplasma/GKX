@@ -100,7 +100,7 @@ contract = "cyclone"
 diagnostic_norm = "rho_star"
 
 [run]
-ky = 0.3  # k_y rho_i of the selected mode, the nearest dealiased row (spacing 0.0355)
+ky = 0.1773  # k_y rho_i of the selected mode: the last dealiased row, 5 x 0.0355
 Nl = 4  # the state holds the largest count of any species
 Nm = 48  # Hermite moments (v_par); electrons need many, docs/guidance.rst (Resolution)
 

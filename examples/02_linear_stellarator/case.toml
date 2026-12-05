@@ -91,6 +91,7 @@ bpar = 0.0
 nonlinear = 0.0
 
 [run]
+ky = 0.4  # k_y rho_i, a grid row; the 0.3 default lies halfway between rows 0.2 and 0.4
 Nl = 2  # Laguerre moments (v_perp); default 12; tutorial size
 Nm = 4  # Hermite moments (v_par); default 24; tutorial size
 solver = "krylov"  # certified eigenpair: no fit window to settle
