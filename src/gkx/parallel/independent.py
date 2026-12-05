@@ -917,7 +917,8 @@ def batch_map(
     the leading axis is split over a one-axis device mesh, each device taking
     ``ceil(batch_size / n_devices)`` items per chunk. The map is compiled and
     equals ``jax.jit(jax.vmap(fn))`` to rounding: bitwise for elementwise ``fn``
-    or ``batch_size=None``; a chunked float32 contraction can differ by one ulp.
+    or ``batch_size=None``; a chunked contraction (a matrix product or solve) can
+    differ in the last bit, on CPU in float32 and on GPU in both precisions.
     """
 
     arr = jnp.asarray(values)
