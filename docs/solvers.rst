@@ -280,6 +280,29 @@ returns a pair above its original-operator residual gate
 * a zero or non-finite eigenvector has infinite residual, so a breakdown that
   returns ``(0, 0)`` cannot pass any gate.
 
+A small residual says the pair is an eigenpair, not that it is the fastest one.
+Without a shift, ``banded`` starts from a dense truncation of the operator and
+converges the Ritz values nearest it, so it also checks dominance. The Cayley
+step :math:`x \mapsto x + 2h(A-(\ell+h)I)^{-1}x`, with :math:`\ell` the pair's
+growth rate and :math:`h` the drift frequency :math:`k_y\max(a/L_T, a/L_n)`,
+multiplies an eigenvalue :math:`\lambda` by
+:math:`|\lambda-\ell+h|/|\lambda-\ell-h|`, which exceeds one exactly when
+:math:`\mathrm{Re}\,\lambda > \ell`, whatever the frequency. It is the Cayley
+transform :math:`(A-\sigma I)^{-1}(A+\nu I)` of SLEPc's spectral transformations
+with :math:`\sigma=\ell+h`, :math:`\nu=h-\ell`; Meerbergen, Spence and Roose
+(BIT 34, 409 (1994)) use it to detect rightmost eigenvalues and note that it can
+miss those with large imaginary parts. A state that grows over 100 steps refuses
+the pair and its Rayleigh quotient is the next shift; after three refusals
+``auto`` uses ``adaptive``. A mode a gap :math:`\delta` right of the pair gains
+:math:`2\delta h/(h^2+\omega^2)` per step, so the check resolves gaps above a few
+:math:`(h^2+\omega^2)/(200h)`: on a constructed spectrum it finds a mode
+:math:`0.03h` faster at :math:`|\omega| = h` and :math:`0.1h` faster at
+:math:`|\omega| = 3h`, and misses :math:`0.01h` and :math:`0.03h`. On the
+Dannert--Jenko TEM deck at ``(Nl, Nm) = (8, 24)`` the truncation sits on a damped
+oscillator at :math:`-0.002+12.96i` and the nearest converged pair is the damped
+:math:`-0.043+0.158i`; one Cayley check finds the TEM at :math:`0.611+1.202i`.
+An explicit ``shift`` asks for the mode near it and is not checked.
+
 The raw ``"propagator"`` (``KrylovConfig.method``) and ``"power"``
 (``dominant_eigenpair(method=...)``) routes return unchecked pairs; on the
 linked Cyclone deck the propagator route lands on the wrong branch with

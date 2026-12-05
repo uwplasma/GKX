@@ -978,8 +978,7 @@ route refuses it.
 *Measured effect.* Dannert-Jenko trapped-electron mode (Miller :math:`q=1.4`,
 :math:`\hat s=0.8`, :math:`T_e/T_i=3`, :math:`R/L_n=3`, :math:`R/L_{Te}=6`,
 :math:`m_i/m_e=1836`, :math:`\beta_e=10^{-3}`, :math:`A_\parallel`,
-:math:`N_l=8`, ``rk4``, float64). Linear growth rate, hypercollision / closure,
-against GS2:
+:math:`N_l=8`, ``rk4``, float64). Linear growth rate, hypercollision / closure:
 
 .. list-table::
    :header-rows: 1
@@ -989,31 +988,25 @@ against GS2:
      - ``Nm`` 32
      - ``Nm`` 48
      - ``Nm`` 96
-     - GS2
    * - 0.2
      - 0.349 / 0.388
      - 0.468 / 0.487
      - 0.531 / 0.537
      - 0.601 / 0.613
-     - 0.675
    * - 0.3
      - 0.624 / 0.661
      - 0.786 / 0.806
      - 0.855 / 0.865
      - 0.938 / 0.949
-     - 1.005
    * - 0.5
      - 0.991 / 1.028
      - 1.203 / 1.229
      - 1.282 / 1.298
      - 1.367 / 1.378
-     - 1.402
 
 The closure raises :math:`\gamma` by 4 to 11 % at ``Nm`` 16 and by 1 to 2 % at
 ``Nm`` :math:`\ge` 48; at :math:`k_y\rho_s = 0.3`, ``Nm`` 192 gives 0.969 /
-0.974. The frequency does not move (-0.922 / -0.923 at ``Nm`` 96), and the
-:math:`\gamma` deficit against GS2 at ``Nm`` 48 is 21/15/9 % with hypercollisions
-and 20/14/7 % with the closure. Electron-temperature-gradient mode (GS2
+0.974. The frequency does not move (-0.922 / -0.923 at ``Nm`` 96). Electron-temperature-gradient mode (GS2
 :math:`k_y=10`, 3.988 / -6.212, :math:`N_l=24`): ``Nm`` 32 3.988 / -6.227 against
 3.986 / -6.229, ``Nm`` 16 4.022 / -6.200 against 4.028 / -6.202, so no
 degradation where hypercollisions already converge. The explicit step bound is
@@ -1049,9 +1042,8 @@ with the default at two ``Nm`` before trusting either. Keep the default for
 ions, for any species at ``Nm`` :math:`\ge` 48 (the gain is 1 to 2 %, below
 what a pinned baseline tolerates), and wherever a reference deck sets
 hypercollisions on purpose. It is not on by default for kinetic electrons:
-at ``Nm`` 16 the growth rate is still 27 to 43 % below GS2 with it (29 to
-48 % without), and the remainder, 2 to 9 % at ``Nm`` 96, is resolution of the
-trapped-passing structure (``Nm`` 192 still moves). The closure costs nothing
+at ``Nm`` 16 the growth rate is still 25 to 37 % below its ``Nm`` 96 value with it
+(28 to 42 % without), and ``Nm`` 192 still moves. The closure costs nothing
 extra but cannot be tuned: a deck that needs more damping of the top moments
 has to keep the hypercollision band.
 
