@@ -3,14 +3,13 @@
 Fast path: ``case.toml`` (kinetic ions, adiabatic electrons, A_parallel on,
 beta = 0.015) solved with ``gkx.solve`` at the deck's ``k_y rho_i = 0.3``.
 
-Research path: the kinetic ballooning mode (KBM). ``case_full.toml`` is the GX
-comparison deck: kinetic electrons (mass ratio 0.00027), A_parallel at beta = 0.015 and the
-Krylov eigensolver. It is solved at ``KBM_NZ`` points along the line and
-``KBM_RESOLUTION`` = (Nl, Nm) and compared with the GX rates in
-``src/gkx/data/kbm_reference.csv``. The tutorial values (16, (2, 8)) take under a
-minute and are not converged: gamma is about 25% below GX and rises with
-resolution. The deck's own (Nz, Nl, Nm) = (96, 16, 48) is the literature
-resolution, a GPU run of a few minutes; set both constants to None to use it.
+Research path: the kinetic ballooning mode (KBM). ``case_full.toml`` is GX's linear
+KBM benchmark: circular Miller Cyclone surface, kinetic electrons (mass ratio
+0.00027), A_parallel at beta = 0.015, solved with the Krylov eigensolver at
+``KBM_RESOLUTION`` = (Nl, Nm) and compared with GX's output for the same input
+(``src/gkx/data/kbm_reference.csv``). The tutorial (2, 8) takes about 20 s on a laptop
+CPU and gives gamma = 0.332, 6% above GX's 0.3137 at k_y = 0.3. The deck's own
+(16, 48), GX's resolution, gives XXX; set the constant to None to use it.
 
 Prints gamma and omega of each run and the KBM comparison. Writes ``summary.json``,
 the run files and ``electromagnetic.png`` (potential trace and eigenfunction) to
@@ -18,7 +17,6 @@ the run files and ``electromagnetic.png`` (potential trace and eigenfunction) to
 """
 
 import json
-from dataclasses import replace
 from pathlib import Path
 
 import numpy as np
@@ -27,7 +25,6 @@ import gkx
 
 CASE = Path(__file__).with_name("case.toml")
 CASE_KBM = Path(__file__).with_name("case_full.toml")
-KBM_NZ = 16  # points along the line of the research path; None keeps the deck's 96
 KBM_RESOLUTION = (2, 8)  # (Nl, Nm); None keeps the deck's (16, 48)
 OUTPUT = Path("outputs/06_electromagnetic")
 
@@ -39,8 +36,6 @@ print(f"ky = {result.ky:.2f}: gamma = {result.gamma:+.4f}, omega = {result.omega
 
 # ---- Research path: kinetic ballooning mode ----
 kbm_case = gkx.load(CASE_KBM)
-if KBM_NZ is not None:
-    kbm_case = kbm_case.replace(grid=replace(kbm_case.grid, Nz=KBM_NZ))
 nl_nm = (
     {} if KBM_RESOLUTION is None else dict(Nl=KBM_RESOLUTION[0], Nm=KBM_RESOLUTION[1])
 )
@@ -61,7 +56,6 @@ summary = {
     **result.summary(),
     "kbm": {
         "case": CASE_KBM.name,
-        "Nz": int(kbm_case.grid.Nz),
         "gamma": kbm.gamma,
         "omega": kbm.omega,
         "gamma_gx": float(ref["gamma"]),

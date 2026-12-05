@@ -1607,20 +1607,30 @@ def test_dense_estimate_is_the_fastest_eigenvalue_of_the_leading_truncation(
     )
 
 
-def test_growth_excess_separates_the_kbm_trap() -> None:
-    """KBM (8,24): a certified 0.0332-0.1953j beside the fastest 0.3427-0.8314j."""
+def test_auto_does_not_certify_a_damped_pair_beside_a_growing_mode(monkeypatch) -> None:
+    """The Dannert-Jenko TEM deck at (8, 24), k_y rho_s = 0.3 (Phys. Plasmas 12, 072309).
 
-    modes = np.array([0.0332 - 0.1953j, 0.3427 - 0.8314j, -0.05 + 0.1j])
-    dt = 0.2
-    step = lambda x: x / (1 - modes * dt)  # noqa: E731  (I - dt A)^-1, A diagonal
-    start = np.random.default_rng(1).standard_normal(3) + 0j
-    growth, grown = ap._step_growth(step, start)
-    trapped = ap._growth_excess(growth, modes[0], dt)
-    found = ap._growth_excess(growth, modes[1], dt)
-    assert trapped > 0.5 * modes[0].real * dt + 1e-3  # refused
-    assert found < 1e-3  # the fastest mode passes
-    # The stepped state sits on the fast mode: its Rayleigh quotient is the new shift.
-    assert abs(np.vdot(grown, modes * grown) / np.vdot(grown, grown) - modes[1]) < 0.05
+    Its dense truncation lands on a fast damped oscillator (-0.0020+12.963j), the
+    stepped state's shift walks ARPACK to the damped edge -0.0433+0.1583j, and the
+    TEM 0.6114+1.2020j lies outside both. A diagonal operator with those three
+    eigenvalues (in units of that deck's drift frequency 1.0392), the TEM in the last
+    Hermite pair, puts the same spectrum outside the truncation.
+    """
+
+    cache, params, seed, terms = _selected_linked_case(nm=8)
+    unit = float(ka._omega_scale(cache, params)) / 1.0392
+    tem, edge, fast = np.array([0.6114 + 1.2020j, -0.0433 + 0.1583j, -0.002 + 12.963j])
+    rng = np.random.default_rng(3)
+    spectrum = -0.06 - rng.random(seed.shape) + 1j * rng.uniform(-2, 2, seed.shape)
+    spectrum[0, 0] += 12.9j  # fast damped oscillators fill the truncation
+    spectrum[0, 0, 0, 0, 0], spectrum[1, 1, 0, 0, 3] = fast, edge
+    spectrum[1, -1, 0, 0, 4] = tem  # chain mode, last Hermite pair
+    lam = jnp.asarray(spectrum * unit, seed.dtype)
+    for module in (ap, lk, ka):
+        monkeypatch.setattr(module, "_apply_operator", lambda g, *_a: lam * g)
+    monkeypatch.setattr(ap, "_DENSE_N", 320)  # the first two Hermite pairs
+    value, _vector = lk.dominant_eigenpair(seed, cache, params, terms=terms)
+    assert abs(complex(value) / unit - tem) < 1e-4 * abs(tem)
 
 
 def test_banded_refuses_an_operator_with_long_range_hermite_coupling(
