@@ -748,9 +748,9 @@ def make_explicit_diagnostic_step(
 
         if time_horizon is None:
             return advance(None)
-        # The last step is not shortened to land on the horizon (GX does the
-        # same): a leg then ends on a step of the uninterrupted run, so a restart
-        # from it continues that run bit for bit.
+        # The last step is not shortened to land on the horizon: a leg then ends
+        # on a step of the uninterrupted run, so a restart from it continues that
+        # run bit for bit.
         return jax.lax.cond(
             jnp.asarray(time_horizon, dtype=t_prev.dtype) > t_prev,
             lambda: advance(None),
