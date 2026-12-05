@@ -178,10 +178,11 @@ the timing basis are in [validation](docs/validation.rst), multi-device runs in
 
 On a cluster, launch one process per GPU as one step and `gkx` joins it:
 `srun -N 2 -n 8 --gpus-per-node=4 --gpu-bind=none gkx case.toml`. The first
-task writes the outputs. Today the tasks share the kinetic-electron IMEX chain
-solve (2.4 to 3.1 times faster on 8 A100s than on one); on a workstation XLA
-uses the cores by itself and `gkx scan --workers N` runs k_y points side by
-side. Limits and measurements are in
+task writes the outputs. The tasks share the kinetic-electron IMEX chain solve
+(a production-size step 1.7 times faster on 4 A100s than on one, 2.0 times on
+16), and the species-Hermite mesh of `[parallel]` splits explicit runs.
+`gkx scan --workers N` runs k_y points side by side.
+Limits, memory per GPU and measurements are in
 [parallelization](docs/parallelization.rst).
 
 ## Geometry

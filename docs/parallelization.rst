@@ -58,14 +58,14 @@ Diagnosed preparation uses the same backend with ``strict_identity = false``.
 Its fixed-step array interface supports matched model differentiation under the
 prepared topology constraints described in :doc:`api`.
 
-Active physical collisions when the Hermite axis is split (species-only meshes
-with ``nm_chunks == 1`` support local collisions), sources, fixed-mode
+Active physical collisions, sources, fixed-mode
 restrictions, checkpointing, additional state sharding, unequal per-species
 moment counts and reflectionless closures use the ordinary solver with
-whole-state placement. For stiff kinetic-electron runs (``imex-ars3`` /
-``imex-ark3``), ``ChainImplicitLinear`` automatically shards decoupled
-twist-shift chains across all visible devices via ``jax.shard_map`` while
-caching ``B^-1 U`` to avoid a second block-Thomas solve per stage. Status
+whole-state placement. Stiff kinetic-electron runs (``imex-ars3`` /
+``imex-ark3``) cache ``B^-1 U`` in ``ChainImplicitLinear`` to avoid a second
+block-Thomas solve per stage; their twist-shift chains are split only across
+the tasks of a multi-process run (below), never across the GPUs of one
+process. Status
 messages identify placement; unsupported strategies or axes still raise.
 Adaptive chain IMEX and generic ``imex`` preparation are refused. Changing a
 method or collision model changes the numerical problem and requires its own
@@ -104,12 +104,22 @@ on one process. ``GKX_DISTRIBUTED=0`` opts out. A Python script calls
 ``jax.distributed.initialize()`` itself, first, and enters the solve on every
 task.
 
+The JAX image has no GKX: install it once into the user base, on a login node.
+The multi-task start-up and ``python -m gkx`` need the next GKX release (2.10.0
+on PyPI has neither); until it is out, install from the repository:
+``shifter --image=nvcr.io/nvidia/jax:26.10-py3 python -m pip install --user
+"gkx @ git+https://github.com/uwplasma/GKX"``. Give each job its own compile
+cache: tasks that share the default ``~/.cache/gkx/jax`` with each other and
+with other jobs read entries another task is still writing, warn about
+truncated entries and compile again.
+
 .. code-block:: bash
 
    #SBATCH -N 2 --ntasks-per-node=4 --gpus-per-node=4 -C gpu
    #SBATCH --image=nvcr.io/nvidia/jax:26.10-py3 --module=gpu,nccl-cu13-plugin
    export XLA_PYTHON_CLIENT_PREALLOCATE=false
-   srun -N 2 -n 8 --gpus-per-node=4 --gpu-bind=none shifter gkx case.toml --out run
+   export GKX_JAX_CACHE_DIR=$SCRATCH/gkx-cache/$SLURM_JOB_ID
+   srun -N 2 -n 8 --gpus-per-node=4 --gpu-bind=none shifter python -m gkx case.toml --out run
 
 Each task takes the GPU whose index is its ``SLURM_LOCALID``, so
 ``--gpu-bind=none`` is required. On Perlmutter the ``nccl-cu13-plugin`` Shifter
@@ -147,10 +157,39 @@ column. One process with several GPUs keeps the chains on one of them: moving
 the factors on every call made that 6 to 7 times slower than one GPU. At
 tutorial size a whole run is bound by compilation, and the eight-task run of
 example 05 took as long as the one-GPU run; its energies agree with it to
-:math:`5\times10^{-6}`. Use several tasks when the chain solve dominates the
-step.
+:math:`5\times10^{-6}`.
 
-On a workstation, XLA already uses the cores through its thread pool, and
+Kinetic-electron steps at production size (Perlmutter, A100 40 GB, complex64,
+warm compilation cache): Cyclone 48 x 48 x 48, (4, 16), ``imex-ark3`` at fixed
+dt 0.02, one task per GPU. Time per step:
+
+.. list-table::
+   :header-rows: 1
+
+   * - GPUs (tasks, nodes)
+     - time per step
+   * - 1
+     - 53.8 ms
+   * - 4 (4, 1)
+     - 31.9 ms
+   * - 8 (8, 2)
+     - 29.3 ms
+   * - 16 (16, 4)
+     - 26.7 ms
+
+That is 1.7 times faster on four GPUs than on one and 2.0 times on sixteen.
+About 62% of the step is the chain solve at 16 tasks, so the step cannot run
+more than about 2.6 times faster however many tasks share it; the rest (the
+explicit right-hand side) runs whole on every task. The species--Hermite mesh
+of explicit runs is measured under "Measured on NERSC Perlmutter" below. Decks with collisions do not
+take the mesh's named route and run on whole-state placement. Between nodes the
+tasks need NCCL over Slingshot (Perlmutter's ``nccl-cu13-plugin`` module): a
+pip-installed JAX without it took 19.3 ms per chain solve on eight tasks
+against 8.6 ms.
+
+On a workstation one process does not spread the chain solve over the cores
+(M3 Max, 14 cores: 139 ms with the default thread pool, 138 ms on one thread,
+16 x 16 x 48 box); two tasks of one step on the same machine took 108 ms.
 ``gkx scan --workers N`` runs independent :math:`k_y` points in N threads or
 processes. ``XLA_FLAGS="--xla_force_host_platform_device_count=N"`` exposes N
 logical CPU devices; they share one thread pool, so they test a mesh and do not
