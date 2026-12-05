@@ -208,7 +208,8 @@ path = "solvers/nonlinear/diagnostics.py"
 # 2933 -> 2937: rejected steps and chain residual.
 # 2937 -> 2951: a short last chunk runs the cached full-length scan with a step limit.
 # 2937 -> 2945: the final-state IMEX route passes the implicit preconditioner and restart length.
-baseline_lines = 2951
+# 2951 -> 2999: free-energy budget of the step at diagnostic rows (merge of main).
+baseline_lines = 2999
 target_lines = 1200
 reason = "The explicit and IMEX diagnostic drivers, the state integrators and the cached RHS share one set of kernels and options; the split modules only forwarded names to each other."
 
@@ -233,7 +234,8 @@ reason = "One NetCDF schema owner keeps dimensions, geometry, diagnostics, resta
 [[complexity_policy.exceptions]]
 path = "artifacts/io.py"
 # 1151 -> 1155: open-line wall-flux sidecar.
-baseline_lines = 1155
+# 1155 -> 1158: free-energy budget of the step at diagnostic rows.
+baseline_lines = 1158
 target_lines = 1000
 reason = "One runtime I/O owner keeps summaries, tables, restart packing, and diagnostic reload consistent; reduce repeated serializers without restoring format-specific modules."
 
@@ -266,7 +268,8 @@ path = "workflows/nonlinear.py"
 # 1507 -> 1516: checkpoints in memory.
 # 1516 -> 1519: state_sharding with diagnostics is refused.
 # 1519 -> 1520: an explicit steps < 1 names the value given.
-baseline_lines = 1520
+# 1520 -> 1521: free-energy budget switch passed to the diagnostics (merge of main).
+baseline_lines = 1521
 target_lines = 1000
 reason = "One nonlinear-runtime dispatcher keeps the solver branches reporting the same result contract; reduce the per-branch duplication rather than splitting the dispatcher."
 
@@ -351,7 +354,10 @@ recursive = true
 # 72570 -> 72574: a process scan worker prints its own ky lines.
 # 72574 -> 72577: state_sharding with diagnostics is refused.
 # 72008 -> 72038: mirror coefficient from the streaming derivative; Nyquist projection before the B^(1/2) factor.
-baseline = 72607
+# 72607 -> 72616: free-energy budget of the step at diagnostic rows (one function, wiring and a deck switch).
+# 72616 -> 72584: re-measured after merging main.
+# 72584 -> 72622: re-measured after merging main (#604).
+baseline = 72622
 target = 45000
 
 [[line_budget_policy.counts]]
@@ -428,7 +434,8 @@ recursive = true
 # 65576 -> 65652: concurrent geometry loads and Miller/VMEC eik writers (threads, processes), the memory check across processes and with no device, the closure coefficient across M = 344.
 # 65883 -> 65923: a chunked run, serial and on the mesh, lowers its chunk scan once (after merging main).
 # 65883 -> 66111: implicit "auto" choice and its edge cases, sweep/batched equality of the line solve (Nm = 2 included), rows outside the chain cover, IMEX preconditioner routing (merge of main).
-baseline = 66151
+# 66151 -> 66338: free-energy budget: step closure order, Landau rate through the Hermite closure, open-line wall loss, runtime columns (merge of main).
+baseline = 66338
 target = 35000
 
 [[line_budget_policy.counts]]

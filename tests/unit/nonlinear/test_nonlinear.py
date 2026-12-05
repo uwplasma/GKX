@@ -1649,10 +1649,10 @@ def test_make_nonlinear_diagnostic_tuple_fn_preserves_scalar_contract() -> None:
         inputs["dt_step"],
     )
 
-    assert len(out) == 13
+    assert len(out) == 14 and out[-1] == ()  # no budget
     np.testing.assert_allclose(np.asarray(out[0]), 2.0)
     np.testing.assert_allclose(np.asarray(out[5]), 9.0)
-    assert out[-1] == ()
+    assert out[-2] == ()
 
 
 def test_compute_nonlinear_diagnostic_tuple_resolved_packs_marker_order() -> None:
@@ -1706,7 +1706,7 @@ def test_compute_nonlinear_diagnostic_tuple_resolved_packs_marker_order() -> Non
         kernels=kernels,
     )
 
-    resolved = out[-1]
+    resolved = out[-2]
     assert len(resolved) == 58
     assert calls == {"heat": 1, "particle": 1}
     np.testing.assert_allclose(np.asarray(out[2]), [110.0])
@@ -2270,7 +2270,7 @@ def test_sampled_scan_intervals_and_runner_retain_final_step() -> None:
 
 def test_finalize_nonlinear_scan_diagnostics_applies_output_sampling() -> None:
     series = tuple(jnp.arange(5, dtype=jnp.float32) + offset for offset in range(12))
-    diag = (*series, ())
+    diag = (*series, (), ())
     t = jnp.linspace(0.1, 0.5, 5, dtype=jnp.float32)
     dt = jnp.ones((5,), dtype=jnp.float32) * 0.1
 

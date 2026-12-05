@@ -82,6 +82,8 @@ from gkx.operators.linear.open_boundary import (
 )
 from gkx.workflows.runtime.startup import end_damping_status
 from gkx.terms.config import FieldState, TermConfig
+from gkx.diagnostics_contract import FREE_ENERGY_BUDGET_LABELS
+from gkx.operators.linear.moments import build_H
 from support.reference_physics import (
     DriftKineticMomentCollisionOperator,
     assemble_drift_kinetic_improved_sugama_matrix,
@@ -3284,6 +3286,104 @@ def test_ion_acoustic_pulse_travels_at_the_kinetic_sound_speed_and_reflects() ->
     returned = np.abs(phis[1][-1] - phis[3][-1]).max() / amplitude
     assert 0.25 < returned < 0.35, returned
     assert np.abs(phis[3][-1]).max() < 0.15 * amplitude  # the long line has emptied
+
+
+def test_landau_damping_leaves_through_the_hermite_closure() -> None:
+    r"""Ion acoustic wave, Boltzmann electrons (``tau_e = 1``), ``k_par = 1``,
+    ``k_perp rho_i = 0.05``, periodic slab, ``Nm = 32`` with the constant
+    Hermite hypercollisions (``p = 6``) as the only sink.
+
+    The least-damped eigenmode has the Landau root of
+    ``tau_e + 1 + J_0^2 \zeta Z(\zeta) = 0``, ``omega = sqrt 2 zeta`` (Fried &
+    Conte 1961), to 2e-5, and its free-energy budget puts all of
+    ``dW/dt = 2 gamma W`` in the hypercollisions (1.1e-4 from ``2 gamma_L W``):
+    streaming conserves ``W`` and only carries it up the Hermite ladder.
+    """
+
+    from gkx.operators.nonlinear.rhs import free_energy_budget
+
+    Nm, tau_e = 32, 1.0
+    params = replace(_params(tau_e), nu_hyper_m=1.0, p_hyper_m=6.0)
+    params = replace(params, hypercollisions_const=1.0, hypercollisions_kz=0.0)
+    grid = build_spectral_grid(
+        GridConfig(Nx=1, Ny=4, Nz=8, Ly=2.0 * np.pi / 0.05, boundary="periodic")
+    )
+    cache = build_linear_cache(grid, SlabGeometry(), params, Nl=1, Nm=Nm)
+    terms = replace(TermConfig(), **{k: 0.0 for k in ("mirror", "curvature")})
+    terms = replace(terms, gradb=0.0, diamagnetic=0.0, hyperdiffusion=0.0)
+    terms = replace(terms, end_damping=0.0, apar=0.0, bpar=0.0)
+    wave = jnp.exp(1j * jnp.asarray(grid.z))
+
+    def embed(c):
+        G = jnp.zeros((1, 1, Nm, grid.ky.size, 1, grid.z.size), complex)
+        return G.at[0, 0, :, 1, 0].set(c[:, None] * wave)
+
+    def apply(c):
+        dG = assemble_rhs_cached(embed(c), cache, params, terms=terms)[0]
+        return jnp.mean(dG[0, 0, :, 1, 0] * jnp.conj(wave), axis=-1)
+
+    M = np.stack([np.asarray(apply(e)) for e in jnp.eye(Nm, dtype=complex)], 1)
+    lam, V = np.linalg.eig(M)
+    lam, v = lam[np.argmax(lam.real)], V[:, np.argmax(lam.real)]
+    J2 = float(np.asarray(cache.Jl)[0, 0, 1, 0, 0]) ** 2
+    zeta = newton(
+        lambda q: tau_e + 1.0 + J2 * q * 1j * np.sqrt(np.pi) * wofz(q), 1.5 - 0.5j
+    )
+    gamma = np.sqrt(2.0) * zeta.imag
+    assert abs(lam.real / gamma - 1.0) < 2e-4
+    assert abs(abs(lam.imag) / (np.sqrt(2.0) * zeta.real) - 1.0) < 3e-5
+    G = embed(jnp.asarray(v))
+    vol = jnp.full(grid.z.size, 1.0 / grid.z.size)
+    budget = dict(
+        zip(
+            FREE_ENERGY_BUDGET_LABELS,
+            np.asarray(free_energy_budget(G, G, 0.0, cache, params, terms, vol)),
+        )
+    )
+    assert np.isnan(budget["dWdt"]) and np.isnan(budget["residual"])
+    W = budget["W"]
+    assert abs(budget["streaming"]) < 1e-14 * W
+    assert abs(budget["hypercollisions"] / (2.0 * lam.real * W) - 1.0) < 1e-12
+    assert abs(budget["hypercollisions"] / (2.0 * gamma * W) - 1.0) < 2e-4
+
+
+def test_open_line_streaming_loss_is_the_recorded_wall_flux() -> None:
+    """Between absorbing walls the streaming column of the budget is the
+    free-energy outflow that ``wall_fluxes`` records, over the line length.
+
+    A pulse that has streamed for ``t = 0.5`` straddles ``z_max``: the two agree
+    to 3.9e-3 and 9.7e-4 at ``Nz = 128, 256`` (3.7e-4 at 512; second order).
+    Inside the line the third-order upwind stencil also removes ``W``: 1.5e-3
+    and 1.9e-4 of the pulse's ``W`` per unit time for a centred pulse at the
+    same ``Nz`` (third order). A pulse that has not streamed violates the
+    incoming-wall condition and loses 4/3 of the recorded outflow instead.
+    """
+
+    from gkx.operators.nonlinear.rhs import free_energy_budget
+
+    terms = replace(TermConfig(), **{k: 0.0 for k in ("mirror", "curvature")})
+    terms = replace(terms, gradb=0.0, diamagnetic=0.0, hypercollisions=0.0)
+    terms = replace(terms, end_damping=0.0, collisions=0.0, apar=0.0, bpar=0.0)
+    errors, interior = [], []
+    for Nz in (128, 256):
+        grid, cache, params = _world(Nz, 16)
+        z, vol = np.asarray(grid.z), jnp.full(Nz, 1.0 / Nz)
+        for centre, out in ((2.6, errors), (0.0, interior)):
+            pulse = _density_state(grid, 16, np.exp(-0.5 * ((z - centre) / 0.3) ** 2))
+            G = jnp.asarray(_run(cache, params, pulse, 0.5, 16, lambda G, p: 0.0)[0])
+            budget = np.asarray(
+                free_energy_budget(
+                    G, G, 0.0, cache, params, terms, vol, use_dealias=False
+                )
+            )
+            phi = linear_rhs_cached(G, cache, params, terms=STREAMING_ONLY)[1]
+            H = build_H(G, cache.Jl, phi, params.tz, vth=params.vth)
+            species = SimpleNamespace(charge=params.charge_sign)
+            outflow = float(jnp.sum(wall_fluxes(H, G, cache, species)["free_energy"]))
+            loss = outflow / (2.0 * np.pi)  # vol sums to one over z_max - z_min
+            out.append(abs(budget[3] + loss) / (abs(loss) if centre else budget[0]))
+    assert errors[0] < 5e-3 and errors[1] < 0.3 * errors[0]
+    assert interior[0] < 2e-3 and interior[1] < 0.15 * interior[0]
 
 
 def test_open_rhs_matches_the_spectral_rhs_away_from_the_walls() -> None:

@@ -199,6 +199,7 @@ restart_with_perturb = false  # Add a fresh analytic seed to the loaded state
 append_on_restart = true  # Append the continued history to the existing *.out.nc
 warm_start = false  # Seed each point of a scan from the previous one
 resolved_diagnostics = true  # Keep mode-resolved spectra in the nonlinear history
+free_energy_budget = false  # Record the free-energy budget of each diagnostic step (nonlinear)
 plots = true  # Draw the run's figures beside its output
 restart_scale = 1.0  # Factor applied to the loaded restart state
 nsave = 10000  # Checkpoint cadence in steps when nstep_restart is unset
