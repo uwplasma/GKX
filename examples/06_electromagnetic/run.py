@@ -9,7 +9,8 @@ KBM benchmark: circular Miller Cyclone surface, kinetic electrons (mass ratio
 ``KBM_RESOLUTION`` = (Nl, Nm) and compared with GX's output for the same input
 (``src/gkx/data/kbm_reference.csv``). The tutorial (2, 8) takes about 20 s on a laptop
 CPU and gives gamma = 0.332, 6% above GX's 0.3137 at k_y = 0.3. The deck's own
-(16, 48), GX's resolution, gives XXX; set the constant to None to use it.
+(16, 48), GX's resolution, gives gamma = 0.3128 and omega = 1.0775 against GX's 0.3137
+and 1.0759 (about half an hour on a 16 GB GPU); set the constant to None to use it.
 
 Prints gamma and omega of each run and the KBM comparison. Writes ``summary.json``,
 the run files and ``electromagnetic.png`` (potential trace and eigenfunction) to
