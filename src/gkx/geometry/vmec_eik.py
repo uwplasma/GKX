@@ -25,6 +25,7 @@ from gkx.geometry.imported_vmec import (
     internal_vmec_backend_available,
 )
 from gkx.compilation_cache import user_cache_directory
+from gkx.geometry.flux_tube import NETCDF_LOCK
 from gkx.config import RuntimeConfig
 
 _REQUIRED_EIK_VARIABLES = ("theta", "bmag", "gradpar", "q", "shat", "zeta_plot")
@@ -202,6 +203,13 @@ def generate_runtime_vmec_eik(
 ) -> Path:
     """Generate or reuse an internal-backend ``*.eik.nc`` file from a runtime config."""
 
+    with NETCDF_LOCK:  # the wout read, cache check and eik write all go through HDF5
+        return _generate_runtime_vmec_eik(cfg, output_path, force)
+
+
+def _generate_runtime_vmec_eik(
+    cfg: RuntimeConfig, output_path: str | Path | None, force: bool
+) -> Path:
     model = str(cfg.geometry.model).strip().lower()
     if model in {"desc", "gvec"}:
         wout = _convert_equilibrium(
