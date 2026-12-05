@@ -228,7 +228,8 @@ path = "artifacts/nonlinear_netcdf.py"
 # 1185 -> 1189: rejected steps and chain residual.
 # 1189 -> 1196: restart controller state.
 # 1196 -> 1200: NetCDF units.
-baseline_lines = 1200
+# 1200 -> 1208: restart files carry their kx and ky wavenumbers.
+baseline_lines = 1208
 target_lines = 1000
 reason = "One NetCDF schema owner keeps dimensions, geometry, diagnostics, restart, and final-field variables consistent; reduce helper repetition without splitting the schema again."
 
@@ -236,7 +237,8 @@ reason = "One NetCDF schema owner keeps dimensions, geometry, diagnostics, resta
 path = "artifacts/io.py"
 # 1151 -> 1155: open-line wall-flux sidecar.
 # 1155 -> 1160: implicit runs save the fit before the backward-Euler inversion.
-baseline_lines = 1160
+# 1160 -> 1164: restart files in GX's kx order refuse the earlier GKX order.
+baseline_lines = 1164
 target_lines = 1000
 reason = "One runtime I/O owner keeps summaries, tables, restart packing, and diagnostic reload consistent; reduce repeated serializers without restoring format-specific modules."
 
@@ -357,7 +359,8 @@ recursive = true
 # 72607 -> 72644: backward-Euler map, probed implicit step and two-step implicit sampling (merge of main).
 # 72704 -> 72725: the CFL Arnoldi basis stays on the host when it does not fit on the device (after merging main).
 # 72725 -> 73042: gkx doctor without GPUs, anonymized output, exit status, warnings, cache/NCCL/install-kind lines (after merging main).
-baseline = 73042
+# 73042 -> 73058: restart files in GX's kx order, with their kx and ky wavenumbers.
+baseline = 73058
 target = 45000
 
 [[line_budget_policy.counts]]
@@ -439,7 +442,8 @@ recursive = true
 # 66265 -> 66267: banded_fits reads a device this process owns (after merging main).
 # 66267 -> 66374: gkx doctor without GPUs, anonymized output, exit status, warnings, cache/NCCL/install-kind lines (after merging main).
 # 66374 -> 66395: batch_map: unhashable callables, integer batch_size on every path (after merging main).
-baseline = 66395
+# 66395 -> 66464: GX restart layout (every mode at its wavenumber, Nx odd/even/1), bitwise round trip.
+baseline = 66464
 target = 35000
 
 [[line_budget_policy.counts]]

@@ -372,6 +372,17 @@ positive number, starts from the CFL limit, as before. GKX can reload this file 
 - the explicit ``[init] init_file`` path, or
 - the higher-level ``[output] restart*`` controls.
 
+The file has GX's restart layout: ``G`` has dimensions
+``(Nspecies, Nm, Nl, Nz, Nkx, Nky, ri)`` on the dealiased block, ``ky >= 0``
+only, with ``kx`` in FFT order (zero, the positive rows, then the negative
+rows) and the real and imaginary parts on ``ri``; ``time`` is the final time.
+GKX also writes the wavenumbers of the two axes as ``kx`` and ``ky``. This is
+the layout of ``restart_write`` and ``restart_read`` in GX's ``moments.cu``
+(checked at GX commit ``3865a537``): a GX restart file starts a GKX run, and GX
+reads a GKX file written in float32 (GX reads ``G`` in the file's own type, so
+not an ``f8`` file). A GKX file with ``schema_version`` but no ``kx`` variable
+stores ``kx`` as negative then positive rows and is refused; regenerate it.
+
 Restart workflow
 ----------------
 

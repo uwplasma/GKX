@@ -20,9 +20,9 @@ from gkx.artifacts.spectral_layout import (
     _condense_ky,
     _condense_kykx,
     _dealiased_kx_count,
-    _dealiased_kx_indices,
     _dealiased_ky_count,
     _require_netcdf4,
+    _restart_kx_indices,
     _validate_netcdf_schema_version,
 )
 from gkx._version import __version__
@@ -860,7 +860,7 @@ def _expand_netcdf_restart_state_to_full_positive_ky(
             f"restart Nkx={nakx} does not match nx_full={nx_full} (expected {expected_nakx})"
         )
     out = np.zeros((nspec, nl, nm, nyc_full, int(nx_full), nz), dtype=state.dtype)
-    out[..., :naky, _dealiased_kx_indices(int(nx_full)), :] = state
+    out[..., :naky, _restart_kx_indices(int(nx_full)), :] = state
     return out
 
 
@@ -881,7 +881,7 @@ def _expand_netcdf_restart_state_full_ky(
             f"restart Nkx={nakx} does not match nx_full={nx_full} (expected {expected_nakx})"
         )
     out = np.zeros((nspec, nl, nm, int(ny_full), int(nx_full), nz), dtype=state.dtype)
-    out[..., _dealiased_kx_indices(int(nx_full)), :] = state
+    out[..., _restart_kx_indices(int(nx_full)), :] = state
     return out
 
 
@@ -956,10 +956,9 @@ def load_netcdf_restart_state(
 
     ``ny`` is the length of the two-sided axis in both layouts; ``ky_layout``
     says how many rows the caller wants back, ``Ny`` or
-    ``Nyc = 1 + Ny // 2``.  The file itself is unchanged by the layout: it has
-    always stored the dealiased ``ky >= 0`` block, which is why a run started
-    on either axis can continue from a file written by the other, and why a
-    2.1.0 restart still loads.
+    ``Nyc = 1 + Ny // 2``.  The file is the dealiased ``ky >= 0`` block, ``kx``
+    in FFT order, whichever axis or code wrote it.  A GKX file without the
+    ``kx`` variable stores ``kx`` as ``[negative, positive]`` and is refused.
     """
 
     try:
@@ -969,6 +968,10 @@ def load_netcdf_restart_state(
 
     with Dataset(Path(path), "r") as root:
         _validate_netcdf_schema_version(root)
+        if "kx" not in root.variables and "schema_version" in root.ncattrs():
+            raise ValueError(
+                f"{path} predates the FFT-ordered kx restart layout; regenerate it"
+            )
         if "G" not in root.variables:
             raise ValueError(f"restart file {path} does not contain variable 'G'")
         g_var = root.variables["G"]
