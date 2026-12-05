@@ -207,7 +207,8 @@ path = "solvers/nonlinear/diagnostics.py"
 # 2921 -> 2933: the kept block for every operator and stepper; eligibility replaces the refusals.
 # 2933 -> 2937: rejected steps and chain residual.
 # 2937 -> 2951: a short last chunk runs the cached full-length scan with a step limit.
-baseline_lines = 2951
+# 2951 -> 2953: the static land_on_horizon option of a step-capped run.
+baseline_lines = 2953
 target_lines = 1200
 reason = "The explicit and IMEX diagnostic drivers, the state integrators and the cached RHS share one set of kernels and options; the split modules only forwarded names to each other."
 
@@ -265,7 +266,8 @@ path = "workflows/nonlinear.py"
 # 1507 -> 1516: checkpoints in memory.
 # 1516 -> 1519: state_sharding with diagnostics is refused.
 # 1519 -> 1520: an explicit steps < 1 names the value given.
-baseline_lines = 1520
+# 1520 -> 1521: a step-capped chunk asks the scan to land on its budget.
+baseline_lines = 1521
 target_lines = 1000
 reason = "One nonlinear-runtime dispatcher keeps the solver branches reporting the same result contract; reduce the per-branch duplication rather than splitting the dispatcher."
 
