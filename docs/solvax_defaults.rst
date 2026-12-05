@@ -31,10 +31,6 @@ certification gates and branch selection stay in GKX.
        CPU (``lax.linalg.tridiagonal_solve`` elsewhere), used by
        the implicit time-step preconditioner and by the ``hermite-line`` and
        ``field-corrected`` shift-invert preconditioners
-   * - ``block_thomas_factor_ops``
-     - Schur elimination of the z-local block in the ``pr3-cm`` preconditioner
-       (``gkx.solvers.linear.preconditioner``); GKX's forward substitution is
-       pinned bitwise to ``block_thomas_solve_ops`` on the same factors
    * - ``estimate_rk4_timestep``, ``adaptive_eigenpair``
      - stable-step estimate and residual-certified propagator eigensolve behind
        ``method="adaptive"`` (``gkx.solvers.linear.adaptive_propagator``)

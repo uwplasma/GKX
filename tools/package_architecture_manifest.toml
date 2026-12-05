@@ -170,6 +170,13 @@ target_lines = 1200
 reason = "Each deck dataclass checks its own values at construction, so the load-time checks sit beside the fields they check."
 
 [[complexity_policy.exceptions]]
+path = "solvers/linear/implicit.py"
+# 1200 -> 1212: the auto pick also reports what it leaves out, and names pr3-cm.
+baseline_lines = 1212
+target_lines = 1200
+reason = "The preconditioner table and the auto pick between line, diagonal and pr3-cm read one set of implicit coefficients; pr3-cm itself lives in preconditioner.py."
+
+[[complexity_policy.exceptions]]
 path = "operators/linear/cache_builder.py"
 # 1200 -> 1201: the open-line cache mark and its refusals (open_boundary.open_cache).
 # 1201 -> 1202: the mirror coefficient comes from the streaming derivative (skew_mirror_bgrad).
