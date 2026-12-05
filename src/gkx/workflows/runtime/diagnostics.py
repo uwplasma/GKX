@@ -9,6 +9,7 @@ import warnings
 import numpy as np
 
 from gkx.diagnostics.growth_rates import (
+    invert_backward_euler,
     fit_growth_rate,
     fit_growth_rate_auto,
     fit_growth_rate_auto_with_stats,
@@ -84,6 +85,9 @@ class RuntimeLinearFitResult:
     omega_stderr: float | None = None
     fit_r2: float | None = None
     fit_settled: bool | None = None
+    # Implicit runs: the fit before the backward-Euler inversion.
+    gamma_uncorrected: float | None = None
+    omega_uncorrected: float | None = None
 
 
 @dataclass(frozen=True)
@@ -547,8 +551,14 @@ def fit_runtime_linear_diagnostics(
     require_positive: bool,
     min_amp_fraction: float,
     window_method: str = "stationary",
+    implicit_dt: float | None = None,
 ) -> RuntimeLinearFitResult:
-    """Fit linear growth/frequency and extract the eigenfunction diagnostic."""
+    """Fit linear growth/frequency and extract the eigenfunction diagnostic.
+
+    ``implicit_dt`` is the step of a backward-Euler trajectory: the reported
+    rate is then :func:`~gkx.diagnostics.growth_rates.invert_backward_euler`
+    of the fit, and every check on the trace uses the fitted rate.
+    """
 
     inputs = _prepare_runtime_linear_fit_inputs(
         t=t,
@@ -616,10 +626,19 @@ def fit_runtime_linear_diagnostics(
         grown = np.diff(np.interp(ends, t_w, log_amp))[0]
         fit_settled = unresolved is None and bool(grown >= 2.0)
     fit_settled = False if beat else fit_settled
+    gamma, omega = fit.gamma, fit.omega
+    if implicit_dt is not None:
+        sample_dt = float(np.median(np.diff(inputs.t)))
+        gamma, omega, w = invert_backward_euler(gamma, omega, implicit_dt, sample_dt)
+        if gamma_stderr is not None and omega_stderr is not None:
+            gamma_stderr, omega_stderr = (
+                float(np.hypot(w.real * gamma_stderr, w.imag * omega_stderr)),
+                float(np.hypot(w.imag * gamma_stderr, w.real * omega_stderr)),
+            )
 
     return RuntimeLinearFitResult(
-        gamma=fit.gamma,
-        omega=fit.omega,
+        gamma=gamma,
+        omega=omega,
         signal=fit.signal,
         z=inputs.z,
         eigenfunction=eigenfunction,
@@ -630,6 +649,8 @@ def fit_runtime_linear_diagnostics(
         omega_stderr=omega_stderr,
         fit_r2=fit_r2,
         fit_settled=fit_settled,
+        gamma_uncorrected=None if implicit_dt is None else fit.gamma,
+        omega_uncorrected=None if implicit_dt is None else fit.omega,
     )
 
 
@@ -670,6 +691,7 @@ def refit_runtime_linear_trajectory(
         require_positive=require_positive,
         min_amp_fraction=min_amp_fraction,
         window_method=window_method,
+        implicit_dt=result.implicit_dt,
     )
     return replace(
         result,
@@ -684,4 +706,6 @@ def refit_runtime_linear_trajectory(
         omega_stderr=fit.omega_stderr,
         fit_r2=fit.fit_r2,
         fit_settled=fit.fit_settled,
+        gamma_uncorrected=fit.gamma_uncorrected,
+        omega_uncorrected=fit.omega_uncorrected,
     )

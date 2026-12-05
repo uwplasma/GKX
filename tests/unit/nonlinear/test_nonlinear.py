@@ -174,8 +174,36 @@ def test_nonlinear_imex_state_gradient_matches_finite_difference(
     )
 
 
-def test_nonlinear_imex_parameter_gradient_rebuilds_operator() -> None:
-    """Implicit VJPs should include parameter dependence of the matrix operator."""
+@pytest.mark.parametrize(
+    ("name", "used"),
+    [(None, "diag"), ("auto", "diag"), (" Auto ", "diag"), ("pas", "pas")],
+)
+def test_nonlinear_imex_unset_and_auto_preconditioner_are_diagonal(name, used) -> None:
+    """Nonlinear IMEX keeps the diagonal for unset and ``auto`` in any case and
+    padding, as the linear resolver reads it (the Hermite line measured slower
+    there); a named preconditioner passes through."""
+
+    seen = []
+
+    def build(*args):
+        seen.append(args[-1])
+        return jnp.zeros(1), (1,), 1, 0.1, None, None, False
+
+    build_nonlinear_imex_operator(
+        None,
+        None,
+        None,
+        0.1,
+        implicit_preconditioner=name,
+        build_implicit_operator_fn=build,
+    )
+    assert seen == [used]
+
+
+@pytest.mark.parametrize("preconditioner", ["damping", "hermite-line"])
+def test_nonlinear_imex_parameter_gradient_rebuilds_operator(preconditioner) -> None:
+    """Implicit VJPs should include parameter dependence of the matrix operator,
+    whichever preconditioner (the factored Hermite line included) the solve uses."""
 
     grid_cfg = GridConfig(Nx=2, Ny=2, Nz=4, Lx=6.0, Ly=6.0)
     cfg = CycloneBaseCase(grid=grid_cfg)
@@ -196,7 +224,7 @@ def test_nonlinear_imex_parameter_gradient_rebuilds_operator() -> None:
             params,
             dt=0.05,
             terms=terms,
-            implicit_preconditioner="damping",
+            implicit_preconditioner=preconditioner,
         )
         final_state, _fields = integrate_nonlinear_imex_cached(
             initial_state,
@@ -3890,8 +3918,26 @@ def _ke_dense(op, shape, dtype):
     return np.asarray(jax.lax.map(op, eye)).reshape(n, n).T
 
 
-def test_measured_streaming_frequency_is_the_operator_spectral_radius():
+@pytest.mark.parametrize("on_host", [True, False])
+def test_measured_streaming_frequency_is_the_operator_spectral_radius(
+    monkeypatch, on_host
+):
+    """The radius matches a dense eigensolve with the Krylov basis in host memory
+    (a CPU backend reports no free memory) or on the device. In host memory each
+    operator call sees no more state-sized device arrays than the first one."""
+    import gkx.operators.nonlinear.policies as policies
+
+    assert policies._krylov_basis_module(1) is np
     _, params, cache, shape = _tiny_kinetic_electron_box()
+    held, apply = [], policies._streaming_operator
+
+    def counting(G, **kw):
+        held.append(sum(a.shape == G.shape for a in jax.live_arrays()))
+        return apply(G, **kw)
+
+    xp = np if on_host else jnp
+    monkeypatch.setattr(policies, "_krylov_basis_module", lambda _nbytes: xp)
+    monkeypatch.setattr(policies, "_streaming_operator", counting)
     terms = TermConfig(
         **dict.fromkeys(
             "mirror curvature gradb diamagnetic collisions hypercollisions".split(), 0.0
@@ -3907,6 +3953,7 @@ def test_measured_streaming_frequency_is_the_operator_spectral_radius():
     measured = measured_streaming_frequency(params, cache, nl=KE_NL, nm=KE_NM)
     assert measured > 0.0
     np.testing.assert_allclose(measured, radius, rtol=1e-3)
+    assert len(held) == 30 and (max(held) == held[0]) == on_host
 
 
 def test_measured_streaming_frequency_skips_adiabatic_like_decks():
