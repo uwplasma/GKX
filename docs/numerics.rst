@@ -23,8 +23,9 @@ JAX execution model
 Implicit time steps and shift-invert inner solves use ``solvax.gmres``
 (right-preconditioned FGMRES); nonlinear IMEX reverse mode wraps it in
 ``solvax.linear_solve``, whose implicit-function VJP solves the transposed
-system instead of differentiating the iterations. The Hermite line solve uses
-``solvax.tridiagonal_solve``. ``solvax.chunked_jacfwd`` bounds memory for
+system instead of differentiating the iterations. On CPU the Hermite line
+solve factors its lines once with ``solvax.tridiagonal_factor``.
+``solvax.chunked_jacfwd`` bounds memory for
 geometry Jacobians; chunking changes batching, not the columns. Generic
 algebra lives in SOLVAX (the floor is declared once, in ``pyproject.toml``);
 state layout, linked-boundary assembly, preconditioner coefficients, branch
@@ -290,7 +291,10 @@ load-independent measurement (:ref:`q28-defaults`):
   gate (1e-9 against 1.19e-4) at about 17% more memory.
 - Step: a deck that sets ``[time] dt`` keeps ``rk2`` at that step; a deck
   without ``dt`` gets ``rk4`` with the CFL controller. Fixed-step linear paths
-  warn when ``dt`` exceeds the CFL estimate.
+  warn when ``dt`` exceeds the CFL estimate and refuse a step over 1.5 times
+  it. ``implicit`` (backward Euler) has no step limit; without ``dt`` it takes
+  the largest step at which GMRES converges (:doc:`solvers`), and its fitted
+  rate is mapped back to the eigenvalue of :math:`L` (below).
 - Resolution: ``(Nl, Nm) = (12, 24)`` linear, ``(4, 8)`` nonlinear, a
   starting point and not a convergence statement.
 - Nonlinear horizon: diagnosed runs stop at saturation, with ``t_max`` as
@@ -299,6 +303,58 @@ load-independent measurement (:ref:`q28-defaults`):
   enabled as terms with per-species ``nu = 0``; the persistent compilation
   cache on, so a second run skips compilation; the CPU FFT thread pool stays
   on (single-threaded measured 8--10% slower).
+
+Backward Euler multiplies an eigenmode of :math:`L` (eigenvalue
+:math:`\lambda = \gamma - i\omega`) by :math:`z = 1/(1 - \Delta t\,\lambda)`
+per step, and a time fit returns :math:`\lambda_\mathrm{fit}` with
+:math:`z = e^{\Delta t\,\lambda_\mathrm{fit}}`. An ``implicit`` run therefore
+reports
+
+.. math::
+
+   \lambda = \frac{1 - e^{-\Delta t\,\lambda_\mathrm{fit}}}{\Delta t},
+
+exact for each eigenmode (derived here), and only for one: on a fit that has
+not settled to one mode the map can move the rate further from the eigenvalue
+than the raw fit (Cyclone at :math:`k_y = 0.05`, 1.2 e-folds over the run:
++3.6% against +0.1%), so such a run warns. Its derivative
+:math:`e^{-\Delta t\,\lambda_\mathrm{fit}}` carries the fit's standard errors
+over to first order (the fit regresses log amplitude and phase separately, so
+their errors are uncorrelated), and the fit itself stays in the outputs
+(:doc:`outputs`). The fit knows the phase per sample only modulo :math:`2\pi`.
+Where :math:`\mathrm{Re}(1 - \Delta t\,\lambda) > 0` (every damped mode, and
+growth with :math:`\Delta t\,\gamma < 1`) a step advances the phase by less than
+:math:`\pi/2`, so with :math:`s` steps per sample the branch is unique when the
+fitted advance is at most :math:`\pi(2 - s/2)`: always for :math:`s \le 2` (at
+:math:`s = 1` the map has period :math:`2\pi/\Delta t` in :math:`\omega` and needs
+no branch), up to :math:`\pi/2` at :math:`s = 3`, never for :math:`s \ge 4`. A fit
+outside that is refused, as is one whose exponential overflows. The runtime
+samples an implicit run at least every second step (``t_max`` rounded up to
+whole samples), so its fits never meet that refusal. ``imex``/``imex2`` are not backward Euler on
+:math:`L` (only the diagonal damping is implicit, the rest explicit at the CFL
+step) and their split operators do not commute, so no per-mode map exists; their
+fit is reported as measured, as are the explicit and nonlinear IMEX methods'.
+Backward Euler also ranks
+modes by :math:`\ln|z|/\Delta t = \gamma + \Delta t\,(\gamma^2 - \omega^2)/2
++ O(\Delta t^2)`: a less oscillatory mode whose growth rate is within that shift
+of the leading one can lead the trajectory instead, and the map then returns
+that mode's eigenvalue exactly. A growing mode still grows in the trace only
+while :math:`|1 - \Delta t\,\lambda| < 1`, i.e. :math:`\Delta t < 2\gamma/|\lambda|^2`
+(2.3 for Cyclone at :math:`k_y = 0.3`).
+
+A time-centred step (stella's :math:`u_t = 0`, Barnes, Parra & Landreman, J.
+Comput. Phys. 391, 365 (2019), Sec. 5.3, Eqs. 41--43; GS2's ``fexpr = 0.5``) is
+second order, with :math:`z = (1 + \Delta t\lambda/2)/(1 - \Delta t\lambda/2)`:
+its uncorrected Cyclone rate is 0.2% low at 40 times the explicit step, where
+backward Euler is 12% low. With the map, backward Euler is exact per mode at no
+extra operator application, while the centred step keeps :math:`|z| = 1` on the
+stiff streaming modes that backward Euler damps by :math:`1/|1 - \Delta
+t\,\lambda|`. Backward Euler stays the scheme here, but the question is open:
+the :math:`\theta`-scheme has the exact map
+:math:`\lambda = (z - 1)/(\Delta t\,(1 - \theta + \theta z))` at the same cost, and
+slightly off-centre (:math:`\theta = 0.51`) it damps the stiff streaming modes
+over a fit window while shrinking the :math:`O(\Delta t)` ranking shift above by
+about two orders.
 
 .. _q28-defaults:
 
@@ -502,6 +558,17 @@ once ``gamma_E`` exceeds roughly a third of the linear growth rate, a run from
 noise may not ignite within ``t_max``: the Floquet modes are linearly stable and
 the turbulence is sustained only nonlinearly. Start from a saturated unsheared
 state instead (restart a ``gamma_E = 0`` run).
+
+.. figure:: _static/flow_shear.png
+   :alt: Cyclone ion heat flux against constant shearing rate for GKX and GX at
+         nx = 192 and 64, and against the peak shear of a four-period zonal flow
+         for two seeds
+   :width: 100%
+
+   On Cyclone at ``nx = 192`` the heat flux falls to 7% of its unsheared value
+   at :math:`\gamma_E = 0.2\,v_t/a`, against 6% in GX; a four-period imposed
+   zonal flow (below) of peak shear 0.2 halves it
+   (``docs/figures/flow_shear.py``).
 
 Imposed zonal flow
 ------------------
@@ -803,12 +870,37 @@ also when a linear run keeps only a subset of ``ky`` rows.
 Linear solver options
 ---------------------
 
-- Batched ``ky`` scans: ``ky_batch>1`` integrates several ``ky`` at once;
-  ``fixed_batch_shape=True`` pads the last batch to avoid recompiling.
-- Implicit preconditioners (``implicit_preconditioner``): ``"auto"``/
+- Combined ``ky`` scans: ``gkx.runtime.run_runtime_scan(..., batch_ky=True)``
+  (CLI ``--batch-ky``, or ``[parallel] strategy = "combined_ky"``) integrates
+  every ``ky`` of a time-integration scan as one state in one compiled pass.
+- Implicit preconditioners (``implicit_preconditioner``): ``"auto"``,
   ``"diag"``/``"physics"``/``"block"``, ``"damping"``, ``"pas"``,
   ``"pas-coarse"``, ``"hermite-line"``, ``"hermite-line-coarse"``,
-  ``"identity"``.
+  ``"identity"``. The diagonal inverts collisions and the *z*-local drift;
+  ``"hermite-line"`` inverts streaming exactly but the rest of the diagonal
+  (drift, collisions) only through its mean along the line, the whole chain on
+  a linked boundary. ``"auto"`` is a heuristic: it takes the line when
+  :math:`\max v_{th} |k_\parallel| \lambda_{N_m} > \max |D - \langle D \rangle|`,
+  with :math:`D` the diagonal, :math:`\langle D\rangle` the mean the line uses
+  and :math:`\lambda_{N_m}` the largest root of the Hermite polynomial
+  :math:`He_{N_m}` (the spectral radius of the streaming ladder; 12.7 at
+  :math:`N_m` = 48), and the diagonal otherwise. Both sides scale with ``dt``,
+  so the choice does not depend on it, although the faster preconditioner can:
+  on the stellarator deck at production resolution the diagonal is 4% faster
+  on an A100 and 1.2-1.3x faster on CPU at dt 0.05, the line 4-5x faster at dt
+  0.5. Kinetic electrons and the mirror cell get the line, ion-scale tokamak
+  runs on a sheared ballooning line the diagonal, where the averaged drift
+  stalls the line at large ``dt``. The maximum over species decides, so with
+  kinetic electrons the ions take the line too; giving each species its own
+  choice measured no faster. Nonlinear IMEX takes the diagonal for unset and
+  ``"auto"``: on the kinetic-electron deck the line needed 2.5x the GMRES
+  iterations at dt 0.001 and did not converge at dt 0.002, where the diagonal
+  did. On CPU the line's Hermite systems are factored once per build and
+  applied by sequential sweeps (1.2-1.8x faster than an unfactored sweep); on
+  GPU one batched ``lax.linalg.tridiagonal_solve`` (cuSPARSE ``gtsv2``)
+  replaces the sweep's :math:`2 N_m` sequential kernels: 26-91 µs for 1.5k-6k
+  lines of :math:`N_m` = 32-128 on an A100, where a whole sequential apply
+  took 300-1750 µs.
 - Shift-invert preconditioners (``KrylovConfig.shift_preconditioner``):
   ``"damping"``; ``"hermite-line"`` (FFT in :math:`z` plus a tridiagonal
   Hermite solve of the diagonal-plus-streaming symbol, :math:`O(n)`);

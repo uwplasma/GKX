@@ -684,8 +684,13 @@ def make_explicit_diagnostic_step(
     time_horizon: float | None = None,
     collision_interval: int = 1,
     collision_dt_cap: float | None = None,
+    step_limit: Any = None,
 ) -> DiagnosticStepFn:
-    """Build one explicit diagnostic scan step with injected runtime seams."""
+    """Build one explicit diagnostic scan step with injected runtime seams.
+
+    With a horizon, steps at or past the traced ``step_limit`` keep the carry,
+    so a shorter chunk runs a longer chunk's compiled scan.
+    """
 
     def step(
         carry: tuple[Any, Any, Any, Any, Any, Any],
@@ -751,8 +756,11 @@ def make_explicit_diagnostic_step(
         remaining = jnp.maximum(
             jnp.asarray(time_horizon, dtype=t_prev.dtype) - t_prev, 0.0
         )
+        active = remaining > 0.0
+        if step_limit is not None:
+            active = active & (idx < step_limit)
         return jax.lax.cond(
-            remaining > 0.0,
+            active,
             advance,
             lambda _remaining: (carry, (diag_prev, t_prev, jnp.zeros_like(dt_prev))),
             remaining,
