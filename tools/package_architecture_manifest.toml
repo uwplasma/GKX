@@ -363,7 +363,8 @@ recursive = true
 # 72695 -> 72880: geometry/gvec_state.py reads GVEC states; the gvec-package converter and the last reader-import branch are removed.
 # 72706 -> 72891: merge of feat/desc-native-reader (main #604) with the GVEC state reader.
 # 72953 -> 73138: merge of feat/desc-native-reader (main #618) with the GVEC reader.
-baseline = 73267
+# 73267 -> 73270: Boltzmann-ion switch of the ETG deck, measured after merging main.
+baseline = 73270
 target = 45000
 
 [[line_budget_policy.counts]]
@@ -465,7 +466,8 @@ recursive = true
 # 66253 -> 66364: merge of feat/desc-native-reader (the DESC sign test) with the GVEC reader tests, and B -> -B and NFP -> 1 through the GVEC reader at alpha = 0.4.
 # 66481 -> 66592: merge of feat/desc-native-reader (main #604) with the GVEC reader tests.
 # 66576 -> 66687: merge of feat/desc-native-reader (main #618) with the GVEC reader.
-baseline = 66739
+# 66739 -> 66740: the Boltzmann-ion deck contract test, measured after merging main.
+baseline = 66740
 target = 35000
 
 [[line_budget_policy.counts]]
