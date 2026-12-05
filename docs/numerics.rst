@@ -836,6 +836,19 @@ Linear solver options
   replaces the sweep's :math:`2 N_m` sequential kernels: 26-91 µs for 1.5k-6k
   lines of :math:`N_m` = 32-128 on an A100, where a whole sequential apply
   took 300-1750 µs.
+- ``"pr3-cm"`` in the implicit step is :math:`-\tfrac{1}{dt}` times the
+  shift-invert ``pr3-cm`` at :math:`\sigma = 1/dt` (below): the line and the
+  exact *z*-local block, so it inverts streaming and the *z*-dependent drift
+  together. It costs PR3_APPLY operator applies per GMRES iteration and cuts
+  the iterations 1.3-17x against the better of the line and the diagonal,
+  including the large steps where neither converges (Cyclone at dt 0.5,
+  collisional and mirror decks). ``"auto"`` takes it where the line or
+  diagonal it would otherwise pick leaves out a dt-scaled stiffness above 2
+  (the drift spread the line averages, or the streaming the diagonal omits)
+  and the grid has one :math:`k_x` (no zonal rows to couple *z*); at smaller
+  steps the cheap pick is faster. It does not converge on the electromagnetic
+  production deck (KBM, :math:`\beta` = 0.015, two species) at dt 0.05 or
+  above, nor does anything else.
 - Shift-invert preconditioners (``KrylovConfig.shift_preconditioner``):
   ``"damping"``; ``"hermite-line"`` (FFT in :math:`z` plus a tridiagonal
   Hermite solve of the diagonal-plus-streaming symbol, :math:`O(n)`);
@@ -881,6 +894,21 @@ inverse. The setup is one jitted function on the device (see "Setup cost"
 below); a build that can see its inputs checks the block model against the
 operator and refuses a non-*z*-local one (zonal rows under adiabatic
 electrons fail it).
+
+Setup cost. The blocks come from ``3 Nm`` probes of the field-free *z*-local
+operator (``Nl Nm`` for dense blocks), batched in one ``lax.map``; the field
+part from one response and one transposed field solve; the factorization from
+``s1 = sigma/2 - alpha``, the only shift-dependent piece. The factors carry
+``stop_gradient``, so differentiating a preconditioned solve never
+differentiates them. At production size (Cyclone, :math:`(N_l, N_m, N_z)` =
+(16, 48, 96)) the setup is SETUP_A100 on an A100 including compilation and
+SETUP_AGAIN once compiled (a new ``dt`` reuses the compiled setup), against
+32 s for the former host build on the EPYC host (15.6 s of it a batched SVD
+that only checked the field part was rank one, 6.5 s of operator probes, 4 s
+of power iteration) and 123 s for the two-species electromagnetic deck. The
+block-Thomas substitution runs as ``lax.scan`` on CPU and unrolled on GPU,
+where the scan is launch bound (3.4-4.1x slower on an A100; unrolled is 3.4x
+slower on CPU).
 
 Automatic solver and fit-signal selection
 -----------------------------------------

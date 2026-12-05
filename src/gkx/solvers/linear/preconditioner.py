@@ -64,7 +64,11 @@ import jax.numpy as jnp
 import numpy as np
 
 from gkx.operators.linear.cache_model import LinearCache
-from gkx.operators.linear.params import LinearParams
+from gkx.operators.linear.params import (
+    LinearParams,
+    LinearTerms,
+    linear_terms_to_term_config,
+)
 from gkx.terms.assembly import (
     assemble_rhs_cached,
     assemble_rhs_cached_with_fields,
@@ -81,6 +85,7 @@ __all__ = [
     "build_pr3_factors",
     "pr3_factor_bytes",
     "pr3_implicit_preconditioner",
+    "pr3_or",
 ]
 
 # Accepted spellings of this preconditioner, kept next to the implementation so
@@ -596,13 +601,15 @@ def _block_solver(
 
     if factors.tr is None:
         return lambda rows: jnp.einsum("bij,bj->bi", factors.blocks, rows)
+    tr, cap, f = factors.tr, factors.cap, factors.f
+    assert cap is not None and f is not None
 
     def solve(rows: jnp.ndarray) -> jnp.ndarray:
         y = _thomas_solve(factors.blocks, rows.reshape(-1, nl, nm, 1)).reshape(
             rows.shape
         )
-        weights = factors.cap @ (factors.f @ y[..., None])  # (nblocks, r, 1)
-        return y - (factors.tr @ weights)[..., 0]
+        weights = cap @ (f @ y[..., None])  # (nblocks, r, 1)
+        return y - (tr @ weights)[..., 0]
 
     return solve
 
@@ -650,13 +657,52 @@ def pr3_implicit_preconditioner(
     G: jnp.ndarray,
     cache: LinearCache,
     params: LinearParams,
-    term_cfg: TermConfig,
+    term_cfg: TermConfig | LinearTerms,
     dt: jax.Array,
 ) -> Callable[[jnp.ndarray], jnp.ndarray]:
     """``-(1/dt) pr3(sigma = 1/dt)`` ~ ``(I - dt A)^-1`` for the implicit step."""
 
+    tc = term_cfg
+    tc = tc if isinstance(tc, TermConfig) else linear_terms_to_term_config(tc)
     sigma = jax.lax.stop_gradient(1.0 / jnp.asarray(dt, G.dtype))
-    G, cache, params, term_cfg = _frozen((G, cache, params, term_cfg))
-    factors, _meta = build_pr3_factors(G, cache, params, term_cfg, sigma)
-    apply = build_pr3_apply(G, cache, params, term_cfg, factors)
+    G, cache, params = _frozen((G, cache, params))
+    factors, _meta = build_pr3_factors(G, cache, params, tc, sigma)
+    apply = build_pr3_apply(G, cache, params, tc, factors)
     return lambda x_flat: (-sigma * apply(x_flat)).astype(x_flat.dtype)
+
+
+# ``auto`` takes pr3-cm where the line or diagonal it would pick leaves out a
+# dt-scaled stiffness above this (measured on examples 01, 02, 05-07, 15).
+AUTO_PR3_LEFT_OUT: float = 2.0
+
+
+def pr3_or(
+    cheap: Callable[[jnp.ndarray], jnp.ndarray],
+    left_out: jax.Array,
+    G: jnp.ndarray,
+    cache: LinearCache,
+    params: LinearParams,
+    term_cfg: TermConfig | LinearTerms,
+    dt: jax.Array,
+) -> Callable[[jnp.ndarray], jnp.ndarray]:
+    """``auto``: pr3-cm when ``left_out > AUTO_PR3_LEFT_OUT``, ``cheap`` otherwise.
+
+    pr3-cm needs one ``kx`` (zonal rows couple z) and factors under the memory
+    limit; a traced ``left_out`` builds both and picks with ``lax.cond``.
+    """
+
+    take = left_out > AUTO_PR3_LEFT_OUT
+    concrete = not isinstance(take, jax.core.Tracer)
+    if (
+        G.shape[-2] != 1
+        or pr3_factor_bytes(G.shape, G.dtype, dense=False) > PR3_MAX_FACTOR_BYTES
+        or (concrete and not bool(take))
+    ):
+        return cheap
+    try:
+        pr3 = pr3_implicit_preconditioner(G, cache, params, term_cfg, dt)
+    except ValueError:  # not z-local after all
+        return cheap
+    if concrete:
+        return pr3
+    return lambda x_flat: jax.lax.cond(take, pr3, cheap, x_flat)

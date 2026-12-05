@@ -40,6 +40,7 @@ from gkx.operators.linear.streaming import _scatter_unique_linked_modes
 from gkx.solvers.linear.preconditioner import (
     PR3_PRECOND_NAMES,
     pr3_implicit_preconditioner,
+    pr3_or,
 )
 from gkx.terms.assembly import assemble_rhs_cached_with_fields, compute_fields_cached
 from gkx.terms.config import FieldState, TermConfig
@@ -397,20 +398,6 @@ def _streaming_line_solver(
     )
 
 
-# ``auto`` takes pr3-cm where the line or diagonal it would pick leaves out a
-# dt-scaled stiffness above this (measured on examples 01, 02, 05-07, 15).
-_AUTO_PR3_LEFT_OUT = 2.0
-
-
-def _auto_pr3_eligible(state: _ImplicitState) -> bool:
-    """One kx (no zonal rows to couple z) and factors under the memory limit."""
-
-    from gkx.solvers.linear.preconditioner import PR3_MAX_FACTOR_BYTES, pr3_factor_bytes
-
-    dense_bytes = pr3_factor_bytes(state.shape, state.state_dtype, dense=False)
-    return state.shape[4] == 1 and dense_bytes <= PR3_MAX_FACTOR_BYTES
-
-
 def _hermite_line_solver(
     *,
     cache: LinearCache,
@@ -605,7 +592,7 @@ def _build_implicit_preconditioner_callable(
     if canonical == "auto":
         # The line when the streaming it inverts outweighs the z-variation of
         # the diagonal it averages away, the diagonal otherwise; pr3-cm when
-        # that pick leaves out more than unit dt-scaled stiffness.
+        # that pick leaves out too much (pr3_or).
         solver, wins, left_out = _hermite_line_solver(
             cache=cache, params=params, state=state, data=data
         )
@@ -621,23 +608,9 @@ def _build_implicit_preconditioner_callable(
                 x_flat,
             )
 
-        take = left_out > _AUTO_PR3_LEFT_OUT
-        concrete = not isinstance(take, jax.core.Tracer)
-        if not _auto_pr3_eligible(state) or (concrete and not bool(take)):
-            return cheap
-        try:
-            pr3 = pr3_implicit_preconditioner(
-                state.G,
-                cache,
-                params,
-                linear_terms_to_term_config(state.terms),
-                state.dt_val,
-            )
-        except ValueError:  # not z-local
-            return cheap
-        if concrete:
-            return pr3
-        return lambda x_flat: jax.lax.cond(take, pr3, cheap, x_flat)
+        return pr3_or(
+            cheap, left_out, state.G, cache, params, state.terms, state.dt_val
+        )
     if canonical == "full":
         return lambda x_flat: _apply_factor_preconditioner(
             x_flat, state=state, factor=data.precond_full
@@ -666,13 +639,8 @@ def _build_implicit_preconditioner_callable(
     if canonical == "identity":
         return lambda x_flat: x_flat
     if canonical == "pr3_cm":
-        return pr3_implicit_preconditioner(
-            state.G,
-            cache,
-            params,
-            linear_terms_to_term_config(state.terms),
-            state.dt_val,
-        )
+        G, terms = state.G, state.terms
+        return pr3_implicit_preconditioner(G, cache, params, terms, state.dt_val)
     raise ValueError(f"Unknown canonical implicit_preconditioner '{canonical}'")
 
 

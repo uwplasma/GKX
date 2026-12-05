@@ -1780,6 +1780,28 @@ def test_implicit_pr3_cuts_gmres_iterations_and_keeps_the_solution(
         assert not bool(slow.converged)
 
 
+def test_implicit_auto_takes_pr3_where_the_cheap_pick_leaves_out_too_much(
+    cyclone_world,
+):
+    """``auto`` is the diagonal (or line) while what that pick leaves out,
+    dt-scaled, is below 2, and pr3-cm above; with ``dt`` traced the same
+    choice is made per step by ``lax.cond``."""
+
+    _grid, _geom, params, G0, cache, b = _pr3_line(cyclone_world, "linked", 1)
+    x = b.reshape(-1)
+
+    def apply(dt, prec):
+        op = _build_implicit_operator(G0, cache, params, dt, LinearTerms(), prec)
+        return op[4](x)
+
+    traced = jax.jit(lambda dt: apply(dt, "auto"))
+    for dt, expected in ((0.01, "diag"), (1.0, "pr3-cm")):
+        want = apply(dt, expected)
+        scale = 50 * jnp.finfo(G0.dtype).eps * jnp.max(jnp.abs(want))
+        for got in (apply(dt, "auto"), traced(dt)):
+            np.testing.assert_allclose(np.asarray(got), np.asarray(want), atol=scale)
+
+
 def test_implicit_pr3_run_jvp_matches_finite_differences(cyclone_world):
     """The tangent of a ``pr3-cm`` implicit run matches a centred difference
     and the tangent of the diagonal-preconditioned run: the factors carry
