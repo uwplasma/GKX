@@ -2349,6 +2349,46 @@ def test_cli_split_restart_equals_uninterrupted_run(tmp_path: Path, x64: bool) -
     assert g[0].dtype == (np.float64 if x64 else np.float32)
 
 
+def test_cli_split_restart_appends_the_uninterrupted_history(tmp_path: Path) -> None:
+    """The history a restarted run appends to ``*.out.nc`` is the 200-step run's.
+
+    Every time-resolved diagnostic, totals and ``k_y``/``k_x`` spectra alike, of a
+    fixed-step run split 100 + 100 equals the uninterrupted run's rows. The
+    appended leg's ``k_y > 0`` rows of Phi2, Wg, Wphi and TurbulentHeating, and
+    Phi2_t, used to be twice the uninterrupted values.
+    """
+
+    from netCDF4 import Dataset
+
+    deck = tmp_path / "case.toml"
+    deck.write_text(
+        (REPO_ROOT / "examples/03_nonlinear_tokamak/case.toml").read_text()
+        + "save_for_restart = true\nrestart_if_exists = true\n"
+    )
+    _restart_cli(deck, tmp_path / "one" / "run.out.nc", 200, x64=True)
+    for _ in range(2):
+        _restart_cli(deck, tmp_path / "two" / "run.out.nc", 100, x64=True)
+    with (
+        Dataset(tmp_path / "one" / "run.out.nc") as one,
+        Dataset(tmp_path / "two" / "run.out.nc") as two,
+    ):
+        # The first leg also records its end, t = 5: compare at the shared times.
+        t_one, t_two = one["Grids"]["time"][:], two["Grids"]["time"][:]
+        rows = np.flatnonzero(np.isin(np.round(t_two, 9), np.round(t_one, 9)))
+        assert rows.size == t_one.size
+        ref, got = one["Diagnostics"].variables, two["Diagnostics"].variables
+        assert sorted(got) == sorted(ref)
+        for name in ref:
+            want = np.asarray(ref[name][:])
+            np.testing.assert_allclose(
+                np.asarray(got[name][:])[rows],
+                want,
+                rtol=1e-6,
+                atol=1e-6 * np.abs(want).max(),
+                err_msg=name,
+            )
+
+
 def test_cli_split_adaptive_restart_equals_uninterrupted_run(tmp_path: Path) -> None:
     """An adaptive rk4-pi run split 20 + 20 through the restart file is the 40-step run.
 
