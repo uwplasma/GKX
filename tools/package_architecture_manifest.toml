@@ -350,7 +350,8 @@ recursive = true
 # 72570 -> 72574: a process scan worker prints its own ky lines.
 # 72574 -> 72577: state_sharding with diagnostics is refused.
 # 72008 -> 72038: mirror coefficient from the streaming derivative; Nyquist projection before the B^(1/2) factor.
-baseline = 72607
+# 72607 -> 72644: backward-Euler map, probed implicit step and two-step implicit sampling (merge of main).
+baseline = 72644
 target = 45000
 
 [[line_budget_policy.counts]]
@@ -424,8 +425,9 @@ recursive = true
 # 65576 -> 65610: merge of main (#606) with the implicit step-limit and GMRES-start tests.
 # 65610 -> 65661: implicit start on neutral modes and across its switch; nonlinear IMEX shares that start.
 # 65661 -> 65656: re-measured after merging main (#611) and the review fixes.
-# 65807 -> 65889: backward-Euler inversion on a scalar ODE and a rotation, its phase-branch rule by steps per sample; implicit Cyclone run, scan and files (merge of main).
-baseline = 65889
+# 65576 -> 65652: concurrent geometry loads and Miller/VMEC eik writers (threads, processes), the memory check across processes and with no device, the closure coefficient across M = 344.
+# 65883 -> 65978: backward-Euler inversion on a scalar ODE and a rotation, its phase-branch rule by steps per sample, two-step sampling; implicit Cyclone run, scan and files (merge of main).
+baseline = 65978
 target = 35000
 
 [[line_budget_policy.counts]]
