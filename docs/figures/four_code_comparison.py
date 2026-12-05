@@ -135,7 +135,7 @@ def linear_figure(d: dict) -> plt.Figure:
 
 
 def _fmt_time(s: float) -> str:
-    if s < 100:
+    if s < 600:
         return f"{s:.1f} s" if s < 10 else f"{s:.0f} s"
     if s < 5400:
         return f"{s / 60:.0f} min"
@@ -152,7 +152,7 @@ def _bars(ax, rows, xlim, ticks, note_fn):
         y = len(rows) - 1 - k
         c = r["code"]
         done = r.get("measured_s", r["t"])
-        ax.barh(y, done, left=xlim[0], height=0.62, color=COLOR[c], zorder=3)
+        ax.barh(y, done - xlim[0], left=xlim[0], height=0.62, color=COLOR[c], zorder=3)
         if r["t"] > done * 1.02:  # extrapolated part
             ax.barh(
                 y,
@@ -167,7 +167,7 @@ def _bars(ax, rows, xlim, ticks, note_fn):
             )
         top, sub = note_fn(r)
         ax.text(
-            r["t"] * 1.3,
+            r["t"] * 1.4,
             y + 0.13,
             top,
             va="center",
@@ -177,7 +177,7 @@ def _bars(ax, rows, xlim, ticks, note_fn):
             color="#111111",
         )
         ax.text(
-            r["t"] * 1.3,
+            r["t"] * 1.4,
             y - 0.21,
             sub,
             va="center",
@@ -234,15 +234,24 @@ def speed_figure(d: dict) -> plt.Figure:
         if r.get("cores"):
             return (
                 "~" + _fmt_time(r["t"]),
-                f"{r['core_hours']:,.0f} core-h; run to $t$ = {r['t_reached']:.0f}",
+                f"{r['core_hours']:,.0f} core-h, {r['s_per_step']:.2f} s/step",
             )
-        return _fmt_time(r["t"]), f"$Q_i$ = {r['Q']:.1f} $\\pm$ {r['sem']:.1f}"
+        return (
+            _fmt_time(r["t"]),
+            f"$Q_i$ = {r['Q']:.1f} $\\pm$ {r['sem']:.1f}"
+            + (
+                f", {_fmt_time(r['t_compile'])} with compile"
+                if r.get("t_compile")
+                else ""
+            ),
+        )
 
     _bars(
         axs[1],
         nl,
-        (60.0, 3.0e6),
+        (10.0, 3.0e6),
         [
+            (10, "10 s"),
             (60, "1 min"),
             (600, "10 min"),
             (3600, "1 h"),
