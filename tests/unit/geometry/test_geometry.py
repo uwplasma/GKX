@@ -875,6 +875,41 @@ def test_miller_collocation_preserves_signed_shift_derivative() -> None:
     assert d_rgeom_drho == pytest.approx(params.shift, rel=1.0e-6)
 
 
+def test_circular_miller_reduces_to_s_alpha_at_small_inverse_aspect_ratio(
+    tmp_path: Path,
+) -> None:
+    """Unshaped, unshifted Miller at epsilon -> 0 is the s-alpha model at alpha = 0.
+
+    With kappa = 1, delta = 0, no Shafranov shift and no pressure gradient, the
+    Miller metric and drifts reduce at leading order in epsilon to the circular
+    s-alpha forms gds2 = 1 + (s theta)^2, gds21 = -s^2 theta, gds22 = s^2 and
+    cvdrift = gbdrift = (cos theta + s theta sin theta)/R (Miller et al., Phys.
+    Plasmas 5, 973 (1998), Sec. III; Beer, Cowley and Hammett, Phys. Plasmas 2,
+    2687 (1995)). At epsilon = 1e-3 what remains is the O(epsilon) correction and
+    the derivative error of the theta grid (second order: 5.7e-3 at 48 points,
+    3.6e-4 at 192), so 2.5e-3 at 192 points catches a sign, a factor of two (the
+    eik file stores twice the drift) or a swapped coefficient.
+    """
+
+    eps, r0 = 1.0e-3, 3.0
+    request = SimpleNamespace(
+        **{**vars(_request()), "ntheta": 192, "rhoc": eps * r0, "R0": r0, "R_geo": r0}
+    )
+    miller = load_imported_geometry_netcdf(
+        generate_miller_eik_internal(
+            output_path=tmp_path / "miller.eiknc.nc", request=request
+        )
+    )
+    s_alpha = SAlphaGeometry(q=1.4, s_hat=0.8, epsilon=eps, R0=r0)
+    theta = miller.theta
+    for coeffs in ("metric_coeffs", "drift_coeffs"):
+        for got, want in zip(
+            getattr(miller, coeffs)(theta), getattr(s_alpha, coeffs)(theta)
+        ):
+            got, want = np.asarray(got), np.asarray(want)
+            assert np.max(np.abs(got - want)) <= 2.5e-3 * np.max(np.abs(want))
+
+
 def test_generate_miller_eik_internal_writes_netcdf(tmp_path: Path) -> None:
     out = generate_miller_eik_internal(
         output_path=tmp_path / "miller.eiknc.nc", request=_request()
