@@ -12,6 +12,7 @@ from gkx.benchmarking_shared import _midplane_index
 from gkx.config import RuntimeConfig
 from gkx.core_grid import build_spectral_grid, select_ky_grid
 from gkx.diagnostics.growth_rates import (
+    invert_backward_euler,
     fit_growth_rate,
     fit_growth_rate_auto,
     fit_growth_rate_auto_with_stats,
@@ -28,7 +29,12 @@ from gkx.geometry import apply_geometry_grid_defaults
 from gkx.parallel import independent_map
 from gkx.solvers.linear.integrators import integrate_linear_diagnostics
 from gkx.solvers.linear.krylov import KrylovConfig
-from gkx.workflows.linear import _normalize_linear_solver_name, run_runtime_linear
+from gkx.workflows.linear import (
+    _implicit_sampling,
+    _normalize_linear_solver_name,
+    implicit_scan_time_step,
+    run_runtime_linear,
+)
 from gkx.workflows.runtime.chunks import ProgressReporter
 from gkx.workflows.runtime.diagnostics import (
     _RuntimeLinearFitOptions,
@@ -182,6 +188,7 @@ class _BatchDiagnostics:
     phi_t: np.ndarray
     density_t: np.ndarray
     time: np.ndarray
+    implicit_dt: float | None = None  # backward-Euler step to invert the fit at
 
 
 @dataclass(frozen=True)
@@ -355,10 +362,13 @@ def _scan_result_from_worker_results(
 ) -> RuntimeLinearScanResult:
     gamma = np.zeros_like(ky_arr)
     omega = np.zeros_like(ky_arr)
+    raw = np.full((2, ky_arr.size), np.nan)
     ql_payloads: list[dict[str, Any]] = []
     for i, res in enumerate(results):
         gamma[i] = float(res.gamma)
         omega[i] = float(res.omega)
+        if getattr(res, "gamma_uncorrected", None) is not None:
+            raw[:, i] = res.gamma_uncorrected, res.omega_uncorrected
         if res.quasilinear is not None:
             ql_payloads.append(res.quasilinear)
     parallel_payload = parallel_plan.to_dict()
@@ -375,6 +385,9 @@ def _scan_result_from_worker_results(
         omega=omega,
         quasilinear=tuple(ql_payloads) if ql_payloads else None,
         parallel=parallel_payload,
+        implicit_dt=getattr(results[0], "implicit_dt", None) if results else None,
+        gamma_uncorrected=None if np.isnan(raw).all() else raw[0],
+        omega_uncorrected=None if np.isnan(raw).all() else raw[1],
         fit_r2=np.asarray([np.nan if v is None else float(v) for v in r2]),
         fit_settled=tuple(getattr(res, "fit_settled", None) for res in results),
     )
@@ -564,7 +577,7 @@ def _batch_time_config(
         tcfg = replace(tcfg, t_max=float(options.steps) * float(tcfg.dt))
     if options.sample_stride is not None:
         tcfg = replace(tcfg, sample_stride=int(options.sample_stride))
-    return tcfg
+    return _implicit_sampling(tcfg)
 
 
 def _run_batch_diagnostics(
@@ -604,7 +617,8 @@ def _run_batch_diagnostics(
         * float(tcfg.sample_stride)
         * (np.arange(phi_t_np.shape[0], dtype=float) + 1.0)
     )
-    return _BatchDiagnostics(phi_t=phi_t_np, density_t=dens_t_np, time=t_arr)
+    implicit_dt = float(tcfg.dt) if tcfg.method == "implicit" else None
+    return _BatchDiagnostics(phi_t_np, dens_t_np, t_arr, implicit_dt)
 
 
 def _auto_fit_scan_candidate(
@@ -711,6 +725,7 @@ def _fit_batch_scan_result(
 
     gamma = np.zeros_like(ky_arr, dtype=float)
     omega = np.zeros_like(ky_arr, dtype=float)
+    raw = np.zeros((2, ky_arr.size))
     fit_key = _fit_signal_key(options.fit_signal)
     for i, ky_idx in enumerate(setup.ky_indices):
         sel = ModeSelection(
@@ -722,13 +737,25 @@ def _fit_batch_scan_result(
             fit_key=fit_key,
             options=options,
         )
-        gamma[i], omega[i] = apply_diagnostic_normalization(
-            g_val,
-            o_val,
-            rho_star=float(np.asarray(setup.params.rho_star)),
-            diagnostic_norm=cfg.normalization.diagnostic_norm,
+        rho_star = float(np.asarray(setup.params.rho_star))
+        norm = cfg.normalization.diagnostic_norm
+        raw[:, i] = apply_diagnostic_normalization(
+            g_val, o_val, rho_star=rho_star, diagnostic_norm=norm
         )
-    return RuntimeLinearScanResult(ky=ky_arr, gamma=gamma, omega=omega)
+        if diagnostics.implicit_dt is not None:
+            spacing = float(diagnostics.time[1] - diagnostics.time[0])
+            g_val, o_val, _ = invert_backward_euler(
+                g_val, o_val, diagnostics.implicit_dt, spacing
+            )
+        gamma[i], omega[i] = apply_diagnostic_normalization(
+            g_val, o_val, rho_star=rho_star, diagnostic_norm=norm
+        )
+    implicit = diagnostics.implicit_dt is not None
+    return RuntimeLinearScanResult(
+        ky=ky_arr, gamma=gamma, omega=omega, implicit_dt=diagnostics.implicit_dt,
+        gamma_uncorrected=raw[0] if implicit else None,
+        omega_uncorrected=raw[1] if implicit else None,
+    )  # fmt: skip
 
 
 def run_runtime_scan(
@@ -808,6 +835,18 @@ def run_runtime_scan(
             options=options,
         )
 
+    if (
+        (options.method or cfg.time.method) == "implicit"
+        and options.dt is None
+        and options.steps is None
+        and not cfg.time.fixed_dt
+        and solver_key in {"auto", "time"}
+    ):  # one probed step for the whole scan, at its stiffest ky
+        dt_scan, stride = implicit_scan_time_step(
+            cfg, float(ky_arr[np.argmax(np.abs(ky_arr))]), Nl=Nl_use, Nm=Nm_use,
+            options=options,
+        )  # fmt: skip
+        options = replace(options, dt=dt_scan, sample_stride=stride)
     return _run_independent_ky_scan(
         cfg,
         ky_arr,

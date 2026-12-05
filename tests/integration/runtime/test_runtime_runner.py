@@ -1596,21 +1596,20 @@ def test_runtime_nonlinear_adaptive_dt(method, monkeypatch) -> None:
 
     import gkx.solvers.nonlinear.diagnostics as backend
 
-    prepare = backend._cached_explicit_diagnostics
+    prepare = backend.prepare_nonlinear_explicit_diagnostics
     calls = []
 
     def observe(*args, **kwargs):
-        prepared = prepare(*args, **kwargs)
-        calls.append(id(prepared))
-        return prepared
+        calls.append(kwargs)
+        return prepare(*args, **kwargs)
 
-    monkeypatch.setattr(backend, "_cached_explicit_diagnostics", observe)
+    monkeypatch.setattr(backend, "prepare_nonlinear_explicit_diagnostics", observe)
     cfg = replace(
         cfg,
         time=replace(cfg.time, t_max=0.3, dt=0.001, dt_max=0.001, run_to="t_max"),
     )
     res = run_runtime_nonlinear(cfg, ky_target=0.2, Nl=3, Nm=4)
-    assert len(calls) >= 3 and len(set(calls)) == 1
+    assert len(calls) == 1 and len(res.t) >= 300  # three chunks, one compiled scan
     assert np.all(np.diff(res.t) > 0)
     assert res.t[-1] == pytest.approx(0.3)
 
@@ -3958,15 +3957,67 @@ def test_runtime_linear_kinetic_electron_time_route_step_limits() -> None:
     assert np.isfinite(time.gamma)
     assert time.gamma == pytest.approx(krylov.gamma, rel=0.08)
     # Backward Euler is A-stable: dt = 0.026, 20x the measured streaming step 1.3e-3,
-    # is refused for rk2 and keeps (gamma, omega) to 0.33% and 1.6% for implicit,
-    # the shift 1/(1 - dt lambda) predicts (+0.27%, +1.5%).
+    # is refused for rk2. The raw fit is off by the shift 1/(1 - dt lambda) (+0.3%,
+    # +1.6%); inverting it, lambda = (1 - exp(-dt lambda_fit))/dt, leaves 0.12%, 0.16%.
     big = replace(cfg.time, dt=0.026, fixed_dt=True, sample_stride=1)
     with pytest.raises(ValueError, match="CFL-stable step 0.001757"):
         run_runtime_linear(replace(cfg, time=replace(big, method="rk2")), **kw)
-    big = replace(cfg, time=replace(big, method="implicit"))
-    implicit = run_runtime_linear(big, solver="time", **kw)
-    assert implicit.gamma == pytest.approx(time.gamma, rel=0.005)
-    assert implicit.omega == pytest.approx(time.omega, rel=0.02)
+    implicit = run_runtime_linear(
+        replace(cfg, time=replace(big, method="implicit")), **kw
+    )
+    # Without dt, implicit doubles the CFL step while GMRES converges: 16x here.
+    auto = run_runtime_linear(
+        replace(cfg, time=replace(cfg.time, method="implicit")), **kw
+    )
+    assert auto.implicit_dt > 10 * 1.3e-3
+    for run in (implicit, auto):
+        assert run.gamma == pytest.approx(time.gamma, rel=3e-3)
+        assert run.omega == pytest.approx(time.omega, rel=3e-3)
+
+
+def test_implicit_runs_sample_at_most_every_second_step() -> None:
+    """Two steps a sample keep the backward-Euler phase branch unique; a stride of
+    10 becomes 2 with t_max rounded up to whole samples, other methods keep it."""
+
+    from gkx.workflows.linear import _implicit_sampling
+
+    deck = TimeConfig(t_max=1.1, dt=0.1, sample_stride=10, method="implicit")
+    dense = _implicit_sampling(deck)
+    assert dense.sample_stride == 2 and dense.t_max == pytest.approx(1.2)
+    assert _implicit_sampling(replace(deck, sample_stride=2)).t_max == 1.1
+    assert _implicit_sampling(replace(deck, method="rk4")).sample_stride == 10
+
+
+def test_implicit_cyclone_rate_is_the_inverted_fit_in_runs_scans_and_files(
+    tmp_path: Path,
+) -> None:
+    """Cyclone ITG at 40x its explicit step: backward Euler shifts the fit by
+    1/(1 - dt lambda) (gamma -12%, numerics.rst); the reported rate is the
+    inverted fit, within 0.3% of rk4, and the raw fit stays in the outputs. A
+    scan without dt probes one step and inverts each point."""
+
+    from gkx.artifacts.io import write_runtime_linear_scan_artifacts
+    from gkx.workflows.runtime.orchestration_scan import run_runtime_scan
+
+    cfg, _ = load_runtime_from_toml(REPO_ROOT / "examples/01_linear_tokamak/case.toml")
+    cfg = replace(cfg, grid=replace(cfg.grid, ntheta=8), time=TimeConfig(t_max=48.0))
+    kw = dict(Nl=4, Nm=8, solver="time", auto_window=False, tmin=24.0, tmax=48.0)
+    ref = run_runtime_linear(cfg, ky_target=0.3, **kw)  # rk4, CFL controller
+    big = TimeConfig(t_max=48.0, dt=0.4, method="implicit")
+    run = run_runtime_linear(replace(cfg, time=big), ky_target=0.3, **kw)
+    assert run.implicit_dt == 0.4
+    assert run.gamma_uncorrected == pytest.approx(0.88 * ref.gamma, rel=0.03)
+    assert run.gamma == pytest.approx(ref.gamma, rel=3e-3)
+    assert run.omega == pytest.approx(ref.omega, rel=3e-3)
+    assert run.summary()["gamma_uncorrected"] == run.gamma_uncorrected
+    auto = replace(cfg, time=TimeConfig(t_max=48.0, method="implicit"))
+    scan = run_runtime_scan(auto, [0.2, 0.3], **kw)
+    assert scan.implicit_dt > 0.05
+    assert scan.gamma[1] == pytest.approx(ref.gamma, rel=3e-3)
+    assert np.all(scan.gamma_uncorrected < scan.gamma)
+    paths = write_runtime_linear_scan_artifacts(tmp_path / "scan", scan)
+    header = Path(paths["scan"]).read_text().splitlines()[0]
+    assert header == "ky,gamma,omega,gamma_uncorrected,omega_uncorrected"
 
 
 def test_runtime_imex_chunks_share_one_scan_and_end_on_a_short_final_chunk() -> None:
