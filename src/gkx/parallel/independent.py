@@ -5,6 +5,7 @@ from __future__ import annotations
 from collections.abc import Callable, Iterable
 from dataclasses import asdict, dataclass, field
 from functools import partial
+import operator
 from typing import Any
 
 import jax
@@ -924,16 +925,25 @@ def batch_map(
     arr = jnp.asarray(values)
     if arr.shape[0] == 0:
         raise ValueError("values must contain at least one item")
-    if batch_size is not None and int(batch_size) < 1:
-        raise ValueError("batch_size must be >= 1")
+    if batch_size is not None:
+        try:
+            batch_size = operator.index(batch_size)
+        except TypeError:
+            raise TypeError(
+                f"batch_size must be an integer or None, got {batch_size!r}"
+            ) from None
+        if batch_size < 1:
+            raise ValueError("batch_size must be >= 1")
     device_list = list(devices) if devices is not None else list(jax.devices())
     chunk, mesh = batch_size, None
     if len(device_list) > 1:
-        chunk = None if batch_size is None else -(-int(batch_size) // len(device_list))
+        chunk = None if batch_size is None else -(-batch_size // len(device_list))
         mesh = Mesh(np.asarray(device_list), ("batch",))
     try:
         hash(fn)
-    except TypeError:  # e.g. an eq dataclass or a module holding arrays: compile per call
+    except (
+        TypeError
+    ):  # e.g. an eq dataclass or a module holding arrays: compile per call
         return jax.jit(lambda a: chunk_map(fn, a, chunk_size=chunk, mesh=mesh))(arr)
     return _compiled_chunk_map(arr, fn, chunk, mesh)
 

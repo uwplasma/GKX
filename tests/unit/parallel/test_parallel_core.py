@@ -151,6 +151,17 @@ def test_batch_map_takes_a_callable_that_cannot_be_hashed() -> None:
     np.testing.assert_array_equal(np.asarray(observed), np.asarray(2.0 * values))
 
 
+def test_batch_map_takes_an_integer_batch_size_on_every_path() -> None:
+    values = jnp.linspace(0.1, 0.9, 7)
+    np.testing.assert_array_equal(
+        np.asarray(parallel.batch_map(jnp.sin, values, batch_size=np.int64(3))),
+        np.asarray(jax.jit(jax.vmap(jnp.sin))(values)),
+    )
+    for devices in (jax.devices()[:1], [object(), object()]):
+        with pytest.raises(TypeError, match="integer"):
+            parallel.batch_map(jnp.sin, values, batch_size=3.0, devices=devices)
+
+
 def test_parallel_identity_report_records_tree_errors_and_metadata() -> None:
     reference = {
         "gamma": jnp.asarray([1.0, 2.0, 4.0]),
