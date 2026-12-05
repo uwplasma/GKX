@@ -355,7 +355,8 @@ recursive = true
 # 72574 -> 72577: state_sharding with diagnostics is refused.
 # 72008 -> 72038: mirror coefficient from the streaming derivative; Nyquist projection before the B^(1/2) factor.
 # 72607 -> 72644: backward-Euler map, probed implicit step and two-step implicit sampling (merge of main).
-baseline = 72704
+# 72704 -> 72721: an adaptive leg ends on the step reaching t_max; a step-capped run still lands on steps * dt.
+baseline = 72721
 target = 45000
 
 [[line_budget_policy.counts]]
