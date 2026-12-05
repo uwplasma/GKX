@@ -82,10 +82,13 @@ The decks are those of :doc:`validation` (comparison with GX, GS2 and stella).
 A warm nonlinear call also carries about 1.7 s of setup before the first step
 (geometry, initial condition, host handoffs), which dominates short runs.
 
-On the node's EPYC 7763 (JAX CPU backend, float32, one process on all 128
-hardware threads, unpinned) GKX is not yet competitive: the linear case takes 37 s warm and the nonlinear case 20 min
-(first call, about 0.24 s per step), 18 and 35 times the A100 cost per step.
-CPU speed and its scaling with cores are open work.
+On the node's EPYC 7763 (JAX CPU backend, float32) the linear case takes
+12.9 s warm (18.9 s first call) on the eight cores of one L3 domain, the
+``gkx run`` placement of `CPU runs`_ below, against 37 s on all 128 hardware
+threads unpinned: 6 times the A100 cost. The nonlinear case takes about 20 min
+(21.4 min on the 64 cores, one thread per core; 20.3 min on 128 threads; first
+call, about 0.24 s per step), 35 times the A100 cost per step. CPU scaling with
+cores is open work.
 
 During steady nonlinear stepping the A100 runs kernels 97% of the wall time.
 Of the kernel time, fused elementwise kernels take 57%, cuFFT 31%, reductions
