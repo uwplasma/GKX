@@ -554,7 +554,7 @@ jobs:
           from importlib.util import find_spec
           from gkx.cli import build_parser
 
-          assert "--plot" in build_parser().format_help()
+          assert "plot OUTPUT_FILE" in " ".join(build_parser().format_help().split())
           assert "batch_map" in gkx.parallel.__all__
           assert gkx.parallel.batch_map.__module__ == "gkx.parallel.independent"
           assert find_spec("gkx.objectives.qa_low_turbulence_contracts") is None
@@ -576,7 +576,7 @@ jobs:
       # installed wheel in an empty directory and require the five files by
       # name (~10 s), then the documented nonlinear command (~38 s).
       #
-      # The third documented command, run-runtime-linear on the Cyclone deck,
+      # The third documented command, gkx run on the linear Cyclone deck,
       # is deliberately NOT here: it is 970 s. It sits in the same quickstart
       # block as the ten-second demo while being a sixteen-minute production
       # run, which is worth fixing in the docs rather than working around here.
@@ -599,7 +599,7 @@ jobs:
             }
           done
           cd "$GITHUB_WORKSPACE"
-          /tmp/gkx-wheel-smoke/bin/gkx run-runtime-nonlinear \
+          /tmp/gkx-wheel-smoke/bin/gkx run \
             --config examples/03_nonlinear_tokamak/case_full.toml \
             --steps 50 \
             --out /tmp/gkx-first-run/cyclone_nonlinear.out.nc
