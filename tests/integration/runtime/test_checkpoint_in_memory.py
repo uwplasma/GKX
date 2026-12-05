@@ -98,6 +98,23 @@ def test_checkpoint_file_is_a_resume_point(tmp_path):
     assert _relative(rest.state, whole.state) < _tolerance(whole.state)
 
 
+def test_resume_without_the_output_file_continues_the_clock(tmp_path):
+    """A restart whose output file is gone takes its time from the restart file (GX PR 41).
+
+    The clock used to restart at zero: the new output and restart files then
+    held t = 0.1 for the state at t = 0.3.
+    """
+
+    whole, _ = _run(tmp_path, "whole")
+    _run_steps(tmp_path, "resumed", 4, nstep_restart=2)
+    (tmp_path / "resumed.out.nc").unlink()
+    rest, _ = _run_steps(
+        tmp_path, "resumed", 2, nstep_restart=2, restart_if_exists=True
+    )
+    assert _relative(rest.state, whole.state) < _tolerance(whole.state)
+    np.testing.assert_allclose(np.asarray(rest.t), [0.25, 0.3], rtol=1e-6)
+
+
 def _run_steps(tmp_path, name, steps, *, restart_if_exists=False, **time_options):
     case = _case(**time_options)
     case = replace(
