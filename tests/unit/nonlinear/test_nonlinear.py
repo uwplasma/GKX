@@ -174,8 +174,36 @@ def test_nonlinear_imex_state_gradient_matches_finite_difference(
     )
 
 
-def test_nonlinear_imex_parameter_gradient_rebuilds_operator() -> None:
-    """Implicit VJPs should include parameter dependence of the matrix operator."""
+@pytest.mark.parametrize(
+    ("name", "used"),
+    [(None, "diag"), ("auto", "diag"), (" Auto ", "diag"), ("pas", "pas")],
+)
+def test_nonlinear_imex_unset_and_auto_preconditioner_are_diagonal(name, used) -> None:
+    """Nonlinear IMEX keeps the diagonal for unset and ``auto`` in any case and
+    padding, as the linear resolver reads it (the Hermite line measured slower
+    there); a named preconditioner passes through."""
+
+    seen = []
+
+    def build(*args):
+        seen.append(args[-1])
+        return jnp.zeros(1), (1,), 1, 0.1, None, None, False
+
+    build_nonlinear_imex_operator(
+        None,
+        None,
+        None,
+        0.1,
+        implicit_preconditioner=name,
+        build_implicit_operator_fn=build,
+    )
+    assert seen == [used]
+
+
+@pytest.mark.parametrize("preconditioner", ["damping", "hermite-line"])
+def test_nonlinear_imex_parameter_gradient_rebuilds_operator(preconditioner) -> None:
+    """Implicit VJPs should include parameter dependence of the matrix operator,
+    whichever preconditioner (the factored Hermite line included) the solve uses."""
 
     grid_cfg = GridConfig(Nx=2, Ny=2, Nz=4, Lx=6.0, Ly=6.0)
     cfg = CycloneBaseCase(grid=grid_cfg)
@@ -196,7 +224,7 @@ def test_nonlinear_imex_parameter_gradient_rebuilds_operator() -> None:
             params,
             dt=0.05,
             terms=terms,
-            implicit_preconditioner="damping",
+            implicit_preconditioner=preconditioner,
         )
         final_state, _fields = integrate_nonlinear_imex_cached(
             initial_state,
@@ -330,7 +358,10 @@ def test_integrate_nonlinear_explicit_diagnostics_shapes():
 
 
 def test_adaptive_chunk_compile_cache_matches_fresh_compile_bitwise():
-    """Chunked adaptive runs reuse one graph; the horizon is an operand."""
+    """Chunked adaptive runs reuse one graph; the horizon is an operand.
+
+    A shorter chunk runs the longer cached scan with its last steps skipped.
+    """
 
     cfg = CycloneBaseCase(grid=GridConfig(Nx=2, Ny=2, Nz=4, Lx=6.0, Ly=6.0))
     grid = build_spectral_grid(cfg.grid)
@@ -346,7 +377,8 @@ def test_adaptive_chunk_compile_cache_matches_fresh_compile_bitwise():
         resolved_diagnostics=False,
     )
     cache: dict = {}
-    for horizon in (None, 0.25, 0.15):
+    for horizon, steps in ((None, 3), (0.25, 3), (0.15, 3), (0.25, 2)):
+        kwargs["steps"] = steps
         fresh = integrate_nonlinear_explicit_diagnostics_state(
             state, grid, geom, LinearParams(), time_horizon=horizon, **kwargs
         )
@@ -368,7 +400,7 @@ def test_adaptive_chunk_compile_cache_matches_fresh_compile_bitwise():
         ]
         for a, b in pairs:
             np.testing.assert_array_equal(np.asarray(a), np.asarray(b))
-    # One entry without a horizon, one shared by both horizons.
+    # One entry without a horizon, one shared by both horizons and lengths.
     assert len(cache) == 2
 
 
