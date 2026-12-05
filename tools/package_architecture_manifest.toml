@@ -467,8 +467,8 @@ recursive = true
 # 66253 -> 66364: merge of feat/desc-native-reader (the DESC sign test) with the GVEC reader tests, and B -> -B and NFP -> 1 through the GVEC reader at alpha = 0.4.
 # 66481 -> 66592: merge of feat/desc-native-reader (main #604) with the GVEC reader tests.
 # 66576 -> 66687: merge of feat/desc-native-reader (main #618) with the GVEC reader.
-# 66739 -> 66780: real-row z-Nyquist decay test; spectral Laguerre refusal.
-baseline = 66780
+# 66739 -> 66782: real-row z-Nyquist decay test; spectral Laguerre refusal.
+baseline = 66782
 target = 35000
 
 [[line_budget_policy.counts]]

@@ -2776,7 +2776,8 @@ def test_linear_rhs_rejects_invalid_state_rank() -> None:
 
 def test_build_implicit_operator_preconditioner_aliases_and_errors(monkeypatch) -> None:
     monkeypatch.setattr(
-        "gkx.solvers.linear.implicit.hypercollision_kz_coefficient", lambda *args: 0.0
+        "gkx.solvers.linear.implicit.hypercollision_kz_coefficient",
+        lambda *args, **kwargs: jnp.zeros((1,) * 6),
     )
     G0 = jnp.zeros((1, 2, 2, 1, 1, 2), dtype=jnp.complex64)
     cache = SimpleNamespace(
@@ -2792,6 +2793,7 @@ def test_build_implicit_operator_preconditioner_aliases_and_errors(monkeypatch) 
         linked_indices=(),
         linked_kz=(),
         use_twist_shift=False,
+        ny_full=None,
     )
     params = SimpleNamespace(
         nu=jnp.asarray([0.1], dtype=jnp.float32),
