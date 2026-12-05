@@ -17,6 +17,7 @@ from gkx.solvers.linear.implicit import _build_implicit_operator
 from gkx.operators.linear.cache_model import LinearCache
 from gkx.operators.linear.params import (
     LinearParams,
+    _resolve_implicit_preconditioner,
     term_config_to_linear_terms,
 )
 from gkx.operators.nonlinear.collisions import (
@@ -793,7 +794,11 @@ def build_nonlinear_imex_operator(
             params,
             dt,
             linear_terms,
-            implicit_preconditioner,
+            # Unset and "auto" are the diagonal here: on nonlinear kinetic-electron
+            # IMEX steps the Hermite line took 2.5x the GMRES iterations, or stalled.
+            "diag"
+            if _resolve_implicit_preconditioner(implicit_preconditioner) == "auto"
+            else implicit_preconditioner,
         )
     )
     return IMEXLinearOperator(
