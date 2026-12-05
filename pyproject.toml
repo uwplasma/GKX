@@ -86,9 +86,6 @@ dev = [
   "build",
   "twine",
 ]
-# Optional reader, kept out of the default install: gvec ships only a Fortran
-# source distribution. DESC files are read without DESC (netCDF4 opens them).
-gvec = ["gvec"]
 
 [project.scripts]
 gkx = "gkx.cli:main"
@@ -159,7 +156,6 @@ exclude = ["legacy_archive", "examples", "docs"]
 module = [
   "booz_xform",
   "booz_xform_jax",
-  "gvec",
   "netCDF4",
   "pandas",
   "scipy",
