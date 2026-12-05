@@ -50,10 +50,13 @@ from gkx.workflows.runtime.chunks import ProgressReporter
 _StatusCallback = Callable[[str], None] | None
 
 
+_LINEAR_SOLVERS = ("auto", "time", "krylov", "explicit_time")
+
+
 def _normalize_linear_solver_name(solver: str) -> str:
     solver_key = solver.strip().lower().replace("-", "_")
-    if solver_key == "explicit_time":
-        return "explicit_time"
+    if solver_key not in _LINEAR_SOLVERS:  # a typo must not run another solver
+        raise ValueError(f"solver must be one of {_LINEAR_SOLVERS}, got {solver!r}")
     return solver_key
 
 

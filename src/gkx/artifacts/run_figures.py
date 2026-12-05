@@ -163,8 +163,11 @@ def write_nonlinear_run_figures(
         )
     ]
     if spectra_available:
-        for message in spectrum_cutoff_warnings(source_path, window=plot_window):
-            _warn(message)
+        # The tail test judges a saturated spectrum; without a measured window
+        # the spectrum is the transient's, whose tail is not a resolution verdict.
+        if plot_window is not None:
+            for message in spectrum_cutoff_warnings(source_path, window=plot_window):
+                _warn(message)
         plan += [
             (
                 FLUX_SPECTRA_SUFFIX,

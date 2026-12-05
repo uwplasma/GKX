@@ -1,4 +1,16 @@
-"""GKX: a JAX gyrokinetic solver with Hermite-Laguerre velocity space."""
+"""GKX: a JAX gyrokinetic solver with Hermite-Laguerre velocity space.
+
+From a TOML deck (``gkx`` on the command line writes one and runs it)::
+
+    import gkx
+
+    case = gkx.load("gkx_default_linear.toml")
+    result = gkx.solve(case)  # result.gamma, result.omega
+    scan = gkx.scan(case, [0.2, 0.3])  # growth rate against k_y
+    gkx.plot(result)
+
+Documentation: https://gkx.readthedocs.io
+"""
 
 from __future__ import annotations
 
