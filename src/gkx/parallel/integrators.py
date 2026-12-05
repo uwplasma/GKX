@@ -727,26 +727,29 @@ def stage_from_host(value: Any, sharding: Any) -> Any:
 def host_copy(value: Any) -> np.ndarray:
     """Whole array in this process's host memory, one shard on the devices at a time.
 
-    ``process_allgather`` replicates the whole array on every device first; a
-    state that only fits the mesh in shards would not fit there.
+    ``process_allgather`` (and slicing a global array under ``jit``) first
+    replicate the whole array on every device; a state that only fits the mesh
+    in shards would not fit there. Each shard is sent by its owner instead.
     """
+
+    from jax.experimental.multihost_utils import broadcast_one_to_all
 
     if not isinstance(getattr(value, "sharding", None), jax.sharding.NamedSharding):
         return np.asarray(value)
-    size = value.sharding.shard_shape(value.shape)
-    whole = jax.sharding.NamedSharding(
-        value.sharding.mesh, jax.sharding.PartitionSpec()
-    )
-    take = jax.jit(
-        lambda a, at: jax.lax.dynamic_slice(a, at, size), out_shardings=whole
-    )
+
+    def key(index):  # slices are unhashable before Python 3.12
+        return tuple(s.indices(n) for s, n in zip(index, value.shape, strict=True))
+
+    mine = {key(shard.index): shard.data for shard in value.addressable_shards}
+    owners: dict[Any, tuple[int, Any]] = {}
+    for device, index in value.sharding.devices_indices_map(value.shape).items():
+        owners.setdefault(key(index), (device.process_index, index))
     out = np.empty(value.shape, value.dtype)
-    for index in {
-        tuple(s.indices(n)[0] for s, n in zip(index, value.shape, strict=True))
-        for index in value.sharding.devices_indices_map(value.shape).values()
-    }:
-        at = tuple(slice(i, i + n) for i, n in zip(index, size, strict=True))
-        out[at] = np.asarray(take(value, np.asarray(index, dtype=np.int32)))
+    size = value.sharding.shard_shape(value.shape)
+    for k, (owner, index) in sorted(owners.items()):
+        here = owner == jax.process_index()
+        piece = np.asarray(mine[k]) if here else np.zeros(size, value.dtype)
+        out[index] = broadcast_one_to_all(piece, is_source=here)
     return out
 
 
