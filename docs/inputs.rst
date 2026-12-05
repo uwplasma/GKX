@@ -260,7 +260,9 @@ Keys in ``[time]`` besides ``t_max``, ``dt`` and ``method``:
   Laguerre-coefficient basis, and raise otherwise.
 - ``laguerre_nonlinear_mode``: ``"grid"`` (reference quadrature, default) or
   ``"spectral"`` (spectral ``Jl`` without the quadrature transform) for the
-  Laguerre handling in nonlinear brackets.
+  Laguerre handling in nonlinear brackets. ``"spectral"`` advects moment ``l``
+  by the gyroaverage's ``l``-th coefficient ``J_l``, which vanishes for
+  ``l >= 1`` as ``k_perp rho -> 0``; nonlinear runs refuse it unless ``Nl = 1``.
 - ``nonlinear_dealias`` (default ``true``): 2/3 dealias masking. With masking
   on, nonlinear mode selection is dealias-aware: a requested ``ky`` removed by
   the mask is replaced by the nearest retained ``ky``, and the executable prints

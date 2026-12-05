@@ -1002,10 +1002,11 @@ def test_runtime_nonlinear_imex_final_state_fails_closed_on_unconverged_solves(
     assert captured["return_solve_stats"] is True
 
     stats.append(_runtime_implicit_stats(0))
-    out = run_runtime_nonlinear(
-        cfg, ky_target=0.2, Nl=3, Nm=4, diagnostics=False, laguerre_mode="spectral"
-    )
-    assert captured["time_config"].laguerre_nonlinear_mode == "spectral"
+    with pytest.raises(ValueError, match="needs Nl = 1"):
+        run_runtime_nonlinear(
+            cfg, ky_target=0.2, Nl=3, Nm=4, diagnostics=False, laguerre_mode="spectral"
+        )
+    out = run_runtime_nonlinear(cfg, ky_target=0.2, Nl=3, Nm=4, diagnostics=False)
     assert out.implicit_solve is not None and out.implicit_solve.converged
     assert out.summary()["implicit_max_relative_residual"] == pytest.approx(3.0e-7)
 

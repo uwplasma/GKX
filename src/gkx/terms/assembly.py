@@ -586,6 +586,7 @@ def _shared_linked_streaming_hypercollisions(
         m_pow=cache.m_pow,
         closure=species.closure,
         hermite_window=hermite_window,
+        ny_full=getattr(cache, "ny_full", None),
     )
     if operand.dtype != kz_source.dtype:
         return None

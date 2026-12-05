@@ -21,6 +21,10 @@ from gkx.core_ky_layout import (
     to_half,
 )
 
+# Laguerre moment l advected by the l-th Laguerre coefficient J_l of the
+# gyroaverage, without the quadrature: exact only for Nl = 1.
+SPECTRAL_LAGUERRE_MODES = frozenset({"spectral", "fast", "spectral_fast", "spectral-fast"})
+
 
 def _fft2_xy(x: jnp.ndarray) -> jnp.ndarray:
     return jnp.fft.fft2(x, axes=(-3, -2))

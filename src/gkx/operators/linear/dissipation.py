@@ -19,7 +19,12 @@ from gkx.operators.linear.cache_model import (
     hermite_index_of,
     hermite_total_of,
 )
-from gkx.operators.linear.streaming import abs_z_linked_fft, abs_z_periodic, shift_axis
+from gkx.operators.linear.streaming import (
+    _real_fft_nyquist_derivative,
+    abs_z_linked_fft,
+    abs_z_periodic,
+    shift_axis,
+)
 
 
 @dataclass(frozen=True)
@@ -634,12 +639,18 @@ def _hypercollision_kz_source(
     m_pow: jnp.ndarray,
     closure: jnp.ndarray | None = None,
     hermite_window: HermiteWindow | None = None,
+    ny_full: int | None = None,
 ) -> jnp.ndarray:
     """Return the pre-``|k_z|`` source used by hypercollisional damping.
 
     ``closure`` (per species, 1 = reflectionless) swaps the species' band of
     ``|k_z|`` hypercollisions for the single sink of
     :func:`hermite_closure_profile` on the last moment.
+
+    With ``ny_full``, the z-Nyquist wave of the real rows (``ky = 0``) is damped on
+    every moment at the top moment's rate: its parallel derivative is zero, so
+    streaming never carries it to the damped moments, and turbulence otherwise piles
+    free energy into it (docs/operators.rst, Hypercollisions).
     """
 
     vth_s = vth[:, None, None, None, None, None]
@@ -651,7 +662,11 @@ def _hypercollision_kz_source(
         profile = hermite_closure_profile(G.shape[-4], hermite_window)
         sink = jnp.asarray(weight) * jnp.abs(kpar_scale) * vth_s * profile
         rate = (1.0 - c) * rate - c * sink
-    return rate * G
+    source = rate * G
+    if ny_full is not None:
+        nyquist = G - _real_fft_nyquist_derivative(G, ny_full)
+        source = source - (rate + kz_weight * nu_hyp_m) * nyquist
+    return source
 
 
 def _apply_parallel_hypercollision(
@@ -764,6 +779,7 @@ def _parallel_hypercollision_contribution(
         m_pow=m_pow,
         closure=closure,
         hermite_window=hermite_window,
+        ny_full=ny_full,
     )
     return _apply_parallel_hypercollision(
         kz_source,

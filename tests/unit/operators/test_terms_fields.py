@@ -2765,3 +2765,43 @@ def test_run_summary_lists_the_species_that_keep_fewer_moments():
         k != "species moments"
         for k, _ in _resolution_lines({"run": {"Nl": 2, "Nm": 4}}, {})
     )
+
+
+@pytest.mark.parametrize("boundary", ["periodic", "linked"])
+def test_real_row_z_nyquist_wave_decays_at_the_top_hypercollision_rate(boundary):
+    """The ky = 0 row is real in (x, z): its z-Nyquist wave (-1)**j has zero parallel
+    derivative, so streaming never carries it to the high Hermite moments. The |k_z|
+    branch damps it on every moment at the top moment's rate (GX's Eq. 50 at m = Nm - 1),
+    which removes free energy from a state where the wave dominates the row; a complex
+    row keeps the m**p law."""
+
+    grid = build_spectral_grid(
+        GridConfig(Nx=4, Ny=4, Nz=8, Lx=6.28, Ly=6.28, boundary=boundary, jtwist=1)
+    )
+    geom = SAlphaGeometry.from_config(CycloneBaseCase().geometry)
+    params = LinearParams(
+        kpar_scale=float(geom.gradpar()),
+        hypercollisions_kz=1.0,
+        hypercollisions_const=0.0,
+    )
+    cache = build_linear_cache(grid, geom, params, Nl=1, Nm=6)
+    wave = (-1.0) ** np.arange(grid.z.size)
+    G = np.zeros((1, 1, 6, grid.ky.size, grid.kx.size, grid.z.size), complex)
+    G[..., :2, 1, :] = wave  # ky = 0 (real row) and ky > 0, one kx
+    G[..., 0, -1, :] = wave  # the conjugate kx of the real row
+    G = jnp.asarray(G)
+    off = dict.fromkeys(TermConfig.__dataclass_fields__, 0.0)
+    terms = TermConfig(**{**off, "hypercollisions": 1.0})
+    _, fields, parts = assemble_rhs_terms_cached(G, cache, params, terms=terms)
+    dG = np.asarray(parts["hypercollisions"])
+    rate = dG[0, 0, :, :2, 1, 0] / wave[0]  # (m, ky)
+    np.testing.assert_allclose(rate[:, 0], rate[-1, 0], rtol=1e-6)
+    assert rate[-1, 0] < 0.0
+    H = build_H(G, cache.Jl, fields.phi, jnp.asarray([params.tz]))
+    assert float(jnp.real(jnp.sum(jnp.conj(H[..., 0, :, :]) * dG[..., 0, :, :]))) < 0.0
+    if boundary == "periodic":
+        m_pow = np.asarray(cache.m_pow).reshape(-1)[3:]
+        assert np.all(rate[:3, 1] == 0.0)
+        np.testing.assert_allclose(
+            rate[3:, 1] / rate[-1, 1], m_pow / m_pow[-1], rtol=1e-6
+        )
