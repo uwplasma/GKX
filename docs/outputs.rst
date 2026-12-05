@@ -490,7 +490,6 @@ command:
    gkx plot tools_out/cyclone_release.out.nc
    gkx plot gx_run.out.nc --out gx_run_panel.png
 
-``gkx --plot FILE`` is the legacy spelling of the same command.
 ``gkx plot`` recognizes GX output as well as GKX's own and draws whatever the
 file carries -- ``Phi^2(t)``, the fluxes, and the ``ky`` spectrum when present
 -- with a title that names GX, so a panel lifted into a slide cannot be

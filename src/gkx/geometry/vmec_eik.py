@@ -9,9 +9,14 @@ import json
 import os
 import math
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Callable
 
+import jax
+import jax.numpy as jnp
+import netCDF4 as nc
 import numpy as np
+from scipy.interpolate import CubicSpline
 
 from gkx.config import REFERENCE_ELECTRON_MASS
 from gkx.geometry.backend_discovery import geometry_precision
@@ -275,10 +280,9 @@ _VMEC_EIK_DEFAULT_REQUEST: dict[str, object] = {
 
 
 # ---- DESC and GVEC equilibria as VMEC wout files ----
-# A DESC or GVEC equilibrium is sampled on flux surfaces in its own straight-field-line
-# angles, Fourier analysed in the VMEC convention and written as a stellarator-symmetric
-# wout, so every coefficient comes from the VMEC code path. desc-opt and gvec are
-# imported only when selected.
+# A DESC or GVEC equilibrium is sampled on flux surfaces in VMEC's angles, Fourier
+# analysed and written as a stellarator-symmetric wout, so every coefficient downstream
+# comes from the VMEC code path. DESC is read natively; gvec is imported when selected.
 
 
 def _modes(mpol: int, ntor: int, nfp: int) -> tuple[np.ndarray, np.ndarray]:
@@ -396,7 +400,8 @@ def write_wout(
 def _cached(
     path: Path, kind: str, convert: Callable[[Path], Path], cache: Path
 ) -> Path:
-    digest = hashlib.sha256(kind.encode() + path.read_bytes()).hexdigest()[:12]
+    # "2": DESC files are read natively since this tag; older cached wouts are stale
+    digest = hashlib.sha256(kind.encode() + b"2" + path.read_bytes()).hexdigest()[:12]
     out = cache / f"{path.stem}_{kind}_{digest}.wout.nc"
     if not out.exists():
         cache.mkdir(parents=True, exist_ok=True)
@@ -406,43 +411,283 @@ def _cached(
     return out
 
 
-def desc_to_wout(h5: str | Path, out: str | Path, *, ns: int = 16) -> Path:
-    """Write a wout from a DESC equilibrium (``.h5``)."""
+# ---- DESC equilibria, read natively (netCDF4 opens DESC's HDF5 output) ----
+# DESC (Dudt and Kolemen, Phys. Plasmas 27, 102513 (2020); Panici et al., J. Plasma
+# Phys. 89, 955890303 (2023)) stores R, Z and lambda as Fourier-Zernike series in
+# (rho, theta, zeta): modes (l, m, n) multiply R_l^|m|(rho) cos|m|theta (sin for m < 0)
+# and cos|n| NFP zeta (sin for n < 0), with zeta = phi and theta* = theta + lambda.
+# A saved object is an HDF5 group per attribute, ``__class__`` naming its class; an
+# in-memory object carries the same attributes, so one accessor reads both.
+MU0 = 4.0e-7 * np.pi
+# Flux surfaces of a converted wout, for every reader: the QA flux tube is converged at
+# 64 (32 and 128 agree to 2e-3); 16 is up to 10x worse near the axis (gds2 at s = 0.1).
+WOUT_SURFACES = 64
+_DESC_PROFILES = "iota current pressure electron_density electron_temperature \
+ion_temperature ion_density atomic_number".split()  # unpacked in this order
 
-    import desc.io
-    from desc.grid import LinearGrid
 
-    eq = desc.io.load(str(h5))
-    eq = eq[-1] if hasattr(eq, "__len__") else eq
-    if not eq.sym:
-        raise ValueError("DESC geometry requires a stellarator-symmetric equilibrium")
-    keys = dict(R="R", Z="Z", lam="lambda", B="|B|", Bu="B_theta", Bv="B_zeta")
+def _desc_get(node, name: str):
+    if isinstance(node, nc.Dataset):  # a netCDF4 Group is a Dataset
+        if name in node.groups:
+            return node.groups[name]
+        if name not in node.variables:
+            return None
+        value = node.variables[name][...]
+        if isinstance(value, str):
+            return None if value == "None" else value
+        return np.asarray(value)
+    return getattr(node, name, None)
 
-    def sample(fields, s, th, ze):
-        grid = LinearGrid(rho=np.sqrt(s), theta=len(th), zeta=len(ze), NFP=eq.NFP)
-        data = eq.compute([keys[k] for k in fields], grid=grid)
-        shape = (len(ze), len(s), len(th))  # DESC meshgrid order: zeta, rho, theta
-        return {k: data[keys[k]].reshape(shape).transpose(1, 2, 0) for k in fields}
 
-    def flux(name):
-        def f(s):
-            return eq.compute(name, grid=LinearGrid(rho=np.sqrt(s), M=0, N=0))[name]
+def _desc_kind(node) -> str:
+    if isinstance(node, nc.Dataset):  # files before DESC 0.4.13 carry no __class__
+        cls = node.variables.get("__class__")
+        return "" if cls is None else str(cls[...]).rsplit(".", 1)[-1]
+    return type(node).__name__
 
-        return f
 
-    return write_wout(
-        out,
-        nfp=eq.NFP,
-        mpol=eq.M + 1,
-        ntor=eq.N,
-        ns=ns,
-        sample=sample,
-        iota=flux("iota"),
-        pres=flux("p"),
-        phiedge=float(eq.Psi),
-        aminor=float(eq.compute("a")["a"]),
-        raxis=float(np.sum(eq.axis.R_n)),
+def _desc_profile(node):
+    """Radial profile f(rho) of a DESC profile object; None when the slot is empty."""
+
+    if node is None:
+        return None
+    kind, p = _desc_kind(node), np.asarray(_desc_get(node, "_params"), float)
+    if kind == "PowerSeriesProfile":
+        powers = np.asarray(_desc_get(_desc_get(node, "_basis"), "_modes"))[:, 0]
+        return lambda r: np.asarray(r)[..., None] ** powers @ p
+    if kind == "SplineProfile" and str(_desc_get(node, "_method")) == "cubic2":
+        # interpax "cubic2" is the not-a-knot C2 spline, extrapolated: scipy's default
+        return CubicSpline(np.asarray(_desc_get(node, "_knots"), float), p)
+    if kind == "TwoPowerProfile":
+        return lambda r: p[0] * (1 - np.asarray(r) ** p[1]) ** p[2]
+    if kind == "SplineProfile":
+        raise ValueError(
+            f"DESC SplineProfile(method={str(_desc_get(node, '_method'))!r}) is not "
+            "supported; refit it with method='cubic2'"
+        )
+    raise ValueError(
+        f"DESC {kind} profiles are not supported; refit the profile as a "
+        "PowerSeriesProfile, SplineProfile(method='cubic2') or TwoPowerProfile"
     )
+
+
+def read_desc(source, index: int = -1) -> SimpleNamespace:
+    """Coefficients and profiles of a DESC ``Equilibrium``.
+
+    ``source`` is a DESC output file (``.h5``, written by DESC 0.4.13 to 0.17.4) or an
+    in-memory ``Equilibrium``/``EquilibriaFamily``; ``index`` picks the family member.
+    The coefficients are float64 NumPy arrays whatever the JAX precision.
+    """
+
+    if isinstance(source, (str, os.PathLike)):
+        path = Path(source)
+        if path.is_dir():
+            raise IsADirectoryError(f"{path} is a directory, not a DESC .h5 file")
+        try:
+            root = nc.Dataset(path, "r")
+        except OSError as err:
+            if not path.exists():
+                raise FileNotFoundError(f"DESC file {path} does not exist") from err
+            raise ValueError(f"{path} is not a DESC output (an HDF5 .h5 file)") from err
+        with root:
+            return read_desc(root, index)
+    node = source
+    if _desc_kind(node) == "EquilibriaFamily":
+        family = _desc_get(node, "_equilibria")
+        if isinstance(family, nc.Dataset):
+            family = [family.groups[k] for k in sorted(family.groups, key=int)]
+        node = list(family)[index]
+    kind = _desc_kind(node) or "no __class__"
+    if kind != "Equilibrium":
+        raise ValueError(
+            f"not a DESC Equilibrium or EquilibriaFamily ({kind}); files from DESC "
+            "0.4.13 on are read"
+        )
+    get = [_desc_profile(_desc_get(node, "_" + k)) for k in _DESC_PROFILES]
+    iota, current, pressure, ne, te, ti, ni, zeff = get
+    if pressure is None and ne and te and ti and (ni or zeff):
+        ni = ni or (lambda r: ne(r) / zeff(r))  # DESC's "p", T in eV
+
+        def pressure(r):
+            return 1.602176634e-19 * (ne(r) * te(r) + ni(r) * ti(r))
+
+    if (iota is None and current is None) or pressure is None:
+        raise ValueError(
+            "the DESC equilibrium needs an iota or current profile and a pressure "
+            "or kinetic (ne, Te, Ti, Zeff) profile"
+        )
+
+    def series(x: str):
+        modes = _desc_get(_desc_get(node, f"_{x}_basis"), "_modes")
+        return np.asarray(modes, int), np.asarray(
+            _desc_get(node, f"_{x}_lmn"), np.float64
+        )
+
+    return SimpleNamespace(
+        nfp=int(_desc_get(node, "_NFP")),
+        psi=float(_desc_get(node, "_Psi")),
+        sym=bool(_desc_get(node, "_sym")),
+        M=int(_desc_get(node, "_M")),
+        N=int(_desc_get(node, "_N")),
+        series={x: series(x) for x in "RZL"},
+        iota=iota,
+        current=current,
+        pressure=pressure,
+    )
+
+
+def _zernike_radial(ell, m, rho):
+    """``(-1)^k rho^a P_k^(a, 0)(1 - 2 rho^2)``, a = abs(m), k = (l - a)/2, 1 at rho = 1
+    (DESC ``zernike_radial``); Jacobi three-term recurrence, stable to L ~ 50."""
+
+    a, k = np.abs(m), (ell - np.abs(m)) // 2
+    x = 1.0 - 2.0 * rho[:, None] ** 2
+    p0, p1 = jnp.ones_like(x), (a + 1) + (a + 2) * (x - 1) / 2
+    out = jnp.where(k == 0, p0, p1)
+    for j in range(2, int(k.max(initial=0)) + 1):
+        t = 2 * j + a
+        p0, p1 = (
+            p1,
+            (
+                (t - 1) * (t * (t - 2) * x + a**2) * p1
+                - 2 * (j + a - 1) * (j - 1) * t * p0
+            )
+            / (2 * j * (j + a) * (t - 2)),
+        )
+        out = jnp.where(k == j, p1, out)
+    return (-1.0) ** k * rho[:, None] ** a * out
+
+
+def _fourier(angle, m, d: int = 0):
+    """d-th derivative of cos(m x) (m >= 0) or sin(-m x) (m < 0)."""
+
+    shift = (m >= 0) * np.pi / 2 + d * np.pi / 2
+    return np.abs(m) ** d * np.sin(np.abs(m) * np.asarray(angle)[:, None] + shift)
+
+
+def _desc_series(series, rho, th, ze, nfp: int) -> dict[str, jnp.ndarray]:
+    """A Fourier-Zernike series and its rho, theta, zeta derivatives on a tensor grid."""
+
+    modes, coef = series
+    ell, m, n = modes.T
+    c, c_r = jax.jvp(
+        lambda r: coef * _zernike_radial(ell, m, r), (rho,), (jnp.ones_like(rho),)
+    )
+    ft, fz = _fourier(th, m), _fourier(ze, n * nfp)
+
+    def ev(cc, a, b):
+        return jnp.einsum("sk,tk,zk->stz", cc, a, b)
+
+    return dict(
+        x=ev(c, ft, fz),
+        r=ev(c_r, ft, fz),
+        t=ev(c, _fourier(th, m, 1), fz),
+        z=ev(c, ft, _fourier(ze, n * nfp, 1)),
+    )
+
+
+def desc_iota(eq: SimpleNamespace, rho) -> jnp.ndarray:
+    """iota(rho), or from the enclosed toroidal current I(rho) [A]: the surface average
+    of B_theta is mu0 I / 2 pi, linear in iota (DESC's ``iota``, PR #556)."""
+
+    rho = jnp.asarray(rho, float)
+    if eq.iota is not None:
+        return jnp.asarray(eq.iota(np.asarray(rho)))
+    th = np.linspace(
+        0.0, 2.0 * np.pi, 4 * eq.M + 32, endpoint=False
+    )  # 1/sqrt(g) is not band-limited
+    ze = np.linspace(0.0, 2.0 * np.pi / eq.nfp, 4 * eq.N + 2, endpoint=False)
+    f = desc_fields(eq, rho, th, ze, iota=jnp.zeros_like(rho))  # B_theta at iota = 0
+    current = MU0 * jnp.asarray(eq.current(np.asarray(rho))) / (2.0 * np.pi)
+    return (
+        (current - f["B_t"].mean((1, 2)))
+        / (f["g_tt"] / f["jac"]).mean((1, 2))
+        / (eq.psi * rho / np.pi)
+    )
+
+
+def desc_fields(eq: SimpleNamespace, rho, th, ze, iota=None) -> dict[str, jnp.ndarray]:
+    """R, Z, lambda, sqrt(g), g_theta_theta, B_theta, B_zeta, ``|B|`` on (rho, theta, zeta).
+
+    B = psi'(rho) [(iota - lambda_zeta) e_theta + (1 + lambda_theta) e_zeta] / sqrt(g),
+    psi = Psi rho^2 / 2 pi, sqrt(g) = R (R_theta Z_rho - R_rho Z_theta). jax.numpy
+    throughout, so ``jax.grad`` reaches the R, Z, lambda coefficients of ``eq``. The
+    result has the session's JAX float type: float64 under ``jax_enable_x64`` (or
+    ``geometry_precision()``), float32 otherwise; ``desc_to_wout`` is always float64.
+    """
+
+    rho = jnp.asarray(rho, float)
+    R, Z, L = (_desc_series(eq.series[x], rho, th, ze, eq.nfp) for x in "RZL")
+    jac = R["x"] * (R["t"] * Z["r"] - R["r"] * Z["t"])
+    g_tt = R["t"] ** 2 + Z["t"] ** 2
+    g_tz = R["t"] * R["z"] + Z["t"] * Z["z"]
+    g_zz = R["z"] ** 2 + R["x"] ** 2 + Z["z"] ** 2
+    iota = desc_iota(eq, rho) if iota is None else iota
+    psi_r = (eq.psi * rho / np.pi)[:, None, None]
+    b_t = psi_r * (iota[:, None, None] - L["z"]) / jac
+    b_z = psi_r * (1.0 + L["t"]) / jac
+    B_t, B_z = b_t * g_tt + b_z * g_tz, b_t * g_tz + b_z * g_zz
+    B = jnp.sqrt(b_t * B_t + b_z * B_z)
+    return dict(
+        R=R["x"], Z=Z["x"], lam=L["x"], jac=jac, g_tt=g_tt, B_t=B_t, B_z=B_z, B=B
+    )
+
+
+def desc_to_wout(
+    source, out: str | Path, *, ns: int = WOUT_SURFACES, index: int = -1
+) -> Path:
+    """Write a VMEC wout from a DESC file or in-memory ``Equilibrium`` (no DESC needed).
+
+    Follows DESC's ``VMECIO.save``: VMEC's u = -theta for a right-handed DESC
+    equilibrium (VMEC's Jacobian is negative), which flips the sign of lambda, B_u and
+    iota; v = zeta = phi; phi(s) = Psi s. A left-handed one keeps u = theta and, its
+    toroidal field being reversed, gets phi(s) = -Psi s.
+    """
+
+    with geometry_precision(), NETCDF_LOCK:  # float64; HDF5 is not thread-safe
+        eq = read_desc(source, index)
+        if not eq.sym:
+            raise ValueError(
+                "DESC geometry requires a stellarator-symmetric equilibrium: the VMEC "
+                "flux-tube path reads the symmetric (cos R, sin Z) series only"
+            )
+        th = np.linspace(0.0, 2.0 * np.pi, 4 * eq.M + 4, endpoint=False)
+        ze = np.linspace(0.0, 2.0 * np.pi / eq.nfp, 4 * eq.N + 2, endpoint=False)
+        R, Z = (_desc_series(eq.series[x], jnp.ones(1), th, ze, eq.nfp) for x in "RZ")
+        area = (
+            2.0 * np.pi * float(jnp.mean(R["x"] * Z["t"]))
+        )  # mean cross-section, rho = 1
+        # sqrt(g) < 0 when theta turns counter-clockwise in (R, Z) (area > 0), as VMEC's u
+        u = float(np.sign(area))  # theta = u * u_vmec
+
+        iotas: dict[bytes, np.ndarray] = {}
+
+        def iota_of(s):  # one desc_iota pass per surface set, shared by B and iotas
+            key = np.asarray(s, float).tobytes()
+            if key not in iotas:
+                iotas[key] = np.asarray(desc_iota(eq, np.sqrt(s)))
+            return iotas[key]
+
+        def sample(fields, s, th_vmec, ze_vmec):
+            iota = iota_of(s) if "B" in fields else np.zeros(np.size(s))
+            f = desc_fields(eq, np.sqrt(s), u * np.asarray(th_vmec), ze_vmec, iota)
+            f.update(lam=u * f["lam"], Bu=u * f["B_t"], Bv=f["B_z"])
+            return {k: np.asarray(f[k]) for k in fields}
+
+        axis = _desc_series(eq.series["R"], jnp.zeros(1), th, ze, eq.nfp)["x"]
+        return write_wout(
+            out,
+            nfp=eq.nfp,
+            mpol=eq.M + 1,
+            ntor=eq.N,
+            ns=ns,
+            sample=sample,
+            iota=lambda s: u * iota_of(s),
+            pres=lambda s: eq.pressure(np.sqrt(s)),
+            phiedge=-u * eq.psi,  # B_phi turns with the handedness at fixed Psi
+            aminor=float(np.sqrt(abs(area) / np.pi)),
+            raxis=float(jnp.mean(axis)),
+        )
 
 
 def gvec_to_wout(state_file: str | Path, out: str | Path, *, ns: int = 16) -> Path:
@@ -537,15 +782,14 @@ def _convert_equilibrium(
             f"geometry.model = '{model}' requires an equilibrium file path"
         )
     src = Path(os.path.expandvars(str(path))).expanduser()
-    to_wout = {"desc": desc_to_wout, "gvec": gvec_to_wout}[model]
+
+    kw.setdefault("ns", WOUT_SURFACES)
 
     def convert(out: Path) -> Path:
-        import jax
-
-        x64 = bool(
-            jax.config.read("jax_enable_x64")
-        )  # importing DESC switches x64 on globally
-        try:
+        with geometry_precision():  # float64 here; importing gvec also flips x64 on
+            if model == "desc":  # read natively, DESC need not be installed
+                return desc_to_wout(src, out, **kw)
+            # ---- GVEC hook: a native GVEC reader replaces this import and call ----
             try:
                 importlib.import_module(model)
             except ImportError as err:
@@ -555,8 +799,6 @@ def _convert_equilibrium(
                     f"Reading {src.name} needs the {model.upper()} reader: "
                     f'pip install "gkx[{model}]"'
                 ) from err
-            return to_wout(src, out, **kw)
-        finally:
-            jax.config.update("jax_enable_x64", x64)
+            return gvec_to_wout(src, out, **kw)
 
     return _cached(src, model, convert, cache / "wout")

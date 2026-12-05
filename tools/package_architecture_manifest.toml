@@ -243,12 +243,6 @@ target_lines = 1000
 reason = "One runtime I/O owner keeps summaries, tables, restart packing, and diagnostic reload consistent; reduce repeated serializers without restoring format-specific modules."
 
 [[complexity_policy.exceptions]]
-path = "runtime.py"
-baseline_lines = 1120
-target_lines = 500
-reason = "Public runtime facade; the overage is the exploded __all__ list, so shrink it by removing exports rather than by splitting the facade."
-
-[[complexity_policy.exceptions]]
 path = "workflows/nonlinear.py"
 # 1192 -> 1210: explicit chunk retry at half the CFL factor.
 # 1210 -> 1229: runaway criterion, retry warning and uniform chunk horizon.
@@ -359,8 +353,16 @@ recursive = true
 # 72607 -> 72644: backward-Euler map, probed implicit step and two-step implicit sampling (merge of main).
 # 72704 -> 72725: the CFL Arnoldi basis stays on the host when it does not fit on the device (after merging main).
 # 72725 -> 73042: gkx doctor without GPUs, anonymized output, exit status, warnings, cache/NCCL/install-kind lines (after merging main).
-# 73042 -> 73058: restart files in GX's kx order, with their kx and ky wavenumbers.
-baseline = 73058
+# 72607 -> 72201: deprecated run-runtime-* commands, --vmec/--vmex and gkx --plot FILE, R_over_L* aliases, removed-key table.
+# 72201 -> 72243: removed spellings and missing inputs fail with one message naming the fix; plot listed in --help.
+# 72243 -> 72249: merge of main (#604).
+# 72704 -> 72496: merge of main (#618) into the removal of deprecated commands and aliases.
+# 72607 -> 72674: DESC .h5 files read natively (Fourier-Zernike series, profiles, B); the desc-package converter is removed.
+# 72674 -> 72695: DESC reader names an unreadable path; one surface count (64) for every reader.
+# 72695 -> 72706: merge of main (#604).
+# 72704 -> 72953: merge of main (#618) with the native DESC reader tests.
+# 73082 -> 73099: restart files in GX's kx order, with their kx and ky wavenumbers.
+baseline = 73099
 target = 45000
 
 [[line_budget_policy.counts]]
@@ -442,8 +444,23 @@ recursive = true
 # 66265 -> 66267: banded_fits reads a device this process owns (after merging main).
 # 66267 -> 66374: gkx doctor without GPUs, anonymized output, exit status, warnings, cache/NCCL/install-kind lines (after merging main).
 # 66374 -> 66395: batch_map: unhashable callables, integer batch_size on every path (after merging main).
-# 66395 -> 66464: GX restart layout (every mode at its wavenumber, Nx odd/even/1), bitwise round trip.
-baseline = 66464
+# 65576 -> 65457: tests of the removed deprecated commands and aliases migrated to gkx run / gkx scan / gkx plot (and #611).
+# 65457 -> 65474: removed-spelling messages, missing input and a command-named directory.
+# 65807 -> 65710: merge of main (#601-#605) into the removal of deprecated commands and aliases.
+# 65883 -> 65786: merge of main (#610) into the removal of deprecated commands and aliases.
+# 65923 -> 65826: merge of main (#612) into the removal of deprecated commands and aliases.
+# 66151 -> 66054: merge of main (#604) into the removal of deprecated commands and aliases.
+# 66246 -> 66149: merge of main (#618) into the removal of deprecated commands and aliases.
+# 65600 -> 65858: native DESC reader against DESC's own values, analytic tokamaks, file layouts, a wout alone; the desc API stand-ins are removed.
+# 65807 -> 66065: merge of main (#601-#605) with the native DESC reader tests.
+# 66065 -> 66076: a non-cubic2 DESC spline is refused naming the method; the DESC growth-rate test runs in CI.
+# 65883 -> 66152: merge of main (#610) with the native DESC reader tests.
+# 65923 -> 66192: merge of main (#612) with the native DESC reader tests.
+# 66192 -> 66253: B -> -B and NFP -> 1 through the DESC reader on a line with alpha = 0.4.
+# 66151 -> 66481: merge of main (#604) with the native DESC reader tests.
+# 66246 -> 66576: merge of main (#618) with the native DESC reader tests.
+# 66628 -> 66697: GX restart layout (every mode at its wavenumber, Nx odd/even/1), bitwise round trip.
+baseline = 66697
 target = 35000
 
 [[line_budget_policy.counts]]
