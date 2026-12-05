@@ -206,8 +206,9 @@ path = "solvers/nonlinear/diagnostics.py"
 # 2848 -> 2921: time.compact_modes, the kept-mode explicit step; the Landau refusal names the operator.
 # 2921 -> 2933: the kept block for every operator and stepper; eligibility replaces the refusals.
 # 2933 -> 2937: rejected steps and chain residual.
+# 2937 -> 2951: a short last chunk runs the cached full-length scan with a step limit.
 # 2937 -> 2945: the final-state IMEX route passes the implicit preconditioner and restart length.
-baseline_lines = 2945
+baseline_lines = 2951
 target_lines = 1200
 reason = "The explicit and IMEX diagnostic drivers, the state integrators and the cached RHS share one set of kernels and options; the split modules only forwarded names to each other."
 
@@ -425,8 +426,9 @@ recursive = true
 # 65610 -> 65661: implicit start on neutral modes and across its switch; nonlinear IMEX shares that start.
 # 65661 -> 65656: re-measured after merging main (#611) and the review fixes.
 # 65576 -> 65652: concurrent geometry loads and Miller/VMEC eik writers (threads, processes), the memory check across processes and with no device, the closure coefficient across M = 344.
+# 65883 -> 65923: a chunked run, serial and on the mesh, lowers its chunk scan once (after merging main).
 # 65883 -> 66111: implicit "auto" choice and its edge cases, sweep/batched equality of the line solve (Nm = 2 included), rows outside the chain cover, IMEX preconditioner routing (merge of main).
-baseline = 66111
+baseline = 65923
 target = 35000
 
 [[line_budget_policy.counts]]

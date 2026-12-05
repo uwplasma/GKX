@@ -622,6 +622,7 @@ def _make_explicit_scan_step(
     collision_scheme: str,
     time_horizon: float | None,
     collision_interval: int = 1,
+    step_limit: Any = None,
 ) -> Callable[..., Any]:
     """Build the explicit scan-step closure from prepared policies."""
 
@@ -654,6 +655,7 @@ def _make_explicit_scan_step(
         ),
         time_horizon=time_horizon,
         collision_interval=collision_interval,
+        step_limit=step_limit,
         collision_dt_cap=(
             _COLLISION_EULER_LIMIT
             / (policies.collision_policy.rate * collision_interval)
@@ -1303,6 +1305,7 @@ def prepare_explicit_nonlinear_diagnostics_impl(
         chain: Any = None,
         initial_dt: jnp.ndarray | None = None,
         rhs_fn: Any = None,
+        step_limit: jnp.ndarray | None = None,
     ) -> tuple[Any, Any, Any, Any]:
         if options.collision_interval > 1 and time_horizon is not None:
             raise ValueError("collision_interval > 1 does not support a time horizon")
@@ -1318,7 +1321,9 @@ def prepare_explicit_nonlinear_diagnostics_impl(
             )
         with _bound_chain(step, chain):
             if time_horizon is not None:
-                step = step.with_horizon(time_horizon=time_horizon)  # type: ignore[attr-defined]
+                step = step.with_horizon(  # type: ignore[attr-defined]
+                    time_horizon=time_horizon, step_limit=step_limit
+                )
             return _run_explicit_diagnostic_scan_raw(
                 components.prepared,
                 components.policies,
@@ -1421,6 +1426,8 @@ def prepare_explicit_nonlinear_diagnostics_impl(
     chain = _chain_operand(components.step)
     output_shardings = None
     if named_sharding is not None:
+        from gkx.parallel.integrators import stage_from_host
+
         replicated = jax.sharding.NamedSharding(
             named_sharding.mesh, jax.sharding.PartitionSpec()
         )
@@ -1436,8 +1443,14 @@ def prepare_explicit_nonlinear_diagnostics_impl(
     # across tasks, and jit may not close over such arrays.
     run_exec = exe(run_raw)
 
-    def run_keyed(initial_state, time_horizon=None, chain=None, initial_dt=None):
-        return run_exec(initial_state, time_horizon, chain, initial_dt, named_rhs)
+    def run_keyed(
+        initial_state, time_horizon=None, chain=None, initial_dt=None, step_limit=None
+    ):
+        if named_sharding is not None:  # every chunk enters with one placement
+            initial_state = stage_from_host(initial_state, named_sharding)
+        return run_exec(
+            initial_state, time_horizon, chain, initial_dt, named_rhs, step_limit
+        )
 
     return PreparedExplicitNonlinearDiagnostics(
         initial_state=components.prepared.G0,
@@ -2446,30 +2459,10 @@ def integrate_nonlinear_explicit_diagnostics_state(
         return _integrate_nonlinear_explicit_diagnostics_impl(
             G0, grid, geom, params, dt, steps, **options
         )
-    prepared = _cached_explicit_diagnostics(
-        G0, grid, geom, params, dt, steps, compile_cache, time_horizon, options
+    options.update(
+        compile_cache=compile_cache, dt=dt, steps=steps, time_horizon=time_horizon
     )
-    return prepared.run(G0, time_horizon=time_horizon)
-
-
-def _cached_explicit_diagnostics(
-    G0, grid, geom, params, dt, steps, compile_cache, time_horizon, options
-):
-    # Caller-owned cache: model and policy stay fixed for this trajectory.
-    # Only state, controller and horizon operands change between chunks.
-    key = (
-        int(steps),
-        time_horizon is None,
-        bool(options.get("show_progress", False)),
-        options.get("cfl_fac"),  # a retry at a smaller factor recompiles once
-    )
-    prepared = compile_cache.get(key)
-    if prepared is None:
-        prepared = prepare_nonlinear_explicit_diagnostics(
-            G0, grid, geom, params, dt, steps, **{**options, "time_horizon": None}
-        )
-        compile_cache[key] = prepared
-    return prepared
+    return _continue_nonlinear_diagnostics(G0, grid, geom, params, **options)[0]
 
 
 def _continue_nonlinear_diagnostics(
@@ -2478,23 +2471,44 @@ def _continue_nonlinear_diagnostics(
     geom,
     params,
     *,
-    initial_dt,
     compile_cache,
     dt,
     steps,
     time_horizon=None,
+    initial_dt=None,
     **options,
 ):
-    """Continue a runtime chunk with its controller operand, without state mutation."""
+    """Run one runtime chunk through a caller-owned cache of compiled scans.
 
-    prepared = _cached_explicit_diagnostics(
-        G0, grid, geom, params, dt, steps, compile_cache, time_horizon, options
+    Model and policy stay fixed for this trajectory; state, controller, horizon
+    and step budget are operands. With a horizon and one row per step, a
+    shorter chunk (the last of a fixed step budget) runs the longest cached
+    scan, skips the steps past its budget and drops their rows.
+    """
+
+    rest = (
+        time_horizon is None,
+        bool(options.get("show_progress", False)),
+        options.get("cfl_fac"),  # a retry at a smaller factor recompiles once
     )
+    stride = max(options.get("sample_stride", 1), options.get("diagnostics_stride", 1))
+    maskable = time_horizon is not None and stride == 1
+    fits = [k[0] for k in compile_cache if k[1:] == rest and k[0] >= steps]
+    length = max(fits) if maskable and fits else int(steps)
+    prepared = compile_cache.get((length, *rest))
+    if prepared is None:
+        prepared = prepare_nonlinear_explicit_diagnostics(
+            G0, grid, geom, params, dt, length, **{**options, "time_horizon": None}
+        )
+        compile_cache[(length, *rest)] = prepared
     G_final, arrays, fields, dt_next = prepared._run_raw(
         project_to_linked_cover(jnp.asarray(G0), prepared.cover_mask),
         None if time_horizon is None else jnp.asarray(time_horizon),
+        step_limit=jnp.asarray(steps, dtype=jnp.int32) if maskable else None,
         initial_dt=initial_dt,
     )
+    if length > steps:
+        arrays = jax.tree_util.tree_map(lambda value: value[:steps], arrays)
     return prepared._finalize_arrays(G_final, arrays, fields), dt_next
 
 
