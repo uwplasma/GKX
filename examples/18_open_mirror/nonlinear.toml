@@ -2,33 +2,45 @@ schema_version = 1
 
 # ITG turbulence on the open mirror line: the periodic cell of
 # examples/15_mirror/case_nonlinear.toml (mirror ratio 4, a/L_Ti = 6, ion collisions)
-# ended at absorbing walls beyond the throats, z = +-1.25 pi z0. Boltzmann electrons
-# keep the electron content of each field line (open_electrons = "line"); referenced
-# to the wall potential instead they short out the zonal flow, and nonlinear runs
-# refuse that. An illustrative resolution, as the periodic cell's.
+# ended at sheath walls beyond the throats, z = +-1.25 pi z0. Kinetic electrons
+# (m_i/m_e = 25, T_e = T_i) carry the sheath current that ties each field line to the
+# walls; Boltzmann electrons cannot (docs, open field-line ends), and nonlinear runs
+# refuse them here. An illustrative resolution; the step is set by the electrons.
 
 [[species]]
 name = "ion"
+charge = 1.0
+mass = 1.0
+temperature = 1.0
 tprim = 6.0  # a/L_Ti
 fprim = 0.0
 nu = 0.05  # ion-ion collision frequency, v_ti/a
 
+[[species]]
+name = "electron"
+charge = -1.0
+mass = 0.04  # m_e / m_i = 1/25: light enough to step explicitly in an hour on a GPU
+temperature = 1.0
+tprim = 0.0
+fprim = 0.0
+nu = 0.0
+
 [grid]
-Nx = 48
-Ny = 48
+Nx = 32
+Ny = 32
 Nz = 24  # cell centres between the walls
 Lx = 31.4159
 y0 = 5.0  # ky spacing 0.2
 boundary = "open"
-open_wall = "absorbing"
-open_electrons = "line"
+open_wall = "sheath"
 z_min = -3.9269908169872414  # -1.25 pi
 z_max = 3.9269908169872414
 
 [time]
 damp_ends_rate = 0.0  # open ends are walls, not absorbing layers
-t_max = 400.0
+t_max = 200.0
 run_to = "t_max"
+method = "rk4"  # no dt: the controller takes the electron streaming and wall bound
 
 [geometry]
 model = "mirror"
@@ -37,13 +49,15 @@ z0 = 1.0
 rhoc = 0.2
 
 [init]
-init_amp = 1e-3
+init_amp = 1e-2
 init_single = false
 
 [physics]
 linear = false
 nonlinear = true
-adiabatic_electrons = true
+adiabatic_electrons = false
+electromagnetic = false
+beta = 0.0
 collisions = true
 
 [collisions]

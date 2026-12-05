@@ -430,6 +430,8 @@ def build_runtime_linear_params(
 ) -> LinearParams:
     """Build `LinearParams` from a unified runtime config."""
 
+    if errors := open_electron_errors(cfg):
+        raise ValueError(errors[0])
     if (
         cfg.damping_reference is not None
         and cfg.time.damp_ends_rate != cfg.damping_reference.rate
@@ -487,8 +489,6 @@ def build_runtime_linear_params(
     if p_hyper_m is None:
         p_hyper_m = _default_hermite_hypercollision_exponent(Nm)
 
-    if errors := open_electron_errors(cfg):
-        raise ValueError(errors[0])
     params = build_linear_params(
         species,
         tau_e=tau_e,
@@ -536,7 +536,6 @@ def build_runtime_linear_params(
         mu_vperp_max=cfg.run.mu_vperp_max,
         collision_model=model,
         sheath_lambda=sheath_drop(cfg.grid, species),
-        open_electrons=cfg.grid.open_electrons,
     )
 
 

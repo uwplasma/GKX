@@ -199,8 +199,6 @@ class LinearParams:
     #: ``e phi_sh / T_e`` of the conducting sheath on open lines
     #: (:func:`gkx.operators.linear.open_boundary.sheath_nodes`); ``None``: absorbing.
     sheath_lambda: float | None = None
-    #: ``grid.open_electrons``: the field-line constant of Boltzmann electrons on open lines.
-    open_electrons: str = "wall"
 
     def species_slice(self, a: int, b: int, **overrides: Any) -> "LinearParams":
         """The parameters of species ``a:b`` of a ``moments`` run, with ``overrides``."""
@@ -295,7 +293,7 @@ class LinearParams:
             self.zonal_flow,
         )
         aux = (self.collision_model, self.mu_vperp_max, self.moments)
-        return children, aux + (self.sheath_lambda, self.open_electrons)
+        return children, aux + (self.sheath_lambda,)
 
     @classmethod
     def tree_unflatten(cls, aux_data, children):
@@ -307,7 +305,6 @@ class LinearParams:
             mu_vperp_max=aux_data[1],
             moments=aux_data[2],
             sheath_lambda=aux_data[3],
-            open_electrons=aux_data[4],
         )
 
 

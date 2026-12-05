@@ -3346,6 +3346,8 @@ def test_compact_mode_cache_slices_the_open_rhs() -> None:
 
 
 def test_open_refuses_what_needs_a_periodic_or_linked_z() -> None:
+    from gkx.workflows.runtime.startup import build_runtime_linear_params
+
     with pytest.raises(ValueError, match="unknown"):
         GridConfig(boundary="sheath")
     assert GridConfig(boundary=" Open ").boundary == "open"
@@ -3378,6 +3380,13 @@ def test_open_refuses_what_needs_a_periodic_or_linked_z() -> None:
         RuntimeConfig(
             grid=GridConfig(boundary="open"), time=TimeConfig(method="imex")
         ).validate()
+    # Boltzmann electrons carry no sheath current: nonlinear open runs need kinetic ones.
+    nonlinear = RuntimeConfig(
+        grid=GridConfig(boundary="open"), physics=RuntimePhysicsConfig(nonlinear=True)
+    )
+    for refuse in (nonlinear.validate, lambda: build_runtime_linear_params(nonlinear)):
+        with pytest.raises(ValueError, match="kinetic electrons with open_wall"):
+            refuse()
     with pytest.raises(NotImplementedError, match="unsharded in Hermite"):
         open_stream(G0, cache, None, None, None, window=object())
     assert (
@@ -3604,45 +3613,6 @@ def test_absorbing_walls_damp_every_k_perp() -> None:
         M = jax.jit(jax.vmap(column))(jnp.eye(2 * Nl * Nm * Nz, dtype=complex))
         rates.append(np.linalg.eigvals(np.asarray(M)).real.max())
     assert np.allclose(rates, [-0.1414, -0.1403, -0.1403], atol=2e-4), rates
-
-
-def test_line_electrons_keep_the_electron_content_of_every_open_line() -> None:
-    """Boltzmann electrons on an open line respond to ``phi - C`` with ``C`` one
-    constant per line (per ``kx, ky``). ``open_electrons = "line"`` takes ``C`` as the
-    ``dl/B`` average of ``phi``, so no mode but ``kx = ky = 0`` changes the electron
-    content of its line: the ion charge ``sum_z J (nbar - q phi)`` vanishes and
-    ``(tau + q) phi - nbar = tau C`` is constant along the line. ``"wall"`` is
-    ``C = 0`` (Hammett et al., PPCF 35, 973 (1993): that response shorts out the
-    zonal flow), so nonlinear runs refuse it."""
-
-    grid = build_spectral_grid(
-        GridConfig(Nx=4, Ny=4, Nz=16, Lx=10.0, Ly=10.0, boundary="open")
-    )
-    rng = np.random.default_rng(1)
-    G = rng.normal(size=(1, 2, 4, grid.ky.size, 4, 16)) * (1 + 1j)
-    for closure in ("wall", "line"):
-        params = _params(0.5, open_electrons=closure)
-        cache = build_linear_cache(grid, SlabGeometry(), params, Nl=2, Nm=4)
-        cache = replace(cache, jacobian=jnp.exp(0.4 * jnp.cos(jnp.asarray(grid.z))))
-        phi = np.asarray(
-            linear_rhs_cached(jnp.asarray(G), cache, params, use_jit=False)[1]
-        )
-        Jl, J = np.asarray(cache.Jl[0]), np.asarray(cache.jacobian)
-        nbar, q = np.sum(Jl * G[0, :, 0], axis=0), 1.0 - np.sum(Jl * Jl, axis=0)
-        kept = np.asarray(cache.dealias_mask) & ~np.asarray(cache.mask0)[..., 0]
-        C = ((0.5 + q) * phi - nbar)[kept] / 0.5
-        if closure == "wall":
-            assert np.abs(C).max() < 1e-12
-            continue
-        assert np.abs(np.sum(J * (nbar - q * phi), axis=-1)[kept]).max() < 1e-12
-        assert np.abs(C - C[..., :1]).max() < 1e-12 < np.abs(C).max()
-    case = RuntimeConfig(
-        grid=GridConfig(boundary="open"), physics=RuntimePhysicsConfig(nonlinear=True)
-    )
-    with pytest.raises(ValueError, match="open_electrons = 'line'"):
-        case.validate()
-    with pytest.raises(ValueError, match="'wall' or 'line'"):
-        GridConfig(open_electrons="sheath")
 
 
 def test_sheath_refusals_floating_drop_and_absorbing_wall_fluxes() -> None:

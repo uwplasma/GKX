@@ -769,26 +769,23 @@ Boltzmann electrons on an open line. Parallel force balance fixes the
 electron density only up to one constant per field line,
 :math:`\delta n_e/n_0 = e(\phi - C)/T_e`. On a closed surface :math:`C` is the
 flux-surface average. On an open line it is set by the electrons of that line
-(derived here, the conducting-sheath closure of [Shi17t]_ eqs. E.29-E.33 with
+(derived here; the conducting-sheath closure of [Shi17t]_ eqs. E.29-E.33 with
 Boltzmann electrons): the sheath electron flux
 :math:`\Gamma_e\propto n\,e^{-e\phi_{sh}/T_e}` at a grounded wall changes by
-:math:`-\Gamma_0 eC/T_e`, so with :math:`\epsilon = \langle\phi\rangle - C`
-the line content obeys :math:`d\epsilon/dt = \omega_t(\langle\phi\rangle - \epsilon)`,
-:math:`\omega_t = 2c_s/L` and :math:`\langle\cdot\rangle` the :math:`dl/B`
-average along the line. That is one more variable per :math:`(k_x, k_y)`, which
-GKX does not carry; ``grid.open_electrons`` takes one of its two limits.
-``"wall"`` (the default) is :math:`C = 0`, :math:`\omega\ll\omega_t`: the
-sheath ties every line to the wall. ``"line"`` is :math:`C = \langle\phi\rangle`,
-:math:`\omega\gg\omega_t`: no electron leaves a line during the turbulence, as
-on a closed surface, applied to every mode but :math:`k_x = k_y = 0`. Applied
-to :math:`k_y = 0`, ``"wall"`` is the response with which streamers "grow
-indefinitely" [HBDCS93]_: the electrons short out the zonal flow. Nonlinear
-runs refuse it and name ``"line"`` or kinetic electrons with
-``open_wall = "sheath"``, which carry the sheath current themselves.
-``"line"`` neglects the sheath damping of slow modes, at
-:math:`\omega_{sh} = (2c_s/L)/(k_\perp\rho_s)^2` ([AUK12]_ eq. 3), and holds
-while that rate is below the frequencies of the turbulence.
-OPENLINE_NUMBERS
+:math:`-\Gamma_0 eC/T_e`, so :math:`\epsilon = \langle\phi\rangle - C`, the
+electron content of the line, obeys
+:math:`d\epsilon/dt = \omega_t(\langle\phi\rangle - \epsilon)`,
+:math:`\omega_t = 2c_s/L`, :math:`\langle\cdot\rangle` the :math:`dl/B`
+average along the line. That is one more variable per :math:`(k_x, k_y)`; the
+field solve has two algebraic limits and neither holds nonlinearly. :math:`C = 0`
+(:math:`\omega\ll\omega_t`, what GKX applies) lets the electrons short out the
+zonal flow, the response with which streamers "grow indefinitely" [HBDCS93]_.
+:math:`C = \langle\phi\rangle` (:math:`\omega\gg\omega_t`) keeps the zonal
+flow but drops the sheath current that ties a line to the walls, whose damping
+of a flute is :math:`(2c_s/L)/(k_\perp\rho_s)^2` ([AUK12]_ eq. 3), largest at the
+box scale. Nonlinear runs with Boltzmann electrons on an open line are therefore
+refused; kinetic electrons with ``open_wall = "sheath"`` carry the sheath current
+themselves. OPENLINE_NUMBERS
 
 Absorbing walls at low :math:`k_\perp`. With any number of kinetic species and
 the electrostatic field solve, quasineutrality makes

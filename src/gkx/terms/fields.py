@@ -159,12 +159,10 @@ def _zonal_adiabatic_correction(
     jacobian: jnp.ndarray | None = None,
     ky: jnp.ndarray | None = None,
     charge: jnp.ndarray | None = None,
-    lines: bool = False,
 ) -> jnp.ndarray:
     """Return the zonal ``<phi>`` correction for Boltzmann electrons.
 
-    Pass the kinetic ``charge`` to zero it for Boltzmann ions. ``lines``: the
-    average along each open field line, every mode but ``kx = ky = 0``.
+    Pass the kinetic ``charge`` to zero it for Boltzmann ions.
     """
 
     if jacobian is None or ky is None:
@@ -178,8 +176,6 @@ def _zonal_adiabatic_correction(
     weight_safe = jnp.where(weight == 0.0, jnp.inf, weight)
     ky0_mask = (jnp.asarray(ky) == 0.0)[:, None]
     kx_mask = (jnp.arange(numerator.shape[-1]) > 0)[None, :]
-    if lines:
-        ky0_mask, kx_mask = jnp.ones_like(ky0_mask), kx_mask | ~ky0_mask
     if charge is not None:
         ky0_mask = ky0_mask & _boltzmann_electrons(charge)
     return jnp.where(ky0_mask & kx_mask, numerator / weight_safe, 0.0)
@@ -193,7 +189,6 @@ def _solve_electrostatic_from_moments(
     jacobian: jnp.ndarray | None = None,
     ky: jnp.ndarray | None = None,
     charge: jnp.ndarray | None = None,
-    lines: bool = False,
 ) -> jnp.ndarray:
     """Solve quasineutrality from canonical reduced field moments."""
 
@@ -203,13 +198,7 @@ def _solve_electrostatic_from_moments(
     else:
         tau = jnp.asarray(tau_e, dtype=jnp.real(moments.nbar).dtype)
         phi_avg = _zonal_adiabatic_correction(
-            moments.nbar,
-            moments.qneut,
-            tau,
-            jacobian=jacobian,
-            ky=ky,
-            charge=charge,
-            lines=lines,
+            moments.nbar, moments.qneut, tau, jacobian=jacobian, ky=ky, charge=charge
         )
         phi = (moments.nbar + tau * phi_avg[..., None]) / denom_safe
     return phi if mask0 is None else jnp.where(mask0, 0.0, phi)
@@ -222,10 +211,7 @@ def _electrostatic_phi(
     axis_name: str | None = None,
 ) -> jnp.ndarray:
     denom_safe = jnp.where(moments.qphi == 0.0, jnp.inf, moments.qphi)
-    lines = getattr(
-        cache, "open_ends", False
-    )  # no flux surface: per line, or wall-tied
-    if lines == "wall" or lines is True:
+    if getattr(cache, "open_ends", False):  # an open line has no flux surface: no <phi>
         return jnp.where(cache.mask0, 0.0, moments.nbar / denom_safe)
     phi_es = jax.lax.cond(
         jnp.any(coeffs.tau_e > 0.0) & _boltzmann_electrons(coeffs.charge, axis_name),
@@ -234,7 +220,6 @@ def _electrostatic_phi(
             coeffs.tau_e,
             jacobian=jnp.asarray(cache.jacobian, dtype=coeffs.tau_e.dtype),
             ky=cache.ky,
-            lines=lines == "line",
         ),
         lambda _: moments.nbar / denom_safe,
         operand=None,
