@@ -852,16 +852,22 @@ Linear solver options
 - ``"pr3-cm"`` in the implicit step is :math:`-\tfrac{1}{dt}` times the
   shift-invert ``pr3-cm`` at :math:`\sigma = 1/dt` (below): the line and the
   exact *z*-local block, so it inverts streaming and the *z*-dependent drift
-  together. It costs 4-15 operator applies per GMRES iteration on an A100 and 20-50 on an EPYC host and cuts
-  the iterations 1.3-17x against the better of the line and the diagonal,
-  including the large steps where neither converges (Cyclone at dt 0.5,
-  collisional and mirror decks). ``"auto"`` takes it where the line or
-  diagonal it would otherwise pick leaves out a dt-scaled stiffness above 1.5
-  (the drift spread the line averages, or the streaming the diagonal omits)
-  and the grid has one :math:`k_x` (no zonal rows to couple *z*); at smaller
-  steps the cheap pick is faster. It does not converge on the electromagnetic
-  production deck (KBM, :math:`\beta` = 0.015, two species) at dt 0.05 or
-  above, nor does anything else.
+  together. It costs 4-15 operator applies per GMRES iteration on an A100 and
+  20-50 on an EPYC host, and cuts the iterations 1.3-17x against the better of
+  the line and the diagonal, including the large steps where neither converges
+  (Cyclone at dt 0.2-0.5, collisional and mirror decks). With :math:`A_\parallel`
+  on, the line also carries the field coupling of streaming (a Woodbury
+  correction over its field points, as in the GX IMEX scheme,
+  arXiv:2611.00675 App. C); the electromagnetic KBM production deck
+  (:math:`\beta` = 0.015, two species, :math:`(N_l, N_m, N_z)` = (16, 48, 96))
+  then converges every step at dt 0.05-0.2 (at most 45-197 iterations), where
+  the line and the diagonal fail, though at 2.6-3.1x the wall time of ``rk4``.
+  ``"auto"`` takes it where the diagonal it would otherwise pick leaves out
+  dt-scaled streaming above 1.5, or the line leaves out a dt-scaled drift
+  spread above 4, on a grid with one :math:`k_x` (no zonal rows to couple
+  *z*); below those the cheap pick is faster. The one measured miss is the
+  kinetic-electron production deck at dt 0.01 (spread 8.5): the line converges
+  there and is 1.4-1.7x faster.
 - Shift-invert preconditioners (``KrylovConfig.shift_preconditioner``):
   ``"damping"``; ``"hermite-line"`` (FFT in :math:`z` plus a tridiagonal
   Hermite solve of the diagonal-plus-streaming symbol, :math:`O(n)`);

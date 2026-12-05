@@ -124,8 +124,8 @@ the field response) and :math:`R` the drifts, mirror, drive and collisions.
      - linear runs with stiff collisions or hypercollisions
      - diagonal damping only; streaming stays explicit
    * - ``implicit`` (linear; backward Euler, GMRES)
-     - a fixed ``dt`` far past the explicit limit: with the ``auto`` preconditioner (``pr3-cm`` at large steps) on an A100, 3.2x faster than ``rk4`` on the collisional production deck at dt 1.0, 12x on the stellarator deck at dt 0.5, 1.4x on the mirror at dt 1.0, even on Cyclone; kinetic electrons at modest ``Nm`` converge to 100 times the explicit step with the Hermite line
-     - first order in ``dt``; without ``dt`` it takes the explicit step. 1.6x slower than ``rk4`` with kinetic electrons at production size; no convergence on the electromagnetic KBM production deck at dt 0.05 or above; on an EPYC host ``pr3-cm`` costs 20-50 operator applies and Cyclone runs 1.5x slower than ``rk4``
+     - a fixed ``dt`` far past the explicit limit: with the ``auto`` preconditioner (``pr3-cm`` at large steps) on an A100, 3.2x faster than ``rk4`` on the collisional production deck at dt 1.0, 12x on the stellarator deck at dt 0.5, 1.4x on the mirror at dt 1.0, even on Cyclone, 2x on the TEM benchmark at dt 0.01 (with the Hermite line, which ``auto`` keeps there); kinetic electrons at modest ``Nm`` converge to 100 times the explicit step with the Hermite line
+     - first order in ``dt``; without ``dt`` it takes the explicit step. 1.6x slower than ``rk4`` with kinetic electrons at production size; on the electromagnetic KBM production deck ``pr3-cm`` converges at dt 0.05-0.2 but is 2.6-3.1x slower than ``rk4``; on an EPYC host ``pr3-cm`` costs 20-50 operator applies and Cyclone runs 1.5x slower than ``rk4``
    * - ``imex-ars3``
      - nonlinear kinetic electrons at 32x32 and up
      - fixed ``dt``, chosen by hand; factor memory and build time
