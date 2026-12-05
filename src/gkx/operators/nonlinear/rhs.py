@@ -18,6 +18,7 @@ import numpy as np
 from gkx.operators.collision import CollisionOperator
 from gkx.operators.linear.cache_model import LinearCache
 from gkx.operators.linear.params import LinearParams
+from gkx.operators.linear.streaming import _real_fft_nyquist_derivative
 from gkx.terms.assembly import (
     _is_static_zero,
     assemble_linear_rhs_cached,
@@ -185,7 +186,9 @@ def nonlinear_rhs_cached_impl(
             laguerre_mode=laguerre_mode,
             radial_phase=radial_phase,
         )
-    return dG, fields
+    # A real row (ky = 0) has no parallel derivative of its z-Nyquist mode, so nothing
+    # streams or phase-mixes it and it would only accumulate: it is not evolved.
+    return _real_fft_nyquist_derivative(dG, getattr(cache, "ny_full", None)), fields
 
 
 def nonlinear_em_term_cached_impl(
@@ -209,7 +212,7 @@ def nonlinear_em_term_cached_impl(
     dtype = real_dtype or jnp.real(jnp.empty((), dtype=G.dtype)).dtype
     weight = jnp.asarray(term_cfg.nonlinear, dtype=dtype)
     fields = fields_fn(G, cache, params, terms=term_cfg, external_phi=external_phi)
-    return _bracket(
+    bracket = _bracket(
         nonlinear_contribution_fn,
         G,
         cache,
@@ -224,6 +227,7 @@ def nonlinear_em_term_cached_impl(
         laguerre_mode=laguerre_mode,
         radial_phase=radial_phase,
     )
+    return _real_fft_nyquist_derivative(bracket, getattr(cache, "ny_full", None))
 
 
 __all__ = [

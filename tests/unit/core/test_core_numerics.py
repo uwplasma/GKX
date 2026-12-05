@@ -2885,6 +2885,8 @@ def test_deck_default_stepper_follows_run_type() -> None:
     )  # run-time choice: rk4-pi or lawson-rk4-pi
     assert norm(None, ke)["method"] == "imex-ark3"
     assert norm(None, {**ke, "beta": 0.015})["method"] == "auto"
+    # ETG with Boltzmann ions: the electrons are the slow and the fast species.
+    assert norm(None, {**ke, "adiabatic_ions": True})["method"] == "auto"
     assert norm(None, {"nonlinear": False})["method"] == "rk4"
     assert norm({"dt": 0.1}, ke)["method"] == "rk2"
     assert norm({"method": "rk3"}, ke)["method"] == "rk3"

@@ -377,8 +377,10 @@ _IMEX_BETA_MAX = 3.0e-4  # electromagnetic threshold for automatic IMEX selectio
 def _default_nonlinear_stepper(physics: Any) -> str:
     """Stepper of a nonlinear deck with no ``dt`` and no ``method``.
 
-    Kinetic electrons at low beta: adaptive ``imex-ark3`` (the electron streaming
-    CFL is gone; falls back to ``rk4-pi`` where the factor check refuses it).
+    Kinetic electrons beside kinetic ions at low beta: adaptive ``imex-ark3`` (the
+    electron streaming CFL is gone; falls back to ``rk4-pi`` where the factor check
+    refuses it). With Boltzmann ions the electrons set every time scale, nothing is
+    stiff against them, and the chain factor grows with the linked chain length.
     Everything else: ``auto``, which the run resolves to ``lawson-rk4-pi`` where the drift
     is most of the linear CFL bound and to ``rk4-pi`` elsewhere (about 2x fewer steps than
     ``rk4`` + CFL).
@@ -386,6 +388,7 @@ def _default_nonlinear_stepper(physics: Any) -> str:
 
     ph = physics if isinstance(physics, dict) else {}
     kinetic_electrons = not ph.get("adiabatic_electrons", True)
+    kinetic_electrons &= not ph.get("adiabatic_ions", False)
     return (
         "imex-ark3"
         if kinetic_electrons and float(ph.get("beta", 0.0)) <= _IMEX_BETA_MAX

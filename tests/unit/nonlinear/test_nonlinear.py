@@ -5130,3 +5130,25 @@ def test_collision_operator_none_with_electron_ion_is_refused():
     )
     with pytest.raises(ValueError, match="electron_ion"):
         cfg._electron_ion_rates()
+
+
+def test_real_row_z_nyquist_mode_is_not_evolved() -> None:
+    """The ky = 0 row is real in (x, z), so its sampled z-Nyquist mode ``(-1)**j`` has
+    zero parallel derivative: nothing streams it to higher Hermite moments where the
+    hypercollisions act. The RHS must leave it unchanged; evolving it let the Nevins et
+    al. (2006) ETG deck condense half the zonal free energy there (docs/validation.rst).
+    Rows ky > 0 are complex and keep their Nyquist dynamics (the control below)."""
+
+    grid = build_spectral_grid(
+        GridConfig(Nx=8, Ny=8, Nz=8, Lx=6.0, Ly=6.0, boundary="linked")
+    )
+    geom = SAlphaGeometry.from_config(CycloneBaseCase().geometry)
+    params = LinearParams()
+    cache = build_linear_cache(grid, geom, params, Nl=2, Nm=4)
+    rng = np.random.default_rng(0)
+    shape = (2, 4, grid.ky.size, grid.kx.size, grid.z.size)
+    G = jnp.asarray(rng.normal(size=shape) + 1j * rng.normal(size=shape), jnp.complex64)
+    dG = np.asarray(nonlinear_rhs_cached(G, cache, params, TermConfig())[0])
+    nyquist = np.abs(np.mean(dG * (-1.0) ** np.arange(grid.z.size), axis=-1))
+    assert nyquist[:, :, 0].max() <= 1.0e-6 * np.abs(dG).max()
+    assert nyquist[:, :, 1].max() >= 1.0e-3 * np.abs(dG).max()
