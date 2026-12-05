@@ -22,8 +22,13 @@ result ordering. A runtime linear scan can request workers through TOML:
    backend = "auto"
 
 ``backend`` also accepts ``"thread"`` and ``"process"``. This policy runs
-separate solver calls; it does not partition one distribution array. Choose
-worker counts that fit both device memory and host resources.
+separate solver calls; it does not partition one distribution array. Thread
+workers share the calling process and its default device; process workers are
+spawned interpreters that each take their own default device, the same GPU.
+Spawned workers re-import the calling script, so guard its entry point with
+``if __name__ == "__main__":``. For one GPU per run, start one process per GPU
+(for example one ``srun`` task per GPU). Choose worker counts that fit both
+device memory and host resources.
 
 Nonlinear species--Hermite mesh
 -------------------------------
@@ -110,49 +115,90 @@ addressable shards and exchanges error scalars, but its serial reference run
 holds the whole state on one device, so it applies only to problems that fit
 one GPU.
 
-Peak device memory per GPU and cost per step on NERSC Perlmutter (A100-SXM4-80GB,
-one process per GPU, four per node; JAX 0.12.1, complex64; Cyclone Miller deck,
-``Nz = 24``, ``Nl = 4``, fixed-step ``rk4``, diagnostics off; the cost per step
-is the difference of two horizons of a warm call):
-
-.. list-table::
-   :header-rows: 1
-
-   * - Problem
-     - 1 GPU
-     - 4 GPUs
-     - 8 GPUs, 2 nodes
-     - 12 GPUs, 3 nodes
-     - 16 GPUs, 4 nodes
-   * - 192 x 64, ``Nm = 192``
-     - 34.5 GB, 161 ms
-     - 8.7 GB, 45 ms
-     - 4.5 GB, 29 ms
-     - 12CELL
-     - 2.3 GB, 20 ms
-   * - 384 x 128, ``Nm = 240`` (about 170 GB)
-     - does not fit
-     - 41.8 GB, 232 ms
-     - 21.2 GB, 136 ms
-     - 14.4 GB, 101 ms
-     - 10.9 GB, 80 ms
-   * - 768 x 256, ``Nm = 240`` (about 690 GB)
-     - does not fit
-     - does not fit
-     - does not fit
-     - 56.9 GB, 449 ms
-     - 43.1 GB, 355 ms
-
-Memory per GPU falls as one over the number of GPUs to within 4%; most of it
-is the 31-vector Arnoldi basis of the streaming-frequency estimate, about three
-times what the step itself needs, so on eight GPUs the largest case runs its
-steps but not that estimate. The step stops shortening when a GPU holds a few
-Hermite moments: the field solve and the perpendicular transforms are repeated
-on every GPU, and every stage exchanges fields and halos, across the network
-between nodes.
-
 Benchmark warm runs after compilation, wait for device completion and report
 the workload, backend, device count, precision and numerical tolerances with
 the timing. Reproduce results with the checked-in tests and benchmark drivers;
 keep generated measurements outside version control. See :doc:`performance`
 for timing practice and :doc:`nonlinear_autodiff` for derivative limits.
+
+Measured on NERSC Perlmutter
+----------------------------
+
+GPU nodes with one 64-core AMD EPYC 7763 and four NVIDIA A100-SXM4-80GB, joined
+by HPE Slingshot 11; JAX 0.12.1 with NCCL; one process per GPU started by
+``srun`` and ``jax.distributed.initialize``, December 2026. Nonlinear Cyclone
+Miller deck, ``Nz = 24``, ``Nl = 4``, complex64, fixed-step ``rk4``,
+diagnostics off, persistent compilation cache off. Each point is one warm call
+at each of two horizons; their difference gives the cost per step and the
+remainder the cost per call. Memory is the peak device memory of each GPU (all
+processes agree to 0.1%).
+
+.. list-table:: Peak memory per GPU; cost per step in ms (speedup); cost per call in s
+   :header-rows: 1
+   :widths: 20 12 12 12 14 14 14
+
+   * - Problem
+     - 1 GPU
+     - 2 GPUs
+     - 4 GPUs
+     - 8 GPUs, 2 nodes
+     - 12 GPUs, 3 nodes
+     - 16 GPUs, 4 nodes
+   * - 192 x 64, ``Nm = 48``
+     - 8.9 GB; 45; 1.5
+     - 4.5 GB; 25 (1.8); 2.4
+     - 2.3 GB; 15 (3.0); 2.2
+     - 1.2 GB; 13 (3.5); 2.3
+     - 0.8 GB; 12 (3.7); 2.3
+     - 0.6 GB; 12 (3.9); 2.3
+   * - 192 x 64, ``Nm = 192``
+     - 34.5 GB; 161; 4.6
+     - 17.2 GB; 84 (1.9); 3.8
+     - 8.7 GB; 45 (3.6); 3.0
+     - 4.5 GB; 29 (5.6); 2.8
+     - 3.2 GB; 23 (7.0); 2.7
+     - 2.3 GB; 20 (8.2); 2.6
+   * - 384 x 128, ``Nm = 240`` (about 170 GB)
+     - does not fit
+     - does not fit
+     - 41.8 GB; 232; 8.1
+     - 21.2 GB; 136; 6.3
+     - 14.4 GB; 100; 5.7
+     - 10.9 GB; 80; 5.4
+   * - 768 x 256, ``Nm = 240`` (about 690 GB)
+     - does not fit
+     - does not fit
+     - does not fit
+     - steps only (see below)
+     - 56.9 GB; 441; 17.7
+     - 43.1 GB; 355; 16.3
+
+Memory per GPU falls as one over the number of GPUs: the product of GPUs and
+memory per GPU stays within 10% of the serial peak at ``Nm = 192`` and within 4%
+across 4 to 16 GPUs for the larger boxes. Most of it is the 31-vector Arnoldi
+basis of the streaming-frequency estimate, about three times what the step
+itself needs: on eight GPUs the 768 x 256 box runs its steps (56.5 GB per GPU)
+but not that estimate, so a fixed-step run skips its step-margin report and an
+adaptive run does not fit. The cost per call is below the serial one: the step
+is compiled once per process and kept, and the estimate takes 1.4 to 2.1 s on
+two to four GPUs at ``Nm = 192`` against 4.4 s serially.
+
+The step stops shortening when a GPU holds a few Hermite moments (three to six
+at ``Nm = 48`` beyond one node): the field solve and the perpendicular
+transforms, which do not depend on ``Nm``, run on every GPU, and every stage
+exchanges fields and halos, across the network between nodes. A larger
+perpendicular box per moment scales further: at 384 x 128 the parallel
+efficiency relative to four GPUs is 85% on 8, 77% on 12 and 73% on 16; at
+768 x 256 it is 95% from 12 to 16 GPUs. At the production ``(4, 8)`` the halo
+send/receive and field all-reduce kernels take 32% of the GPU kernel time on
+two GPUs (Nsight Systems).
+
+State sharding along ``k_y`` or ``k_x`` (``[time] state_sharding``, one
+process) makes the ``(4, 8)`` run at most 13% faster on two and four GPUs and
+leaves the memory per device unchanged (2.2 to 2.6 GB). On one process with two
+GPUs the species--Hermite mesh passes ``strict_identity``.
+
+Independent linear runs, one per GPU (Cyclone ``(12, 32)``, one ``k_y`` each,
+no communication), take 20 s of wall time for 4, 8, 12 and 16 runs on one to
+four nodes, including start-up and compilation: the ensemble scales with the
+number of GPUs.
