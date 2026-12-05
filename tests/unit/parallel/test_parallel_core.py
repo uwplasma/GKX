@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import sys
 from importlib import import_module
 from types import SimpleNamespace
 
@@ -1226,6 +1227,42 @@ def test_shard_map_nonlinear_run_matches_serial_diagnostics(
         fd = (model_loss(0.20, named) - model_loss(0.10, named)) / 0.10
         assert abs(float(model_gradients[1][1])) > 0
         np.testing.assert_allclose(model_gradients[1][1], fd, rtol=1e-3, atol=1e-10)
+
+
+@pytest.mark.parametrize("axis", [None, "species_hermite"])
+def test_a_chunked_run_compiles_one_chunk_scan(axis: str | None) -> None:
+    """Three chunks and a short last one lower the chunk scan (``run_keyed``) once,
+    serial and on the mesh; a persistent-cache hit cannot hide a lowering."""
+
+    cfg = _live_cfg()
+    time = replace(cfg.time, fixed_dt=True, run_to="t_max", chunk_steps=3)
+    cfg = replace(cfg, grid=replace(cfg.grid, Nz=8), time=time)
+    options = {**_RUN_KWARGS, "Nl": 2, "dt": 0.0125, "steps": 11, "return_state": True}
+    if axis is not None:
+        _require_devices(2)
+        serial = run_runtime_nonlinear(cfg, **options)
+        cfg = replace(
+            cfg,
+            parallel=RuntimeParallelConfig(
+                strategy="shard_map", axis=axis, num_devices=2, strict_identity=False
+            ),
+        )
+    lowered, counting = [], [True]
+
+    def listen(event: str, _duration: float, **_kwargs: object) -> None:
+        frame = sys._getframe()
+        while frame is not None and frame.f_code.co_name != "run_keyed":
+            frame = frame.f_back
+        if counting and frame and event.endswith("jaxpr_to_mlir_module_duration"):
+            lowered.append(event)
+
+    jax.monitoring.register_event_duration_secs_listener(listen)
+    chunked = run_runtime_nonlinear(cfg, **options)
+    counting.clear()  # jax < 0.7 cannot unregister a listener
+    assert len(lowered) == 1
+    np.testing.assert_allclose(chunked.t, 0.0125 * np.arange(1, 12), atol=1.0e-12)
+    if axis is not None:
+        np.testing.assert_allclose(chunked.state, serial.state, rtol=0.0, atol=5.0e-6)
 
 
 def _inject_shard_perturbation(monkeypatch) -> None:
