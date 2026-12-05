@@ -423,8 +423,9 @@ recursive = true
 # 65576 -> 65610: merge of main (#606) with the implicit step-limit and GMRES-start tests.
 # 65610 -> 65661: implicit start on neutral modes and across its switch; nonlinear IMEX shares that start.
 # 65661 -> 65656: re-measured after merging main (#611) and the review fixes.
-# 65807 -> 65874: restart legs ended by t_max; Cyclone deck nu against GX's Dougherty vnewk (merge of #601).
-baseline = 65874
+# 65576 -> 65652: concurrent geometry loads and Miller/VMEC eik writers (threads, processes), the memory check across processes and with no device, the closure coefficient across M = 344.
+# 65883 -> 65951: restart legs ended by t_max; Cyclone deck nu against GX's Dougherty vnewk (merge of #610).
+baseline = 65951
 target = 35000
 
 [[line_budget_policy.counts]]

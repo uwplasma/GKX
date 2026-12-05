@@ -147,12 +147,13 @@ growth rate at fixed aspect ratio and mean iota in about 30 s on a laptop
 
 ### Performance
 
-<img src="docs/_static/four_code_speed.png" width="860" alt="Wall time of one linear k_y at 1% growth-rate accuracy and of the nonlinear Cyclone run to t = 400 for GKX, GX, GS2 and stella, with hardware and heat flux">
+<img src="docs/_static/four_code_speed.png" width="860" alt="Wall time of one linear k_y at 1% growth-rate accuracy and of the nonlinear Cyclone run to t = 400: GKX and GX on one A100 GPU, GS2 and stella on AMD EPYC cores; heat flux of each run">
 
-On one RTX A4000, shared with other jobs, GKX takes 4.2 s for one linear k_y
-of Cyclone at 1% accuracy (10 s with compilation) and 523 s for the nonlinear
-Cyclone run to t = 400; GX takes 47 s and 1610 s on the same GPU. Hardware and
-the timing basis are in [validation](docs/validation.rst), multi-device runs in
+On one NVIDIA A100 of a NERSC Perlmutter GPU node, GKX takes 2.1 s for one
+linear k_y of Cyclone at 1% accuracy (11 s with compilation) and 35 s for the
+nonlinear Cyclone run to t = 400 (54 s with compilation); GX takes 15 s and
+136 s on the same GPU. Hardware and the timing basis are in
+[validation](docs/validation.rst), multi-device runs in
 [parallelization](docs/parallelization.rst).
 
 ## Geometry
