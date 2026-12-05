@@ -785,7 +785,22 @@ flow but drops the sheath current that ties a line to the walls, whose damping
 of a flute is :math:`(2c_s/L)/(k_\perp\rho_s)^2` ([AUK12]_ eq. 3), largest at the
 box scale. Nonlinear runs with Boltzmann electrons on an open line are therefore
 refused; kinetic electrons with ``open_wall = "sheath"`` carry the sheath current
-themselves. OPENLINE_NUMBERS
+themselves.
+Measured on the ITG mirror cell of ``examples/15_mirror/case_nonlinear.toml``
+ended at walls beyond the throats (:math:`z = \pm 1.25\pi`, 32x32x24,
+:math:`(4, 8)`; heat flux in gyro-Bohm units). With Boltzmann electrons and
+:math:`C = 0` the flux reaches 2600-5900 over :math:`t = 240`-400, carried by the
+lowest :math:`k_y`, and 90-480 in a box twice as wide. With
+:math:`C = \langle\phi\rangle` (a prototype, not kept) it is 86-94 with 95% of
+:math:`\phi` in one :math:`k_\parallel = 0` flute at the lowest :math:`k_y`, while
+another seed stays at 4-10 for 200 time units first. Kinetic electrons
+(:math:`m_i/m_e = 25`) between absorbing walls let that flute grow from
+:math:`t\approx 110`. With sheath walls the flux holds at 1.2-2.5 over
+:math:`t = 124`-210 (two seeds), but the same flute then grows at about 0.024
+:math:`v_{ti}/a` and the flux passes 1000 by :math:`t = 376`; at :math:`N_m = 12`
+the plateau is 0.2-0.5. The flute is the interchange of a simple mirror: the
+sheath delays it and does not hold it at this resolution and mass ratio, so no
+nonlinear open-line deck is shipped.
 
 Absorbing walls at low :math:`k_\perp`. With any number of kinetic species and
 the electrostatic field solve, quasineutrality makes
