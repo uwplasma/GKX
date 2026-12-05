@@ -6,9 +6,10 @@ beta = 0.015) solved with ``gkx.solve`` at the deck's ``k_y rho_i = 0.3``.
 Research path: the kinetic ballooning mode (KBM). ``case_full.toml`` is the GX
 comparison deck: kinetic electrons (mass ratio 0.00027), A_parallel at beta = 0.015 and the
 Krylov eigensolver. It is solved at ``KBM_NZ`` points along the line and
-``KBM_RESOLUTION`` = (Nl, Nm) and compared with the GX rates in
-``src/gkx/data/kbm_reference.csv``. The tutorial values (16, (2, 8)) take under a
-minute and are not converged: gamma is about 25% below GX and rises with
+``KBM_RESOLUTION`` = (Nl, Nm) and printed next to the rates in
+``src/gkx/data/kbm_reference.csv``, a table whose source is not recorded
+(tests/data/PROVENANCE.md). The tutorial values (16, (2, 8)) take under a
+minute and are not converged: gamma is about 25% below that table and rises with
 resolution. The deck's own (Nz, Nl, Nm) = (96, 16, 48) is the literature
 resolution, a GPU run of a few minutes; set both constants to None to use it.
 
@@ -50,7 +51,10 @@ data = np.genfromtxt(
 )
 ref = data[int(np.argmin(np.abs(data["ky"] - kbm.ky)))]
 print(f"KBM ky = {kbm.ky:.2f}: gamma = {kbm.gamma:+.4f}, omega = {kbm.omega:+.4f}")
-print(f"GX reference: gamma = {ref['gamma']:+.4f}, omega = {ref['omega']:+.4f}")
+print(
+    f"kbm_reference.csv (source not recorded): gamma = {ref['gamma']:+.4f}, "
+    f"omega = {ref['omega']:+.4f}"
+)
 
 # ---- Outputs ----
 OUTPUT.mkdir(parents=True, exist_ok=True)

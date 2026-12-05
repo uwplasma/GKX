@@ -93,7 +93,8 @@ lanes:
 ``examples/06_electromagnetic/case_full.toml`` is the KBM comparison deck. Its
 Krylov path raises unless the eigenpair residual passes the certification gate;
 the research path of ``examples/06_electromagnetic/run.py`` solves it and
-compares the rates with GX (``src/gkx/data/kbm_reference.csv``).
+prints next to them the rates in ``src/gkx/data/kbm_reference.csv``, a table
+whose source is not recorded (``tests/data/PROVENANCE.md``).
 
 For a bounded runtime-configured independent ``k_y`` scan that uses
 ``[parallel] strategy = "batch"`` without changing the single-``k_y`` solver
