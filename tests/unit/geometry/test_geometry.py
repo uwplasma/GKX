@@ -3104,8 +3104,10 @@ QA_VMEC_GAMMA = {0.2: 0.067817, 0.4: 0.167024}
 QA_GAMMA_RTOL = {"desc": 3e-3, "gvec": 3e-3}  # measured: both within 0.1%
 
 
-@pytest.mark.slow  # two eigensolves per model, about 2 min on a CPU
-@pytest.mark.parametrize("model", ["desc", "gvec"])
+# The DESC case (a file alone gives the VMEC growth rates) runs in CI: 10-30 s on a CPU.
+@pytest.mark.parametrize(
+    "model", ["desc", pytest.param("gvec", marks=pytest.mark.slow)]
+)
 def test_qa_growth_rates_match_vmec(
     model: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

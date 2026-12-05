@@ -159,8 +159,6 @@ exclude = ["legacy_archive", "examples", "docs"]
 module = [
   "booz_xform",
   "booz_xform_jax",
-  "desc",
-  "desc.*",
   "gvec",
   "netCDF4",
   "pandas",
