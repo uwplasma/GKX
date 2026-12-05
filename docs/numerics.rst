@@ -292,8 +292,9 @@ load-independent measurement (:ref:`q28-defaults`):
 - Step: a deck that sets ``[time] dt`` keeps ``rk2`` at that step; a deck
   without ``dt`` gets ``rk4`` with the CFL controller. Fixed-step linear paths
   warn when ``dt`` exceeds the CFL estimate and refuse a step over 1.5 times
-  it; ``implicit`` (backward Euler) has no step limit, its error is first
-  order in ``dt``, and without ``dt`` it takes the CFL step.
+  it. ``implicit`` (backward Euler) has no step limit; without ``dt`` it takes
+  the largest step at which GMRES converges (:doc:`solvers`), and its fitted
+  rate is mapped back to the eigenvalue of :math:`L` (below).
 - Resolution: ``(Nl, Nm) = (12, 24)`` linear, ``(4, 8)`` nonlinear, a
   starting point and not a convergence statement.
 - Nonlinear horizon: diagnosed runs stop at saturation, with ``t_max`` as
@@ -302,6 +303,58 @@ load-independent measurement (:ref:`q28-defaults`):
   enabled as terms with per-species ``nu = 0``; the persistent compilation
   cache on, so a second run skips compilation; the CPU FFT thread pool stays
   on (single-threaded measured 8--10% slower).
+
+Backward Euler multiplies an eigenmode of :math:`L` (eigenvalue
+:math:`\lambda = \gamma - i\omega`) by :math:`z = 1/(1 - \Delta t\,\lambda)`
+per step, and a time fit returns :math:`\lambda_\mathrm{fit}` with
+:math:`z = e^{\Delta t\,\lambda_\mathrm{fit}}`. An ``implicit`` run therefore
+reports
+
+.. math::
+
+   \lambda = \frac{1 - e^{-\Delta t\,\lambda_\mathrm{fit}}}{\Delta t},
+
+exact for each eigenmode (derived here), and only for one: on a fit that has
+not settled to one mode the map can move the rate further from the eigenvalue
+than the raw fit (Cyclone at :math:`k_y = 0.05`, 1.2 e-folds over the run:
++3.6% against +0.1%), so such a run warns. Its derivative
+:math:`e^{-\Delta t\,\lambda_\mathrm{fit}}` carries the fit's standard errors
+over to first order (the fit regresses log amplitude and phase separately, so
+their errors are uncorrelated), and the fit itself stays in the outputs
+(:doc:`outputs`). The fit knows the phase per sample only modulo :math:`2\pi`.
+Where :math:`\mathrm{Re}(1 - \Delta t\,\lambda) > 0` (every damped mode, and
+growth with :math:`\Delta t\,\gamma < 1`) a step advances the phase by less than
+:math:`\pi/2`, so with :math:`s` steps per sample the branch is unique when the
+fitted advance is at most :math:`\pi(2 - s/2)`: always for :math:`s \le 2` (at
+:math:`s = 1` the map has period :math:`2\pi/\Delta t` in :math:`\omega` and needs
+no branch), up to :math:`\pi/2` at :math:`s = 3`, never for :math:`s \ge 4`. A fit
+outside that is refused, as is one whose exponential overflows. The runtime
+samples an implicit run at least every second step (``t_max`` rounded up to
+whole samples), so its fits never meet that refusal. ``imex``/``imex2`` are not backward Euler on
+:math:`L` (only the diagonal damping is implicit, the rest explicit at the CFL
+step) and their split operators do not commute, so no per-mode map exists; their
+fit is reported as measured, as are the explicit and nonlinear IMEX methods'.
+Backward Euler also ranks
+modes by :math:`\ln|z|/\Delta t = \gamma + \Delta t\,(\gamma^2 - \omega^2)/2
++ O(\Delta t^2)`: a less oscillatory mode whose growth rate is within that shift
+of the leading one can lead the trajectory instead, and the map then returns
+that mode's eigenvalue exactly. A growing mode still grows in the trace only
+while :math:`|1 - \Delta t\,\lambda| < 1`, i.e. :math:`\Delta t < 2\gamma/|\lambda|^2`
+(2.3 for Cyclone at :math:`k_y = 0.3`).
+
+A time-centred step (stella's :math:`u_t = 0`, Barnes, Parra & Landreman, J.
+Comput. Phys. 391, 365 (2019), Sec. 5.3, Eqs. 41--43; GS2's ``fexpr = 0.5``) is
+second order, with :math:`z = (1 + \Delta t\lambda/2)/(1 - \Delta t\lambda/2)`:
+its uncorrected Cyclone rate is 0.2% low at 40 times the explicit step, where
+backward Euler is 12% low. With the map, backward Euler is exact per mode at no
+extra operator application, while the centred step keeps :math:`|z| = 1` on the
+stiff streaming modes that backward Euler damps by :math:`1/|1 - \Delta
+t\,\lambda|`. Backward Euler stays the scheme here, but the question is open:
+the :math:`\theta`-scheme has the exact map
+:math:`\lambda = (z - 1)/(\Delta t\,(1 - \theta + \theta z))` at the same cost, and
+slightly off-centre (:math:`\theta = 0.51`) it damps the stiff streaming modes
+over a fit window while shrinking the :math:`O(\Delta t)` ranking shift above by
+about two orders.
 
 .. _q28-defaults:
 
