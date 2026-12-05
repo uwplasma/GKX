@@ -123,6 +123,9 @@ the field response) and :math:`R` the drifts, mirror, drive and collisions.
    * - ``imex``, ``imex2``
      - linear runs with stiff collisions or hypercollisions
      - diagonal damping only; streaming stays explicit
+   * - ``implicit`` (linear)
+     - kinetic electrons at a fixed ``dt`` past the electron-streaming limit
+     - backward Euler, first order in ``dt``; without ``dt`` it takes the explicit step. Measured on ``examples/05_kinetic_electrons`` (linear, Nl 2, Nm 4) and ``examples/01_linear_tokamak`` (Nl 8, Nm 16), GMRES converges to 20 (kinetic electrons) and 40 (Cyclone) times the explicit step under the default preconditioner, and to 100 times with ``implicit_preconditioner = "hermite-line"`` on kinetic electrons
    * - ``imex-ars3``
      - nonlinear kinetic electrons at 32x32 and up
      - fixed ``dt``, chosen by hand; factor memory and build time
@@ -1018,7 +1021,9 @@ one A4000 (nonlinear, float32) and a laptop CPU (linear, float64), November
 
 End-damping rate. The common deck leaves ``damp_ends_rate`` unset, so the
 rate is 30 e-folds per thermal transit of the fastest kinetic species across
-the layer; the decks that pinned 0.1 leave it unset.
+the layer; the decks that pinned 0.1 leave it unset. Each ``+-`` below is a
+time-series (Sokal) error, except on the Cyclone Miller row, where it is the
+standard error of the mean over five seeds.
 
 .. list-table:: Nonlinear heat flux, ``damp_ends_rate = 0.1`` against the default rule
    :header-rows: 1
@@ -1040,10 +1045,10 @@ the layer; the decks that pinned 0.1 leave it unset.
      - +4%
      -
    * - Cyclone Miller, 192x64x24
-     - 6.67 +- 0.11
-     - 6.81 +- 0.19
-     - +2%
-     -
+     - 6.79 +- 0.09 (5 seeds)
+     - 6.79 +- 0.14 (5 seeds)
+     - 0%
+     - laptop CPU; seed-to-seed std 0.2 and 0.3
    * - HSX-like QHS, 96x96x48, ``t = 300``
      - 6.95 +- 0.10
      - 7.17 +- 0.10
