@@ -396,8 +396,10 @@ def test_nonlinear_diagnostics_honors_time_horizon():
         resolved_diagnostics=False,
     )
 
-    np.testing.assert_allclose(np.asarray(t), [0.1, 0.2, 0.25, 0.25])
-    np.testing.assert_allclose(np.asarray(diag.dt_t), [0.1, 0.1, 0.05, 0.0])
+    # The step that crosses the horizon is taken whole (as in GX), so a restart
+    # from this state continues the run without a shortened step; then it stops.
+    np.testing.assert_allclose(np.asarray(t), [0.1, 0.2, 0.3, 0.3])
+    np.testing.assert_allclose(np.asarray(diag.dt_t), [0.1, 0.1, 0.1, 0.0])
 
 
 def test_prepared_nonlinear_diagnostics_preserves_adaptive_default_path():

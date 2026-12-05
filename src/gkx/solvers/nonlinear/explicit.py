@@ -685,6 +685,7 @@ def make_explicit_diagnostic_step(
     collision_interval: int = 1,
     collision_dt_cap: float | None = None,
     step_limit: Any = None,
+    land_on_horizon: bool = False,
 ) -> DiagnosticStepFn:
     """Build one explicit diagnostic scan step with injected runtime seams.
 
@@ -753,6 +754,9 @@ def make_explicit_diagnostic_step(
 
         if time_horizon is None:
             return advance(None)
+        # Unless the horizon is a step budget (``land_on_horizon``), the last step
+        # is not shortened onto it: a leg ended by t_max then ends on a step of
+        # the uninterrupted run, so a restart continues that run bit for bit.
         remaining = jnp.maximum(
             jnp.asarray(time_horizon, dtype=t_prev.dtype) - t_prev, 0.0
         )
@@ -761,8 +765,8 @@ def make_explicit_diagnostic_step(
             active = active & (idx < step_limit)
         return jax.lax.cond(
             active,
-            advance,
-            lambda _remaining: (carry, (diag_prev, t_prev, jnp.zeros_like(dt_prev))),
+            lambda r: advance(r if land_on_horizon else None),
+            lambda _r: (carry, (diag_prev, t_prev, jnp.zeros_like(dt_prev))),
             remaining,
         )
 
