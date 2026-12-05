@@ -253,7 +253,8 @@ Figure generation
 -----------------
 
 The scripts in ``docs/figures/`` draw the README figures; these two redraw
-theirs from the JSON data beside them:
+theirs from the JSON data beside them, over the tracked PNGs in
+``docs/_static/`` (``git checkout docs/_static`` restores them):
 
 .. code-block:: bash
 
