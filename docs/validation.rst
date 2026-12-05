@@ -725,6 +725,144 @@ calculation. The saturated heat flux is ``Q = 7.3`` at ``Nx = 64`` and 5.2 at
 ``Nx = 192`` (9.1 and 5.0 with the end damping pinned at 0.1), and ``(4, 8)``
 overestimates the linear growth rate by 9 to 86% at ``k_y = 0.3`` to 0.5.
 
+Published nonlinear benchmarks: ETG and W7-X
+--------------------------------------------
+
+Both decks are in ``benchmarks/cases``. Heat fluxes are the mean over the
+published averaging window with Sokal's autocorrelation error per run, and over
+three random seeds the mean with its standard error (the estimator of the
+Cyclone study). NERSC Perlmutter (A100 GPU nodes, AMD EPYC 7763), one run per
+GPU, single precision, the explicit adaptive step; GX at its revision
+``3865a537`` on the same nodes.
+
+ETG, [Nevins06]_. ``benchmarks/cases/etg_nonlinear.toml`` is the operating point
+of their Sec. II: ``R/L_T = 6.9``, ``R/L_n = 2.2``, ``T_e = T_i``, ``q = 1.4``,
+``s_hat = 0.1``, ``r/R = 0.18``, circular s-alpha, collisionless, electrostatic,
+kinetic electrons and Boltzmann ions on every mode, ``k_y = 0`` included
+(``terms/fields.py`` subtracts the flux-surface average only for Boltzmann
+electrons, as GX does). The electron is the reference species and ``L_T`` the
+reference length: lengths are in ``rho_e`` with ``v_te = sqrt(T_e/m_e)`` (the speed
+of their gyro-Bohm unit), time is in ``L_T/v_te``, and the heat flux ``Q_e`` is
+``chi_e`` in their unit ``(rho_e/L_T) rho_e v_te``. In ion units
+(``m_e/m_i = 2.7e-4``, ``a = R/2.78``) the same physics gives
+``chi_e = Q_e sqrt(m_i/m_e) (L_T/a)^2``; both forms give the same growth rate to
+1e-6 at ``k_y rho_e = 0.3``, and the largest growth rate, at ``(Nl, Nm) = (12, 32)``
+over three ``2 pi`` segments, is ``0.0371 v_te/L_T`` at ``k_y rho_e = 0.35``
+against their 0.037. Box ``64 x 101.86 rho_e`` (``jtwist = 1``, the GYRO box),
+``Nx = 96``, ``Ny = 64`` (``k_y,max rho_e = 2.06``, ``k_x,max rho_e = 1.91``),
+``Nz = 32``, to ``t = 3000 L_T/v_te``, mean over ``t > 1000`` as in their Table I:
+
+.. list-table::
+   :header-rows: 1
+
+   * - run
+     - ``chi_e``
+     - zonal share of ``|phi|^2``
+     - wall time per run
+   * - GKX ``(4, 8)``
+     - 4.73 +- 0.13
+     - 0.04
+     - 2.4 min
+   * - GKX ``(6, 12)``
+     - 4.16 +- 0.13
+     - 0.03
+     - 5.9 min
+   * - GKX ``(8, 16)``
+     - 5.19 +- 0.04
+     - 0.06
+     - 12 min
+   * - GKX ``(4, 8)``, ``Nz = 64``
+     - 4.57 +- 0.01
+     - 0.04
+     - 14 min (RTX A4000)
+   * - GKX ``(4, 8)``, ``Ny = 96`` (``k_y,max rho_e = 3.1``)
+     - 5.18 +- 0.13
+     - 0.03
+     - 4 min
+   * - GX ``(4, 8)``
+     - 4.85 +- 0.11
+     - 0.07
+     - 6 min
+   * - Nevins et al., ``k_y,max rho_e > 1.4``
+     - 5.45 +- 0.19
+     -
+     -
+
+GKX at ``(8, 16)`` agrees with the published value within the combined error,
+and raising ``k_y,max rho_e`` from 2.1 to 3.1 raises ``chi_e`` by 10%, as their
+Table I does (5.13-5.41 at 1.5, 5.48-5.66 at 3.1). The velocity-space ladder is
+not monotonic (``(6, 12)`` is 12% below ``(4, 8)``), so ``(8, 16)`` is not shown to
+be converged, and ``(8, 16)`` with ``Ny = 96`` was not run.
+
+Before the fix described in :doc:`operators` (the ``z``-Nyquist wave of the real
+``k_y = 0`` row) GKX did not reproduce this benchmark: ``chi_e`` reached 4 to 6 for
+``t = 300-1000``, then the zonal share of ``|phi|^2`` rose to 0.6-0.9 and ``chi_e``
+fell to ``0.42 +- 0.06`` at ``(4, 8)`` and ``0.20 +- 0.03`` at ``(8, 16)``. In the
+collapsed state 47% of the zonal free energy sat in that wave; in GX's saturated
+state on the same deck, none. Neither the time step, the stepper, the
+hyperdiffusion, the end damping (on ``h`` or ``g``, at GX's rate or off), the
+binormal box nor ``Nz = 64`` removed the collapse; weak collisions,
+constant-coefficient hypercollisions and ``Nz = 64`` only delayed it. On one GX state
+the two codes' right-hand sides agree term by term (nonlinear term to 5e-4, field
+solve to 2e-5) except for the derivative of that wave.
+
+W7-X, [GonzalezJerez22]_ test 5: nonlinear ITG with Boltzmann electrons in the
+bean tube (``alpha = 0``, ``s = 0.64``) of the W7-X high-mirror equilibrium with
+``<beta> ~ 3%`` (their Appendix A), ``a/L_T = 3``, ``a/L_n = 1``, collisionless.
+``examples/vmec/input.W7X_high_mirror`` is their input; vmex reproduces from it the
+``wout_w7x.nc`` GX ships for this benchmark (``iota(0.64) = 0.9104``,
+``a = 0.4944 m``, ``R = 5.4854 m``, ``beta = 0.0300``, to 1e-11).
+``benchmarks/cases/w7x_test5_nonlinear.toml`` is their stella setup (tables 2 and
+3) in GKX units (``rho_paper = sqrt(2) rho``, ``t_paper = sqrt(2) t``,
+``Q_paper = Q/(2 sqrt 2)``): ``Nz = 128`` over one poloidal turn, ``Ny = 192``
+(``Nky = 64``, ``Ly = 62.8 rho_paper``), ``Nx = 76`` (``Nkx = 51``) and ``jtwist = 3``
+(``kx_min rho_paper = 0.0665``, theirs 0.067; ``Lx = 94.5 rho_paper``), to
+``t_paper = 1900``. ``Q_i/Q_gB`` in their unit over their window
+``t_paper = 1500-1900``:
+
+.. list-table::
+   :header-rows: 1
+
+   * - run
+     - ``Q_i/Q_gB``
+     - zonal share of ``|phi|^2``
+     - wall time per run
+   * - GKX ``(4, 8)``
+     - 2.57 +- 0.09
+     - 0.23
+     - 18 min
+   * - GKX ``(6, 12)``
+     - 1.95 +- 0.01
+     - 0.65
+     - 47 min
+   * - GKX ``(8, 16)``, ``t_paper = 300-1245`` only
+     - 1.92 +- 0.04 (``(6, 12)``: 2.04 +- 0.04)
+     - 0.73
+     - 86 min, 80 GB A100
+   * - GKX ``(4, 8)``, ``Nz = 64``
+     - 2.70 +- 0.07
+     - 0.18
+     - 7 min
+   * - GKX ``(4, 8)``, ``fix aspect`` box (``Lx = 62.9 rho_paper``)
+     - 2.48 +- 0.06
+     - 0.08
+     - 18 min
+   * - stella / GENE
+     - 2.26 / 2.47
+     -
+     -
+
+At ``(4, 8)`` GKX lies 4% above GENE and 14% above stella; at ``(6, 12)``, and at
+``(8, 16)`` over the part of the window it reached, it falls to 1.9-2.0, 14% below
+stella and 21% below GENE, while the zonal share of ``|phi|^2`` rises from 0.23 to
+0.65-0.73. Their codes resolve velocity on 60 x 24 grids; GKX's Hermite-Laguerre
+ladder is not converged at ``(4, 8)`` and has not been shown converged beyond
+``(6, 12)``, so this benchmark is not reproduced to better than about 20%.
+Halving ``Nz`` raises the flux by 5%, the narrower ``fix aspect`` box lowers it by
+4%; a single earlier run in that box (3.4 over the window, 2.9 over
+``t_paper = 500-1900``) sat in a burst. The real-row Nyquist change does not move
+this case: ``(4, 8)`` gave 2.59 +- 0.11 and ``(6, 12)`` 1.94 +- 0.01 before it.
+
 Nonlinear transport
 -------------------
 
