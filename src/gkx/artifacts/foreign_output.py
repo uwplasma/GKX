@@ -1,6 +1,6 @@
 """Dispatch to readers for other gyrokinetic codes' output bundles.
 
-``gkx --plot`` accepts a bundle written by another code so that a cross-code
+``gkx plot`` accepts a bundle written by another code so that a cross-code
 comparison is one command rather than a bespoke script. The readers themselves
 live in their own modules, one per code; this indirection keeps their names out
 of the plotting path, so the core figure code never learns which codes exist.
