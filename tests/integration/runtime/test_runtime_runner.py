@@ -3946,6 +3946,15 @@ def test_runtime_linear_kinetic_electron_time_route_step_limits() -> None:
     implicit = run_runtime_linear(big, solver="time", **kw)
     assert implicit.gamma == pytest.approx(time.gamma, rel=0.005)
     assert implicit.omega == pytest.approx(time.omega, rel=0.02)
+    # imex-ars3 without dt: streaming, fields and the electron mirror implicit,
+    # the step set by the drifts (here the 0.1 cap, 27x rk4's); the same rate.
+    chain = replace(cfg, time=replace(cfg.time, method="imex-ars3"))
+    imex = run_runtime_linear(chain, solver="time", **kw)
+    assert imex.gamma == pytest.approx(time.gamma, rel=1e-3)
+    assert imex.omega == pytest.approx(time.omega, rel=1e-3)
+    assert float(np.diff(imex.t)[0]) > 2 * float(
+        np.diff(time.t)[0]
+    )  # every step vs every 10th
 
 
 def test_runtime_imex_chunks_share_one_scan_and_end_on_a_short_final_chunk() -> None:

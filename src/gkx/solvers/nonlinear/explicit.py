@@ -286,6 +286,18 @@ def block_checkpoint_plan(
 _COMPILED: dict[Any, Callable[..., Any]] = {}
 
 
+def _nested_consts(jaxpr: Any) -> Any:
+    """Constants of the jaxprs inside ``jaxpr``'s equations (a nested jit keeps its own)."""
+    for eqn in jaxpr.eqns:
+        for value in eqn.params.values():
+            for sub in value if isinstance(value, (tuple, list)) else (value,):
+                if hasattr(sub, "consts") and hasattr(sub, "jaxpr"):  # ClosedJaxpr
+                    yield from sub.consts
+                    yield from _nested_consts(sub.jaxpr)
+                elif hasattr(sub, "eqns"):  # Jaxpr
+                    yield from _nested_consts(sub)
+
+
 def cached_jit(fn: Callable[..., Any]) -> Callable[..., Any]:
     """``jax.jit(fn)`` shared by every closure with the same graph and constants.
 
@@ -309,7 +321,10 @@ def cached_jit(fn: Callable[..., Any]) -> Callable[..., Any]:
         if any(isinstance(c, jax.core.Tracer) for c in closed.consts):
             return None  # closes over an outer trace: nothing to key
         digest = hashlib.sha256(str((closed.jaxpr, closed.in_avals)).encode())
-        for c in closed.consts:
+        # A cached_jit called inside fn is a jit equation whose constants are
+        # not in closed.consts: without them two closures over different
+        # parameters shared one executable.
+        for c in (*closed.consts, *_nested_consts(closed.jaxpr)):
             digest.update(str(jax.typeof(c)).encode() + np.asarray(c).tobytes())
         key = digest.hexdigest()
         run = _COMPILED.get(key)

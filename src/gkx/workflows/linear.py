@@ -682,6 +682,9 @@ def _run_linear_runtime_branch(
         dt_cfl = _warn_if_linear_dt_exceeds_cfl(
             ctx, replace(time_config, dt=0.0), measure=True
         )
+        # imex-ars3/ark3 steps are as long as rk4's samples: keep each one.
+        if time_config.method in {"imex-ars3", "imex-ark3"}:
+            time_config = replace(time_config, sample_stride=1)
         if dt_cfl is not None and dt_cfl < time_config.dt:
             stride = int(time_config.sample_stride)
             n_chunks = math.ceil(time_config.t_max / (dt_cfl * stride))

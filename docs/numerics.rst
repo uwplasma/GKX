@@ -66,6 +66,63 @@ scheme (``rk2``, ``rk3``, ``rk4``, ``sspx3``),
 ``rk3`` and 2.7 for ``rk4``, lower at large ``Nl * Nm`` (:doc:`inputs`). Reverse derivatives of the
 IMEX route use the converged-system implicit derivative.
 
+.. _linear-streaming-implicit:
+
+Linear ``imex-ars3`` and ``imex-ark3`` are the nonlinear IMEX step with the
+bracket off: parallel streaming with its dissipation (end layer,
+hypercollisions), the field response and the mirror force of species over 4x
+the slowest thermal speed are implicit, solved directly per twist-shift chain
+(block Thomas in Hermite with a Woodbury field correction; no GMRES); drifts,
+drive, the ion mirror and collisions are explicit, as in stella and the GX IMEX
+scheme. On a GPU the chain inverse is stored dense when it fits in 1 GiB
+(``CHAIN_DENSE_BYTES``), so a solve is one batched product instead of
+:math:`2N_m` sequential block steps. Without ``dt`` the step is the
+drift-and-drive bound :math:`2.5\,\mathrm{cfl}/\omega` (capped at the
+deck's ``dt``) and every step is sampled. The factor
+(:func:`~gkx.solvers.linear.integrators.chain_imex_factor`) is built from
+concrete inputs and held there; each stage solve carries the tangent of the
+traced stiff operator, :math:`\delta y = (I-\gamma\Delta t S)^{-1}(\delta R
++ \gamma\Delta t\,\delta S\,y)`, so ``jvp`` and ``grad`` through a jitted
+run are exact in every parameter: pass the factor as
+``integrate_linear(factor=...)`` inside a traced function. Reverse mode needs
+jax 0.10 or newer (0.6.2 asserts transposing the block-Thomas scan inside the
+time scan); forward mode works on every supported jax.
+
+Measured on one NERSC Perlmutter A100 and its AMD EPYC 7763 host:
+
+- Order three: halving ratios 2.7 and 2.9 below ``dt`` = 0.05 on a linked
+  Cyclone line with the end layer (1.1 and 2.0 above it, where the stiff
+  streaming modes are damped rather than resolved). The ion-acoustic Landau
+  root of a slab is recovered to 1% at 9x the rk4 streaming step, where rk4
+  overflows, and growth rates agree with rk4 to 0.1-0.3% at the largest
+  stable step.
+- The stable step is set by the explicit drift, which grows with ``Nm`` (the
+  curvature drift couples :math:`m` to :math:`m\pm 2` with weight
+  :math:`\sim m`) while streaming grows as :math:`\sqrt{N_m}`. With kinetic
+  electrons it is 64x the rk4 step at ``Nm`` = 4 and 16x at 16 and 48 (64x
+  fails); the KBM and collisional decks run at 4x and fail at 16x; with
+  adiabatic ions only (Cyclone, the mirror cell) 4x already fails.
+- A step costs 2 to 31 rk4 steps on the A100 with the dense inverse (2.3 at
+  ``Nm`` 4, 6.2 at 16, 1.6 on the KBM deck; 31 at ``Nm`` 48, whose 1.7 GB inverse
+  is over the budget) and 3 to 90 with the
+  block-Thomas sweeps (30 at ``Nm`` 16, 86 at 48, 71 and 91 on the production
+  kinetic-electron and KBM lines, whose dense inverses exceed 1 GiB). On the
+  EPYC the sweeps cost 10-20 right-hand sides per solve.
+
+Wall time against the faster of ``rk4`` and ``sspx3`` at their CFL step
+(float64, warm, including the fit): on the A100 with the dense inverse,
+1.7x faster at kinetic-electron ``Nm`` 4, 1.3x at ``Nm`` 16 (16x step) and
+1.2x on the KBM and collisional decks (4x step; the diagonal ``imex`` is
+faster still on the latter); without it 0.2-0.6x. From ``Nm`` 48 and on the
+production lines it is slower (0.2-0.3x), and on the adiabatic Cyclone and
+mirror decks the explicit step is already the limit (0.2-1.0x). On the EPYC it is at
+best even with ``sspx3``. So it is opt-in: ``auto`` and runs without a method
+keep ``rk4``. GX reports 3.7-4.7x on linear Cyclone for the same split
+(arXiv:2611.00675, Table 1); its streaming inverse is a z-FFT plus a
+near-tridiagonal Hermite solve per line, applied in a few stationary
+iterations at about the cost of one right-hand side, against the dense-in-z
+chain blocks here.
+
 .. _lawson-steppers:
 
 Integrating-factor steppers

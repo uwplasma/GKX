@@ -1404,20 +1404,19 @@ def warn_if_fixed_dt_exceeds_cfl(
     from gkx.config import resolve_cfl_fac
     from gkx.geometry import ensure_flux_tube_geometry_data
 
+    # imex-ars3/ark3: only drifts and drive are explicit; 2.5 is their measured interval.
+    chain = str(tcfg.method) in {"imex-ars3", "imex-ark3"}
     try:
         geom_eff = ensure_flux_tube_geometry_data(geom, grid.z)
-        wmax = float(
-            np.sum(
-                _linear_frequency_bound(
-                    grid, geom_eff, params, n_laguerre, n_hermite, measure=measure
-                )
-            )
+        bound = _linear_frequency_bound(
+            grid, geom_eff, params, n_laguerre, n_hermite, measure=measure and not chain
         )
+        wmax = float(np.sum(bound[:2] if chain else bound))
     except Exception:  # noqa: BLE001 - a startup hint must never stop a run
         return None
     if not np.isfinite(wmax) or wmax <= 0.0:
         return None
-    cfl_fac = resolve_cfl_fac(str(tcfg.method), tcfg.cfl_fac)
+    cfl_fac = 2.5 if chain else resolve_cfl_fac(str(tcfg.method), tcfg.cfl_fac)
     dt_stable = cfl_fac * float(tcfg.cfl) / wmax
     ratio = float(tcfg.dt) / dt_stable
     if ratio > 1.0 and str(tcfg.method) != "implicit":

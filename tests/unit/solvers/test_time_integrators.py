@@ -1794,3 +1794,161 @@ def test_collision_interval_applies_the_split_every_nth_step_with_n_dt() -> None
     np.testing.assert_allclose(np.asarray(out[0]), 1.0)
     np.testing.assert_allclose(np.asarray(out[1]), 1.0)
     np.testing.assert_allclose(np.asarray(out[2]), 0.7, rtol=1e-6)  # 3 * dt
+
+
+def test_cached_jit_keys_the_constants_of_a_nested_cached_jit() -> None:
+    """A cached_jit called inside another is a jit equation that keeps its own
+    constants. They are part of the key: two closures over different parameters
+    returned the first one's result (the chain-factor probes of two decks that
+    differ only in k_par scale shared one executable)."""
+
+    from gkx.solvers.nonlinear.explicit import cached_jit
+
+    def outer(scale):
+        factor = jnp.full(3, scale)
+        inner = cached_jit(lambda x: x * factor)
+        return cached_jit(lambda x: inner(x) + 1.0)
+
+    x = jnp.ones(3)
+    first, second = outer(1.0001)(x), outer(1.0)(x)
+    np.testing.assert_allclose(np.asarray(first), 2.0001)
+    np.testing.assert_allclose(np.asarray(second), 2.0)
+
+
+# ---- linear imex-ars3/imex-ark3: streaming, fields and fast mirror implicit ----
+
+
+def _cyclone_chain_case():
+    from gkx.operators.linear.cache_builder import build_linear_cache
+
+    grid = build_spectral_grid(
+        GridConfig(Nx=1, Ny=4, Nz=16, Lx=62.8, Ly=62.8, boundary="linked")
+    )
+    geom = SAlphaGeometry(q=1.4, s_hat=0.8, epsilon=0.18, R0=2.77778)
+    params = LinearParams(tprim=2.49, fprim=0.8)
+    G0 = jnp.zeros((1, 2, 4, grid.ky.size, 1, 16), jnp.complex128)
+    G0 = G0.at[0, 0, 0, 1:, 0, :].set(1e-3)
+    return grid, geom, params, build_linear_cache(grid, geom, params, 2, 4), G0
+
+
+def test_linear_chain_imex_is_third_order_on_a_linked_line() -> None:
+    """ARS(3,4,3) is third order (Ascher, Ruuth & Spiteri 1997). On a linked
+    Cyclone line with the end layer on, the halving ratios of the final-state
+    error against a converged rk4 run give 2.7 and 2.9 (a term applied once
+    per step would drop them to one, stella PR #260). Above dt = 0.05 the
+    stiff streaming modes reduce the order (1.1, 2.0 from dt = 0.2)."""
+
+    from gkx.solvers.linear.integrators import integrate_linear
+
+    grid, geom, params, cache, G0 = _cyclone_chain_case()
+
+    def final(dt, method="imex-ars3"):
+        steps = int(round(1.6 / dt))
+        G, _ = integrate_linear(
+            G0, grid, geom, params, dt, steps, method=method, cache=cache
+        )
+        return np.asarray(G)
+
+    ref = final(0.003125, "rk4")
+    steps = np.array([0.05, 0.025, 0.0125])
+    errors = np.array([np.linalg.norm(final(dt) - ref) for dt in steps])
+    order = estimate_observed_order(steps, errors)
+    assert np.all(order.orders > 2.5), order.orders
+
+
+def test_linear_chain_imex_lands_on_the_ion_acoustic_root_past_the_streaming_step() -> (
+    None
+):
+    """Kinetic ions, Boltzmann electrons, k_perp -> 0 slab: the density
+    oscillates at the root of 1 + T_i/T_e + zeta Z(zeta) = 0 (Landau damped).
+    At dt = 0.1, 9x past the rk4 streaming bound of 64 Hermite moments on
+    32 points (where rk4 overflows), imex-ars3 recovers it within 1%."""
+
+    from support.reference_physics import exact_root, fit_standing_wave
+
+    from gkx.operators.linear.cache_builder import build_linear_cache
+    from gkx.operators.linear.params import LinearTerms
+    from gkx.solvers.linear.integrators import integrate_linear
+
+    grid = build_spectral_grid(
+        GridConfig(Nx=1, Ny=2, Nz=32, Lx=1.0e4, Ly=1.0e4, boundary="periodic")
+    )
+    geom = SAlphaGeometry(q=1.0, s_hat=0.0, epsilon=0.0, R0=1.0)
+    params = LinearParams(
+        rho=1e-3, hypercollisions_const=0.0, hypercollisions_kz=1.0, p_hyper_m=6.0
+    )
+    terms = LinearTerms(
+        mirror=0.0,
+        curvature=0.0,
+        gradb=0.0,
+        diamagnetic=0.0,
+        collisions=0.0,
+        end_damping=0.0,
+    )
+    cache = build_linear_cache(grid, geom, params, 1, 64)
+    z = np.asarray(grid.z)
+    G0 = jnp.zeros((1, 1, 64, grid.ky.size, 1, z.size), jnp.complex128)
+    G0 = G0.at[0, 0, 0, 1, 0, :].set(jnp.asarray(np.exp(1j * z)))
+    kw = dict(cache=cache, terms=terms)
+    dt, steps = 0.1, 90
+    G, phi = integrate_linear(G0, grid, geom, params, dt, steps, "imex-ars3", **kw)
+    signal = np.real(np.asarray(phi)[:, 1, 0, :] @ np.exp(-1j * z)) / z.size
+    root = exact_root(1.0, complex(1.4, -0.6))
+    t = dt * np.arange(1, steps + 1)
+    gamma, omega = fit_standing_wave(
+        t, signal, (2.0, 9.0), (signal[0], root.imag, root.real, 0.0)
+    )
+    assert abs(gamma - root.imag) < 0.01 * abs(root.imag)
+    assert abs(omega - root.real) < 0.01 * root.real
+    _, blown = integrate_linear(G0, grid, geom, params, dt, steps, "rk4", **kw)
+    assert not np.all(np.abs(np.asarray(blown[-1])) < 1.0)
+
+
+def test_linear_chain_imex_tangents_match_finite_differences_under_jit() -> None:
+    """jvp and grad through a jitted run, with the factor built once outside:
+    a drive parameter (explicit, a/L_T) and a stiff one (k_par scale, inside
+    the factor) match central differences of runs that rebuild it."""
+
+    from dataclasses import replace
+
+    from gkx.solvers.linear.integrators import chain_imex_factor, integrate_linear
+
+    grid, geom, params, cache, G0 = _cyclone_chain_case()
+
+    def run(p, factor=None):
+        q = replace(params, tprim=p[0], kpar_scale=p[1])
+        _, phi = integrate_linear(
+            G0, grid, geom, q, 0.1, 10, "imex-ars3", cache=cache, factor=factor
+        )
+        return jnp.log(jnp.sum(jnp.abs(phi[-1]) ** 2))
+
+    p0 = jnp.array([2.49, 1.0])
+    factor = chain_imex_factor(G0, cache, params, 0.1, "imex-ars3")
+    traced = jax.jit(lambda p: run(p, factor))
+    # jax 0.6.2 asserts transposing the block-Thomas scan inside the time scan
+    # (reverse mode measured on 0.10.2 and 0.12.1; forward mode on all three).
+    reverse = jax.__version_info__ >= (0, 10)
+    grad = np.asarray(jax.grad(traced)(p0)) if reverse else None
+    for i, v in enumerate(np.eye(2)):
+        tangent = float(jax.jvp(traced, (p0,), (jnp.asarray(v),))[1])
+        # a/L_T is not in the factor: its differences may reuse it.
+        rebuilt = factor if i == 0 else None
+        fd = float(run(p0 + 1e-4 * v, rebuilt) - run(p0 - 1e-4 * v, rebuilt)) / 2e-4
+        assert tangent == pytest.approx(fd, rel=1e-6)
+        assert grad is None or grad[i] == pytest.approx(tangent, rel=1e-10)
+
+
+def test_dense_chain_inverse_equals_the_block_thomas_solve() -> None:
+    """The dense inverse a GPU run stores (densify_chain) solves the same
+    system as the block-Thomas sweep; over budget the factor is unchanged."""
+
+    from gkx.solvers.linear.integrators import chain_imex_factor
+    from gkx.solvers.nonlinear.imex import densify_chain
+
+    _grid, _geom, params, cache, G0 = _cyclone_chain_case()
+    op = chain_imex_factor(G0, cache, params, 0.1, "imex-ars3").op
+    dense = densify_chain(op, 2.0**30)
+    assert len(dense.groups[0].factors[0]) == 7
+    assert len(densify_chain(op, 1.0).groups[0].factors[0]) == 6
+    R = jnp.asarray(np.random.default_rng(1).normal(size=G0.shape), G0.dtype)
+    np.testing.assert_allclose(dense.solve(R), op.solve(R), rtol=0, atol=1e-12)
