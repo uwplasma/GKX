@@ -2175,7 +2175,8 @@ from gkx.workflows.runtime.chunks import run_adaptive_runtime_chunk_loop
 from pathlib import Path
 import gc
 import pytest
-from support.helpers import only_terms, patch_attrs, spectral_grid, uniform_moments
+from support.helpers import by_precision, only_terms, patch_attrs, spectral_grid
+from support.helpers import uniform_moments
 
 
 _SPECIES_PARAMS = SimpleNamespace(tz=jnp.asarray([1.0]), vth=jnp.asarray([1.0]))
@@ -2420,8 +2421,11 @@ def test_linked_sheared_integrator_has_exact_zero_shear_trajectory_identity(
         compressed_real_fft=False,
     )
 
-    np.testing.assert_allclose(sheared_state, reference_state, atol=2.0e-7)
-    np.testing.assert_allclose(sheared_fields.phi, reference_fields.phi, atol=2.0e-7)
+    # Same arithmetic on two routes; float32 on a GPU fuses them differently, so
+    # there the identity holds to a few ulp of the 0.2 peak, not bitwise.
+    atol = by_precision(2.0e-7, 1.0e-6)
+    np.testing.assert_allclose(sheared_state, reference_state, atol=atol)
+    np.testing.assert_allclose(sheared_fields.phi, reference_fields.phi, atol=atol)
 
 
 def test_linked_sheared_cache_preserves_chains_and_has_correct_tangent() -> None:
@@ -4109,13 +4113,16 @@ def test_chain_collisions_are_a_conserving_local_implicit_substep():
     y = op.collisions.apply(G, op.collisions.factor(tau), tau)
     # It solves (I - tau C_H) y = G with C_H the operator acting on H(G).
     residual = y - tau * coll(y, fields(y)) - G
-    assert float(jnp.linalg.norm(residual) / jnp.linalg.norm(G)) < 1e-12
+    # float32: about 80 ulp; 4e-7 (residual) and 8e-7 (invariants) measured on CPU.
+    bound = by_precision(1e-12, 1e-5)
+    assert float(jnp.linalg.norm(residual) / jnp.linalg.norm(G)) < bound
     # Particle number, total momentum and total energy are untouched.
     rates = multispecies_collision_invariant_rates(
         y - G, density=params.density, mass=params.mass, temperature=params.temp
     )
     for rate in rates:
-        assert float(jnp.abs(rate).max()) < 1e-9 * float(jnp.abs(G).max())
+        bound = by_precision(1e-9, 1e-5)
+        assert float(jnp.abs(rate).max()) < bound * float(jnp.abs(G).max())
     assert float(jnp.linalg.norm(y - G)) > 0.1 * float(jnp.linalg.norm(G))
     # A new dt refactors the sub-step too, keeping the pytree structure.
     again = refactor_chain_implicit_linear(op, 4 * 0.05)
@@ -4837,8 +4844,14 @@ def _compact_and_full(cfg, nl=2, nm=4, monkeypatch=None):
 
 
 def _assert_same_run(full, compact, tol=1e-12):
-    """State, heat flux, free energy and the ky spectra agree to ``tol`` of their scale."""
+    """State, heat flux, free energy and the ky spectra agree to ``tol`` of their scale.
 
+    In float32 the two paths round differently (their FFTs and sums run on
+    different layouts); the adaptive step and the stiff kinetic-electron IMEX
+    factor amplify that to 8e-5 (measured), so the bound there is ``3e-4``.
+    """
+
+    tol = by_precision(tol, 3.0e-4)
     assert compact.state.shape == full.state.shape
     pairs = [(full.state, compact.state)]
     for d_full, d_compact in ((full.diagnostics, compact.diagnostics),):

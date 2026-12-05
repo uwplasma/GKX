@@ -3226,7 +3226,7 @@ def test_pulse_leaves_and_does_not_come_back() -> None:
         G, energy, _ = _run(
             cache, params, G0, T, Nm, lambda G, p: jnp.sum(jnp.abs(G) ** 2)
         )
-        inside = (z > -np.pi - 1e-9) & (z < np.pi - 1e-9)
+        inside = np.abs(z + 0.25 * (z[1] - z[0])) < np.pi  # [-pi, pi), float32-safe
         profiles[boundary, span] = G[0, 0, 0, 0, 0, inside].real
         if boundary == "open":
             assert np.diff(energy).max() <= 0.0
@@ -3268,7 +3268,7 @@ def test_ion_acoustic_pulse_travels_at_the_kinetic_sound_speed_and_reflects() ->
 
         _, (phi, energy), dt = _run(cache, params, G0, 1.6, Nm, record)
         assert np.diff(energy).max() <= 1e-12 * energy[0]
-        inside = (z > -np.pi - 1e-9) & (z < np.pi - 1e-9)
+        inside = np.abs(z + 0.25 * (z[1] - z[0])) < np.pi  # [-pi, pi), float32-safe
         phis[span] = phi[:, inside]
     zeta = newton(lambda q: tau_e + 1.0 + J2 * q * 1j * np.sqrt(np.pi) * wofz(q), 2.2)
     z = z[inside]

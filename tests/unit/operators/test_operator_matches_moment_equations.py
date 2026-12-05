@@ -522,7 +522,8 @@ def reference_rhs(
 # Comparison.
 # --------------------------------------------------------------------------
 
-TOL = 1e-12 if X64 else 1e-6
+# float32: 2.3e-6 measured on an AMD EPYC 7763 (1e-6 held on macOS only).
+TOL = 1e-12 if X64 else 1e-5
 TERMS = ("streaming", "mirror", "curvature", "gradb", "diamagnetic")
 
 

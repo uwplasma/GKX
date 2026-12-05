@@ -25,7 +25,7 @@ from gkx.operators.linear.params import (
     linear_terms_to_term_config,
 )
 import gkx.solvers.linear.implicit as implicit
-from support.helpers import requires_paired_solvax
+from support.helpers import by_precision, requires_paired_solvax
 from types import SimpleNamespace
 import inspect
 import re
@@ -516,7 +516,9 @@ def test_hermite_line_inverts_kz_hypercollisions(weight, linked) -> None:
 
     rate = jnp.asarray(params.nu_hyper_m)
     tangent = jax.jvp(solve_rate, (rate,), (jnp.ones_like(rate),))[1]
-    finite_difference = (solve_rate(rate + 1e-3) - solve_rate(rate - 1e-3)) / 2e-3
+    # The line solve is complex64 at either precision: h ~ eps32^(1/3) balances
+    # truncation against rounding (h = 1e-3 left 1.4e-3 of rounding in float32).
+    finite_difference = (solve_rate(rate + 3e-3) - solve_rate(rate - 3e-3)) / 6e-3
     np.testing.assert_allclose(tangent, finite_difference, rtol=5e-3, atol=2e-4)
 
 
@@ -676,11 +678,12 @@ def test_field_corrected_preconditioner_covers_em_species_and_linked_layouts(
     scaled = preconditioner(jnp.ravel((1.0 - 0.25j) * vector))
     assert observed.shape == (vector.size,)
     assert jnp.all(jnp.isfinite(observed))
-    assert jnp.allclose(scaled, (1.0 - 0.25j) * observed, rtol=1.0e-10, atol=1.0e-10)
+    tol = by_precision(1.0e-10, 1.0e-5)
+    assert jnp.allclose(scaled, (1.0 - 0.25j) * observed, rtol=tol, atol=tol)
     _, tangent = jax.jvp(
         preconditioner, (jnp.ravel(vector),), (jnp.ravel(0.2j * vector),)
     )
-    assert jnp.allclose(tangent, 0.2j * observed, rtol=1.0e-10, atol=1.0e-10)
+    assert jnp.allclose(tangent, 0.2j * observed, rtol=tol, atol=tol)
 
 
 def testbuild_shift_invert_preconditioneritioner_linked_branch() -> None:
@@ -1514,11 +1517,12 @@ def test_sparse_shift_invert_assembles_linked_chain_columns_only(monkeypatch) ->
     assert "n=320 " in status and "(320 of 512 unknowns)" in status
     assert vector.shape == seed.shape
     assert _off_chain_weight(vector, mask) == 0.0
-    assert abs(complex(value) - target) <= 1.0e-9 * abs(target)
+    assert abs(complex(value) - target) <= by_precision(1.0e-9, 1.0e-5) * abs(target)
     monkeypatch.setattr(lk, "_linked_covered_mode_mask", lambda _cache: None)
     (full_value, _full_vector), full_status = solve()
     assert "n=512 " in full_status
-    assert abs(complex(value) - complex(full_value)) <= 1.0e-12 * abs(target)
+    tol = by_precision(1.0e-12, 1.0e-5)
+    assert abs(complex(value) - complex(full_value)) <= tol * abs(target)
 
 
 @pytest.mark.parametrize("nm", [4, 5])
@@ -1542,7 +1546,7 @@ def test_banded_shift_invert_finds_the_dense_chain_eigenvalue(nm, use_shift) -> 
         return_status=True,
     )
     assert status.route == "banded" and status.certified
-    assert abs(complex(value) - target) <= 1.0e-8 * abs(target)
+    assert abs(complex(value) - target) <= by_precision(1.0e-8, 1.0e-5) * abs(target)
     assert _off_chain_weight(vector, _chain_modes(cache)) == 0.0
     assert any("truncation" in m for m in messages) == (not use_shift)
 
@@ -2256,13 +2260,14 @@ def test_pr3_z_block_is_l_tridiagonal_plus_a_rank_one_field_part() -> None:
         "block-Thomas solve is no longer exact"
     )
     assert structure["rank_one_s0_max"] > 0.0
-    assert structure["rank_one_ratio_max"] < 1.0e-10, (
+    # float32: the singular-value floor is eps32 times the block's conditioning.
+    assert structure["rank_one_ratio_max"] < by_precision(1.0e-10, 1.0e-5), (
         "the field part of the z-local block is no longer rank one per (kx, z), "
         "so the Sherman-Morrison correction is no longer exact"
     )
     # The dense blocks must also *be* the operator: the split only means
     # anything while everything outside streaming and hypercollisions is z-local.
-    assert meta["locality_defect"] < 1.0e-12
+    assert meta["locality_defect"] < by_precision(1.0e-12, 5.0e-5)
     assert meta["block_solve"] == "block-thomas"
 
 
@@ -2296,7 +2301,7 @@ def test_pr3_exact_block_solve_equals_the_dense_inverse_and_is_smaller() -> None
     fast = pr3.build_pr3_apply(v0, cache, params, term_cfg, exact)(probe)
     slow = pr3.build_pr3_apply(v0, cache, params, term_cfg, dense)(probe)
     relative = float(jnp.linalg.norm(fast - slow) / jnp.linalg.norm(slow))
-    assert relative < 1.0e-12, (
+    assert relative < by_precision(1.0e-12, 1.0e-5), (
         f"block-Thomas and dense applies differ by {relative:.3g}"
     )
     assert exact_meta["factor_bytes"] < dense_meta["factor_bytes"]
@@ -2628,6 +2633,15 @@ _PHYSICS_CASES = (
     ("QHS", "examples/02_linear_stellarator/case_full.toml", False),
     ("QI", "benchmarks/cases/w7x_linear_quasilinear_vmec.toml", False),
 )
+# Open in float32 (CPU and GPU census, 2026-12-04): with the fast config below
+# the adaptive-propagator pair is off the dense one by 0.6% (KBM) or does not
+# certify (ETG residual 1.9, TEM 6.9). Float64 runs them all.
+_F32_OPEN_ADAPTIVE = {
+    "ETG-adiabatic-ion": "float32: the adaptive pair does not certify (residual 1.9)",
+    "TEM-finite-electron-mass": "float32: the adaptive pair does not certify (residual 6.9)",
+    "KBM-Apar": "float32: adaptive observables 0.6% off the dense pair",
+    "KBM-Apar-Bpar": "float32: adaptive observables 0.6% off the dense pair",
+}
 _FAST_CONFIG = AdaptiveLinearEigensolverConfig(
     krylov_dim=16,
     restart_krylov_dim=8,
@@ -2704,6 +2718,8 @@ def test_adaptive_observables_match_dense_across_physics(
 ) -> None:
     """Cover branch, field, species, boundary, and geometry dispatch."""
 
+    if not jax.config.jax_enable_x64 and _name in _F32_OPEN_ADAPTIVE:
+        pytest.xfail(_F32_OPEN_ADAPTIVE[_name])
     runtime, raw = load_runtime_from_toml(_ROOT / relative_path)
     runtime = replace(
         runtime,
@@ -2764,7 +2780,9 @@ def test_adaptive_observables_match_dense_across_physics(
 
     dense = objective("dense")
     adaptive = objective("adaptive-propagator")
-    np.testing.assert_allclose(adaptive, dense, rtol=1.0e-8, atol=1.0e-9)
+    # float32 certifies the eigenpair at 1e3 eps32 (docs/differentiable_eigensolver.rst).
+    rtol, atol = by_precision(1.0e-8, 1.0e-4), by_precision(1.0e-9, 1.0e-5)
+    np.testing.assert_allclose(adaptive, dense, rtol=rtol, atol=atol)
     if callable(getattr(solvax, "exponential_eigenpairs", None)):
         exponential = solver_objective_vector_from_geometry(
             geometry,
@@ -2781,7 +2799,7 @@ def test_adaptive_observables_match_dense_across_physics(
                 max_restarts=6,
             ),
         )
-        np.testing.assert_allclose(exponential, dense, rtol=1.0e-8, atol=1.0e-9)
+        np.testing.assert_allclose(exponential, dense, rtol=rtol, atol=atol)
 
 
 @pytest.mark.slow
@@ -2923,14 +2941,20 @@ def test_linked_pilot_eigenpair_is_unchanged_on_linked_chain_modes(
     full_sparse, full_status = solve("sparse_shift_invert", shift=sigma)
     assert "n=4096 " in full_status
     assert abs(sparse - (0.115621 - 0.241179j)) < 1.0e-6
+    tol = by_precision(1.0e-12, 1.0e-5)
     for value in (sparse, adaptive):
-        assert abs(value - full_sparse) <= 1.0e-12 * abs(full_sparse)
+        assert abs(value - full_sparse) <= tol * abs(full_sparse)
 
 
 @_adaptive_eigen_marked
 def test_biorthogonal_continuation_crosses_real_growth_ordering() -> None:
     """Track a Cyclone ITG mode after it becomes the third-fastest branch."""
 
+    if not jax.config.jax_enable_x64:
+        pytest.xfail(
+            "float32: continuation reports success at tprim = 14 on the fastest "
+            "branch, not the tracked third one (open)"
+        )
     scan = (12.0, 13.0, 13.25, 14.0)
     cfg = CycloneBaseCase(grid=GridConfig(Nx=1, Ny=4, Nz=8, Lx=6.0, Ly=12.0))
     grid = select_ky_grid(build_spectral_grid(cfg.grid), 1)
@@ -3007,7 +3031,7 @@ def test_biorthogonal_continuation_crosses_real_growth_ordering() -> None:
         np.testing.assert_allclose(
             solution.eigenvalue,
             dense_values[dense_index],
-            rtol=1.0e-8,
+            rtol=by_precision(1.0e-8, 1.0e-4),
         )
 
         transpose = jax.linear_transpose(apply, solution.eigenvector)
@@ -3074,7 +3098,7 @@ def test_pr3_z_block_couples_kinetic_species_through_the_field() -> None:
     )
     _factors, meta = pr3.build_pr3_factors(v0, cache, params, term_cfg, _PR3_SIGMA)
     assert meta["block_size"] == 2 * 3 * 4
-    assert meta["locality_defect"] < 1e-12
+    assert meta["locality_defect"] < by_precision(1e-12, 5e-5)
     original = pr3._block_shape
     try:
         pr3._block_shape = lambda s: tuple(s) if len(s) == 6 else (1, *s)

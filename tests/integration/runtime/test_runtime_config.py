@@ -41,7 +41,7 @@ from gkx.workflows.runtime.toml import (
 )
 from pathlib import Path
 from support.paths import REPO_ROOT
-from support.helpers import assert_fields
+from support.helpers import assert_fields, by_precision
 from types import SimpleNamespace
 import json
 import numpy as np
@@ -1549,6 +1549,9 @@ def test_runtime_chunk_policy_preserves_state_and_fresh_physical_samples(
     )
     options = dict(Nl=2, Nm=4, steps=8, resolved_diagnostics=False, return_state=True)
     dense = run_runtime_nonlinear(cfg, **options)
+    # float32: chunked and dense scans differ by an ulp of the largest entries.
+    rtol, atol = by_precision(1e-12, 1e-5), by_precision(1e-15, 1e-9)
+    t_tol = by_precision(1e-14, 1e-9)
     for chunk_steps in (1, 3):
         case = replace(
             cfg,
@@ -1557,21 +1560,21 @@ def test_runtime_chunk_policy_preserves_state_and_fresh_physical_samples(
             ),
         )
         selected = run_runtime_nonlinear(case, **options)
-        np.testing.assert_allclose(selected.state, dense.state, rtol=1e-12, atol=1e-15)
-        indices = np.searchsorted(dense.t, selected.t - 1e-14)
+        np.testing.assert_allclose(selected.state, dense.state, rtol=rtol, atol=atol)
+        indices = np.searchsorted(dense.t, selected.t - t_tol)
         np.testing.assert_allclose(
             selected.diagnostics.heat_flux_t,
             dense.diagnostics.heat_flux_t[indices],
-            rtol=1e-12,
-            atol=1e-15,
+            rtol=rtol,
+            atol=atol,
         )
-        np.testing.assert_allclose(selected.t, [0.003, 0.005, 0.008], atol=1e-14)
+        np.testing.assert_allclose(selected.t, [0.003, 0.005, 0.008], atol=t_tol)
     case = replace(cfg, time=replace(cfg.time, diagnostics_interval=0.0025))
     backend = prepare(case, Nl=2, Nm=4, steps=8, resolved_diagnostics=False)
-    np.testing.assert_allclose(backend.run()[0], [0.003, 0.005, 0.008], atol=1e-14)
+    np.testing.assert_allclose(backend.run()[0], [0.003, 0.005, 0.008], atol=t_tol)
     if fixed_dt:
         arrays = backend.run_arrays()
-        np.testing.assert_allclose(arrays[1][1], [0.003, 0.005, 0.008], atol=1e-14)
+        np.testing.assert_allclose(arrays[1][1], [0.003, 0.005, 0.008], atol=t_tol)
         import jax
         import jax.numpy as jnp
 
@@ -1587,7 +1590,7 @@ def test_runtime_chunk_policy_preserves_state_and_fresh_physical_samples(
             return jnp.real(jnp.vdot(final, final))
 
         reference_grad = jax.jit(jax.grad(dense_loss))(backend.initial_state)
-        np.testing.assert_allclose(grad, reference_grad, rtol=1e-12, atol=1e-15)
+        np.testing.assert_allclose(grad, reference_grad, rtol=rtol, atol=atol)
     else:
         with pytest.raises(ValueError, match="fixed-shape"):
             backend.run_arrays()
