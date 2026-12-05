@@ -286,6 +286,13 @@ def block_checkpoint_plan(
 _COMPILED: dict[Any, Callable[..., Any]] = {}
 
 
+def _ordered_devices(sharding: Any) -> list[Any]:
+    mesh = getattr(sharding, "mesh", None)
+    if mesh is not None:
+        return list(mesh.devices.flat)
+    return sorted(sharding.device_set, key=lambda d: d.id)
+
+
 def cached_jit(fn: Callable[..., Any]) -> Callable[..., Any]:
     """``jax.jit(fn)`` shared by every closure with the same graph and constants.
 
@@ -308,7 +315,13 @@ def cached_jit(fn: Callable[..., Any]) -> Callable[..., Any]:
         closed, out_shape = jax.make_jaxpr(fn, return_shape=True)(*args)
         if any(isinstance(c, jax.core.Tracer) for c in closed.consts):
             return None  # closes over an outer trace: nothing to key
-        digest = hashlib.sha256(str((closed.jaxpr, closed.in_avals)).encode())
+        # A jaxpr names a mesh by shape only: the argument devices tell meshes apart.
+        placed = [
+            [d.id for d in _ordered_devices(x.sharding)]
+            for x in leaves
+            if isinstance(x, jax.Array) and not isinstance(x, jax.core.Tracer)
+        ]
+        digest = hashlib.sha256(str((closed.jaxpr, closed.in_avals, placed)).encode())
         for c in closed.consts:
             digest.update(str(jax.typeof(c)).encode() + np.asarray(c).tobytes())
         key = digest.hexdigest()
