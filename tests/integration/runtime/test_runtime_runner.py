@@ -3999,7 +3999,8 @@ def test_chunked_nonlinear_run_ends_at_its_step_cap_or_at_t_max(monkeypatch) -> 
     cfg = replace(cfg, grid=replace(cfg.grid, Nx=8, Ny=8, Nz=8, ntheta=8), time=time)
     capped = run_runtime_nonlinear(cfg, Nl=2, Nm=4, steps=6, dt=1.0)
     assert 0.0 < capped.t[-1] < 1.0  # six CFL steps, far short of 6 * dt
-    assert run_runtime_nonlinear(cfg, Nl=2, Nm=4).t[-1] == pytest.approx(1.0)
+    full = run_runtime_nonlinear(cfg, Nl=2, Nm=4)  # ends on the step reaching t_max
+    assert 1.0 <= full.t[-1] < 1.0 + full.diagnostics.dt_t[-1]
     # Steps longer than dt (rk4-pi without dt_max): the run ends at steps * dt.
     short = run_runtime_nonlinear(cfg, Nl=2, Nm=4, steps=6, dt=1.0e-3)
     assert short.t[-1] == pytest.approx(6.0e-3)

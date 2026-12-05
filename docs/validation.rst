@@ -701,8 +701,9 @@ GKX reaches ``t v_ti/a = 400`` in 35 s with the default end damping and GX in
 ``t = 100 .. 1000``) and GX 7.21 and 7.18 (two seeds, same window and estimator;
 a third GX run gives 7.0 +- 0.2 over ``t = 80 .. 400``); the GX paper gives
 7.2 +- 0.8. Without collisions both codes give 6.8 (GKX 6.79 +- 0.07, eight
-seeds; GX 6.82 and 6.78, two seeds). The traces in the figure are single runs:
-GKX without collisions, GX with ``nu_ii = 0.01``. GKX takes about 5,040 steps of
+seeds; GX 6.82 and 6.78, two seeds). The heat-flux traces below and the flux printed on
+the speed figure are single runs: GKX without collisions, GX with
+``nu_ii = 0.01``. GKX takes about 5,040 steps of
 7.0 ms (mean step 0.079), GX about 15,500 of 8.3 ms (step 0.026). On 64 ranks
 GS2 and stella take 0.61 and 0.27 s per step, measured as the difference between
 runs of 100 and 400 steps; at the step counts of their earlier runs (51,200 and
