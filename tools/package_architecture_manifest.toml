@@ -430,8 +430,8 @@ recursive = true
 # 65576 -> 65652: concurrent geometry loads and Miller/VMEC eik writers (threads, processes), the memory check across processes and with no device, the closure coefficient across M = 344.
 # 65883 -> 65923: a chunked run, serial and on the mesh, lowers its chunk scan once (after merging main).
 # 65883 -> 66111: implicit "auto" choice and its edge cases, sweep/batched equality of the line solve (Nm = 2 included), rows outside the chain cover, IMEX preconditioner routing (merge of main).
-# 66151 -> 66317: chain IMEX first chunk at t_max and dt refactor against a fresh factor, the twist-and-shift chain against the ballooning line, a public lowering count for the species-Hermite RHS, resume without the output file (merge of main).
-baseline = 66317
+# 66151 -> 66341: chain IMEX first chunk at t_max and dt refactor against a fresh factor, the twist-and-shift chain against the ballooning line, a public lowering count for the species-Hermite RHS, resume without the output file and to t_max (merge of main).
+baseline = 66341
 target = 35000
 
 [[line_budget_policy.counts]]

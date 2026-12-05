@@ -2792,6 +2792,47 @@ def test_artifact_checkpoint_helpers_cover_their_early_returns() -> None:
     )
 
 
+def test_resume_without_the_output_file_continues_the_clock(tmp_path):
+    """A restart whose output file is gone takes its time from the restart file (GX PR 41).
+
+    The clock used to restart at zero: the resumed output held t = 0.05, 0.1
+    for the states at 0.25, 0.3, and a run to t_max went t_max past the restart.
+    """
+    import gkx
+
+    case = gkx.load("examples/03_nonlinear_tokamak/case.toml")
+    case = replace(
+        case,
+        grid=replace(case.grid, Nx=8, Ny=8, Nz=8, Lx=60.0, y0=3.333),
+        time=replace(
+            case.time, fixed_dt=True, dt=0.05, t_max=0.3, method="rk3",
+            sample_stride=1, diagnostics_stride=1,
+        ),
+        output=replace(case.output, save_for_restart=True, restart_if_exists=True),
+        run=replace(case.run, Nl=2, Nm=4),
+    )  # fmt: skip
+
+    def leg(name, **kw):
+        return run_runtime_nonlinear_with_artifacts(
+            case, out=tmp_path / name / "run.out.nc", ky_target=0.3, **kw
+        )[0]
+
+    whole = leg("whole")
+    leg("split", steps=4)
+    (tmp_path / "split" / "run.out.nc").unlink()
+    rest = leg("split")  # to t_max: the two steps left
+    np.testing.assert_allclose(np.asarray(rest.t), [0.25, 0.3], rtol=1e-6)
+    np.testing.assert_allclose(
+        rest.state, whole.state, rtol=0, atol=1e-6 * np.abs(whole.state).max()
+    )
+    messages: list[str] = []
+    run_runtime_nonlinear_with_artifacts(
+        case, out=tmp_path / "split" / "run.out.nc", ky_target=0.3,
+        status_callback=messages.append,
+    )  # fmt: skip
+    assert any("already reaches" in m for m in messages)
+
+
 def test_physical_output_cadence_preserves_checkpointed_solver_result(tmp_path):
     from support.paths import REPO_ROOT
     from gkx.workflows.runtime.toml import load_runtime_from_toml

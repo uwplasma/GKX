@@ -747,6 +747,8 @@ def run_runtime_nonlinear_with_artifacts(
     t_history = np.asarray([] if cumulative_diag is None else cumulative_diag.t)
     t_start = float(t_history[-1]) if t_history.size else 0.0
     resumed = cfg_run.init.init_file if cfg.init.init_file is None else None
+    if resumed is not None and cfg.physics.exb_shear != 0.0:
+        resumed = None  # a sheared run restarts its shearing origin at t = 0
     if not t_history.size and resumed is not None and Path(resumed).suffix == ".nc":
         # No output history to append to (deleted, or append_on_restart off):
         # the clock continues from the time the restart file holds.
