@@ -189,7 +189,8 @@ reason = "The runtime builds LinearParams and LinearTerms from the deck in one p
 path = "solvers/nonlinear/imex.py"
 # 1966 -> 1967: the host dt probe cuts a full-grid state to the kept block.
 # 1967 -> 1971: rejected steps and chain residual.
-baseline_lines = 1971
+# 1971 -> 2003: dense chain inverse for GPU linear runs; transposable chain scatters (reverse mode).
+baseline_lines = 2003
 target_lines = 1200
 reason = "The chain factor, its probes and its solve share one block layout; splitting the mirror blocks out would leave a helper with one consumer."
 
@@ -206,9 +207,17 @@ path = "solvers/nonlinear/diagnostics.py"
 # 2848 -> 2921: time.compact_modes, the kept-mode explicit step; the Landau refusal names the operator.
 # 2921 -> 2933: the kept block for every operator and stepper; eligibility replaces the refusals.
 # 2933 -> 2937: rejected steps and chain residual.
-baseline_lines = 2937
+# 2937 -> 2943: stiff_linear_split takes the fast-species mask for traced params (linear imex-ars3).
+baseline_lines = 2943
 target_lines = 1200
 reason = "The explicit and IMEX diagnostic drivers, the state integrators and the cached RHS share one set of kernels and options; the split modules only forwarded names to each other."
+
+[[complexity_policy.exceptions]]
+path = "solvers/linear/integrators.py"
+# 1114 -> 1280: linear imex-ars3/imex-ark3: chain factor, its tangent rule, dense GPU inverse, run plumbing.
+baseline_lines = 1280
+target_lines = 1200
+reason = "The linear time integrators share one scan, sampler and RHS binding; the chain step is one more advance of the same scan."
 
 [[complexity_policy.exceptions]]
 path = "solvers/time_explicit.py"
@@ -349,7 +358,8 @@ recursive = true
 # 72570 -> 72574: a process scan worker prints its own ky lines.
 # 72574 -> 72577: state_sharding with diagnostics is refused.
 # 72008 -> 72038: mirror coefficient from the streaming derivative; Nyquist projection before the B^(1/2) factor.
-baseline = 72607
+# 72607 -> 72704: linear imex-ars3/imex-ark3 with exact tangents and a dense GPU chain inverse; nested cached_jit key.
+baseline = 72704
 target = 45000
 
 [[line_budget_policy.counts]]
@@ -416,7 +426,8 @@ recursive = true
 # 65576 -> 65619: test processes clear JAX's caches above 3 GB resident, once per GB of growth; the species-Hermite jit is reused (re-measured after merging main).
 # 65576 -> 65630: a capped chunked nonlinear run ends at its step budget or at t_max; only the detector reports saturation; deck step caps reach t_max.
 # 65630 -> 65645: merge of main (#611); a capped run ends on a rejected chunk, at steps * dt, or refuses when every step was rejected.
-baseline = 65693
+# 65693 -> 65860: linear imex-ars3 order, ion-acoustic root past the streaming step, jvp/grad against differences, dense inverse; nested cached_jit key.
+baseline = 65860
 target = 35000
 
 [[line_budget_policy.counts]]

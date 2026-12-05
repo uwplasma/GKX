@@ -813,7 +813,11 @@ def _run_explicit_diagnostic_scan_raw(
 
 
 def stiff_linear_split(
-    cache: Any, params: Any, terms: Any, compute_fields_fn: Callable[..., Any]
+    cache: Any,
+    params: Any,
+    terms: Any,
+    compute_fields_fn: Callable[..., Any],
+    fast: np.ndarray | None = None,
 ) -> tuple[Callable, Callable, Callable | None, Callable]:
     """Return ``(split_rhs, fields, mirror_rhs, collision_rhs)`` for :func:`build_chain_implicit_linear`.
 
@@ -823,14 +827,16 @@ def stiff_linear_split(
     at (4, 8)). It couples Laguerre moments, so those species get ``Nl N``
     blocks. Drifts, the ion mirror and drive stay explicit with the bracket.
     ``mirror_rhs`` is the mirror part of ``split_rhs`` (``None`` without a fast
-    species); ``collision_rhs`` is the collision operator alone.
+    species); ``collision_rhs`` is the collision operator alone. ``fast``, the
+    fast-species mask, is read from ``params.vth`` unless given (traced params).
     """
     from gkx.terms.assembly import assemble_rhs_cached_with_fields
     from gkx.terms.config import FieldState
 
-    vth = np.atleast_1d(np.asarray(params.vth, dtype=float))
-    fast = (vth > 4.0 * vth.min()).astype(float)
-    mirror = jnp.asarray(fast * float(terms.mirror)).reshape(-1, 1, 1, 1, 1, 1)
+    if fast is None:
+        vth = np.atleast_1d(np.asarray(params.vth, dtype=float))
+        fast = (vth > 4.0 * vth.min()).astype(float)
+    mirror = (jnp.asarray(fast, float) * terms.mirror).reshape(-1, 1, 1, 1, 1, 1)
     off = dict(curvature=0.0, gradb=0.0, diamagnetic=0.0, collisions=0.0, nonlinear=0.0)
     implicit_terms = dataclasses.replace(terms, mirror=mirror, **off)
     mirror_terms = dataclasses.replace(

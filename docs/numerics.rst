@@ -65,6 +65,45 @@ scheme (``rk2``, ``rk3``, ``rk4``, ``sspx3``),
 ``rk3`` and 2.7 for ``rk4``, lower at large ``Nl * Nm`` (:doc:`inputs`). Reverse derivatives of the
 IMEX route use the converged-system implicit derivative.
 
+.. _linear-streaming-implicit:
+
+Linear runs have no streaming-implicit IMEX step, by measurement. The
+nonlinear ``imex-ars3`` step with the bracket off (streaming with its
+dissipation, the field response and the electron mirror implicit, solved
+directly per twist-shift chain; drifts and drive explicit, as in stella and
+the GX IMEX scheme) was run on the linear decks on one NERSC Perlmutter A100
+and its AMD EPYC 7763 host, float64 and float32:
+
+- It is accurate: third order (halving ratios 2.7 and 2.9 below
+  ``dt`` = 0.05 on a linked Cyclone line with the end layer; 1.1 and 2.0
+  above it, where the stiff streaming modes are damped rather than resolved),
+  the Landau root of the ion-acoustic slab to 1% at 9x the rk4 streaming step,
+  and growth rates within 0.1-0.3% of rk4 at its largest stable step.
+- Its stable step is set by the explicit drift, which grows with ``Nm``
+  (the curvature drift couples :math:`m` to :math:`m\pm2` with weight
+  :math:`\sim m`) while streaming grows as :math:`\sqrt{N_m}`. With kinetic
+  electrons it is 64x the rk4 step at ``Nm`` = 4, 16x at 16 and 48, and fails
+  at 64x; with adiabatic electrons (Cyclone, mirror) 4x is already unstable,
+  and the KBM and collisional decks stop between 4x and 16x.
+- One step costs 3 to 90 rk4 steps on the A100 (8 at ``Nm`` 4, 30 at 16, 86
+  at 48, 71 on the production kinetic-electron line, 91 on the production
+  KBM line): each stage's solve is two block-Thomas sweeps over ``Nm`` with
+  dense ``links * Nz`` blocks (``Nl * links * Nz`` for the electrons, whose
+  mirror couples Laguerre moments), sequential and launch-bound.
+
+The step gain therefore does not pay. Wall time against the faster of
+``rk4`` and ``sspx3`` at their CFL step: 1.5x (A100) and 1.05x (EPYC) on the
+smallest kinetic-electron deck (``Nm`` 4, where both runs take about a
+second); 0.2-0.6x on the A100 and 0.6-1.05x on the EPYC from ``Nm`` 16 up;
+0.03-1.0x on the ion-scale decks, where the diagonal ``imex`` is faster on
+the collisional deck. GX reports 3.7-4.7x on linear Cyclone for the same split
+(arXiv:2611.00675, Table 1) because its streaming inverse is a z-FFT plus a
+near-tridiagonal Hermite solve per line, applied in a few stationary
+iterations, which costs about one right-hand side. The directions that would
+make it pay here are that cheaper inverse (the ``hermite-line`` factors of the
+implicit preconditioner with the field correction, iterated) and a solve that
+is not sequential in ``m``.
+
 .. _lawson-steppers:
 
 Integrating-factor steppers
