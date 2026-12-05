@@ -159,6 +159,20 @@ class GridConfig:
         return asdict(self)
 
 
+def open_electron_errors(cfg: Any) -> list[str]:
+    """Refuse nonlinear open lines with Boltzmann electrons (docs: open field-line ends)."""
+
+    kinetic = [s for s in cfg.species if getattr(s, "kinetic", False)]
+    boltzmann = cfg.physics.adiabatic_electrons and all(s.charge > 0 for s in kinetic)
+    if cfg.grid.boundary == "open" and cfg.physics.nonlinear and boltzmann:
+        return [
+            "nonlinear boundary = 'open' needs kinetic electrons with open_wall = "
+            "'sheath': Boltzmann electrons carry no sheath current, so nothing ties "
+            "the lines to the walls or keeps the zonal flow"
+        ]
+    return []
+
+
 @dataclass(frozen=True)
 class TimeConfig:
     """Time integration parameters.
@@ -1147,6 +1161,7 @@ class RuntimeConfig:
             or self.parallel.strategy != "serial"
         ):
             errors.append("boundary = 'open' runs electrostatic, explicit and serial")
+        errors.extend(open_electron_errors(self))
         if errors:
             raise ValueError("invalid case: " + "; ".join(errors))
         warn_short_field_line(self)

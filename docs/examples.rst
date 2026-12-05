@@ -420,9 +420,10 @@ The runs behind the movies:
   electrons keep 0.95 at ``t = 1`` against 0.96 from the orbits, and 0.88 with
   absorbing walls. The truncated Hermite basis traps only approximately, so the
   electrons keep leaking: 0.81 with the sheath and 0.70 without at ``t = 20``.
-  A nonlinear run on the open line with Boltzmann electrons, which there
-  respond to all of the potential, does not saturate (the heat flux passes 1000
-  gyro-Bohm units by ``t = 200`` in a 32x32 box) and is not shown.
+  Nonlinear runs on the open line refuse Boltzmann electrons, which carry no
+  sheath current; with kinetic electrons and sheath walls the mirror-cell ITG
+  deck holds a heat flux of 1.2-2.5 gyro-Bohm units for about 90 time units
+  before a box-scale flute grows (:ref:`open-boundary`), so it is not shown.
 
 Geometry generation workflows
 -----------------------------

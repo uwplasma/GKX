@@ -3346,6 +3346,8 @@ def test_compact_mode_cache_slices_the_open_rhs() -> None:
 
 
 def test_open_refuses_what_needs_a_periodic_or_linked_z() -> None:
+    from gkx.workflows.runtime.startup import build_runtime_linear_params
+
     with pytest.raises(ValueError, match="unknown"):
         GridConfig(boundary="sheath")
     assert GridConfig(boundary=" Open ").boundary == "open"
@@ -3378,6 +3380,13 @@ def test_open_refuses_what_needs_a_periodic_or_linked_z() -> None:
         RuntimeConfig(
             grid=GridConfig(boundary="open"), time=TimeConfig(method="imex")
         ).validate()
+    # Boltzmann electrons carry no sheath current: nonlinear open runs need kinetic ones.
+    nonlinear = RuntimeConfig(
+        grid=GridConfig(boundary="open"), physics=RuntimePhysicsConfig(nonlinear=True)
+    )
+    for refuse in (nonlinear.validate, lambda: build_runtime_linear_params(nonlinear)):
+        with pytest.raises(ValueError, match="kinetic electrons with open_wall"):
+            refuse()
     with pytest.raises(NotImplementedError, match="unsharded in Hermite"):
         open_stream(G0, cache, None, None, None, window=object())
     assert (

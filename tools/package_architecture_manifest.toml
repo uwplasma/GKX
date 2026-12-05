@@ -165,7 +165,8 @@ path = "config.py"
 # 1225 -> 1229: geometry.mirror_ratio and its load-time check.
 # 1229 -> 1241: grid.boundary validated; boundary = "open" refusals at load.
 # 1241 -> 1247: grid.open_wall and grid.sheath_lambda (linearised conducting sheath).
-baseline_lines = 1259
+# 1259 -> 1262: nonlinear open lines refuse Boltzmann electrons (no sheath current).
+baseline_lines = 1262
 target_lines = 1200
 reason = "Each deck dataclass checks its own values at construction, so the load-time checks sit beside the fields they check."
 
@@ -181,7 +182,8 @@ reason = "The cache builder resolves the parallel boundary once, so the open-lin
 path = "workflows/runtime/startup.py"
 # 1200 -> 1203: collision_operator = "none" zeroes the species rates and the collision term.
 # 1203 -> 1205: the sheath drop of grid.open_wall = "sheath" passed to LinearParams.
-baseline_lines = 1205
+# 1205 -> 1207: the open-line Boltzmann-electron refusal also stops gkx.solve.
+baseline_lines = 1207
 target_lines = 1200
 reason = "The runtime builds LinearParams and LinearTerms from the deck in one place, so every solver path sees the same collision switch."
 
@@ -426,7 +428,8 @@ recursive = true
 # 65661 -> 65656: re-measured after merging main (#611) and the review fixes.
 # 65576 -> 65652: concurrent geometry loads and Miller/VMEC eik writers (threads, processes), the memory check across processes and with no device, the closure coefficient across M = 344.
 # 65883 -> 65923: a chunked run, serial and on the mesh, lowers its chunk scan once (after merging main).
-baseline = 65923
+# 65923 -> 65932: nonlinear open lines refuse Boltzmann electrons (validate and the runtime).
+baseline = 65932
 target = 35000
 
 [[line_budget_policy.counts]]
