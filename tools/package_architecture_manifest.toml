@@ -263,7 +263,8 @@ path = "workflows/nonlinear.py"
 # 1468 -> 1507: restart controller state.
 # 1507 -> 1516: checkpoints in memory.
 # 1516 -> 1519: state_sharding with diagnostics is refused.
-baseline_lines = 1519
+# 1519 -> 1520: an explicit steps < 1 names the value given.
+baseline_lines = 1520
 target_lines = 1000
 reason = "One nonlinear-runtime dispatcher keeps the solver branches reporting the same result contract; reduce the per-branch duplication rather than splitting the dispatcher."
 
@@ -410,10 +411,22 @@ recursive = true
 # 64989 -> 65017: a beat of damped modes is not reported as settled growth.
 # 64989 -> 65026: recorded wall flux against particle conservation, and its CSV sidecar.
 # 64987 -> 65251: DESC and GVEC converters through API stand-ins on an analytic tokamak; refusal tables; cumulative_trapezoid against SciPy; GX ky spectrum.
+# 65095 -> 65107: implicit fixed step at 20x the electron-streaming limit; IMEX margin.
+# 65496 -> 65517: least-residual GMRES start against the diverging fixed-point sweep.
 # 65484 -> 65525: two real processes share one species-Hermite mesh and match the serial run.
 # 65525 -> 65576: chunk diagnostics split across two processes reach the host (real processes and in-process).
+# 65576 -> 65619: test processes clear JAX's caches above 3 GB resident, once per GB of growth; the species-Hermite jit is reused (re-measured after merging main).
+# 65576 -> 65630: a capped chunked nonlinear run ends at its step budget or at t_max; only the detector reports saturation; deck step caps reach t_max.
+# 65630 -> 65645: merge of main (#611); a capped run ends on a rejected chunk, at steps * dt, or refuses when every step was rejected.
+# 65576 -> 65605: missing, older and failing VMEX/DESC/GVEC imports each get their own error.
+# 65605 -> 65600: re-measured after merging main (#611).
+# 65576 -> 65610: merge of main (#606) with the implicit step-limit and GMRES-start tests.
+# 65610 -> 65661: implicit start on neutral modes and across its switch; nonlinear IMEX shares that start.
+# 65661 -> 65656: re-measured after merging main (#611) and the review fixes.
+# 65576 -> 65652: concurrent geometry loads and Miller/VMEC eik writers (threads, processes), the memory check across processes and with no device, the closure coefficient across M = 344.
 # 65576 -> 65599: no shipped deck asks for a k_y halfway between two grid rows.
-baseline = 65599
+# 65883 -> 65906: merge of main (#601-#605, #610).
+baseline = 65906
 target = 35000
 
 [[line_budget_policy.counts]]
