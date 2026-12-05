@@ -25,7 +25,16 @@ Linear methods run inside a JAX ``scan``:
        diagonal-plus-streaming symbol.  Linked chains keep the
        twist-and-shift layout.  GMRES starts from whichever of 0, the
        previous state and three relaxed fixed-point sweeps has the smallest
-       residual.  No step limit; the error is first order in ``dt``.
+       residual.  No step limit.  A time fit reports the eigenvalue
+       :math:`(1 - e^{-\Delta t\,\lambda_\mathrm{fit}})/\Delta t`, exact
+       for each eigenmode (:doc:`numerics`).  Without ``dt`` the runtime
+       doubles the CFL step while three steps from the initial state
+       converge within half the GMRES budget of 200, and stops doubling past
+       ``t_max * window_fraction / min_points`` (it never goes below the CFL
+       step, so a short run can keep fewer samples, as an explicit one does); a
+       ky scan probes once, at its largest ky, and runs every point at that
+       step.  The probe sees only the first steps: a later step that does not
+       converge refuses the run.
        Nonlinear ``imex`` (this solve on the linear operator, the bracket
        explicit) starts the same way from its previous state.
    * - ``imex-ars3``, ``imex-ark3``
