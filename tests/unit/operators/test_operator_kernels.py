@@ -82,6 +82,7 @@ from gkx.operators.linear.open_boundary import (
 )
 from gkx.workflows.runtime.startup import end_damping_status
 from gkx.terms.config import FieldState, TermConfig
+from support.helpers import by_precision
 from support.reference_physics import (
     DriftKineticMomentCollisionOperator,
     assemble_drift_kinetic_improved_sugama_matrix,
@@ -1336,8 +1337,9 @@ def test_improved_sugama_multispecies_matrix_conserves_and_differentiates() -> N
     rates = multispecies_collision_invariant_rates(
         contribution, density=density, mass=mass, temperature=temperature
     )
-    np.testing.assert_allclose(rates.particle_density, 0.0, atol=2.0e-6)
-    np.testing.assert_allclose(rates.total_parallel_momentum, 0.0, atol=2.0e-6)
+    atol = by_precision(2.0e-6, 1.0e-5)  # float32 on an A100: 2.7e-6
+    np.testing.assert_allclose(rates.particle_density, 0.0, atol=atol)
+    np.testing.assert_allclose(rates.total_parallel_momentum, 0.0, atol=atol)
     np.testing.assert_allclose(rates.total_thermal_energy, 0.0, atol=8.0e-6)
     assert (
         float(
@@ -3633,7 +3635,8 @@ def test_sheath_refusals_floating_drop_and_absorbing_wall_fluxes() -> None:
     G[0, 0, 0] = 1.0
     out = wall_fluxes(jnp.asarray(G), jnp.asarray(G), SimpleNamespace(), None)
     half = x > 0.0
-    assert np.allclose(out["particle"], np.sum((x * V[0] ** 2)[half]), rtol=1e-12)
+    rtol = by_precision(1e-12, 1e-6)  # float32 half-sum, full-precision contraction
+    assert np.allclose(out["particle"], np.sum((x * V[0] ** 2)[half]), rtol=rtol)
     assert np.allclose(out["energy"], np.sum((x * V[0] ** 2 * (x * x / 2 + 1))[half]))
     assert np.allclose(out["free_energy"], np.sum((x * V[0] ** 2)[half]) / 2.0)
 

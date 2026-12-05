@@ -971,7 +971,7 @@ def test_long_horizon_propagator_selects_growth_and_recovers_frequency(
 
     assert complex(np.asarray(value)) == pytest.approx(
         complex(np.asarray(eigenvalues[0])),
-        rel=1.0e-10,
+        rel=by_precision(1.0e-10, 1.0e-6),
     )
     assert abs(complex(np.asarray(vector[0]))) > 1.0 - 1.0e-10
 
@@ -2634,14 +2634,10 @@ _PHYSICS_CASES = (
     ("QI", "benchmarks/cases/w7x_linear_quasilinear_vmec.toml", False),
 )
 # Open in float32 (CPU and GPU census, 2026-12-04): with the fast config below
-# the adaptive-propagator pair is off the dense one by 0.6% (KBM) or does not
-# certify (ETG residual 1.9, TEM 6.9). Float64 runs them all.
-_F32_OPEN_ADAPTIVE = {
-    "ETG-adiabatic-ion": "float32: the adaptive pair does not certify (residual 1.9)",
-    "TEM-finite-electron-mass": "float32: the adaptive pair does not certify (residual 6.9)",
-    "KBM-Apar": "float32: adaptive observables 0.6% off the dense pair",
-    "KBM-Apar-Bpar": "float32: adaptive observables 0.6% off the dense pair",
-}
+# the adaptive-propagator pair does not certify for ETG (residual 1.9) and TEM
+# (6.9) anywhere, nor for ITG and Miller on an RTX A4000, and KBM is 0.6% off
+# the dense pair. Float64 runs every case.
+_F32_OPEN_ADAPTIVE = "float32: adaptive-propagator pair at the fast config (open)"
 _FAST_CONFIG = AdaptiveLinearEigensolverConfig(
     krylov_dim=16,
     restart_krylov_dim=8,
@@ -2718,8 +2714,8 @@ def test_adaptive_observables_match_dense_across_physics(
 ) -> None:
     """Cover branch, field, species, boundary, and geometry dispatch."""
 
-    if not jax.config.jax_enable_x64 and _name in _F32_OPEN_ADAPTIVE:
-        pytest.xfail(_F32_OPEN_ADAPTIVE[_name])
+    if not jax.config.jax_enable_x64 and _name not in {"QHS", "QI"}:
+        pytest.xfail(_F32_OPEN_ADAPTIVE)
     runtime, raw = load_runtime_from_toml(_ROOT / relative_path)
     runtime = replace(
         runtime,

@@ -330,7 +330,10 @@ def test_integrate_nonlinear_explicit_diagnostics_shapes():
 
 
 def test_adaptive_chunk_compile_cache_matches_fresh_compile_bitwise():
-    """Chunked adaptive runs reuse one graph; the horizon is an operand."""
+    """Chunked adaptive runs reuse one graph; the horizon is an operand.
+
+    A shorter chunk runs the longer cached scan with its last steps skipped.
+    """
 
     cfg = CycloneBaseCase(grid=GridConfig(Nx=2, Ny=2, Nz=4, Lx=6.0, Ly=6.0))
     grid = build_spectral_grid(cfg.grid)
@@ -346,7 +349,8 @@ def test_adaptive_chunk_compile_cache_matches_fresh_compile_bitwise():
         resolved_diagnostics=False,
     )
     cache: dict = {}
-    for horizon in (None, 0.25, 0.15):
+    for horizon, steps in ((None, 3), (0.25, 3), (0.15, 3), (0.25, 2)):
+        kwargs["steps"] = steps
         fresh = integrate_nonlinear_explicit_diagnostics_state(
             state, grid, geom, LinearParams(), time_horizon=horizon, **kwargs
         )
@@ -368,7 +372,7 @@ def test_adaptive_chunk_compile_cache_matches_fresh_compile_bitwise():
         ]
         for a, b in pairs:
             np.testing.assert_array_equal(np.asarray(a), np.asarray(b))
-    # One entry without a horizon, one shared by both horizons.
+    # One entry without a horizon, one shared by both horizons and lengths.
     assert len(cache) == 2
 
 
@@ -1091,7 +1095,9 @@ def test_nonlinear_off_stride_final_sample_is_the_final_state(
 
     shape = (2, 2, cfg.grid.Ny, cfg.grid.Nx, cfg.grid.Nz)
     base = np.arange(np.prod(shape), dtype=np.float32).reshape(shape)
-    G = jnp.asarray(base + 1.0j * (base + 1.0), dtype=jnp.complex64)
+    # The precision in force: a complex64 state under x64 met the float64 bound
+    # on CPU only because both runs fused alike; on an A100 they part at 1e-7.
+    G = jnp.asarray(base + 1.0j * (base + 1.0), dtype=jnp.result_type(complex))
     options = {"dt": 0.02, "steps": 8, "method": method, "terms": TermConfig()}
 
     _t_dense, diag_dense = integrate_nonlinear_explicit_diagnostics(
@@ -4084,7 +4090,8 @@ def test_chain_factor_follows_each_species_moment_count():
     G = jax.random.normal(key, shape) + 1j * jax.random.normal(key + 1, shape)
     G = keep_moments(G, params.moments)
     ref = padded.solve(G)
-    assert float(jnp.abs(grouped.solve(G) - ref).max() / jnp.abs(ref).max()) < 1e-12
+    error = float(jnp.abs(grouped.solve(G) - ref).max() / jnp.abs(ref).max())
+    assert error < by_precision(1e-12, 1e-5)  # float32: 2.1e-6 on an A100
     again = refactor_chain_implicit_linear(grouped, 0.1)
     assert again.dims == grouped.dims
     cols = grouped.collisions, padded.collisions

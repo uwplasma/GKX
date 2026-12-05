@@ -408,24 +408,25 @@ def _matrix_free_dominant_linear_branch(
         _apply: Any,
         initial: jnp.ndarray,
     ) -> tuple[jnp.ndarray, jnp.ndarray]:
-        solution = adaptive_propagator_eigenpair(
-            initial,
-            cache,
-            context.linear_params,
-            terms=context.linear_terms,
-            krylov_dim=krylov_dim,
-            restart_krylov_dim=restart_krylov_dim,
-            candidate_count=config.candidate_count,
-            max_restarts=config.max_restarts,
-            tol=config.tolerance,
-            chunk_horizon=config.chunk_horizon,
-            stability_dimension=stability_dimension,
-            stability_probe_count=config.stability_probe_count,
-            stability_safety=config.stability_safety,
-            max_stability_retries=config.max_stability_retries,
-            exponential_krylov_dim=config.exponential_krylov_dim,
-            exponential_horizon=config.exponential_horizon,
-        )
+        with jax.default_matmul_precision("highest"):  # TF32 misses the 1e3 eps gate
+            solution = adaptive_propagator_eigenpair(
+                initial,
+                cache,
+                context.linear_params,
+                terms=context.linear_terms,
+                krylov_dim=krylov_dim,
+                restart_krylov_dim=restart_krylov_dim,
+                candidate_count=config.candidate_count,
+                max_restarts=config.max_restarts,
+                tol=config.tolerance,
+                chunk_horizon=config.chunk_horizon,
+                stability_dimension=stability_dimension,
+                stability_probe_count=config.stability_probe_count,
+                stability_safety=config.stability_safety,
+                max_stability_retries=config.max_stability_retries,
+                exponential_krylov_dim=config.exponential_krylov_dim,
+                exponential_horizon=config.exponential_horizon,
+            )
         if not bool(solution.stable) or not bool(solution.converged):
             raise RuntimeError(
                 "adaptive dominant eigenpair did not certify the continuous "
