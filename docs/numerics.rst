@@ -948,7 +948,9 @@ Automatic solver and fit-signal selection
 
 ``solver = "auto"`` (default) runs the time path and falls back to the Krylov
 eigensolve when the fitted ``(gamma, omega)`` is non-finite or violates
-``require_positive``. ``fit_signal = "auto"`` fits both the ``phi`` and density
+``require_positive``. If the eigensolve then finds no growing mode either, the
+point is reported as ``NaN`` with a warning that names the damped eigenvalue
+(``require_positive = false`` keeps it). ``fit_signal = "auto"`` fits both the ``phi`` and density
 traces with the same windowing rules and keeps the higher score. Set
 ``solver = "time"``, ``"explicit_time"`` or ``"krylov"`` and ``fit_signal =
 "phi"`` or ``"density"`` to override.
@@ -1054,7 +1056,8 @@ of the closed species, are untouched; with the key omitted the right-hand side
 is bitwise the one without the closure. The mixed species-Hermite electrostatic
 route refuses it.
 
-*Measured effect.* Dannert-Jenko trapped-electron mode (Miller :math:`q=1.4`,
+*Measured effect.* Dannert-Jenko trapped-electron mode on a Miller surface (the
+paper's runs are s-alpha; :math:`q=1.4`,
 :math:`\hat s=0.8`, :math:`T_e/T_i=3`, :math:`R/L_n=3`, :math:`R/L_{Te}=6`,
 :math:`m_i/m_e=1836`, :math:`\beta_e=10^{-3}`, :math:`A_\parallel`,
 :math:`N_l=8`, ``rk4``, float64). Linear growth rate, hypercollision / closure:
@@ -1085,10 +1088,10 @@ route refuses it.
 
 The closure raises :math:`\gamma` by 4 to 11 % at ``Nm`` 16 and by 1 to 2 % at
 ``Nm`` :math:`\ge` 48; at :math:`k_y\rho_s = 0.3`, ``Nm`` 192 gives 0.969 /
-0.974. The frequency does not move (-0.922 / -0.923 at ``Nm`` 96). Electron-temperature-gradient mode (GS2
-:math:`k_y=10`, 3.988 / -6.212, :math:`N_l=24`): ``Nm`` 32 3.988 / -6.227 against
-3.986 / -6.229, ``Nm`` 16 4.022 / -6.200 against 4.028 / -6.202, so no
-degradation where hypercollisions already converge. The explicit step bound is
+0.974. The frequency does not move (-0.922 / -0.923 at ``Nm`` 96).
+Electron-temperature-gradient mode (:math:`k_y=10`, :math:`N_l=24`), the two
+treatments: ``Nm`` 32 3.988 / -6.227 and 3.986 / -6.229, ``Nm`` 16 4.022 / -6.200
+and 4.028 / -6.202, so no degradation where hypercollisions already converge. The explicit step bound is
 unchanged: the Arnoldi radius of streaming, fields and the Hermite damping is
 4887 / 10157 / 15009 (hypercollisions) and 5523 / 10717 / 15708 (closure) at
 ``Nm`` 16 / 48 / 96, equal to streaming alone within 1 %, and the wall time at

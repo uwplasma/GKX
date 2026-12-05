@@ -743,6 +743,8 @@ def _banded_ritz_pairs(
         )
         note(f"banded shift from a dense truncation: sigma={shift:.5g}")
     sigma = complex(shift)
+    if not scale > 0:  # k_y = 0 or no gradient: take the spectrum's own scale
+        scale = max(abs(sigma), 1.0)
 
     @jax.jit  # factors are an argument: closed over, XLA would bake them in as constants
     def inverse(factors, b, sigma):
@@ -842,15 +844,24 @@ def _banded_ritz_pairs(
     if auto_shift:
         assert rayleigh is not None
         shift = max(sigma, rayleigh, key=lambda z: z.real)
+    refused = None
     for attempt in range(_TRIES):
         values, vectors, sigma, best = ritz_passes(shift + _OFFSET * scale * auto_shift)
         note(f"banded Arnoldi: {solves[0]} solves")
         if not auto_shift:
             break
+        if refused is not None and abs(best - refused) <= 1e-3 * scale:
+            # The grown state led back to the same pair: its growth was polynomial
+            # (a defective or clustered pair), not a faster mode.
+            note(f"banded dominance: the Cayley state returns {best:.4g}; accepted")
+            break
         growth, grown = cayley_growth(best)
         note(f"banded dominance check past {best:.4g}: growth {growth:.3g} per step")
+        if not np.isfinite(growth):
+            raise RuntimeError(f"the Cayley check past {best:.4g} is not finite")
         if growth <= _GROWTH_TOL:
             break
+        refused = best
         if attempt + 1 == _TRIES:
             raise RuntimeError(
                 f"a faster mode than {best:.4g} is present (Cayley growth {growth:.3g} per step)"

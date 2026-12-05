@@ -827,6 +827,9 @@ def _sparse_shift_invert_branch(
     )
 
 
+_ROUNDING = 10.0  # multiple of eps ||A|| / |lambda| a certified residual may reach
+
+
 def _pick_certified(
     values,
     vectors,
@@ -858,7 +861,20 @@ def _pick_certified(
             for value, vector in zip(values, vectors, strict=True)
         ]
     )
-    certified = converged & np.isfinite(residuals) & (residuals <= residual_tol)
+    # A pair's residual cannot fall below the rounding of A v: about eps ||A|| / |lambda|
+    # relative (float32 TEM: the true pair sits at 0.9 of it, spurious ones at 25-80);
+    # capped at sqrt(eps), half the working digits.
+    eps = float(np.finfo(np.dtype(vectors.dtype)).eps)
+    probe = jnp.asarray(np.random.default_rng(0).standard_normal(vectors.shape[1:]))
+    probe = probe.astype(vectors.dtype)
+    norm = float(
+        jnp.linalg.norm(_apply_operator(probe, cache, params, term_cfg))
+        / jnp.linalg.norm(probe)
+    )
+    with np.errstate(divide="ignore"):
+        floor = _ROUNDING * eps * norm / np.abs(np.asarray(values))
+    gates = np.maximum(residual_tol, np.minimum(floor, np.sqrt(eps)))
+    certified = converged & np.isfinite(residuals) & (residuals <= gates)
     _targeted, select_growth = _shift_selection_flags(cfg.shift_selection)
     if select_overlap:
         scores = np.abs(
@@ -872,7 +888,7 @@ def _pick_certified(
     if not np.any(certified):
         raise RuntimeError(
             f"{route} returned no original-operator-certified eigenpair "
-            f"(best residual {np.nanmin(residuals):.3g}, tolerance {residual_tol:.3g})"
+            f"(best residual {np.nanmin(residuals):.3g}, tolerance {np.min(gates):.3g})"
         )
     selected = int(np.argmax(np.where(certified, scores, -np.inf)))
     _status(status_callback, f"{route} residual={residuals[selected]:.3g}")
@@ -880,7 +896,7 @@ def _pick_certified(
         method=cfg.method,
         route=route,
         residual=float(residuals[selected]),
-        tolerance=residual_tol,
+        tolerance=float(gates[selected]),
         certified=True,
     )
     return values[selected], vectors[selected], status
