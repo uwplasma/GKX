@@ -620,10 +620,13 @@ fitted branch depend on the code.
 
 Cost. The linear time is one ``k_y`` to ``t v_ti/a = 60`` (GS2 and stella:
 the same physical time), taken from the initial-value route for GKX and GX. The
-certified eigensolver takes 43 s at ``(12, 32)`` on the same GPU
-(:doc:`guidance`). GKX and GX ran on one RTX A4000, GS2 and stella on MPI ranks
-of an 18-core Xeon W-2295 (4 ranks for the linear timings, 8 for the nonlinear
-runs). The GPU and the CPU were shared with other jobs throughout.
+certified eigensolver takes 43 s at ``(12, 32)`` on an RTX A4000
+(:doc:`guidance`). All times are from NERSC Perlmutter GPU nodes (one 64-core
+AMD EPYC 7763 and four NVIDIA A100-SXM4-80GB), one job per node, December
+2026: GKX and GX on one A100 in single precision, GS2 and stella on MPI ranks of
+the EPYC (4 ranks for the linear times, 64 for the nonlinear step rates).
+Versions: GKX with JAX 0.12.1, GX built with its Perlmutter makefile, GS2 8.2.1,
+stella master ``8fa139e8``.
 
 .. list-table::
    :header-rows: 1
@@ -637,33 +640,45 @@ runs). The GPU and the CPU were shared with other jobs throughout.
      - Nonlinear ``Q_i``
      - ``gamma``, ``k_y rho_i = 0.3``
    * - GKX
-     - RTX A4000
+     - one A100
      - 55,296
-     - 4.2 s (10 s with compilation)
-     - 523 s (shared card; 315 s on a free card)
-     - 6.9 +- 0.2
+     - 2.1 s (11 s with compilation)
+     - 35 s (54 s with compilation)
+     - 6.8 +- 0.2
      - 0.1255
    * - GX
-     - RTX A4000
+     - one A100
      - 55,296
-     - 47 s
-     - 1614 s (from the step rate)
-     - 6.6 +- 0.3
+     - 15 s
+     - 136 s
+     - 7.0 +- 0.2
      - 0.1255
    * - GS2
-     - 4 cores linear, 8 cores nonlinear
+     - EPYC 7763: 4 cores linear, 64 nonlinear
      - 190,240
-     - 24 s
-     - about 33 h (264 core-h); run to ``t = 100``
+     - 17 s
+     - about 8.7 h (557 core-h), from the step rate
      - not reached
      - 0.1254
    * - stella
-     - 4 cores linear, 8 cores nonlinear
+     - EPYC 7763: 4 cores linear, 64 nonlinear
      - 83,520
-     - 29 s
-     - about 16 h (128 core-h); run to ``t = 140``
+     - 27 s
+     - about 2.2 h (138 core-h), from the step rate
      - 6.1 +- 0.8 over ``t = 104 .. 140``, not converged
      - 0.1252
+
+On 64 ranks GS2 takes 15 s and stella 36 s for the linear run: setup and
+communication outweigh the extra cores at this size.
+
+.. figure:: _static/four_code_speed.png
+   :alt: Wall time of one linear k_y and of the nonlinear Cyclone run to t = 400 for GKX, GX, GS2 and stella
+   :width: 100%
+
+   Wall time of the cost table. GKX and GX: one NVIDIA A100 GPU. GS2 and
+   stella: MPI ranks of one AMD EPYC 7763 CPU, 4 cores for the linear run and
+   64 for the nonlinear step rate. Their solid bars are the measured 400-step
+   runs; the hatched parts are extrapolated from that step rate.
 
 Nonlinear Cyclone. The deck of the GX paper uses
 ``(Nx, Ny, Nz) = (192, 64, 24)``, ``y0 = 28.2`` and adiabatic electrons, with
@@ -679,20 +694,24 @@ Nonlinear Cyclone. The deck of the GX paper uses
 * GS2 halves its time step to 0.01 (code units) at the first peak under its
   default CFL control; stella keeps 0.02.
 
-GKX reaches ``t v_ti/a = 400`` in 523 s on a shared card (315 s on a free one; ``Q_i = 6.9 +- 0.2``) and GX in 1614 s
-(``6.6 +- 0.3``; the paper gives 7.2 +- 0.8). The GKX run pinned the end damping
-at 0.1. Over five seeds the default rate gives a mean of 6.8, with standard
-error 0.1 over seeds and seed-to-seed standard deviation 0.3; the pinned 0.1
-gives the same mean (:ref:`common-deck`). The time-series error bar of one
-realisation does not cover the rare quiet, zonally dominated spells of a deck
-this close to the Dimits threshold [Dimits00]_. GS2 and stella take 2.3 and 2.0 s
-per step on 8 ranks. In 5.9 h (47 core-hours each) they reach ``t = 100`` and
-``140``; at that step rate and time step they need about 33 h and 16 h (264 and
-128 core-hours) for ``t = 400``. These full-length times are extrapolations,
-not measurements. Both codes reproduce the first peak and the relaxation that
-follows. The stella mean over ``t = 104 .. 140`` is 6.1 +- 0.8 (GKX 7.3, GX 6.7
-over the same interval) but spans five autocorrelation times, and GS2 has not
-left the relaxation. The heat flux uses the same estimator for every code.
+GKX reaches ``t v_ti/a = 400`` in 35 s with the default end damping
+(``Q_i = 6.8 +- 0.2``) and GX in 136 s (``7.0 +- 0.2``; the paper gives
+7.2 +- 0.8). Over five seeds the default rate gives a mean of 6.8, with standard
+error 0.1 over seeds and seed-to-seed standard deviation 0.3; an end damping
+pinned at 0.1 gives the same mean (:ref:`common-deck`). The time-series error bar
+of one realisation does not cover the rare quiet, zonally dominated spells of a
+deck this close to the Dimits threshold [Dimits00]_. GKX takes about 5,040 steps of 7.0 ms (mean step 0.079), GX about
+15,500 of 8.3 ms (step 0.026). On 64 ranks
+GS2 and stella take 0.61 and 0.27 s per step, measured as the difference between
+runs of 100 and 400 steps; at the step counts of their earlier runs (51,200 and
+28,300 to ``t = 400``) they need about 8.7 h and 2.2 h (557 and 138 core-hours).
+These full-length times are extrapolations, not measurements. The earlier runs,
+on 8 ranks of an 18-core Xeon W-2295 shared with other jobs (2.3 and 2.0 s per
+step), reached ``t = 100`` (GS2) and ``140`` (stella) in 5.9 h and reproduce the
+first peak and the relaxation that follows. The stella mean over
+``t = 104 .. 140`` is 6.1 +- 0.8 (GKX 7.2, GX 6.7 over the same interval) but
+spans five autocorrelation times, and GS2 has not left the relaxation. The heat
+flux uses the same estimator for every code.
 
 .. figure:: _static/four_code_traces.png
    :alt: Nonlinear Cyclone heat flux against time for GKX, GX, GS2 and stella
