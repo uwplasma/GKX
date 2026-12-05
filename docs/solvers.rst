@@ -23,7 +23,11 @@ Linear methods run inside a JAX ``scan``:
      - backward Euler solved with SOLVAX GMRES.  Preconditioners: diagonal
        damping, or an FFT/Hermite-line inverse of the additive
        diagonal-plus-streaming symbol.  Linked chains keep the
-       twist-and-shift layout.
+       twist-and-shift layout.  GMRES starts from whichever of 0, the
+       previous state and three relaxed fixed-point sweeps has the smallest
+       residual.  No step limit; the error is first order in ``dt``.
+       Nonlinear ``imex`` (this solve on the linear operator, the bracket
+       explicit) starts the same way from its previous state.
 
 ``integrate_linear`` defaults to ``rk4``.  A runtime deck that sets ``dt`` gets
 ``rk2`` at that fixed step; a deck without ``dt`` gets ``rk4`` with the CFL

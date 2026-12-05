@@ -291,7 +291,9 @@ load-independent measurement (:ref:`q28-defaults`):
   gate (1e-9 against 1.19e-4) at about 17% more memory.
 - Step: a deck that sets ``[time] dt`` keeps ``rk2`` at that step; a deck
   without ``dt`` gets ``rk4`` with the CFL controller. Fixed-step linear paths
-  warn when ``dt`` exceeds the CFL estimate.
+  warn when ``dt`` exceeds the CFL estimate and refuse a step over 1.5 times
+  it; ``implicit`` (backward Euler) has no step limit, its error is first
+  order in ``dt``, and without ``dt`` it takes the CFL step.
 - Resolution: ``(Nl, Nm) = (12, 24)`` linear, ``(4, 8)`` nonlinear, a
   starting point and not a convergence statement.
 - Nonlinear horizon: diagnosed runs stop at saturation, with ``t_max`` as
@@ -503,6 +505,17 @@ once ``gamma_E`` exceeds roughly a third of the linear growth rate, a run from
 noise may not ignite within ``t_max``: the Floquet modes are linearly stable and
 the turbulence is sustained only nonlinearly. Start from a saturated unsheared
 state instead (restart a ``gamma_E = 0`` run).
+
+.. figure:: _static/flow_shear.png
+   :alt: Cyclone ion heat flux against constant shearing rate for GKX and GX at
+         nx = 192 and 64, and against the peak shear of a four-period zonal flow
+         for two seeds
+   :width: 100%
+
+   On Cyclone at ``nx = 192`` the heat flux falls to 7% of its unsheared value
+   at :math:`\gamma_E = 0.2\,v_t/a`, against 6% in GX; a four-period imposed
+   zonal flow (below) of peak shear 0.2 halves it
+   (``docs/figures/flow_shear.py``).
 
 Imposed zonal flow
 ------------------

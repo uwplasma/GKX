@@ -20,6 +20,7 @@ from gkx.geometry.imported_vmec import (
     internal_vmec_backend_available,
 )
 from gkx.compilation_cache import user_cache_directory
+from gkx.geometry.flux_tube import NETCDF_LOCK
 from gkx.config import RuntimeConfig
 
 _REQUIRED_EIK_VARIABLES = ("theta", "bmag", "gradpar", "q", "shat", "zeta_plot")
@@ -197,6 +198,13 @@ def generate_runtime_vmec_eik(
 ) -> Path:
     """Generate or reuse an internal-backend ``*.eik.nc`` file from a runtime config."""
 
+    with NETCDF_LOCK:  # the wout read, cache check and eik write all go through HDF5
+        return _generate_runtime_vmec_eik(cfg, output_path, force)
+
+
+def _generate_runtime_vmec_eik(
+    cfg: RuntimeConfig, output_path: str | Path | None, force: bool
+) -> Path:
     model = str(cfg.geometry.model).strip().lower()
     if model in {"desc", "gvec"}:
         wout = _convert_equilibrium(
@@ -538,13 +546,16 @@ def _convert_equilibrium(
             jax.config.read("jax_enable_x64")
         )  # importing DESC switches x64 on globally
         try:
-            importlib.import_module(model)
+            try:
+                importlib.import_module(model)
+            except ImportError as err:
+                if err.name != model:  # raised inside the installed reader
+                    raise
+                raise ImportError(
+                    f"Reading {src.name} needs the {model.upper()} reader: "
+                    f'pip install "gkx[{model}]"'
+                ) from err
             return to_wout(src, out, **kw)
-        except ImportError as err:
-            raise ImportError(
-                f"geometry.model = '{model}' needs the optional package: "
-                f"pip install 'gkx[{model}]'"
-            ) from err
         finally:
             jax.config.update("jax_enable_x64", x64)
 

@@ -37,7 +37,12 @@ from gkx.operators.linear.params import _x64_enabled
 from gkx.operators.linear.streaming import grad_z_linked_fft
 from gkx.core_velocity import J_l_all
 from gkx.solvers.linear.krylov import dominant_eigenpair
-from gkx.solvers.linear.implicit import _build_implicit_operator
+from solvax import KrylovSolution
+from gkx.solvers.linear.implicit import (
+    _build_implicit_operator,
+    _implicit_fixed_point_guess,
+    _implicit_gmres_solution,
+)
 from gkx.terms.linear_terms import (
     collision_invariant_rates,
     collision_quadratic_rate,
@@ -1648,28 +1653,33 @@ def test_implicit_preconditioner_auto_picks_by_streaming_vs_drift_spread(
         assert float(jnp.max(jnp.abs(herm - diag))) > 1e3 * float(scale)
 
 
-@pytest.mark.parametrize("boundary", ["periodic", "linked"])
+@pytest.mark.parametrize(
+    ("boundary", "nm"), [("periodic", 6), ("linked", 6), ("linked", 2)]
+)
 def test_hermite_line_batched_solve_matches_thomas_sweep(
-    cyclone_world, monkeypatch, boundary
+    cyclone_world, monkeypatch, boundary, nm
 ):
     """The accelerator branch (``lax.linalg.tridiagonal_solve``) and the CPU
     branch (SOLVAX's sequential sweeps on factors built once) agree to rounding
-    on periodic and linked lines, ky = 0 row included."""
+    on periodic and linked lines, ky = 0 row included; below three Hermite
+    moments (cuSPARSE ``gtsv2`` needs three) every backend takes the sweep.
+    Forcing a branch here compares algorithms: on a CPU runner the "accelerator"
+    branch is LAPACK ``gtsv``, on a GPU runner cuSPARSE ``gtsv2``."""
 
     _cfg, grid, geom = cyclone_world(
         Nx=4, Ny=6, Nz=8, Lx=6.28, Ly=6.28, boundary=boundary
     )
     params = LinearParams(vth=30.0, nu=0.05, kpar_scale=float(geom.gradpar()))
     dtype = jnp.complex128 if _x64_enabled() else jnp.complex64
-    G0 = jnp.zeros((1, 2, 6, grid.ky.size, grid.kx.size, grid.z.size), dtype=dtype)
-    cache = build_linear_cache(grid, geom, params, 2, 6)
+    G0 = jnp.zeros((1, 2, nm, grid.ky.size, grid.kx.size, grid.z.size), dtype=dtype)
+    cache = build_linear_cache(grid, geom, params, 2, nm)
     x = jax.random.normal(jax.random.PRNGKey(1), (G0.size,)).astype(dtype)
 
     def line(on_cpu):  # take one branch of jax.lax.platform_dependent on any backend
         monkeypatch.setattr(
             jax.lax,
             "platform_dependent",
-            lambda *a, cpu, default: (cpu if on_cpu else default)(*a),
+            lambda *a, cpu, default, **kw: (cpu if on_cpu else default)(*a),
         )
         return _build_implicit_operator(
             G0, cache, params, 0.3, LinearTerms(), "hermite-line"
@@ -1680,7 +1690,32 @@ def test_hermite_line_batched_solve_matches_thomas_sweep(
     np.testing.assert_allclose(
         np.asarray(parallel), np.asarray(sweep), rtol=0, atol=scale
     )
-    assert float(jnp.max(jnp.abs(parallel - sweep))) > 0.0  # a different evaluation
+    differ = float(jnp.max(jnp.abs(parallel - sweep))) > 0.0  # another evaluation
+    assert differ == (nm >= 3)
+
+
+def test_hermite_line_passes_rows_no_chain_covers(cyclone_line):
+    """On the linked line, (kx, ky) rows outside every chain (ky rows 3 and 4 of
+    Ny = 8 here) pass through the Hermite line unchanged, so GMRES converges on
+    a right-hand side that has components there; returning zero on them
+    stalled it at a relative residual of 0.62 after 200 iterations."""
+
+    G0, cache, params = cyclone_line.make()
+    _G, shape, size, _dt, prec, matvec, _ = _build_implicit_operator(
+        G0, cache, params, 0.1, LinearTerms(), "hermite-line"
+    )
+    x = cyclone_line.x(G0)
+    covered = np.unique(np.concatenate([np.ravel(i) for i in cache.linked_indices]))
+    rows = np.setdiff1d(np.arange(shape[3]), covered)  # Nx = 1: flat row = ky row
+    assert rows.size
+    y, xs = prec(x).reshape(shape), x.reshape(shape)
+    np.testing.assert_array_equal(np.asarray(y[..., rows, :, :]), xs[..., rows, :, :])
+    sol = _implicit_gmres_solution(
+        xs, size=size, matvec=matvec, precond_op=prec, implicit_tol=1e-6,
+        implicit_maxiter=200, implicit_iters=0, implicit_relax=0.5,
+        implicit_restart=20, guess=False,
+    )  # fmt: skip
+    assert bool(sol.converged)
 
 
 def test_implicit_auto_solve_jvp_and_vmap_over_the_choice(cyclone_line):
@@ -1755,12 +1790,11 @@ def test_implicit_pr3_cuts_gmres_iterations_and_keeps_the_solution(
     tol = 1e-10 if _x64_enabled() else 1e-5
     solved = {}
     for prec in ("diag", "pr3-cm"):
-        _G, _s, size, dt_val, pre, matvec, _ = _build_implicit_operator(
+        _G, _s, size, _dt, pre, matvec, _ = _build_implicit_operator(
             G0, cache, params, 1.0, LinearTerms(), prec
         )
         solved[prec] = _implicit_gmres_solution(
-            b, cache=cache, params=params, terms=LinearTerms(), dt_val=dt_val,
-            size=size, matvec=matvec, precond_op=pre, implicit_tol=tol,
+            b, size=size, matvec=matvec, precond_op=pre, implicit_tol=tol,
             implicit_maxiter=400, implicit_iters=0, implicit_relax=0.7,
             implicit_restart=20,
         )  # fmt: skip
@@ -2016,6 +2050,55 @@ def test_integrate_linear_implicit_runs(cyclone_world):
         implicit_relax=0.5,
     )
     assert phi_t.shape[0] == 1
+
+
+def test_implicit_gmres_start_never_exceeds_the_zero_guess(cyclone_world, only_terms):
+    """Relaxed sweeps g <- g + r (G_in + dt L g - g) scale an eigencomponent by
+    1 - r + r dt lambda (derived here). Streaming alone has spectral radius 8.5 on
+    this tube: dt = 0.02 contracts, dt = 2.5 grows by (r dt rho)^3."""
+
+    _cfg, grid, geom = cyclone_world(Nx=1, Ny=4, Nz=16, Lx=6.28, Ly=6.28)
+    params = LinearParams(kpar_scale=float(geom.gradpar()))
+    cache = build_linear_cache(grid, geom, params, 2, 8)
+    terms = only_terms(streaming=1.0)
+    G = jax.random.normal(jax.random.PRNGKey(0), (2, 8, grid.ky.size, 1, grid.z.size))
+    G = G.astype(jnp.complex128 if _x64_enabled() else jnp.complex64)
+    for dt, bound in ((0.02, 0.05), (2.5, 1.0)):
+        b, _shape, size, _dt, _P, matvec, _sq = _build_implicit_operator(
+            G, cache, params, dt=dt, terms=terms, implicit_preconditioner=None
+        )
+        b = b.reshape(size)
+        x0, r0 = _implicit_fixed_point_guess(b, matvec, 3, 0.7)
+        np.testing.assert_allclose(r0, b - matvec(x0), atol=1e-5 * jnp.linalg.norm(b))
+        # Small dt: the contracting sweeps beat the previous state 20-fold.
+        # Large dt: the start is the best of 0 and G_in, never the grown sweep.
+        previous = jnp.linalg.norm(b - matvec(b))
+        assert jnp.linalg.norm(r0) <= bound * min(previous, jnp.linalg.norm(b))
+
+
+def test_implicit_solution_on_neutral_modes_and_across_the_start_switch():
+    """A = I (no drive or damping): the previous state is exact and GMRES takes no
+    iteration, also for a zero state. A = 1 + p d: the start switches from the
+    sweeps to 0 between p = 0.07 and 0.1; forward mode stays d/dp (1 + p d)^-1 = -d (1 + p d)^-2."""
+
+    tol = 1e-10 if _x64_enabled() else 1e-5
+    kw = dict(precond_op=lambda v: v, implicit_iters=3, implicit_relax=0.7)
+    kw.update(implicit_tol=tol, implicit_maxiter=40, implicit_restart=20)
+    b = jnp.arange(1.0, 5.0)
+    for rhs in (b, 0 * b):
+        out = _implicit_gmres_solution(rhs, size=4, matvec=lambda x: x, **kw)
+        assert int(out.iterations) == 0 and bool(out.converged)
+        np.testing.assert_array_equal(out.x, rhs)
+    d = jnp.asarray([0.5, 3.0, 9.0, 20.0])
+
+    def solve(p):
+        return _implicit_gmres_solution(
+            b, size=4, matvec=lambda x: x + p * d * x, **kw
+        ).x
+
+    for p in (0.05, 0.1, 0.5):
+        tangent = jax.jvp(solve, (p,), (1.0,))[1]
+        np.testing.assert_allclose(tangent, -d * b / (1 + p * d) ** 2, rtol=1e3 * tol)
 
 
 def test_implicit_standard_and_diagnostic_routes_match(cyclone_world, only_terms):
@@ -2979,11 +3062,8 @@ def test_integrate_linear_implicit_cached_sampled_path(monkeypatch) -> None:
     )
     monkeypatch.setattr(
         "gkx.solvers.linear.implicit.gmres",
-        lambda matvec, rhs, **kwargs: SimpleNamespace(
-            x=rhs,
-            converged=True,
-            residual_norm=jnp.zeros((), dtype=jnp.float32),
-            iterations=jnp.asarray(0, dtype=jnp.int32),
+        lambda matvec, rhs, **kwargs: KrylovSolution(
+            rhs, jnp.zeros((), jnp.float32), jnp.asarray(0, jnp.int32), True, None
         ),
     )
     monkeypatch.setattr(

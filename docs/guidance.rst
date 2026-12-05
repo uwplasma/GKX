@@ -123,9 +123,9 @@ the field response) and :math:`R` the drifts, mirror, drive and collisions.
    * - ``imex``, ``imex2``
      - linear runs with stiff collisions or hypercollisions
      - diagonal damping only; streaming stays explicit
-   * - ``implicit`` (backward Euler, GMRES), ``auto`` preconditioner
-     - linear ion-scale, collisional, stellarator and mirror decks at 20-400x the explicit step: on an A100, 3.2x faster than ``rk4`` on the collisional production deck (dt 1.0), 12x on the stellarator deck (dt 0.5), 1.4x on the mirror (dt 1.0), even on Cyclone; ``auto`` takes ``pr3-cm`` there
-     - rates from the backward-Euler map; 1.6x slower than ``rk4`` with kinetic electrons at production size, no convergence on the electromagnetic KBM production deck; on an EPYC host ``pr3-cm`` costs 20-50 operator applies and Cyclone runs 1.5x slower than ``rk4``
+   * - ``implicit`` (linear; backward Euler, GMRES)
+     - a fixed ``dt`` far past the explicit limit: with the ``auto`` preconditioner (``pr3-cm`` at large steps) on an A100, 3.2x faster than ``rk4`` on the collisional production deck at dt 1.0, 12x on the stellarator deck at dt 0.5, 1.4x on the mirror at dt 1.0, even on Cyclone; kinetic electrons at modest ``Nm`` converge to 100 times the explicit step with the Hermite line
+     - first order in ``dt``; without ``dt`` it takes the explicit step. 1.6x slower than ``rk4`` with kinetic electrons at production size; no convergence on the electromagnetic KBM production deck at dt 0.05 or above; on an EPYC host ``pr3-cm`` costs 20-50 operator applies and Cyclone runs 1.5x slower than ``rk4``
    * - ``imex-ars3``
      - nonlinear kinetic electrons at 32x32 and up
      - fixed ``dt``, chosen by hand; factor memory and build time
@@ -1021,7 +1021,9 @@ one A4000 (nonlinear, float32) and a laptop CPU (linear, float64), November
 
 End-damping rate. The common deck leaves ``damp_ends_rate`` unset, so the
 rate is 30 e-folds per thermal transit of the fastest kinetic species across
-the layer; the decks that pinned 0.1 leave it unset.
+the layer; the decks that pinned 0.1 leave it unset. Each ``+-`` below is a
+time-series (Sokal) error, except on the Cyclone Miller row, where it is the
+standard error of the mean over five seeds.
 
 .. list-table:: Nonlinear heat flux, ``damp_ends_rate = 0.1`` against the default rule
    :header-rows: 1
@@ -1043,10 +1045,10 @@ the layer; the decks that pinned 0.1 leave it unset.
      - +4%
      -
    * - Cyclone Miller, 192x64x24
-     - 6.67 +- 0.11
-     - 6.81 +- 0.19
-     - +2%
-     -
+     - 6.79 +- 0.09 (5 seeds)
+     - 6.79 +- 0.14 (5 seeds)
+     - 0%
+     - laptop CPU; seed-to-seed std 0.2 and 0.3
    * - HSX-like QHS, 96x96x48, ``t = 300``
      - 6.95 +- 0.10
      - 7.17 +- 0.10

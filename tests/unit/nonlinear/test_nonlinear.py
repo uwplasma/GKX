@@ -39,6 +39,7 @@ from gkx.solvers.nonlinear.diagnostics import (
 )
 from gkx.solvers.nonlinear.transport_window import nonlinear_heat_flux_window
 from gkx.solvers.time_explicit import _linear_frequency_bound
+from solvax import KrylovSolution
 from gkx.terms.config import FieldState
 from gkx.terms.config import TermConfig
 from types import SimpleNamespace
@@ -174,11 +175,13 @@ def test_nonlinear_imex_state_gradient_matches_finite_difference(
 
 
 @pytest.mark.parametrize(
-    ("name", "used"), [(None, "diag"), ("auto", "diag"), ("pas", "pas")]
+    ("name", "used"),
+    [(None, "diag"), ("auto", "diag"), (" Auto ", "diag"), ("pas", "pas")],
 )
 def test_nonlinear_imex_unset_and_auto_preconditioner_are_diagonal(name, used) -> None:
-    """Nonlinear IMEX keeps the diagonal for unset and ``auto`` (the Hermite line
-    measured slower there); a named preconditioner passes through."""
+    """Nonlinear IMEX keeps the diagonal for unset and ``auto`` in any case and
+    padding, as the linear resolver reads it (the Hermite line measured slower
+    there); a named preconditioner passes through."""
 
     seen = []
 
@@ -355,7 +358,10 @@ def test_integrate_nonlinear_explicit_diagnostics_shapes():
 
 
 def test_adaptive_chunk_compile_cache_matches_fresh_compile_bitwise():
-    """Chunked adaptive runs reuse one graph; the horizon is an operand."""
+    """Chunked adaptive runs reuse one graph; the horizon is an operand.
+
+    A shorter chunk runs the longer cached scan with its last steps skipped.
+    """
 
     cfg = CycloneBaseCase(grid=GridConfig(Nx=2, Ny=2, Nz=4, Lx=6.0, Ly=6.0))
     grid = build_spectral_grid(cfg.grid)
@@ -371,7 +377,8 @@ def test_adaptive_chunk_compile_cache_matches_fresh_compile_bitwise():
         resolved_diagnostics=False,
     )
     cache: dict = {}
-    for horizon in (None, 0.25, 0.15):
+    for horizon, steps in ((None, 3), (0.25, 3), (0.15, 3), (0.25, 2)):
+        kwargs["steps"] = steps
         fresh = integrate_nonlinear_explicit_diagnostics_state(
             state, grid, geom, LinearParams(), time_horizon=horizon, **kwargs
         )
@@ -393,7 +400,7 @@ def test_adaptive_chunk_compile_cache_matches_fresh_compile_bitwise():
         ]
         for a, b in pairs:
             np.testing.assert_array_equal(np.asarray(a), np.asarray(b))
-    # One entry without a horizon, one shared by both horizons.
+    # One entry without a horizon, one shared by both horizons and lengths.
     assert len(cache) == 2
 
 
@@ -3174,12 +3181,13 @@ def test_integrate_nonlinear_imex_cached_shape_mismatch_and_zero_nonlinear(
 
     gmres_calls: list[int] = []
     monkeypatch.setattr(
-        "gkx.solvers.nonlinear.imex.gmres",
-        lambda matvec, rhs, **kwargs: SimpleNamespace(
-            x=gmres_calls.append(rhs.size) or rhs,
-            converged=True,
-            residual_norm=jnp.zeros((), dtype=jnp.float32),
-            iterations=jnp.asarray(0, dtype=jnp.int32),
+        "gkx.solvers.linear.implicit.gmres",
+        lambda matvec, rhs, **kwargs: KrylovSolution(
+            gmres_calls.append(rhs.size) or rhs,
+            jnp.zeros((), dtype=jnp.float32),
+            jnp.asarray(0, dtype=jnp.int32),
+            True,
+            None,
         ),
     )
     patch_attrs(
@@ -4027,6 +4035,9 @@ def test_fixed_step_cfl_bound_counts_the_end_absorber():
     )  # fmt: skip
     bound, _ratio, omega = _nonlinear_cfl_margin(cfg, ctx, Nl=KE_NL, Nm=KE_NM)
     assert omega[2] > 600.0
+    for method in ("imex-ars3", "imex"):  # streaming implicit, no absorber term
+        imex = cfg.replace(time=replace(cfg.time, method=method))
+        assert _nonlinear_cfl_margin(imex, ctx, Nl=KE_NL, Nm=KE_NM)[2][2] == 0.0
     run = cfg.replace(time=replace(cfg.time, dt=bound, t_max=200 * bound))
     out = gkx.solve(run, ky_target=cfg.run.ky, Nl=KE_NL, Nm=KE_NM)
     wg = np.asarray(out.diagnostics.Wg_t)

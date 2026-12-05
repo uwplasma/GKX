@@ -245,7 +245,8 @@ def _infer_runtime_nonlinear_steps(
         dt_cap = float(cfg.time.dt_max) if cfg.time.dt_max is not None else float(dt)
         steps_val = int(np.ceil(float(cfg.time.t_max) / max(dt_cap, 1.0e-12)))
     if steps_val < 1:
-        raise ValueError(f"steps must be >= 1: t_max={cfg.time.t_max} < dt={dt}")
+        why = f"t_max={cfg.time.t_max} < dt={dt}" if steps is None else f"got {steps}"
+        raise ValueError(f"steps must be >= 1: {why}")
     return steps_val
 
 
@@ -566,10 +567,9 @@ def _resolve_auto_stepper(
 def _nonlinear_cfl_margin(
     cfg: RuntimeConfig, ctx: _RunContext, *, Nl: int, Nm: int
 ) -> tuple[float, float, np.ndarray] | None:
-    """Estimate the adaptive no-diamagnetic-drive CFL bound when available.
+    """Estimate the no-diamagnetic-drive CFL bound of the explicit terms.
 
-    A fixed explicit step also carries the end absorber, measured as the
-    adaptive controller does (``_build_nonlinear_cfl_bounds``).
+    Every IMEX method steps streaming implicitly; a fixed explicit step adds the end absorber.
     """
 
     from gkx.geometry import ensure_flux_tube_geometry_data
@@ -585,7 +585,8 @@ def _nonlinear_cfl_margin(
             ),
             dtype=float,
         )
-        explicit = not str(cfg.time.method).startswith("imex")
+        explicit = str(cfg.time.method) not in {"imex", *IMEX_CHAIN_METHODS}
+        omega[2] *= explicit
         if cfg.time.fixed_dt and explicit and float(ctx.terms.end_damping) != 0.0:
             cache = build_linear_cache(ctx.grid, geom, ctx.params, Nl=Nl, Nm=Nm)
             omega[2] = max(
@@ -736,8 +737,8 @@ def _run_chunked_diagnostics(
                 control["op"], control["dt"], free=True
             )
             kwargs["time_horizon"] = float("inf")  # the first chunk's scan again
-        else:  # horizon: inf until the last chunk
-            last = not step_capped or remaining_time <= steps_now * dt_cap
+        else:  # fixed steps: horizon inf until the last chunk
+            last = not cfg.time.fixed_dt or remaining_time <= steps_now * dt_cap
             kwargs["time_horizon"] = remaining_time if last else float("inf")
         kwargs["compile_cache"] = compile_cache
         kwargs["cfl_fac"] *= control["cfl_scale"]
@@ -793,15 +794,19 @@ def _run_chunked_diagnostics(
         steps_left -= steps_now
         return t_chunk, diag_chunk, G_next, fields_next
 
-    def loop_stop(t: Any, q: Any, final: bool) -> dict[str, Any]:
-        assert stop_condition is not None
-        # Exhausting the step budget ends the run at the cap.
-        final = final or (step_capped and steps_left <= 0)
-        decision = stop_condition(t, q, final)
-        stop = bool(decision.get("saturated")) or final
-        return {**decision, "stop": stop}
-
     progress = getattr(status, "update", None)
+    # Progress lines report the detector's verdict even when the run is not set
+    # to stop at saturation.
+    monitor = _saturation_check(cfg, ctx.progress) if progress else None
+    check = stop_condition or monitor
+
+    def loop_stop(t: Any, q: Any, final: bool) -> dict[str, Any]:
+        # Exhausting the step budget ends the run, short of step_bound * steps.
+        final = final or (step_capped and steps_left <= 0)
+        decision = {} if check is None else check(t, q, final)
+        saturated = stop_condition is not None and bool(decision.get("saturated"))
+        return {**decision, "stop": saturated or final}
+
     chunk_result = run_adaptive_runtime_chunk_loop(
         integrate_chunk=run_chunk,
         t_max=step_bound * ctx.steps if step_capped else float(cfg.time.t_max),
@@ -815,16 +820,12 @@ def _run_chunked_diagnostics(
         time_offset=0.0 if ctx.progress is None else ctx.progress[0],
         progress_t_max=None if ctx.progress is None else ctx.progress[1],
         progress=progress,
-        # Progress lines report the detector's verdict even when the run is
-        # not set to stop at saturation.
-        monitor=_saturation_check(cfg, ctx.progress)
-        if progress and stop_condition is None
-        else None,
+        monitor=monitor,
         # Opt-in disk spill for runs whose strided diagnostics still outgrow host
         # RAM. Off by default because it trades wall time for peak memory; set
         # GKX_CHUNK_SPILL_DIR to a path to turn it on.
         spill_dir=_chunk_spill_dir(),
-        stop_condition=None if stop_condition is None else loop_stop,
+        stop_condition=loop_stop if step_capped or stop_condition else None,
     )
     diag = chunk_result.diagnostics
     return (
@@ -832,7 +833,7 @@ def _run_chunked_diagnostics(
         diag,
         chunk_result.state,
         chunk_result.fields,
-        chunk_result.stop_decision,
+        chunk_result.stop_decision if stop_condition else None,
     )
 
 
