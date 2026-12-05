@@ -312,4 +312,5 @@ def open_cache(cache: Any, boundary: str, grid: Any, geom: Any, params: Any) -> 
         problems.append("hypercollisions_kz = 0 (|k_z| hypercollisions)")
     if problems:
         raise NotImplementedError("boundary = 'open' needs " + "; ".join(problems))
-    return replace(cache, open_ends=True, sheath_lambda=lam)
+    closure = getattr(params, "open_electrons", "wall")
+    return replace(cache, open_ends=closure, sheath_lambda=lam)

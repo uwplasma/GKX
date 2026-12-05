@@ -110,8 +110,8 @@ class LinearCache:
     linked_kz: tuple[jnp.ndarray, ...] = ()
     use_twist_shift: bool = False
     #: ``grid.boundary = "open"``: walls at the line ends
-    #: (:mod:`gkx.operators.linear.open_boundary`).
-    open_ends: bool = False
+    #: (:mod:`gkx.operators.linear.open_boundary`), as ``grid.open_electrons``.
+    open_ends: bool | str = False
     #: Sheath drop ``e phi_sh / T_e`` of ``grid.open_wall = "sheath"``; ``None``
     #: is the absorbing wall.
     sheath_lambda: float | None = None

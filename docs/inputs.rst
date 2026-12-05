@@ -536,6 +536,7 @@ rates and departures from the stepper carry a comment (:ref:`common-deck`).
    "``boundary``","str","``""periodic""``","Parallel boundary: ``periodic``, ``linked`` (twist and shift), or for VMEC ``fix aspect``, ``exact periodic``, ``continuous drifts``; ``open`` ends a zero-shear line at walls (:ref:`open-boundary`). Other values are refused."
    "``open_wall``","str","``""absorbing""``","Walls of ``boundary = ""open""``: ``absorbing`` (incoming ``h = 0``) or ``sheath``, the linearised conducting sheath (kinetic ions and electrons; :ref:`open-boundary`)."
    "``sheath_lambda``","float","unset","Sheath drop ``e phi_sh / T_e``; unset takes the floating ``ln[m_i/(2 pi m_e (1 + T_i/T_e))]/2`` of the first ion and electron species."
+   "``open_electrons``","str","``""wall""``","Boltzmann electrons of ``boundary = ""open""`` respond to ``phi`` minus one constant per field line: ``wall``, the wall potential (zero), or ``line``, the ``dl/B`` average, which keeps the electron content of each line. Nonlinear runs refuse ``wall`` (:ref:`open-boundary`)."
    "``jtwist``","int","unset","Twist-and-shift integer linking kx modes; taken from the geometry when unset."
    "``non_twist``","bool","``false``","Use the non-twisting flux-tube boundary with local-shear drift terms."
    "``kxfac``","float","``1.0``","Factor on the twist-shift kx shift, ``2 pi zp kxfac s_hat``."

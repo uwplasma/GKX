@@ -660,8 +660,8 @@ longer line, an ion-acoustic pulse with Boltzmann electrons
 :math:`N_z` and :math:`N_m`. Zeroing the incoming :math:`g` instead returns the
 same to 0.01, so this is the wall, not the discretization: a :math:`\delta f`
 Maxwellian at rest with Boltzmann electrons has no presheath flow and no Bohm
-condition, and the wall is not a sheath. The flux-surface average :math:`\langle\phi\rangle` of
-Boltzmann electrons is not applied (an open line has no flux surface).
+condition, and the wall is not a sheath. Boltzmann electrons on an open line
+are described below.
 Refused on ``open``: nonzero shear and non-twisting tubes, :math:`|k_z|`
 hypercollisions and the reflectionless Hermite closure, implicit and IMEX
 streaming and their preconditioners, sharded and parallel routes; a deck is
@@ -752,6 +752,31 @@ modes, no Boltzmann-electron sheath current.
 energy and free-energy flux through each wall (a function of the state, not yet a
 run output).
 
+Boltzmann electrons on an open line. Parallel force balance fixes the
+electron density only up to one constant per field line,
+:math:`\delta n_e/n_0 = e(\phi - C)/T_e`. On a closed surface :math:`C` is the
+flux-surface average. On an open line it is set by the electrons of that line
+(derived here, the conducting-sheath closure of [Shi17t]_ eqs. E.29-E.33 with
+Boltzmann electrons): the sheath electron flux
+:math:`\Gamma_e\propto n\,e^{-e\phi_{sh}/T_e}` at a grounded wall changes by
+:math:`-\Gamma_0 eC/T_e`, so with :math:`\epsilon = \langle\phi\rangle - C`
+the line content obeys :math:`d\epsilon/dt = \omega_t(\langle\phi\rangle - \epsilon)`,
+:math:`\omega_t = 2c_s/L` and :math:`\langle\cdot\rangle` the :math:`dl/B`
+average along the line. That is one more variable per :math:`(k_x, k_y)`, which
+GKX does not carry; ``grid.open_electrons`` takes one of its two limits.
+``"wall"`` (the default) is :math:`C = 0`, :math:`\omega\ll\omega_t`: the
+sheath ties every line to the wall. ``"line"`` is :math:`C = \langle\phi\rangle`,
+:math:`\omega\gg\omega_t`: no electron leaves a line during the turbulence, as
+on a closed surface, applied to every mode but :math:`k_x = k_y = 0`. Applied
+to :math:`k_y = 0`, ``"wall"`` is the response with which streamers "grow
+indefinitely" [HBDCS93]_: the electrons short out the zonal flow. Nonlinear
+runs refuse it and name ``"line"`` or kinetic electrons with
+``open_wall = "sheath"``, which carry the sheath current themselves.
+``"line"`` neglects the sheath damping of slow modes, at
+:math:`\omega_{sh} = (2c_s/L)/(k_\perp\rho_s)^2` ([AUK12]_ eq. 3), and holds
+while that rate is below the frequencies of the turbulence.
+OPENLINE_NUMBERS
+
 Absorbing walls at low :math:`k_\perp`. With any number of kinetic species and
 the electrostatic field solve, quasineutrality makes
 :math:`dW/dt = \mathrm{Re}\sum_s T_s\int h_s^*\,\partial_t g_s/F_{0s}`, so the
@@ -786,6 +811,8 @@ against 0.962 from the orbits).
 .. [FMR24] B. J. Frei, J. Mencke, P. Ricci, Phys. Plasmas 31, 012301 (2024), doi:10.1063/5.0167997; arXiv:2307.04562.
 .. [Shi17t] E. L. Shi, PhD thesis, Princeton University (2017); arXiv:1708.07283.
 .. [GRCF22] M. Giacomin, P. Ricci, A. Coroado et al., J. Comput. Phys. 463, 111294 (2022); arXiv:2112.03573.
+.. [HBDCS93] G. W. Hammett, M. A. Beer, W. Dorland, S. C. Cowley, S. A. Smith, Plasma Phys. Control. Fusion 35, 973 (1993).
+.. [AUK12] J. R. Angus, M. V. Umansky, S. I. Krasheninnikov, Phys. Rev. Lett. 108, 215002 (2012).
 .. [BRT91] H. L. Berk, D. D. Ryutov, Yu. A. Tsidulko, Phys. Fluids B 3, 1346 (1991).
 .. [ODHU15] J. T. Omotani, B. D. Dudson, E. Havlickova, M. Umansky, J. Nucl. Mater., doi:10.1016/j.jnucmat.2014.10.040 (2015); arXiv:1405.6236.
 

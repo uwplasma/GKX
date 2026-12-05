@@ -21,15 +21,14 @@ phi(x, y) at the outboard midplane (the mirror midplane).
   VMEC equilibria of ``examples/vmec``: quasi-axisymmetric, quasi-helically
   symmetric and quasi-isodynamic.
 - Mirror: ``examples/15_mirror/case_nonlinear.toml`` (periodic cell, mirror ratio
-  4, 48x48x16, (4, 8), an illustrative resolution) beside the linear open line of
-  ``examples/18_open_mirror/sheath.toml``: a k_perp = 0 density pulse at the
-  midplane with absorbing and with sheath walls, on its own logarithmic clock.
+  4, 48x48x16, (4, 8), an illustrative resolution) beside the same deck on the open
+  line, ``examples/18_open_mirror/nonlinear.toml``: absorbing walls beyond the
+  throats, Boltzmann electrons that keep the electron content of each line.
 
 Each nonlinear run advances in legs of one time unit. After a leg two slices of
 phi are kept, the state is written as a restart file and the next leg starts
 from it, as in example 12. Kept data go to ``outputs/turbulence_movies/*.npz``;
-delete them to rerun. Each nonlinear run takes 10 to 45 minutes on a laptop CPU,
-the open line 8 minutes. The frames are written as lossy animated WebP
+delete them to rerun. Each nonlinear run takes 10 to 45 minutes on a laptop CPU. The frames are written as lossy animated WebP
 (``img2webp``) to ``docs/_static``.
 """
 
@@ -466,125 +465,73 @@ movie(
     range(2, 150, 3),
 )
 
-# ---- Mirror: the periodic cell in turbulence, the open line in its linear response ----
+# ---- Mirror: one ITG deck in the periodic cell and on the open line ----
 case = gkx.load(ROOT / "examples/15_mirror/case_nonlinear.toml")
-nz = case.grid.ntheta
-z = np.linspace(-np.pi, np.pi, 8 * nz + 1)
 mirror = MirrorGeometry.from_config(case.geometry)
-radius = (
-    4.0 * case.geometry.rhoc * np.sqrt(mirror.bmag(0.0) / np.asarray(mirror.bmag(z)))
-)
-angle, zz = np.meshgrid(np.linspace(0, 2 * np.pi, 97), z, indexing="ij")
-P = np.stack(
-    [case.geometry.z0 * zz, radius * np.cos(angle), radius * np.sin(angle)], -1
-)
-middle = (0.5 * (a[:-1, :-1] + a[1:, 1:]) for a in (angle, zz))
-periodic = turbulence(
+
+
+def tube(deck, z_end, nz, periodic_z, **column):
+    """A mirror column: the tube to ``z_end`` (radius drawn four times larger)."""
+
+    z = np.linspace(-z_end, z_end, 8 * nz + 1)
+    radius = (
+        4.0
+        * deck.geometry.rhoc
+        * np.sqrt(mirror.bmag(0.0) / np.asarray(mirror.bmag(z)))
+    )
+    angle, zz = np.meshgrid(np.linspace(0, 2 * np.pi, 97), z, indexing="ij")
+    P = np.stack(
+        [deck.geometry.z0 * zz, radius * np.cos(angle), radius * np.sin(angle)], -1
+    )
+    a, b = (0.5 * (v[:-1, :-1] + v[1:, 1:]) for v in (angle, zz))
+    cells = (b + z_end) / (2 * z_end) * nz - (0.0 if periodic_z else 0.5)
+    yz = (a.ravel() / (2 * np.pi) * deck.grid.Ny, cells.ravel())
+    return dict(
+        column,
+        quads=quads_of(P),
+        yz=yz,
+        periodic_z=periodic_z,
+        view=(20.0, -70.0),
+        extent=box(deck),
+    )
+
+
+open_deck = gkx.load(ROOT / "examples/18_open_mirror/nonlinear.toml")
+columns = turbulence(
     [
-        dict(
-            quads=quads_of(P),  # the tube radius drawn four times larger
-            yz=(
-                next(middle).ravel() / (2 * np.pi) * case.grid.Ny,
-                (next(middle).ravel() + np.pi) / (2 * np.pi) * nz,
-            ),
-            periodic_z=True,
-            view=(20.0, -70.0),
-            extent=box(case),
-            title="Periodic cell, nonlinear",
+        tube(
+            case,
+            np.pi,
+            case.grid.ntheta,
+            True,
+            title="Periodic cell",
             short="periodic",
             note="48x48x16, (Nl, Nm) = (4, 8), illustrative",
             data=run_in_legs(case, 400, OUTPUT / "mirror.npz"),
-        )
+        ),
+        tube(
+            open_deck,
+            open_deck.grid.z_max,
+            open_deck.grid.Nz,
+            False,
+            title="Open line, absorbing walls",
+            short="open",
+            note="48x48x24, (4, 8), Boltzmann electrons per line",
+            data=run_in_legs(open_deck, 400, OUTPUT / "open_mirror_nl.npz"),
+        ),
     ],
     [surface_panel, cut_panel],
     200.0,
-)[0]
-
-# The open line: a density pulse at the midplane, k_perp = 0, kinetic ions and
-# electrons (m_i/m_e = 100), each wall run from t = 0 to every time of the clock.
-deck = gkx.load(ROOT / "examples/18_open_mirror/sheath.toml")
-clock = np.geomspace(10 * deck.time.dt, 20.0, 66)
-pulse_cache = OUTPUT / "open_mirror.npz"
-if not pulse_cache.exists():
-    pulse = {}
-    for wall in ("absorbing", "sheath"):
-        walls = deck.replace(grid=replace(deck.grid, open_wall=wall))
-        n = []
-        for t in clock:
-            steps = 10 * max(round(t / deck.time.dt / 10), 1)  # ten samples a run
-            timing = replace(
-                walls.time, t_max=steps * deck.time.dt, sample_stride=steps // 10
-            )
-            run = gkx.solve(
-                walls.replace(time=timing), return_state=True, show_progress=False
-            )
-            n.append(
-                np.asarray(run.state)[:, 0, 0, 0, 0].real
-                / np.asarray(mirror.bmag(run.z))
-            )
-            print(f"open line, {wall}: t = {t:.3g}", flush=True)
-        pulse[wall] = np.array(n)  # (time, species, z): particles per unit z
-    np.savez_compressed(pulse_cache, z=np.asarray(run.z), **pulse)
-pulse = dict(np.load(pulse_cache))
-kept = {w: pulse[w].sum(-1) / pulse[w][0].sum(-1) for w in ("absorbing", "sheath")}
-# Ions are the same with either wall; the sheath reflects slow electrons.
-CURVES = (  # (label, wall, species, colour, style)
-    ("ions", "sheath", 0, COLORS[2], "-"),
-    ("electrons, absorbing", "absorbing", 1, COLORS[3], "--"),
-    ("electrons, sheath", "sheath", 1, COLORS[3], "-"),
-)
-
-
-def pulse_panel(column, i, size):
-    """Ions and electrons per unit length along the open line, both walls."""
-
-    fig = plt.figure(figsize=(size[0] / 100, size[1] / 100), dpi=100)
-    ax = fig.add_axes((46 / size[0], 34 / size[1], 1 - 54 / size[0], 1 - 44 / size[1]))
-    for label, wall, s, color, style in CURVES:
-        n = pulse[wall][i, s] / pulse[wall][0, s].max()
-        kept_now = kept[wall][i, s]
-        ax.plot(
-            pulse["z"], n, style, color=color, lw=1.4, label=f"{label}: {kept_now:.2f}"
-        )
-    for x in (-np.pi, np.pi):
-        ax.axvline(x, color="0.6", lw=0.8, ls=":")
-        ax.text(x, -0.15, " throat", fontsize=7, color="0.4")
-    ax.set(xlim=(pulse["z"][0], pulse["z"][-1]), ylim=(-0.2, 1.1))
-    ax.set_xlabel(r"$z/z_0$, walls at both ends", labelpad=1)
-    ax.set_ylabel(r"$n(z)\,/\,n(z{=}0, t{=}0)$", labelpad=1)
-    ax.legend(
-        loc="upper right",
-        frameon=False,
-        handlelength=1.6,
-        title="kept fraction",
-        title_fontsize=7,
-    )
-    ax.text(0.02, 0.92, f"t = {clock[i]:.2g}", transform=ax.transAxes, fontsize=8)
-    return fig_image(fig)
-
-
-open_line = dict(
-    title="Open line, linear pulse",
-    note=r"$k_\perp = 0$, $m_i/m_e = 100$, (4, 32); logarithmic clock",
-    color="0.2",
-    panels=[pulse_panel],
-    heights=(310,),
 )
 
 
 def mirror_trace(i):
-    fig, ax = trace_figure(0.3)
-    flux_axes(ax, [periodic], 3.0 * (i + 1), 400, r"$Q_i/Q_{gB}$")
-    ax = fig.add_axes((0.46, 0.33, 0.28, 0.6))
-    for label, wall, s, color, style in CURVES:
-        ax.semilogx(clock, kept[wall][:, s], style, color=color, lw=1.0, alpha=0.3)
-        ax.semilogx(clock[: i + 1], kept[wall][: i + 1, s], style, color=color, lw=1.4)
-    ax.set(xlim=(clock[0], clock[-1]), ylim=(0.5, 1.03))
-    ax.set_xlabel(r"$t\,v_{ti}/a$, open line", labelpad=1)
-    ax.set_ylabel(r"$N/N_0$", labelpad=1)
+    fig, ax = trace_figure()
+    flux_axes(ax, columns, 3.0 * (i + 1), 400, r"$Q_i/Q_{gB}$")
     return fig_image(fig)
 
 
-# Frame i shows the periodic cell at t = 3 (i + 1) and the open line at clock[i].
-periodic["slab"], periodic["cut"] = periodic["slab"][2::3], periodic["cut"][2::3]
-movie("mirror_turbulence", [periodic, open_line], (150, 160), mirror_trace, range(66))
+# Frame i shows both runs at t = 3 (i + 1).
+for column in columns:
+    column["slab"], column["cut"] = column["slab"][2::3], column["cut"][2::3]
+movie("mirror_turbulence", columns, (150, 160), mirror_trace, range(66))

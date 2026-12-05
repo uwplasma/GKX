@@ -139,6 +139,10 @@ class GridConfig:
     #: overrides the floating ``e phi_sh / T_e`` (:mod:`gkx.operators.linear.open_boundary`).
     open_wall: str = "absorbing"
     sheath_lambda: float | None = None
+    #: Boltzmann electrons of ``boundary = "open"`` respond to ``phi`` minus one
+    #: constant per field line: ``"wall"`` its wall value (zero), ``"line"`` its line
+    #: average, which keeps the electron content of every line.
+    open_electrons: str = "wall"
 
     def __post_init__(self) -> None:
         layout = str(self.ky_layout).strip().lower()
@@ -154,9 +158,27 @@ class GridConfig:
         object.__setattr__(self, "boundary", boundary)
         if self.open_wall not in ("absorbing", "sheath"):
             raise ValueError("[grid] open_wall is 'absorbing' or 'sheath'")
+        if self.open_electrons not in ("wall", "line"):
+            raise ValueError("[grid] open_electrons is 'wall' or 'line'")
 
     def to_dict(self) -> Dict[str, Any]:
         return asdict(self)
+
+
+def open_electron_errors(cfg: Any) -> list[str]:
+    """Refuse nonlinear open lines whose Boltzmann electrons follow the wall potential."""
+
+    kinetic = [s for s in cfg.species if getattr(s, "kinetic", False)]
+    boltzmann = cfg.physics.adiabatic_electrons and all(s.charge > 0 for s in kinetic)
+    if not (cfg.grid.boundary == "open" and cfg.physics.nonlinear and boltzmann):
+        return []
+    if cfg.grid.open_electrons == "line":
+        return []
+    return [
+        "nonlinear boundary = 'open' with Boltzmann electrons needs open_electrons = "
+        "'line' (electrons tied to the wall short out the zonal flow) or kinetic "
+        "electrons with open_wall = 'sheath'"
+    ]
 
 
 @dataclass(frozen=True)
@@ -1147,6 +1169,7 @@ class RuntimeConfig:
             or self.parallel.strategy != "serial"
         ):
             errors.append("boundary = 'open' runs electrostatic, explicit and serial")
+        errors.extend(open_electron_errors(self))
         if errors:
             raise ValueError("invalid case: " + "; ".join(errors))
         warn_short_field_line(self)

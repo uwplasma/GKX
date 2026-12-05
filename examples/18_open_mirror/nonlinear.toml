@@ -1,0 +1,60 @@
+schema_version = 1
+
+# ITG turbulence on the open mirror line: the periodic cell of
+# examples/15_mirror/case_nonlinear.toml (mirror ratio 4, a/L_Ti = 6, ion collisions)
+# ended at absorbing walls beyond the throats, z = +-1.25 pi z0. Boltzmann electrons
+# keep the electron content of each field line (open_electrons = "line"); referenced
+# to the wall potential instead they short out the zonal flow, and nonlinear runs
+# refuse that. An illustrative resolution, as the periodic cell's.
+
+[[species]]
+name = "ion"
+tprim = 6.0  # a/L_Ti
+fprim = 0.0
+nu = 0.05  # ion-ion collision frequency, v_ti/a
+
+[grid]
+Nx = 48
+Ny = 48
+Nz = 24  # cell centres between the walls
+Lx = 31.4159
+y0 = 5.0  # ky spacing 0.2
+boundary = "open"
+open_wall = "absorbing"
+open_electrons = "line"
+z_min = -3.9269908169872414  # -1.25 pi
+z_max = 3.9269908169872414
+
+[time]
+damp_ends_rate = 0.0  # open ends are walls, not absorbing layers
+t_max = 400.0
+run_to = "t_max"
+
+[geometry]
+model = "mirror"
+mirror_ratio = 4.0
+z0 = 1.0
+rhoc = 0.2
+
+[init]
+init_amp = 1e-3
+init_single = false
+
+[physics]
+linear = false
+nonlinear = true
+adiabatic_electrons = true
+collisions = true
+
+[collisions]
+D_hyper = 0.05
+hypercollisions_kz = 0.0  # |k_z| hypercollisions need a Fourier z
+
+[terms]
+hyperdiffusion = 1.0
+nonlinear = 1.0
+
+[run]
+ky = 0.2
+Nl = 4
+Nm = 8

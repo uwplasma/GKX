@@ -165,7 +165,8 @@ path = "config.py"
 # 1225 -> 1229: geometry.mirror_ratio and its load-time check.
 # 1229 -> 1241: grid.boundary validated; boundary = "open" refusals at load.
 # 1241 -> 1247: grid.open_wall and grid.sheath_lambda (linearised conducting sheath).
-baseline_lines = 1259
+# 1259 -> 1270: grid.open_electrons, the Boltzmann-electron line closure of open lines.
+baseline_lines = 1270
 target_lines = 1200
 reason = "Each deck dataclass checks its own values at construction, so the load-time checks sit beside the fields they check."
 
@@ -181,7 +182,8 @@ reason = "The cache builder resolves the parallel boundary once, so the open-lin
 path = "workflows/runtime/startup.py"
 # 1200 -> 1203: collision_operator = "none" zeroes the species rates and the collision term.
 # 1203 -> 1205: the sheath drop of grid.open_wall = "sheath" passed to LinearParams.
-baseline_lines = 1205
+# 1205 -> 1208: grid.open_electrons, the Boltzmann-electron line closure of open lines.
+baseline_lines = 1208
 target_lines = 1200
 reason = "The runtime builds LinearParams and LinearTerms from the deck in one place, so every solver path sees the same collision switch."
 
