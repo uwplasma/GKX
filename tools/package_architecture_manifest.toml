@@ -208,7 +208,7 @@ path = "solvers/nonlinear/diagnostics.py"
 # 2921 -> 2933: the kept block for every operator and stepper; eligibility replaces the refusals.
 # 2933 -> 2937: rejected steps and chain residual.
 # 2937 -> 2951: a short last chunk runs the cached full-length scan with a step limit.
-# 2937 -> 2943: stiff_linear_split takes the fast-species mask for traced params (linear imex-ars3).
+# 2937 -> 2943 (within 2951 after the merge): stiff_linear_split takes the fast-species mask for traced params (linear imex-ars3).
 baseline_lines = 2951
 target_lines = 1200
 reason = "The explicit and IMEX diagnostic drivers, the state integrators and the cached RHS share one set of kernels and options; the split modules only forwarded names to each other."
