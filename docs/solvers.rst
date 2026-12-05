@@ -24,6 +24,11 @@ Linear methods run inside a JAX ``scan``:
        damping, or an FFT/Hermite-line inverse of the additive
        diagonal-plus-streaming symbol.  Linked chains keep the
        twist-and-shift layout.
+   * - ``imex-ars3``, ``imex-ark3``
+     - third-order IMEX: streaming, the fields and the electron mirror
+       implicit by a direct per-chain solve (dense on a GPU), drifts and
+       drive explicit; the step is the drift bound, opt-in
+       (:ref:`measured <linear-streaming-implicit>`)
 
 ``integrate_linear`` defaults to ``rk4``.  A runtime deck that sets ``dt`` gets
 ``rk2`` at that fixed step; a deck without ``dt`` gets ``rk4`` with the CFL

@@ -125,7 +125,7 @@ the field response) and :math:`R` the drifts, mirror, drive and collisions.
      - diagonal damping only; streaming stays explicit
    * - ``imex-ars3``
      - nonlinear kinetic electrons at 32x32 and up
-     - fixed ``dt``, chosen by hand; factor memory and build time; not for linear runs, where its step costs 3-90 rk4 steps and is 4-64 of them long (:ref:`linear-streaming-implicit`)
+     - fixed ``dt``, chosen by hand; factor memory and build time; linear runs too, opt-in: 1.2-1.7x faster than ``rk4``/``sspx3`` on a GPU for kinetic electrons up to ``Nm`` = 16 and KBM decks at a hand-set ``dt``, slower elsewhere (:ref:`measured <linear-streaming-implicit>`)
    * - ``solver = "krylov"``/``"adaptive"``
      - linear growth rates: no time step at all
      - one mode per solve
