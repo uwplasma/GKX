@@ -2244,6 +2244,41 @@ def test_pr3_block_thomas_and_dense_blocks_are_the_same_preconditioner() -> None
         assert actual <= pr3.pr3_factor_bytes(v0.shape, v0.dtype, dense) < 2 * actual
 
 
+@pytest.mark.parametrize("nl", [1, 2, 5])
+def test_pr3_block_thomas_branches_solve_the_block_tridiagonal_system(
+    monkeypatch, nl
+) -> None:
+    """Both platform branches of the substitution (scans on CPU, unrolled
+    elsewhere) solve ``(T - s1) x = b`` for a random block-tridiagonal ``T``,
+    one block row included; they differ only in evaluation order."""
+
+    rng = np.random.default_rng(1)
+    nb, nm, s1 = 3, 4, 0.7
+
+    def c(*shape):
+        return jnp.asarray(rng.standard_normal(shape) + 1j * rng.standard_normal(shape))
+
+    diag = c(nb, nl, nm, nm) + 4.0 * jnp.eye(nm)
+    lower, upper, b = c(nb, nl, nm, nm), c(nb, nl, nm, nm), c(nb, nl, nm, 1)
+    dense = jnp.zeros((nb, nl, nm, nl, nm), diag.dtype)
+    for a in range(nl):
+        dense = dense.at[:, a, :, a, :].set(diag[:, a] - s1 * jnp.eye(nm))
+        if a:
+            dense = dense.at[:, a, :, a - 1, :].set(lower[:, a])
+            dense = dense.at[:, a - 1, :, a, :].set(upper[:, a - 1])
+    want = jnp.linalg.solve(dense.reshape(nb, nl * nm, nl * nm), b.reshape(nb, -1, 1))
+    want = want.reshape(nb, -1)
+    factors = pr3._thomas_factor(diag, lower, upper, s1)
+    for branch in ("cpu", "default"):
+        monkeypatch.setattr(
+            jax.lax, "platform_dependent", lambda *a, **kw: kw[branch](*a)
+        )
+        got = pr3._thomas_solve(factors, b).reshape(nb, -1)
+        np.testing.assert_allclose(
+            np.asarray(got), np.asarray(want), rtol=0, atol=_pr3_tol() * 1e3
+        )
+
+
 def test_pr3_collisions_take_the_dense_blocks_and_nonlocal_grids_are_refused() -> None:
     """Collision conservation couples every Laguerre index; zonal rows sum over z.
 

@@ -404,20 +404,43 @@ def _thomas_factor(diag, lower, upper, s1):
 def _thomas_solve(factors, b: jnp.ndarray) -> jnp.ndarray:
     """``(T - s1)^-1 b`` for ``b`` of shape ``(nblocks, L, Nm, k)``.
 
-    Unrolled over the (static, small) Laguerre count: on an A100 the
-    ``lax.scan`` form of the same recurrence is 3.2-4.1x slower, launch bound.
+    The two sweeps are ``lax.scan``s on CPU and unrolled over the (static,
+    small) Laguerre count elsewhere: unrolled is 3.4-4.1x faster on an A100
+    (launch bound) and 3.4x slower on an EPYC host, with identical results.
     """
 
     inv, w, v = factors
     L = b.shape[1]
-    sig = [b[:, L - 1]]
-    for a in range(L - 2, -1, -1):
-        sig.append(b[:, a] - w[:, a] @ sig[-1])
-    sig.reverse()
-    x = [inv[:, 0] @ sig[0]]
-    for a in range(1, L):
-        x.append(inv[:, a] @ sig[a] - v[:, a - 1] @ x[-1])
-    return jnp.stack(x, axis=1)
+    if L == 1:
+        return (inv[:, 0] @ b[:, 0])[:, None]
+
+    def scanned(b: jnp.ndarray) -> jnp.ndarray:
+        def down(s_next, a):
+            s = b[:, a] - w[:, a] @ s_next
+            return s, s
+
+        _, sig = jax.lax.scan(down, b[:, -1], jnp.arange(L - 2, -1, -1))
+        sig = jnp.concatenate([sig[::-1], b[:, -1][None]])
+
+        def up(x_prev, a):
+            x = inv[:, a] @ sig[a] - v[:, a - 1] @ x_prev
+            return x, x
+
+        x0 = inv[:, 0] @ sig[0]
+        _, xs = jax.lax.scan(up, x0, jnp.arange(1, L))
+        return jnp.concatenate([x0[None], xs]).swapaxes(0, 1)
+
+    def unrolled(b: jnp.ndarray) -> jnp.ndarray:
+        sig = [b[:, L - 1]]
+        for a in range(L - 2, -1, -1):
+            sig.append(b[:, a] - w[:, a] @ sig[-1])
+        sig.reverse()
+        x = [inv[:, 0] @ sig[0]]
+        for a in range(1, L):
+            x.append(inv[:, a] @ sig[a] - v[:, a - 1] @ x[-1])
+        return jnp.stack(x, axis=1)
+
+    return jax.lax.platform_dependent(b, cpu=scanned, default=unrolled)
 
 
 def _factor(pieces, s1: jax.Array, dense: bool):
