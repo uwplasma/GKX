@@ -444,8 +444,8 @@ recursive = true
 # 65923 -> 65826: merge of main (#612) into the removal of deprecated commands and aliases.
 # 66151 -> 66054: merge of main (#604) into the removal of deprecated commands and aliases.
 # 66246 -> 66149: merge of main (#618) into the removal of deprecated commands and aliases.
-# 66395 -> 66334: pr3-cm under vmap and jit over dt and parameters, its shift-invert eigenpair, nonlinear IMEX refusal (after merging main).
-baseline = 66334
+# 66395 -> 66336: pr3-cm under vmap and jit over dt and parameters, its shift-invert eigenpair, nonlinear IMEX refusal (after merging main); the kinetic-electron probed-step tolerance follows auto taking pr3-cm.
+baseline = 66336
 target = 35000
 
 [[line_budget_policy.counts]]
