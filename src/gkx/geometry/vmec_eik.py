@@ -25,6 +25,7 @@ from gkx.geometry.imported_vmec import (
     internal_vmec_backend_available,
 )
 from gkx.compilation_cache import user_cache_directory
+from gkx.geometry.flux_tube import NETCDF_LOCK
 from gkx.config import RuntimeConfig
 
 _REQUIRED_EIK_VARIABLES = ("theta", "bmag", "gradpar", "q", "shat", "zeta_plot")
@@ -202,6 +203,13 @@ def generate_runtime_vmec_eik(
 ) -> Path:
     """Generate or reuse an internal-backend ``*.eik.nc`` file from a runtime config."""
 
+    with NETCDF_LOCK:  # the wout read, cache check and eik write all go through HDF5
+        return _generate_runtime_vmec_eik(cfg, output_path, force)
+
+
+def _generate_runtime_vmec_eik(
+    cfg: RuntimeConfig, output_path: str | Path | None, force: bool
+) -> Path:
     model = str(cfg.geometry.model).strip().lower()
     if model in {"desc", "gvec"}:
         wout = _convert_equilibrium(
@@ -452,9 +460,14 @@ def _desc_profile(node):
         return CubicSpline(np.asarray(_desc_get(node, "_knots"), float), p)
     if kind == "TwoPowerProfile":
         return lambda r: p[0] * (1 - np.asarray(r) ** p[1]) ** p[2]
+    if kind == "SplineProfile":
+        raise ValueError(
+            f"DESC SplineProfile(method={str(_desc_get(node, '_method'))!r}) is not "
+            "supported; refit it with method='cubic2'"
+        )
     raise ValueError(
         f"DESC {kind} profiles are not supported; refit the profile as a "
-        "PowerSeriesProfile, SplineProfile or TwoPowerProfile"
+        "PowerSeriesProfile, SplineProfile(method='cubic2') or TwoPowerProfile"
     )
 
 
@@ -631,7 +644,7 @@ def desc_to_wout(
     toroidal field being reversed, gets phi(s) = -Psi s.
     """
 
-    with geometry_precision():  # float64 whatever the caller's JAX precision
+    with geometry_precision(), NETCDF_LOCK:  # float64; HDF5 is not thread-safe
         eq = read_desc(source, index)
         if not eq.sym:
             raise ValueError(
@@ -647,8 +660,17 @@ def desc_to_wout(
         # sqrt(g) < 0 when theta turns counter-clockwise in (R, Z) (area > 0), as VMEC's u
         u = float(np.sign(area))  # theta = u * u_vmec
 
+        iotas: dict[bytes, np.ndarray] = {}
+
+        def iota_of(s):  # one desc_iota pass per surface set, shared by B and iotas
+            key = np.asarray(s, float).tobytes()
+            if key not in iotas:
+                iotas[key] = np.asarray(desc_iota(eq, np.sqrt(s)))
+            return iotas[key]
+
         def sample(fields, s, th_vmec, ze_vmec):
-            f = desc_fields(eq, np.sqrt(s), u * np.asarray(th_vmec), ze_vmec)
+            iota = iota_of(s) if "B" in fields else np.zeros(np.size(s))
+            f = desc_fields(eq, np.sqrt(s), u * np.asarray(th_vmec), ze_vmec, iota)
             f.update(lam=u * f["lam"], Bu=u * f["B_t"], Bv=f["B_z"])
             return {k: np.asarray(f[k]) for k in fields}
 
@@ -660,7 +682,7 @@ def desc_to_wout(
             ntor=eq.N,
             ns=ns,
             sample=sample,
-            iota=lambda s: u * np.asarray(desc_iota(eq, np.sqrt(s))),
+            iota=lambda s: u * iota_of(s),
             pres=lambda s: eq.pressure(np.sqrt(s)),
             phiedge=-u * eq.psi,  # B_phi turns with the handedness at fixed Psi
             aminor=float(np.sqrt(abs(area) / np.pi)),

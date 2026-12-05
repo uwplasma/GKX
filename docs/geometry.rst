@@ -24,7 +24,7 @@ Inputs and what each one needs
      - ``model = "eik"``, ``geometry_file``
      - ``pip install gkx``
    * - DESC equilibrium (``.h5``), or a DESC ``Equilibrium`` in memory
-     - ``geometry.equilibrium_file``; ``desc_to_wout(eq, path)``
+     - ``geometry.equilibrium_file``; ``gkx.geometry.desc_to_wout(eq, path)``
      - ``pip install gkx``
    * - GVEC state (``*_State_*.dat``), its run directory, or a ``gvec.State``
      - ``geometry.equilibrium_file`` (a directory with ``model = "gvec"``);
@@ -331,7 +331,7 @@ saved ``EquilibriaFamily`` gives its last member. An in-memory DESC
 
 .. code-block:: python
 
-   from gkx.geometry.vmec_eik import desc_to_wout
+   from gkx.geometry import desc_to_wout
 
    wout = desc_to_wout(eq, "wout_eq.nc")  # then geometry.equilibrium_file = wout
 
@@ -382,9 +382,11 @@ s = 0.1). The drifts and the shear carry radial derivatives, which the DESC fit
 of the VMEC surfaces reproduces least well; since the reader matches DESC to
 rounding, that is the accuracy of the fit, not of the reader. The coefficients
 are converged in the number of surfaces at 64 (32, 64 and 128 give the same
-differences to 2e-3; 16 is up to 10x worse near the axis). The linear growth rate at
-``ky = 0.3`` agrees to 0.01% with GVEC and to 0.5% (tokamak) and 2.4% (QA) with
-DESC.
+differences to 2e-3; 16 is up to 10x worse near the axis). Against the
+``mpol = ntor = 5`` VMEC wout the DESC and GVEC files were fit to, the QA linear
+growth rates agree within 0.1% at ``ky`` = 0.2 and 0.4 (a test) and within 0.34%
+from DESC up to ``ky = 0.8``; the -0.3% above is against the example's
+``mpol = ntor = 8`` wout.
 
 The GKX geometry built from the WOUT is not differentiable with respect to the
 DESC or GVEC equilibrium: the equilibrium is converted once, outside JAX.

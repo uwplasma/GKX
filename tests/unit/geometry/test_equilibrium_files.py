@@ -100,8 +100,8 @@ def _write(node, group: nc.Dataset) -> None:
             fam = group.createGroup(name)
             for i, member in enumerate(value):
                 _write(member, fam.createGroup(str(i)))
-        elif value is None:
-            group.createVariable(name, str)[0] = "None"
+        elif value is None or isinstance(value, str):
+            group.createVariable(name, str)[0] = str(value)
         else:
             value = np.asarray(value)
             value = value.astype(np.int8) if value.dtype == bool else value
@@ -212,6 +212,15 @@ def test_coefficients_are_differentiable() -> None:
             {"_iota": SimpleNamespace(_params=np.ones(1))},
             ValueError,
             "SimpleNamespace profiles are not supported",
+        ),
+        (
+            {
+                "_iota": type("SplineProfile", (SimpleNamespace,), {})(
+                    _params=np.ones(3), _knots=np.linspace(0, 1, 3), _method="cubic"
+                )
+            },
+            ValueError,
+            r"SplineProfile\(method='cubic'\).*method='cubic2'",
         ),
     ],
 )
