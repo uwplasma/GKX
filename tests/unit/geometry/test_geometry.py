@@ -875,6 +875,41 @@ def test_miller_collocation_preserves_signed_shift_derivative() -> None:
     assert d_rgeom_drho == pytest.approx(params.shift, rel=1.0e-6)
 
 
+def test_circular_miller_reduces_to_s_alpha_at_small_inverse_aspect_ratio(
+    tmp_path: Path,
+) -> None:
+    """Unshaped, unshifted Miller at epsilon -> 0 is the s-alpha model at alpha = 0.
+
+    With kappa = 1, delta = 0, no Shafranov shift and no pressure gradient, the
+    Miller metric and drifts reduce at leading order in epsilon to the circular
+    s-alpha forms gds2 = 1 + (s theta)^2, gds21 = -s^2 theta, gds22 = s^2 and
+    cvdrift = gbdrift = (cos theta + s theta sin theta)/R (Miller et al., Phys.
+    Plasmas 5, 973 (1998), Sec. III; Beer, Cowley and Hammett, Phys. Plasmas 2,
+    2687 (1995)). At epsilon = 1e-3 what remains is the O(epsilon) correction and
+    the derivative error of the theta grid (second order: 5.7e-3 at 48 points,
+    3.6e-4 at 192), so 2.5e-3 at 192 points catches a sign, a factor of two (the
+    eik file stores twice the drift) or a swapped coefficient.
+    """
+
+    eps, r0 = 1.0e-3, 3.0
+    request = SimpleNamespace(
+        **{**vars(_request()), "ntheta": 192, "rhoc": eps * r0, "R0": r0, "R_geo": r0}
+    )
+    miller = load_imported_geometry_netcdf(
+        generate_miller_eik_internal(
+            output_path=tmp_path / "miller.eiknc.nc", request=request
+        )
+    )
+    s_alpha = SAlphaGeometry(q=1.4, s_hat=0.8, epsilon=eps, R0=r0)
+    theta = miller.theta
+    for coeffs in ("metric_coeffs", "drift_coeffs"):
+        for got, want in zip(
+            getattr(miller, coeffs)(theta), getattr(s_alpha, coeffs)(theta)
+        ):
+            got, want = np.asarray(got), np.asarray(want)
+            assert np.max(np.abs(got - want)) <= 2.5e-3 * np.max(np.abs(want))
+
+
 def test_generate_miller_eik_internal_writes_netcdf(tmp_path: Path) -> None:
     out = generate_miller_eik_internal(
         output_path=tmp_path / "miller.eiknc.nc", request=_request()
@@ -2905,6 +2940,54 @@ def test_write_wout_of_a_circular_tokamak_gives_the_analytic_flux_tube(
     assert np.allclose(np.hypot(R - r0, Z), rr, rtol=1e-2)
     label = np.unwrap(np.arctan2(Z, R - r0)) - iota * zeta
     assert np.ptp(label) < 1e-3  # 2.4e-4 rad measured over a 4 pi line
+
+
+def test_sheared_circular_vmec_tube_reduces_to_s_alpha(tmp_path: Path) -> None:
+    """A circular, pressureless wout with iota = 0.5 + 0.4 s at R0/a = 600 gives
+    the s-alpha metric and drifts at alpha = 0 with its own q and s_hat.
+
+    The VMEC route (wout -> Boozer -> flux tube) is checked against the
+    leading-order circular limit (Beer, Cowley and Hammett, Phys. Plasmas 2, 2687
+    (1995)). The difference is O(epsilon): measured 1.3-2.7e-1 at R0/a = 6,
+    1.2-2.4e-2 at 60 and 1.2-2.4e-3 at 600 (epsilon = 0.12, 0.012, 0.0012).
+    """
+
+    r0 = 600.0
+
+    def sample(fields, s, th, ze):
+        r = np.sqrt(s)[:, None, None] * np.ones((1, len(th), len(ze)))
+        R = r0 + r * np.cos(th[None, :, None])
+        iota = (0.5 + 0.4 * s)[:, None, None]
+        full = dict(R=R, Z=r * np.sin(th[None, :, None]), lam=0 * R, B=r0 / R)
+        full.update(Bv=r0 + 0 * R, Bu=r**2 * iota / r0)
+        return {k: full[k] for k in fields}
+
+    wout = write_wout(
+        tmp_path / "wout.nc",
+        nfp=1,
+        mpol=3,
+        ntor=0,
+        ns=24,
+        sample=sample,
+        iota=lambda s: 0.5 + 0.4 * s,
+        pres=lambda s: 0 * s,
+        phiedge=np.pi,
+        aminor=1.0,
+        raxis=r0,
+    )
+    with _tube(wout, 0.5, tmp_path) as got:
+        path = got.filepath()
+    tube = load_imported_geometry_netcdf(path)
+    s_alpha = SAlphaGeometry(
+        q=tube.q, s_hat=tube.s_hat, epsilon=np.sqrt(0.5) / r0, R0=r0
+    )
+    assert tube.q == pytest.approx(1 / 0.7) and tube.s_hat == pytest.approx(-4 / 7)
+    for coeffs in ("metric_coeffs", "drift_coeffs"):
+        for have, want in zip(
+            getattr(tube, coeffs)(tube.theta), getattr(s_alpha, coeffs)(tube.theta)
+        ):
+            have, want = np.asarray(have), np.asarray(want)
+            assert np.max(np.abs(have - want)) <= 5e-3 * np.max(np.abs(want))
 
 
 # Large-aspect circular tokamak (R0 = 6, a = 1, iota = 0.5): q = 1/iota, B ~ 1/R.
