@@ -1750,6 +1750,183 @@ def test_implicit_auto_solve_jvp_and_vmap_over_the_choice(cyclone_line):
     )
 
 
+def _pr3_line(cyclone_world, boundary, species):
+    """The cyclone_line grid with either boundary and one or two species; the
+    right-hand side lives on the two physical ky > 0 rows (the ky = 0 row and
+    the dealiased rows are not where a linear run's state lives)."""
+
+    _cfg, grid, geom = cyclone_world(
+        Nx=1, Ny=8, y0=10.0, ntheta=8, nperiod=2, Lx=62.8, boundary=boundary
+    )
+    params = LinearParams(
+        **(
+            {"kpar_scale": float(geom.gradpar())}
+            | (_TWO_SPECIES if species != 1 else {})
+            | ({"beta": 0.01} if species == "em" else {})
+        )
+    )
+    species = 1 if species == 1 else 2
+    dtype = jnp.complex128 if _x64_enabled() else jnp.complex64
+    G0 = jnp.zeros((species, 2, 8, grid.ky.size, 1, grid.z.size), dtype=dtype)
+    b = jax.random.normal(jax.random.PRNGKey(0), G0.shape, dtype)
+    b = jnp.zeros_like(b).at[:, :, :, 1:3].set(b[:, :, :, 1:3])
+    return grid, geom, params, G0, build_linear_cache(grid, geom, params, 2, 8), b
+
+
+@pytest.mark.parametrize("species", [1, 2, "em"])
+@pytest.mark.parametrize("boundary", ["linked", "periodic"])
+def test_implicit_pr3_cuts_gmres_iterations_and_keeps_the_solution(
+    cyclone_world, boundary, species
+):
+    """``pr3-cm`` (Peaceman-Rachford between the Hermite line and the exact
+    z-local block) changes the iteration count, not the solution. At
+    dt = 1 (about 60x the explicit step of the ions, 3600x for v_th = 60
+    electrons) the diagonal needs 200+ iterations on ions and fails within
+    400 with kinetic electrons; pr3-cm converges in 17-19 and 77-114
+    (measured; ``"em"`` adds beta = 0.01, which takes the field-corrected
+    line), and its true residual is at the GMRES tolerance."""
+
+    from gkx.operators.linear.params import linear_terms_to_term_config
+    from gkx.solvers.linear import preconditioner as pr3
+    from gkx.solvers.linear.implicit import _implicit_gmres_solution
+
+    _grid, _geom, params, G0, cache, b = _pr3_line(cyclone_world, boundary, species)
+    tol = 1e-10 if _x64_enabled() else 1e-5
+    solved = {}
+    for prec in ("diag", "pr3-cm"):
+        _G, _s, size, _dt, pre, matvec, _ = _build_implicit_operator(
+            G0, cache, params, 1.0, LinearTerms(), prec
+        )
+        solved[prec] = _implicit_gmres_solution(
+            b, size=size, matvec=matvec, precond_op=pre, implicit_tol=tol,
+            implicit_maxiter=400, implicit_iters=0, implicit_relax=0.7,
+            implicit_restart=20,
+        )  # fmt: skip
+    fast, slow = solved["pr3-cm"], solved["diag"]
+    assert bool(fast.converged)
+    assert int(fast.iterations) <= (25 if species == 1 else 130)
+    assert pr3._magnetic(cache, params, linear_terms_to_term_config(LinearTerms())) == (
+        species == "em"
+    )
+    x = fast.x
+    residual = jnp.linalg.norm(b.reshape(-1) - matvec(x)) / jnp.linalg.norm(b)
+    assert float(residual) < 10 * tol
+    if species == 1:
+        assert int(slow.iterations) > 8 * int(fast.iterations)
+        scale = jnp.linalg.norm(slow.x)
+        assert float(jnp.linalg.norm(x - slow.x) / scale) < (
+            1e-8 if _x64_enabled() else 1e-3
+        )
+    else:
+        assert not bool(slow.converged)
+
+
+def test_implicit_auto_takes_pr3_where_the_cheap_pick_leaves_out_too_much(
+    cyclone_world,
+):
+    """``auto`` is the diagonal while the streaming it leaves out, dt-scaled,
+    is below 1.5 (4 for the drift spread the line leaves out), and pr3-cm above; with ``dt`` traced the same
+    choice is made per step by ``lax.cond``."""
+
+    _grid, _geom, params, G0, cache, b = _pr3_line(cyclone_world, "linked", 1)
+    x = b.reshape(-1)
+
+    def apply(dt, prec):
+        op = _build_implicit_operator(G0, cache, params, dt, LinearTerms(), prec)
+        return op[4](x)
+
+    traced = jax.jit(lambda dt: apply(dt, "auto"))
+    for dt, expected in ((0.01, "diag"), (1.0, "pr3-cm")):
+        want = apply(dt, expected)
+        scale = 50 * jnp.finfo(G0.dtype).eps * jnp.max(jnp.abs(want))
+        for got in (apply(dt, "auto"), traced(dt)):
+            np.testing.assert_allclose(np.asarray(got), np.asarray(want), atol=scale)
+
+
+@pytest.mark.parametrize("implicit_tol", [1e-10, 1e-6])
+def test_implicit_pr3_run_jvp_matches_finite_differences(cyclone_world, implicit_tol):
+    """The tangent of a ``pr3-cm`` implicit run matches a centred difference
+    and the tangent of the diagonal-preconditioned run, at a tight and at the
+    production GMRES tolerance: the factors carry ``stop_gradient``, so the
+    derivative never differentiates the preconditioner. Reverse mode is not available on this route for any
+    preconditioner (GMRES is a ``while_loop``)."""
+
+    grid, geom, _params, G0, cache, b = _pr3_line(cyclone_world, "linked", 1)
+
+    def energy(tprim, prec):
+        params = LinearParams(tprim=tprim, kpar_scale=float(geom.gradpar()))
+        G, _ = integrate_linear(
+            b, grid, geom, params, dt=0.5, steps=2, cache=cache,
+            method="implicit", implicit_preconditioner=prec, implicit_tol=tol,
+        )  # fmt: skip
+        return jnp.sum(jnp.abs(G) ** 2)
+
+    tol = implicit_tol if _x64_enabled() else 1e-6
+    t = jnp.asarray(2.5, dtype=jnp.real(G0).dtype)
+    tangents = {
+        p: float(
+            jax.jit(lambda u, p=p: jax.jvp(lambda v: energy(v, p), (u,), (1.0,))[1])(t)
+        )
+        for p in ("pr3-cm", "diag")
+    }
+    h = (1e-3 if _x64_enabled() else 3e-2) * t
+    fd = float((energy(t + h, "pr3-cm") - energy(t - h, "pr3-cm")) / (2 * h))
+    # The tangent of a truncated Krylov iterate is accurate to about the solve
+    # tolerance: 1e-4 at the 1e-10 solves, 1e-3 at the production 1e-6.
+    rtol = (1e-4 if tol < 1e-8 else 1e-3) if _x64_enabled() else 3e-2
+    np.testing.assert_allclose(tangents["pr3-cm"], fd, rtol=rtol)
+    np.testing.assert_allclose(tangents["pr3-cm"], tangents["diag"], rtol=rtol)
+
+
+def test_implicit_auto_under_vmap_over_dt_equals_a_loop(cyclone_world):
+    """``auto`` with a batched ``dt`` (eager and jitted ``vmap``) gives each
+    element's own run: dt 0.01 takes the diagonal, dt 1.0 pr3-cm."""
+
+    grid, geom, params, _G0, cache, b = _pr3_line(cyclone_world, "linked", 1)
+
+    def energy(dt):
+        G, _ = integrate_linear(
+            b, grid, geom, params, dt=dt, steps=2, cache=cache,
+            method="implicit", implicit_preconditioner="auto",
+        )  # fmt: skip
+        return jnp.sum(jnp.abs(G) ** 2)
+
+    dts = jnp.asarray([0.01, 1.0], dtype=jnp.real(b).dtype)
+    loop = np.asarray([float(energy(float(dt))) for dt in dts])
+    for run in (jax.vmap(energy), jax.jit(jax.vmap(energy))):
+        np.testing.assert_allclose(np.asarray(run(dts)), loop, rtol=1e-5)
+
+
+def test_pr3_structure_under_jit_over_parameters(cyclone_world):
+    """``jit`` over the parameters and terms hides nu and beta; the structure
+    the cache recorded at build time decides, so an electrostatic,
+    collisionless deck keeps the structured blocks and the plain line."""
+
+    from gkx.operators.linear.params import linear_terms_to_term_config
+    from gkx.solvers.linear import preconditioner as pr3
+
+    _grid, _geom, params, _G0, cache, _b = _pr3_line(cyclone_world, "linked", 1)
+    seen = []
+
+    def decide(p, t):
+        seen.append((pr3._needs_dense(cache, p, t), pr3._magnetic(cache, p, t)))
+        return p.tprim
+
+    jax.jit(decide)(params, linear_terms_to_term_config(LinearTerms()))
+    assert seen == [(False, False)]
+    assert cache.rates_on == (False, False)
+
+
+def test_nonlinear_imex_refuses_pr3(cyclone_world):
+    from gkx.operators.nonlinear.policies import build_nonlinear_imex_operator
+
+    _grid, _geom, params, G0, cache, _b = _pr3_line(cyclone_world, "linked", 1)
+    with pytest.raises(ValueError, match="linear implicit runs"):
+        build_nonlinear_imex_operator(
+            G0, cache, params, 0.1, implicit_preconditioner="pr3-cm"
+        )
+
+
 def test_implicit_preconditioner_linked_hermite_line_coarse_shape_and_finite(
     cyclone_world, only_terms
 ):

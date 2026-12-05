@@ -473,6 +473,12 @@ Preconditioner = Callable[[jnp.ndarray], jnp.ndarray]
 PreconditionerSpec = Preconditioner | str | None
 
 
+# Spellings of the pr3-cm preconditioner (gkx.solvers.linear.preconditioner).
+PR3_PRECOND_NAMES: frozenset[str] = frozenset(
+    {"pr3-cm", "pr3_cm", "pr3", "peaceman-rachford", "peaceman_rachford"}
+)
+
+
 def _resolve_implicit_preconditioner(
     preconditioner: PreconditionerSpec,
 ) -> PreconditionerSpec:

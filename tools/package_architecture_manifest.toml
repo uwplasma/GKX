@@ -472,7 +472,8 @@ recursive = true
 # 66151 -> 66184: merge of main (#604) with the k_y tie gate.
 # 66246 -> 66279: merge of main (#618) with the k_y tie gate.
 # 66279 -> 66304: the k_y gate's helper is tested on the zonal-row tie and the grid end; nonlinear decks held to their dealiased rows.
-baseline = 66797
+# 66797 -> 66842: merge of main (#623) with pr3-cm (vmap and jit over dt and parameters, its shift-invert eigenpair, nonlinear IMEX refusal) and the probed implicit step capped by the mapped-rate change at dt/2.
+baseline = 66842
 target = 35000
 
 [[line_budget_policy.counts]]

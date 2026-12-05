@@ -115,40 +115,41 @@ success value.
   :doc:`algorithms` for why;
 * ``"hermite-line"`` and ``"field-corrected"`` can be named directly;
 * ``"pr3-cm"`` is the structured Peaceman--Rachford splitting described in
-  :doc:`numerics`.  It is the only choice with host-side setup and structural
-  preconditions.
+  :doc:`numerics`; it is also an ``implicit_preconditioner`` for the implicit
+  time step.
 
 ``pr3-cm``
 ~~~~~~~~~~
 
 ``pr3-cm`` splits the shifted operator into a streaming half, inverted by the
 Hermite line solve, and a z-local half, a batch of ``(l, m)`` blocks, and runs
-three double sweeps between them.  Setup costs ``Nl * Nm`` probes of the
-z-local operator and one host factorization per shift; the factors enter the
-jitted solve as an operand.
+three double sweeps between them.  The setup is one jitted function on the
+device: ``3 Nm`` probes of the field-free z-local operator (``Nl Nm`` for
+dense blocks), the field response and the transposed field solve, and a
+factorization that is the only step depending on the shift; the factors enter
+the jitted solve as an operand.
 
 ``shift_precond_block_solve`` chooses how the z-local block is inverted:
 
 ``"auto"`` (default)
-   exact block-Thomas elimination in the Laguerre index plus one
-   Sherman--Morrison field correction when the block is Laguerre-tridiagonal
-   plus rank one; otherwise the dense batched inverse, with the reason recorded
-   in ``EigenSolveStatus.inner["preconditioner_setup"]``.
+   block-Thomas elimination in the Laguerre index (species folded in), with
+   the Schur inverses stored,
+   plus a Woodbury correction of rank one per active field; the dense batched
+   inverse when collisions are on or the perpendicular velocity is the nodal
+   mu grid, whose operators couple every Laguerre index. The choice and its
+   reason are in ``EigenSolveStatus.inner["preconditioner_setup"]``.
 ``"block-thomas"``
-   the exact solve, or an error when the structure does not hold.
+   the structured solve, or an error when it does not reproduce the operator.
 ``"dense"``
    the dense batched inverse.
 
-The Schur elimination is SOLVAX ``block_thomas_factor_ops`` (hence
-``solvax>=0.37.0``).  GKX keeps the Hermite-banded coupling action, an
-unrolled forward substitution pinned bitwise to SOLVAX
-``block_thomas_solve_ops`` on the same factors, and the Sherman--Morrison
-correction.
-
-The structural checks (z-locality, rank one, off-tridiagonal and Hermite-band
-width) are floored at ``64 * eps`` of the probe precision: inert in float64,
-``7.6e-6`` in float32.  A z-coupled block is refused, not sent to the dense
-fallback, because it is not the operator the splitting describes.
+An eager build checks the block model against the z-local operator on a random
+vector: a structured model is held to 10 times the dense model's defect at the
+working precision, a structure the rule misjudged falls back to the dense
+blocks under ``"auto"``, and an operator the dense blocks do not reproduce
+(zonal rows under adiabatic electrons) is refused. A traced build refuses a
+state with several ``ky`` and ``kx`` by shape. Factors above
+``PR3_MAX_FACTOR_BYTES`` (4 GiB) are refused.
 
 Measured on the shipped Cyclone deck (``examples/01_linear_tokamak/case_full.toml``)
 at ``Nz=96``:
