@@ -4004,7 +4004,8 @@ def test_implicit_cyclone_rate_is_the_inverted_fit_in_runs_scans_and_files(
 
 def test_implicit_auto_falls_back_to_krylov_and_probes_the_run_operator() -> None:
     """Cyclone at dt 8 (about 1000x the explicit step): GMRES does not converge,
-    so solver = "time" refuses and solver = "auto" returns the Krylov eigenpair.
+    so solver = "time" refuses and solver = "auto" returns the Krylov eigenpair,
+    in a single run and in a combined-ky scan.
     The probe's params_for_collision_operator is the identity on the runtime
     params for every built-in operator (the Sugama model and the zero rates of
     "none" are set at startup), so the probe and the run share one operator."""
@@ -4024,6 +4025,13 @@ def test_implicit_auto_falls_back_to_krylov_and_probes_the_run_operator() -> Non
     eig = run_runtime_linear(cfg, solver="krylov", **kw)
     assert auto.eigen_status is not None and auto.implicit_dt is None
     assert (auto.gamma, auto.omega) == pytest.approx((eig.gamma, eig.omega), rel=1e-9)
+    # The combined-ky scan solves every ky in one GMRES: refused, or under "auto"
+    # scanned ky by ky, each falling back to Krylov.
+    scan_kw = dict(Nl=4, Nm=8, batch_ky=True)
+    with pytest.raises(ImplicitSolveError, match="combined-ky"):
+        run_runtime_scan(cfg, [0.3], solver="time", **scan_kw)
+    scan = run_runtime_scan(cfg, [0.3], solver="auto", **scan_kw)
+    assert scan.gamma[0] == pytest.approx(eig.gamma, rel=1e-9)
     cfg = replace(cfg, species=[replace(sp, nu=0.01) for sp in cfg.species])
     for op in ("none", "sugama", "improved_sugama", "landau"):
         deck = replace(cfg, time=replace(big, collision_operator=op))

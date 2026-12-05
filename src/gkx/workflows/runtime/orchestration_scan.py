@@ -29,6 +29,7 @@ from gkx.diagnostics.normalization import apply_diagnostic_normalization
 from gkx.geometry import apply_geometry_grid_defaults
 from gkx.parallel import independent_map
 from gkx.solvers.linear.integrators import integrate_linear_diagnostics
+from gkx.solvers.linear.implicit import ImplicitSolveError
 from gkx.solvers.linear.krylov import KrylovConfig
 from gkx.workflows.linear import (
     _implicit_sampling,
@@ -47,6 +48,8 @@ from gkx.workflows.runtime.results import (
     RuntimeLinearResult,
     RuntimeLinearScanResult,
     RuntimeParameterScanResult,
+    checked_solve_summary,
+    solve_stats_request,
 )
 from gkx.workflows.runtime.warm_start import (
     WarmStartPolicy,
@@ -592,6 +595,7 @@ def _run_batch_diagnostics(
     # The runtime linear scan is the path the executable takes, so the TOML
     # collision_operator selection has to be resolved here too.
     collision_operator = _resolve_config_collision_operator(tcfg, setup.params, g0)
+    request = solve_stats_request(tcfg.method, kind="linear")
     diag = integrate_linear_diagnostics(
         g0,
         setup.grid,
@@ -606,7 +610,10 @@ def _run_batch_diagnostics(
         record_hl_energy=False,
         show_progress=show_progress,
         collision_operator=collision_operator,
+        **request,
     )
+    # One GMRES solve covers every ky: an unconverged step refuses the whole scan.
+    checked_solve_summary(diag, request, label="combined-ky implicit scan")
     phi_t_np = np.asarray(diag[1])
     dens_t_np = np.asarray(diag[2])
     ensure_finite_linear_history("field", phi_t_np)
@@ -838,13 +845,15 @@ def run_runtime_scan(
     if _combined_ky_scan_requested(cfg=cfg, batch_ky=batch_ky, solver_key=solver_key):
         if status_callback is not None:
             status_callback(f"{ky_arr.size} ky values in one batched integration")
-        return _run_combined_ky_scan(
-            cfg,
-            ky_arr,
-            Nl=Nl_use,
-            Nm=Nm_use,
-            options=options,
-        )
+        try:
+            return _run_combined_ky_scan(
+                cfg, ky_arr, Nl=Nl_use, Nm=Nm_use, options=options
+            )
+        except ImplicitSolveError as exc:  # "auto": each ky alone, Krylov if needed
+            if solver_key != "auto":
+                raise
+            if status_callback is not None:
+                status_callback(f"{exc}; scanning each ky separately")
 
     if (
         (options.method or cfg.time.method) == "implicit"
