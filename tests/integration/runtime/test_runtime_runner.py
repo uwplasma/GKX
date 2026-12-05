@@ -3916,7 +3916,7 @@ def test_zero_species_nu_admits_declared_custom_collisions() -> None:
     )
 
 
-def test_runtime_linear_kinetic_electron_time_route_without_dt_is_finite() -> None:
+def test_runtime_linear_kinetic_electron_time_route_step_limits() -> None:
     # No dt: the time route used dt = 0.1, far over the electron CFL (~700), and
     # overflowed; it takes the CFL-stable step. nperiod 1: the deck's 2 is unsettled by t=12.
     cfg, _ = load_runtime_from_toml(
@@ -3937,6 +3937,16 @@ def test_runtime_linear_kinetic_electron_time_route_without_dt_is_finite() -> No
     krylov = run_runtime_linear(cfg, solver="krylov", **kw)
     assert np.isfinite(time.gamma)
     assert time.gamma == pytest.approx(krylov.gamma, rel=0.08)
+    # Backward Euler is A-stable: dt = 0.026, 20x the measured streaming step 1.3e-3,
+    # is refused for rk2 and keeps (gamma, omega) to 0.33% and 1.6% for implicit,
+    # the shift 1/(1 - dt lambda) predicts (+0.27%, +1.5%).
+    big = replace(cfg.time, dt=0.026, fixed_dt=True, sample_stride=1)
+    with pytest.raises(ValueError, match="CFL-stable step 0.001757"):
+        run_runtime_linear(replace(cfg, time=replace(big, method="rk2")), **kw)
+    big = replace(cfg, time=replace(big, method="implicit"))
+    implicit = run_runtime_linear(big, solver="time", **kw)
+    assert implicit.gamma == pytest.approx(time.gamma, rel=0.005)
+    assert implicit.omega == pytest.approx(time.omega, rel=0.02)
     # imex-ars3 without dt: streaming, fields and the electron mirror implicit,
     # the step set by the drifts (here the 0.1 cap, 27x rk4's); the same rate.
     chain = replace(cfg, time=replace(cfg.time, method="imex-ars3"))

@@ -23,7 +23,11 @@ Linear methods run inside a JAX ``scan``:
      - backward Euler solved with SOLVAX GMRES.  Preconditioners: diagonal
        damping, or an FFT/Hermite-line inverse of the additive
        diagonal-plus-streaming symbol.  Linked chains keep the
-       twist-and-shift layout.
+       twist-and-shift layout.  GMRES starts from whichever of 0, the
+       previous state and three relaxed fixed-point sweeps has the smallest
+       residual.  No step limit; the error is first order in ``dt``.
+       Nonlinear ``imex`` (this solve on the linear operator, the bracket
+       explicit) starts the same way from its previous state.
    * - ``imex-ars3``, ``imex-ark3``
      - third-order IMEX: streaming, the fields and the electron mirror
        implicit by a direct per-chain solve (dense on a GPU), drifts and

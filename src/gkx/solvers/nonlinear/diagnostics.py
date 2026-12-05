@@ -1935,7 +1935,6 @@ def _build_imex_runtime_operators(
     prepared: _IMEXPreparedState,
     params: LinearParams,
     *,
-    linear_rhs_fn: Callable[..., Any],
     collision_split: bool,
     external_phi: jnp.ndarray | float | None,
     compressed_real_fft: bool,
@@ -1970,12 +1969,6 @@ def _build_imex_runtime_operators(
         nonlinear_contribution_fn=nonlinear_em_contribution,
     )
     solve_policy = {
-        "linear_rhs_fn": linear_rhs_fn,
-        "cache": prepared.cache,
-        "params": params,
-        "linear_cfg": prepared.linear_cfg,
-        "external_phi": external_phi,
-        "dt_val": prepared.dt_val,
         "implicit_iters": implicit_iters,
         "implicit_relax": implicit_relax,
         "matvec": prepared.implicit_operator.matvec,
@@ -2184,11 +2177,9 @@ def integrate_imex_nonlinear_diagnostics_impl(
         fixed_mode_ky_index=fixed_mode_ky_index,
         fixed_mode_kx_index=fixed_mode_kx_index,
     )
-    linear_rhs_fn = _linear_rhs_jit_for_terms(prepared.linear_cfg)
     runtime_ops = _build_imex_runtime_operators(
         prepared,
         params,
-        linear_rhs_fn=linear_rhs_fn,
         collision_split=collision_split,
         external_phi=external_phi,
         compressed_real_fft=compressed_real_fft,
