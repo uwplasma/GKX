@@ -236,6 +236,9 @@ Keys in ``[time]`` besides ``t_max``, ``dt`` and ``method``:
   error-controlled ``rk4-pi`` and ``lawson-rk4-pi`` take no cap beyond twice
   the CFL step, their error estimate and the collision split's forward-Euler limit
   (:math:`1/|\lambda|`, measured at start-up), so ``dt`` is only their first step.
+  ``imex-ark3`` chooses its step between chunks from its embedded error estimate;
+  ``imex-ars3`` has none and is refused with ``fixed_dt = false``. A chain IMEX
+  chunk that would cross ``t_max`` takes equal smaller steps that end on it.
 - ``method = "auto"`` (the default of a nonlinear deck with no ``dt``): the run
   takes ``lawson-rk4-pi`` where the radial and binormal drift frequencies are at
   least 56% of the linear frequency bound (drift plus streaming) and the step cap
@@ -267,20 +270,25 @@ Keys in ``[time]`` besides ``t_max``, ``dt`` and ``method``:
   the effective ``ky_sel``/``kx_sel``. ``false`` keeps all configured modes for
   reference/debug runs.
 - ``state_sharding``: ``"auto"`` or ``"ky"`` shards the packed state over
-  multiple JAX devices along ``ky``; ``"kx"``, ``"z"``, ``"l"``, ``"m"`` and
-  ``"species"`` shard along that axis. A nonlinear run honors it only with a
-  fixed step and diagnostics off, and every device still does the whole step;
-  with diagnostics on it is refused, and ``[parallel] auto = true`` is the
+  multiple JAX devices along ``ky``, ``"kx"`` along ``kx``; a nonlinear run
+  refuses any other axis. A nonlinear run honors it only with a
+  fixed step, diagnostics off and no returned state, and every device still
+  does the whole step; otherwise it is refused, and ``[parallel] auto = true`` is the
   route that divides the work. One-device runs ignore it.
 
 Unless ``collision_split = false``, the explicit steppers take the
 conserving collision operator out of the Runge--Kutta stages and apply it once
 per step, after it, as one forward-Euler step with its field-particle
-corrections. With :math:`\nu \Delta t \sim 10^{-3}` the splitting error is
-far below the step error, and the operator is evaluated once instead of once
-per stage. Forward Euler needs :math:`\Delta t |\lambda| < 2`; an adaptive step is
-capped at :math:`1/|\lambda|` (largest collision eigenvalue, measured at start-up),
-and a fixed step above it keeps the operator in the stages. The chain IMEX methods
+corrections. The operator is evaluated once instead of once per stage, but the
+split is first order in time: on the kinetic-electron deck of example 05
+(4 x 4 x 8, linked, (2, 4), nonlinear term off, :math:`\nu_e = 0.61`), ``rk4``
+converges at order 1.1 to 1.6 instead of 4, with an error 1.3 times that of
+``collision_split = false`` at :math:`\nu_e \Delta t = 1.2\times10^{-3}` and
+500 times at :math:`1.5\times10^{-4}` (``rk3``: 1.0 and 5 times). Set
+``collision_split = false`` for a time-step convergence study. Forward Euler
+needs :math:`\Delta t |\lambda| < 2`; an adaptive step is capped at
+:math:`1/|\lambda|` (largest collision eigenvalue, measured at start-up), and
+a fixed step above it keeps the operator in the stages. The chain IMEX methods
 keep it in the RHS. ``collision_split =
 true`` also splits the diagonal hypercollisions; the
 ``collision_scheme`` key selects the hypercollision update:

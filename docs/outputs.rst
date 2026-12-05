@@ -390,7 +390,9 @@ Behavior of the main restart controls:
 - ``restart_scale``: scale the loaded state
 - ``restart_with_perturb``: add a new analytic perturbation on top of the
   loaded state instead of replacing it
-- ``append_on_restart``: keep prior ``*.out.nc`` history and append new samples
+- ``append_on_restart``: keep prior ``*.out.nc`` history and append new samples;
+  without that history (the file is gone, or the key is ``false``) the clock
+  continues from the ``time`` stored in the restart file
 - ``save_for_restart``: emit the checkpoint file during nonlinear runs
 - ``time.nstep_restart`` or ``output.nsave``: choose checkpoint cadence in steps
 

@@ -5,6 +5,7 @@ from __future__ import annotations
 
 # ---- test_linear_parallel_dispatch.py ----
 
+import sys
 from types import SimpleNamespace
 
 import jax.numpy as jnp
@@ -1155,7 +1156,19 @@ def test_mixed_species_hermite_electrostatic_rhs_matches_serial_production_route
         for name in ("mirror", "curvature", "gradb", "diamagnetic")
     }
     term_cases["collision_free_electrostatic"] = _electrostatic_slice_terms()
-    compiled = linear_parallel_streaming._species_hermite_rhs._cache_size()
+    # Count lowerings inside the sharded call with the public monitoring hook
+    # (a listener cannot be removed before jax 0.7, so it is switched off).
+    lowered, counting = [], [True]
+
+    def listen(event: str, _duration: float, **_kwargs: object) -> None:
+        frame = sys._getframe()
+        name = "linear_rhs_electrostatic_species_hermite_sharded"
+        while frame is not None and frame.f_code.co_name != name:
+            frame = frame.f_back
+        if counting and frame and event.endswith("jaxpr_to_mlir_module_duration"):
+            lowered.append(event)
+
+    jax.monitoring.register_event_duration_secs_listener(listen)
     for name, active_terms in term_cases.items():
         expected_term_rhs, expected_term_phi = linear_rhs_cached(
             state,
@@ -1189,8 +1202,10 @@ def test_mixed_species_hermite_electrostatic_rhs_matches_serial_production_route
             atol=6e-6,
             err_msg=name,
         )
-    # Terms are operands, not constants: every term case reuses one program.
-    assert linear_parallel_streaming._species_hermite_rhs._cache_size() == compiled
+    counting.clear()
+    # Terms are operands, not constants: every term case reuses one program,
+    # and each gives its own serial answer (no branch taken on a term value).
+    assert lowered == []
 
     dissipative_params = replace(
         params,
