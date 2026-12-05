@@ -7,6 +7,8 @@ on:
     types: [opened, synchronize, reopened, ready_for_review]
   schedule:
     - cron: "17 7 * * *"
+    # Weekly: the platforms the daily lanes do not run (weekly-platforms).
+    - cron: "41 9 * * 0"
   workflow_dispatch:
     inputs:
       run_nightly:
@@ -658,10 +660,28 @@ jobs:
 
   slow-tests:
     # Every other lane passes ``not slow``, so the tests marked ``slow`` run
-    # here only: nightly and on a dispatch with ``run_nightly``.
-    if: github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.run_nightly)
+    # here only: nightly and on a dispatch with ``run_nightly``. One runner took
+    # 41 minutes on 2026-12-02 and hit the 60-minute cap on 12-03 and 12-04, so
+    # the tier runs in four groups balanced on the 12-02 durations: the three
+    # collisional TEM operators (1890 s), the other physics gates (1800 s), the
+    # four-device parallel tests, and the rest. The last group names ``tests``
+    # minus the others, so a new slow test cannot fall outside the matrix.
+    if: github.event_name == 'workflow_dispatch' && inputs.run_nightly || github.event.schedule == '17 7 * * *'
     runs-on: ubuntu-latest
     timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - group: tem
+            tests: tests/validation/physics_gates -k collisional_tem_growth_rate_by_operator
+          - group: gates
+            tests: tests/validation/physics_gates -k "not collisional_tem_growth_rate_by_operator"
+          - group: parallel
+            logical-cpu-devices: 4
+            tests: tests/unit/parallel
+          - group: rest
+            tests: tests --ignore=tests/validation/physics_gates --ignore=tests/unit/parallel
 
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
@@ -670,21 +690,89 @@ jobs:
 
       - uses: ./.github/actions/setup
         with:
-          jax-cache: slow
+          jax-cache: slow-${{ matrix.group }}
 
-      - name: Tests marked slow
+      - name: Tests marked slow (${{ matrix.group }})
+        env:
+          MPLBACKEND: Agg
+          JAX_ENABLE_X64: "true"
+          GKX_X64: "1"
+          XLA_FLAGS: ${{ matrix.logical-cpu-devices && format('--xla_force_host_platform_device_count={0}', matrix.logical-cpu-devices) || '' }}
+        run: pytest -q -n 2 -o addopts= -m slow --durations=0 ${{ matrix.tests }}
+
+  nightly-required:
+    # A nightly group that hit its time limit reads "cancelled", which GitHub
+    # does not show as a failure: this job is red unless every group passed.
+    if: always() && (github.event_name == 'workflow_dispatch' && inputs.run_nightly || github.event.schedule == '17 7 * * *')
+    needs: slow-tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Every slow-test group must have succeeded
+        run: |
+          echo "slow-tests: ${{ needs.slow-tests.result }}"
+          test "${{ needs.slow-tests.result }}" = success
+
+  weekly-platforms:
+    # Weekly, the platforms and stacks no daily lane runs: macOS arm64, and
+    # Python 3.13 with the newest JAX. A short not-slow subset.
+    if: github.event.schedule == '41 9 * * 0' || github.event_name == 'workflow_dispatch' && inputs.run_nightly
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-14
+            python: "3.11"
+          - os: ubuntu-latest
+            python: "3.13"
+
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: ./.github/actions/setup
+        with:
+          python-version: ${{ matrix.python }}
+
+      - name: Upgrade to the newest JAX
+        if: matrix.python == '3.13'
+        run: uv pip install --system --upgrade jax jaxlib
+
+      - name: Not-slow subset (${{ matrix.os }}, Python ${{ matrix.python }})
         env:
           MPLBACKEND: Agg
           JAX_ENABLE_X64: "true"
           GKX_X64: "1"
         run: |
-          # Both runs report even when the first fails.
-          rc=0
-          pytest -q -n 2 -o addopts= -m slow --durations=0 tests --ignore=tests/unit/parallel || rc=$?
-          # The device tests need four logical CPU devices.
-          XLA_FLAGS=--xla_force_host_platform_device_count=4 \
-            pytest -q -n 2 -o addopts= -m slow --durations=0 tests/unit/parallel || rc=$?
-          exit "$rc"
+          pytest -q -n 3 -m "not slow" tests/unit/core tests/unit/linear \
+            tests/unit/geometry tests/unit/diagnostics tests/release
+
+  gpu-parity:
+    # The CPU/GPU parity gate (``-m gpu``) on the org's self-hosted GPU runner,
+    # nightly. Advisory: not in ci-required, so a GPU-box outage blocks nothing.
+    if: github.event.schedule == '17 7 * * *' || github.event_name == 'workflow_dispatch' && inputs.run_nightly
+    runs-on: [self-hosted, Linux, uwplasma-gpu]
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: ./.github/actions/setup-selfhosted
+        with:
+          cuda: "true"
+
+      - name: GPU tests
+        env:
+          MPLBACKEND: Agg
+          GKX_DEVICE_PARITY: "1"
+          XLA_PYTHON_CLIENT_PREALLOCATE: "false"
+        run: |
+          python -c "import jax; assert jax.default_backend() == 'gpu', jax.devices()"
+          pytest -q -o addopts= -m gpu -rs tests
 
   nightly-full:
     if: github.event_name == 'workflow_dispatch' && inputs.run_nightly
