@@ -220,16 +220,6 @@ def load_etg_reference() -> CycloneReference:
     return _load_csv_reference("etg_reference.csv")
 
 
-def load_tem_reference() -> CycloneReference:
-    """Load the provisional TEM reference digitized from the literature.
-
-    This lane remains an extended stress case while the literature case
-    definition is being reconstructed.
-    """
-
-    return _load_csv_reference("tem_reference.csv")
-
-
 __all__ = [
     "resources",
     "CYCLONE_OMEGA_D_SCALE",
@@ -263,5 +253,4 @@ __all__ = [
     "load_cyclone_reference_kinetic",
     "load_kbm_reference",
     "load_etg_reference",
-    "load_tem_reference",
 ]
