@@ -1083,8 +1083,8 @@ except the Miller default and the kinetic-electron row (one A100).
      - Off
    * - s-alpha and Miller, adiabatic electrons
      - ``nperiod`` 1
-     - -7 to +3%
-     - +2 to +27%
+     - -3 to +3%
+     - +2 to +30%
      - +2 to +37%
    * -
      - 2
@@ -1098,43 +1098,46 @@ except the Miller default and the kinetic-electron row (one A100).
      - 0 (reference)
    * - HSX-like QHS, ``k_y`` = 0.4
      - ``npol`` 1, 2
-     - -28%, -11%
-     - -15%, -10%
+     - -31%, -3.8%
+     - -4.7%, -2.6%
      - -3%, +10%
    * -
      - 3
-     - +0.3%
-     - +0.2%
+     - +5.0%
+     - +4.4%
      - 0 (reference)
    * - W7-X-like QI, ``k_y`` = 0.4
      - ``npol`` 1, 2
-     - -12%, -47%
-     - -50%, -4%
+     - -23%, -36%
+     - -51%, -9.1%
      - -31%, +33%
    * -
      - 3
-     - +0.6%
-     - +0.2%
+     - -1.4%
+     - -0.8%
      - 0 (reference)
-   * - Kinetic electrons, ES, ``k_y`` = 0.2 to 0.6
+   * - Kinetic electrons, :math:`\beta` = 1e-5, ``(12, 48)``
      - ``nperiod`` 2
-     - -0.3 to -6%
-     - spurious: -1356 to +463%
+     - -0.5 to +1.2%
+     - spurious: +21 to +87% (ES, (4, 16))
      - spurious: +73 to +492%
    * - Kinetic electrons, :math:`\beta` = 1e-4, ``k_y`` = 0.4
      - ``nperiod`` 2
-     - -0.3%
-     - +97%
+     - +0.7%
+     - +45%
      -
    * - KBM :math:`\beta` = 0.015, ``k_y`` = 0.2
      - ``nperiod`` 1, 2
-     - -82%, -6.7%
-     - spurious: +170%, -46%
+     - +24%, -11%
+     - spurious: +185%, -48%
      - not run
 
 Errors are against ``nperiod = 3`` (``npol = 3``) with the rate off, or with the
-default rule where the rate off is spurious (kinetic electrons). Doubling
-``ntheta`` from 32 to 64 moves :math:`\gamma` by less than 0.01% in every case.
+default rule where the rate off is spurious (kinetic electrons). Adiabatic and
+stellarator rows: certified eigensolver, float64; kinetic-electron rows: the
+initial-value route on an RTX A4000. Doubling ``ntheta`` from 32 to 64 moves
+:math:`\gamma` by less than 0.01% in the adiabatic cases; the KBM needs more
+(Electromagnetic and KBM, above).
 For kinetic electrons the default rule is on a plateau (Cyclone Miller,
 :math:`(N_l, N_m) = (12, 48)`, ``ntheta`` 32, ``nperiod`` 2, time route): at
 :math:`k_y` = 0.3, :math:`\gamma` is 0.2353 to 0.2356 for a rate between 100
@@ -1148,7 +1151,8 @@ Decision.
 * One value for the common deck: the default rule, with no pin. Where the
   heat flux is converged in the radial box it agrees with 0.1 within two
   standard errors (+3% on Miller, -8% and +7% on the ``npol = 1`` QHS and QI
-  boxes; linear: LINEAR_AGREE), and with adiabatic electrons it costs 3% of the
+  boxes; linear: 0.01% at ``nperiod`` 3 on the tokamaks, 1.4% and 5% on QI
+  and QHS at ``npol`` 3), and with adiabatic electrons it costs 3% of the
   step at most (mean step 0.0793 against 0.0820 on Miller, 0.117 against 0.121
   on QHS).
 * The rate has to be the default rule, not 0.1, wherever kinetic electrons are
