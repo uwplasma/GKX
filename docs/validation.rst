@@ -760,22 +760,30 @@ against their 0.037. Box ``64 x 101.86 rho_e`` (``jtwist = 1``, the GYRO box),
      - zonal share of ``|phi|^2``
      - wall time per run
    * - GKX ``(4, 8)``
-     - 4.73 +- 0.13
-     - 0.04
+     - 0.42 +- 0.06
+     - 0.56
      - 2.4 min
-   * - GKX ``(6, 12)``
+   * - GKX ``(8, 16)``
+     - 0.20 +- 0.03
+     - 0.72
+     - 12 min
+   * - GKX ``(4, 8)``, real-row Nyquist wave removed (probe)
+     - 4.61 +- 0.07 (five seeds)
+     - 0.04
+     - 3.8 min
+   * - GKX ``(6, 12)``, probe
      - 4.16 +- 0.13
      - 0.03
      - 5.9 min
-   * - GKX ``(8, 16)``
-     - 5.19 +- 0.04
-     - 0.06
-     - 12 min
-   * - GKX ``(4, 8)``, ``Nz = 64``
+   * - GKX ``(8, 16)``, probe
+     - 5.38 +- 0.09
+     - 0.07
+     - 14 min
+   * - GKX ``(4, 8)``, ``Nz = 64``, probe
      - 4.57 +- 0.01
      - 0.04
      - 14 min (RTX A4000)
-   * - GKX ``(4, 8)``, ``Ny = 96`` (``k_y,max rho_e = 3.1``)
+   * - GKX ``(4, 8)``, ``Ny = 96`` (``k_y,max rho_e = 3.1``), probe
      - 5.18 +- 0.13
      - 0.03
      - 4 min
@@ -788,23 +796,29 @@ against their 0.037. Box ``64 x 101.86 rho_e`` (``jtwist = 1``, the GYRO box),
      -
      -
 
-GKX at ``(8, 16)`` agrees with the published value within the combined error,
-and raising ``k_y,max rho_e`` from 2.1 to 3.1 raises ``chi_e`` by 10%, as their
-Table I does (5.13-5.41 at 1.5, 5.48-5.66 at 3.1). The velocity-space ladder is
-not monotonic (``(6, 12)`` is 12% below ``(4, 8)``), so ``(8, 16)`` is not shown to
-be converged, and ``(8, 16)`` with ``Ny = 96`` was not run.
-
-Before the fix described in :doc:`operators` (the ``z``-Nyquist wave of the real
-``k_y = 0`` row) GKX did not reproduce this benchmark: ``chi_e`` reached 4 to 6 for
-``t = 300-1000``, then the zonal share of ``|phi|^2`` rose to 0.6-0.9 and ``chi_e``
-fell to ``0.42 +- 0.06`` at ``(4, 8)`` and ``0.20 +- 0.03`` at ``(8, 16)``. In the
-collapsed state 47% of the zonal free energy sat in that wave; in GX's saturated
-state on the same deck, none. Neither the time step, the stepper, the
+GKX does not reproduce this benchmark: ``chi_e`` reaches 4 to 6 for
+``t = 300-1000``, then the zonal share of ``|phi|^2`` rises to 0.6-0.9 and the flux
+collapses twenty- to thirtyfold. Neither the time step, the stepper, the
 hyperdiffusion, the end damping (on ``h`` or ``g``, at GX's rate or off), the
-binormal box nor ``Nz = 64`` removed the collapse; weak collisions,
-constant-coefficient hypercollisions and ``Nz = 64`` only delayed it. On one GX state
-the two codes' right-hand sides agree term by term (nonlinear term to 5e-4, field
-solve to 2e-5) except for the derivative of that wave.
+binormal box nor ``(Nl, Nm)`` up to ``(8, 16)`` removes the collapse; weak
+collisions, constant-coefficient hypercollisions and ``Nz = 64`` only delay it.
+GX on the same deck and numerics does not collapse; started from GX's saturated
+state GKX collapses within 600 ``L_T/v_te``, and started from GKX's collapsed state
+GX recovers within 250. On one GX state the two codes' right-hand sides agree
+term by term (nonlinear term to 5e-4, field solve to 2e-5) except for the
+parallel derivative of the ``z``-Nyquist wave. In a collapsed GKX state 47% of the
+zonal free energy sits in the Nyquist wave of the real ``k_y = 0`` row, which no
+term of GKX damps at ``m < 3`` (:doc:`operators`); in GX's state, none. Removing
+that wave from the state at every step (the probe rows, a patch kept outside the
+repository) or streaming it as GX does (4.61 +- 0.07 at ``(4, 8)``) removes the
+collapse, and then ``(8, 16)`` agrees with the published value (5.38 +- 0.09
+against 5.45 +- 0.19) while raising ``k_y,max rho_e`` from 2.1 to 3.1 raises ``chi_e`` by 10%, as
+their Table I does. The probe leaves the collisionless Cyclone deck unchanged
+(``Q_i`` 6.83 +- 0.04 against 6.67 +- 0.13, two seeds each). The ``(6, 12)``,
+``Nz = 64`` and ``Ny = 96`` probe rows used an
+earlier variant that zeroed the wave's share of the right-hand side instead (4.73
++- 0.13 at ``(4, 8)``). The velocity-space ladder of the probe is not monotonic, so
+it is not shown to be converged.
 
 W7-X, [GonzalezJerez22]_ test 5: nonlinear ITG with Boltzmann electrons in the
 bean tube (``alpha = 0``, ``s = 0.64``) of the W7-X high-mirror equilibrium with
@@ -828,14 +842,14 @@ bean tube (``alpha = 0``, ``s = 0.64``) of the W7-X high-mirror equilibrium with
      - zonal share of ``|phi|^2``
      - wall time per run
    * - GKX ``(4, 8)``
-     - 2.57 +- 0.09
-     - 0.23
+     - 2.59 +- 0.11
+     - 0.26
      - 18 min
    * - GKX ``(6, 12)``
-     - 1.95 +- 0.01
-     - 0.65
-     - 47 min
-   * - GKX ``(8, 16)``, ``t_paper = 300-1245`` only
+     - 1.94 +- 0.01
+     - 0.63
+     - 46 min
+   * - GKX ``(8, 16)``, probe, ``t_paper = 300-1245`` only
      - 1.92 +- 0.04 (``(6, 12)``: 2.04 +- 0.04)
      - 0.73
      - 86 min, 80 GB A100
@@ -852,7 +866,7 @@ bean tube (``alpha = 0``, ``s = 0.64``) of the W7-X high-mirror equilibrium with
      -
      -
 
-At ``(4, 8)`` GKX lies 4% above GENE and 14% above stella; at ``(6, 12)``, and at
+At ``(4, 8)`` GKX lies 5% above GENE and 15% above stella; at ``(6, 12)``, and at
 ``(8, 16)`` over the part of the window it reached, it falls to 1.9-2.0, 14% below
 stella and 21% below GENE, while the zonal share of ``|phi|^2`` rises from 0.23 to
 0.65-0.73. Their codes resolve velocity on 60 x 24 grids; GKX's Hermite-Laguerre
@@ -860,8 +874,10 @@ ladder is not converged at ``(4, 8)`` and has not been shown converged beyond
 ``(6, 12)``, so this benchmark is not reproduced to better than about 20%.
 Halving ``Nz`` raises the flux by 5%, the narrower ``fix aspect`` box lowers it by
 4%; a single earlier run in that box (3.4 over the window, 2.9 over
-``t_paper = 500-1900``) sat in a burst. The real-row Nyquist change does not move
-this case: ``(4, 8)`` gave 2.59 +- 0.11 and ``(6, 12)`` 1.94 +- 0.01 before it.
+``t_paper = 500-1900``) sat in a burst. The probe of the ETG section does not move
+this case (``(4, 8)`` 2.57 +- 0.09, ``(6, 12)`` 1.95 +- 0.01 with it; the real-row
+Nyquist wave holds 0.5% of the zonal free energy here), so its ``(8, 16)`` row
+stands for the code.
 
 Nonlinear transport
 -------------------
