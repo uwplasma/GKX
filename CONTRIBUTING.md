@@ -27,6 +27,17 @@ Both variables matter. `JAX_ENABLE_X64` selects float64; `GKX_X64` is GKX's own
 switch. Some gates are precision-specific and run in subprocesses so one
 backend crash cannot take the suite with it.
 
+CI runs on CPU in float64, with a small float32 smoke. float32 is the default
+precision and GPUs round and fuse differently, so before a release run the
+fast suite once more in float32 on a GPU (and on the CPU you have):
+
+```bash
+MPLBACKEND=Agg JAX_ENABLE_X64=false GKX_X64=0 pytest --maxfail=0
+```
+
+A bound that depends on precision comes from `by_precision(float64, float32)`
+in `tests/support/helpers.py`; the float64 value is never loosened for float32.
+
 ## Know what the test runner is actually doing
 
 Configuration lives in `[tool.pytest.ini_options]` in `pyproject.toml`:

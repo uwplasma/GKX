@@ -1432,6 +1432,7 @@ def build_chain_implicit_linear(
     the collision sub-step acts, at their own counts.
     """
     ns, nl, nm, _nky, _nkx, nz = shape
+    dtype = jax.dtypes.canonicalize_dtype(dtype)  # complex128 is complex64 without x64
     split, fld = cached_jit(split_rhs), cached_jit(fields)
     coll = None if collision_rhs is None else cached_jit(collision_rhs)
     zero = jnp.zeros(shape, dtype)

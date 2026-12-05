@@ -6,7 +6,7 @@ import jax
 import jax.numpy as jnp
 import numpy as np
 import pytest
-from support.helpers import patch_attrs
+from support.helpers import by_precision, patch_attrs
 
 from gkx.config import GeometryConfig, GridConfig
 from gkx.geometry import (
@@ -635,7 +635,10 @@ def test_complex_observable_is_checked_as_real_and_imaginary_rows() -> None:
 
     params = jnp.asarray([0.3, -0.2])
     report = observable_gradient_validation_report(
-        lambda x: jnp.exp(1j * x) * x, params, fd_step=1e-5, condition_number_max=None
+        lambda x: jnp.exp(1j * x) * x,
+        params,
+        fd_step=by_precision(1e-5, 3e-3),  # float32: h ~ eps32^(1/3)
+        condition_number_max=None,
     )
     assert report["conditioning"]["jacobian_shape"] == [4, 2]
     assert report["derivative_tolerance_passed"] is True
@@ -2006,7 +2009,7 @@ def test_electromagnetic_zonal_solve_is_continuous_in_beta() -> None:
     zonal_es = np.abs(electrostatic[..., 0, 1, :]).max()
     zonal_em = np.abs(infinitesimal[..., 0, 1, :]).max()
     assert zonal_es > 0.0
-    assert abs(zonal_em / zonal_es - 1.0) < 1.0e-9, (
+    assert abs(zonal_em / zonal_es - 1.0) < by_precision(1.0e-9, 1.0e-5), (
         f"zonal potential jumps by {zonal_em / zonal_es:.4f} between beta=0 and "
         "beta=1e-12; the ky=0 adiabatic correction is missing from the "
         "electromagnetic branch"

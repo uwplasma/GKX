@@ -2823,7 +2823,9 @@ def test_species_hermite_halo_is_one_exchange_per_direction():
         .compile()
         .as_text()
     )
-    assert len(re.findall(r"\bcollective-permute\b", text)) == 2
+    # Count instructions by opcode: the GPU lowers each exchange to an async
+    # collective-permute-start/-done pair whose names and operands repeat the word.
+    assert len(re.findall(r"\scollective-permute(?:-start)?\(", text)) == 2
     assert "all-to-all" not in text
 
     widened = np.asarray(jax.jit(mapped)(state))

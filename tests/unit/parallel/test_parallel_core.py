@@ -42,6 +42,7 @@ from gkx.workflows.runtime.parallel_nonlinear import (
     shard_nonlinear_state,
 )
 from pathlib import Path
+from support.helpers import by_precision
 from support.paths import REPO_ROOT
 
 
@@ -1400,10 +1401,12 @@ def test_time_state_sharding_matches_serial(
     # The deck must be live, or the comparison below proves nothing.
     assert np.max(np.abs(serial_state - np.asarray(ctx.G0))) > 1.0e-5
     assert np.max(np.abs(np.asarray(serial_fields.phi))) > 1.0e-4
-    np.testing.assert_allclose(np.asarray(state), serial_state, rtol=0.0, atol=1.0e-12)
-    np.testing.assert_allclose(
-        np.asarray(fields.phi), np.asarray(serial_fields.phi), rtol=0.0, atol=1.0e-12
-    )
+    # float32: the sharded FFTs round apart from the serial ones by a few ulp.
+    atol = by_precision(1.0e-12, 1.0e-5 * np.max(np.abs(serial_state)))
+    np.testing.assert_allclose(np.asarray(state), serial_state, rtol=0.0, atol=atol)
+    phi = np.asarray(serial_fields.phi)
+    atol = by_precision(1.0e-12, 1.0e-5 * np.max(np.abs(phi)))
+    np.testing.assert_allclose(np.asarray(fields.phi), phi, rtol=0.0, atol=atol)
 
 
 # ---- memory check before a two-device run ----

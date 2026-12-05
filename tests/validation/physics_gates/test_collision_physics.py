@@ -25,6 +25,7 @@ from gkx.geometry import SAlphaGeometry
 from gkx.operators.linear.cache_builder import build_linear_cache
 from gkx.operators.linear.collision_tables import _finite_wavelength_coulomb_bundle
 from gkx.operators.linear.collisions import solve_driven_collision_response
+from support.helpers import by_precision
 from support.reference_physics import (
     assemble_drift_kinetic_improved_sugama_matrix,
     assemble_drift_kinetic_sugama_matrix,
@@ -2578,7 +2579,9 @@ def test_landau_block_apply_equals_dense_and_is_differentiable_in_nu(points) -> 
         state, blocks, nu=nu, density=jnp.ones(2), charge=charge
     )
     expected = apply_multispecies_collision_moment_matrix(state, jnp.asarray(operator))
-    assert np.abs(applied - expected).max() < 1e-12 * np.abs(expected).max()
+    # float32: the block and dense contractions sum in different orders.
+    tol = by_precision(1e-12, 1e-5)
+    assert np.abs(applied - expected).max() < tol * np.abs(expected).max()
     assert np.allclose(
         blocks.diagonal(nu=nu, density=jnp.ones(2), charge=charge),
         [np.diag(operator[s, s]) for s in range(2)],
@@ -2591,7 +2594,7 @@ def test_landau_block_apply_equals_dense_and_is_differentiable_in_nu(points) -> 
         return jnp.real(jnp.vdot(state, out))
 
     gradient = jax.grad(rate)(jnp.asarray(0.5))
-    assert np.isclose(float(gradient), float(rate(1.0)), rtol=1e-10)
+    assert np.isclose(float(gradient), float(rate(1.0)), rtol=by_precision(1e-10, 1e-5))
     assert float(gradient) < 0.0  # dissipative
 
 
@@ -2693,7 +2696,8 @@ def test_species_closure_replaces_that_species_kz_hypercollisions() -> None:
         * float(params.kpar_scale)
         * np.asarray(abs_z_periodic(tail, kz=cache.kz))
     )
-    np.testing.assert_allclose(closed[1, :, -1], sink, rtol=1e-12, atol=1e-14)
+    rtol, atol = by_precision(1e-12, 1e-5), by_precision(1e-14, 1e-7)
+    np.testing.assert_allclose(closed[1, :, -1], sink, rtol=rtol, atol=atol)
 
     rows = _species_to_linear(
         (RuntimeSpeciesConfig(), RuntimeSpeciesConfig(hermite_closure="reflectionless"))
