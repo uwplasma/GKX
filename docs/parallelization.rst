@@ -110,6 +110,47 @@ addressable shards and exchanges error scalars, but its serial reference run
 holds the whole state on one device, so it applies only to problems that fit
 one GPU.
 
+Peak device memory per GPU and cost per step on NERSC Perlmutter (A100-SXM4-80GB,
+one process per GPU, four per node; JAX 0.12.1, complex64; Cyclone Miller deck,
+``Nz = 24``, ``Nl = 4``, fixed-step ``rk4``, diagnostics off; the cost per step
+is the difference of two horizons of a warm call):
+
+.. list-table::
+   :header-rows: 1
+
+   * - Problem
+     - 1 GPU
+     - 4 GPUs
+     - 8 GPUs, 2 nodes
+     - 12 GPUs, 3 nodes
+     - 16 GPUs, 4 nodes
+   * - 192 x 64, ``Nm = 192``
+     - 34.5 GB, 161 ms
+     - 8.7 GB, 45 ms
+     - 4.5 GB, 29 ms
+     - 12CELL
+     - 2.3 GB, 20 ms
+   * - 384 x 128, ``Nm = 240`` (about 170 GB)
+     - does not fit
+     - 41.8 GB, 232 ms
+     - 21.2 GB, 136 ms
+     - 14.4 GB, 101 ms
+     - 10.9 GB, 80 ms
+   * - 768 x 256, ``Nm = 240`` (about 690 GB)
+     - does not fit
+     - does not fit
+     - does not fit
+     - 56.9 GB, 449 ms
+     - 43.1 GB, 355 ms
+
+Memory per GPU falls as one over the number of GPUs to within 4%; most of it
+is the 31-vector Arnoldi basis of the streaming-frequency estimate, about three
+times what the step itself needs, so on eight GPUs the largest case runs its
+steps but not that estimate. The step stops shortening when a GPU holds a few
+Hermite moments: the field solve and the perpendicular transforms are repeated
+on every GPU, and every stage exchanges fields and halos, across the network
+between nodes.
+
 Benchmark warm runs after compilation, wait for device completion and report
 the workload, backend, device count, precision and numerical tolerances with
 the timing. Reproduce results with the checked-in tests and benchmark drivers;
