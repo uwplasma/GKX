@@ -330,7 +330,10 @@ def test_integrate_nonlinear_explicit_diagnostics_shapes():
 
 
 def test_adaptive_chunk_compile_cache_matches_fresh_compile_bitwise():
-    """Chunked adaptive runs reuse one graph; the horizon is an operand."""
+    """Chunked adaptive runs reuse one graph; the horizon is an operand.
+
+    A shorter chunk runs the longer cached scan with its last steps skipped.
+    """
 
     cfg = CycloneBaseCase(grid=GridConfig(Nx=2, Ny=2, Nz=4, Lx=6.0, Ly=6.0))
     grid = build_spectral_grid(cfg.grid)
@@ -346,7 +349,8 @@ def test_adaptive_chunk_compile_cache_matches_fresh_compile_bitwise():
         resolved_diagnostics=False,
     )
     cache: dict = {}
-    for horizon in (None, 0.25, 0.15):
+    for horizon, steps in ((None, 3), (0.25, 3), (0.15, 3), (0.25, 2)):
+        kwargs["steps"] = steps
         fresh = integrate_nonlinear_explicit_diagnostics_state(
             state, grid, geom, LinearParams(), time_horizon=horizon, **kwargs
         )
@@ -368,7 +372,7 @@ def test_adaptive_chunk_compile_cache_matches_fresh_compile_bitwise():
         ]
         for a, b in pairs:
             np.testing.assert_array_equal(np.asarray(a), np.asarray(b))
-    # One entry without a horizon, one shared by both horizons.
+    # One entry without a horizon, one shared by both horizons and lengths.
     assert len(cache) == 2
 
 

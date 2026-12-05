@@ -1576,21 +1576,20 @@ def test_runtime_nonlinear_adaptive_dt(method, monkeypatch) -> None:
 
     import gkx.solvers.nonlinear.diagnostics as backend
 
-    prepare = backend._cached_explicit_diagnostics
+    prepare = backend.prepare_nonlinear_explicit_diagnostics
     calls = []
 
     def observe(*args, **kwargs):
-        prepared = prepare(*args, **kwargs)
-        calls.append(id(prepared))
-        return prepared
+        calls.append(kwargs)
+        return prepare(*args, **kwargs)
 
-    monkeypatch.setattr(backend, "_cached_explicit_diagnostics", observe)
+    monkeypatch.setattr(backend, "prepare_nonlinear_explicit_diagnostics", observe)
     cfg = replace(
         cfg,
         time=replace(cfg.time, t_max=0.3, dt=0.001, dt_max=0.001, run_to="t_max"),
     )
     res = run_runtime_nonlinear(cfg, ky_target=0.2, Nl=3, Nm=4)
-    assert len(calls) >= 3 and len(set(calls)) == 1
+    assert len(calls) == 1 and len(res.t) >= 300  # three chunks, one compiled scan
     assert np.all(np.diff(res.t) > 0)
     assert res.t[-1] == pytest.approx(0.3)
 
