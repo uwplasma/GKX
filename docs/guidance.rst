@@ -1048,7 +1048,7 @@ standard error of the mean over five seeds.
      - 6.79 +- 0.09 (5 seeds)
      - 6.79 +- 0.14 (5 seeds)
      - 0%
-     - laptop CPU; seed-to-seed std 0.2 and 0.3
+     - ``nu = 0``; laptop CPU; seed-to-seed std 0.2 and 0.3
    * - HSX-like QHS, 96x96x48, ``t = 300``
      - 6.95 +- 0.10
      - 7.17 +- 0.10
