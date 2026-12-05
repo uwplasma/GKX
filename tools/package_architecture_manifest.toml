@@ -59,7 +59,8 @@ recursive = true
 # 130 -> 131: gkx/__main__.py so that python -m gkx runs the CLI.
 # 131 -> 132: operators/linear/open_boundary.py, characteristic streaming between open-line walls.
 # 132 -> 133: gkx/doctor.py, the environment report behind gkx doctor.
-baseline = 133
+# 132 -> 133: geometry/gvec_state.py, GVEC state files read without GVEC.
+baseline = 134
 target = 45
 
 [[topology_policy.counts]]
@@ -359,7 +360,10 @@ recursive = true
 # 72674 -> 72695: DESC reader names an unreadable path; one surface count (64) for every reader.
 # 72695 -> 72706: merge of main (#604).
 # 72704 -> 72953: merge of main (#618) with the native DESC reader tests.
-baseline = 73082
+# 72695 -> 72880: geometry/gvec_state.py reads GVEC states; the gvec-package converter and the last reader-import branch are removed.
+# 72706 -> 72891: merge of feat/desc-native-reader (main #604) with the GVEC state reader.
+# 72953 -> 73138: merge of feat/desc-native-reader (main #618) with the GVEC reader.
+baseline = 73267
 target = 45000
 
 [[line_budget_policy.counts]]
@@ -456,8 +460,13 @@ recursive = true
 # 66192 -> 66253: B -> -B and NFP -> 1 through the DESC reader on a line with alpha = 0.4.
 # 66151 -> 66481: merge of main (#604) with the native DESC reader tests.
 # 66246 -> 66576: merge of main (#618) with the native DESC reader tests.
-# 66628 -> 66666: pr3-cm under vmap and jit over dt and parameters, its shift-invert eigenpair, nonlinear IMEX refusal; the kinetic-electron probed-step tolerance follows auto taking pr3-cm (after merging main).
-baseline = 66666
+# 65858 -> 65918: GVEC states read natively: GVEC's own values, an analytic tokamak state in three bases, left-handed states, lambda beyond X1, refusals; the gvec API stand-ins and the missing-extra test are removed.
+# 66192 -> 66252: merge of feat/desc-native-reader (main through #612, the DESC review fixes) with the native GVEC reader tests.
+# 66253 -> 66364: merge of feat/desc-native-reader (the DESC sign test) with the GVEC reader tests, and B -> -B and NFP -> 1 through the GVEC reader at alpha = 0.4.
+# 66481 -> 66592: merge of feat/desc-native-reader (main #604) with the GVEC reader tests.
+# 66576 -> 66687: merge of feat/desc-native-reader (main #618) with the GVEC reader.
+# 66739 -> 66784: pr3-cm under vmap and jit over dt and parameters, its shift-invert eigenpair, nonlinear IMEX refusal; the probed implicit step capped by the mapped-rate change at dt/2 (after merging main).
+baseline = 66784
 target = 35000
 
 [[line_budget_policy.counts]]

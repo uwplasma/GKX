@@ -485,6 +485,7 @@ owned_modules = [
   "gkx.geometry.imported_miller",
   "gkx.geometry.miller_eik",
   "gkx.geometry.vmec_eik",
+  "gkx.geometry.gvec_state",
 ]
 owner_lane = "VMEC import/remap geometry and future differentiable geometry bridge"
 status = "active"

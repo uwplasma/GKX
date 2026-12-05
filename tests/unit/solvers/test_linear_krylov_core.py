@@ -2279,6 +2279,19 @@ def test_pr3_block_thomas_branches_solve_the_block_tridiagonal_system(
         )
 
 
+def test_pr3_traced_build_refuses_a_zonal_grid_by_shape() -> None:
+    """A traced build cannot measure the model, so a grid with zonal
+    ``(ky = 0, kx > 0)`` rows is refused by shape before anything is built."""
+
+    cache, params, v0, term_cfg = _pr3_setup(Nx=4)
+    sigma = jnp.asarray(_PR3_SIGMA, dtype=v0.dtype)
+    with pytest.raises(ValueError, match="not z-local.*several ky and kx"):
+        jax.jit(lambda s: pr3.build_pr3_factors(v0, cache, params, term_cfg, s)[0])(
+            sigma
+        )
+
+
+@pytest.mark.slow
 def test_pr3_collisions_take_the_dense_blocks_and_nonlocal_grids_are_refused() -> None:
     """Collision conservation couples every Laguerre index; zonal rows sum over z.
 
@@ -2303,14 +2316,9 @@ def test_pr3_collisions_take_the_dense_blocks_and_nonlocal_grids_are_refused() -
     cache, params, v0, term_cfg = _pr3_setup(Nx=4)
     with pytest.raises(ValueError, match="not z-local.*hermite-line' or the diagonal"):
         pr3.build_pr3_factors(v0, cache, params, term_cfg, sigma)
-    # A traced build cannot measure the model, so the zonal grid is refused by
-    # shape before anything is built.
-    with pytest.raises(ValueError, match="not z-local.*several ky and kx"):
-        jax.jit(lambda s: pr3.build_pr3_factors(v0, cache, params, term_cfg, s)[0])(
-            sigma
-        )
 
 
+@pytest.mark.slow
 def test_pr3_shift_invert_certifies_the_cyclone_eigenpair() -> None:
     """Shift-invert with pr3-cm passes the outer residual gate and returns the
     eigenvalue the adaptive propagator route finds (Cyclone ITG, linked line,

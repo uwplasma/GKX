@@ -3945,16 +3945,15 @@ def test_runtime_linear_kinetic_electron_time_route_step_limits() -> None:
     implicit = run_runtime_linear(
         replace(cfg, time=replace(big, method="implicit")), **kw
     )
-    # Without dt, implicit doubles the CFL step while GMRES converges: 64x here,
-    # where auto takes pr3-cm (the diagonal stops at 16x); the first-order
-    # remainder after the map is then 0.44% / 0.51% (measured).
+    # Without dt, implicit doubles the CFL step while GMRES converges, then
+    # halves it while the mapped rate moves by more than 0.15% at dt / 2.
     auto = run_runtime_linear(
         replace(cfg, time=replace(cfg.time, method="implicit")), **kw
     )
     assert auto.implicit_dt > 10 * 1.3e-3
-    for run, rel in ((implicit, 3e-3), (auto, 6e-3)):
-        assert run.gamma == pytest.approx(time.gamma, rel=rel)
-        assert run.omega == pytest.approx(time.omega, rel=rel)
+    for run in (implicit, auto):
+        assert run.gamma == pytest.approx(time.gamma, rel=3e-3)
+        assert run.omega == pytest.approx(time.omega, rel=3e-3)
 
 
 def test_implicit_runs_sample_at_most_every_second_step() -> None:
