@@ -169,7 +169,8 @@ path = "config.py"
 # 1241 -> 1247: grid.open_wall and grid.sheath_lambda (linearised conducting sheath).
 # 1259 -> 1276: DECK_CHOICES, every enumerated deck option checked at load from one table; EndDampingReference removed.
 # 1276 -> 1282: the deck's [fit] table kept on the case (Case.fit, FIT_KEYS), read by gkx.solve and gkx run; no version constant.
-baseline_lines = 1282
+# 1282 -> 1286: LINEAR_METHODS and NONLINEAR_METHODS, the steppers each route runs, checked at load.
+baseline_lines = 1286
 target_lines = 1200
 reason = "Each deck dataclass checks its own values at construction, so the load-time checks sit beside the fields they check."
 
@@ -361,8 +362,8 @@ recursive = true
 # 72674 -> 72695: DESC reader names an unreadable path; one surface count (64) for every reader.
 # 72695 -> 72706: merge of main (#604).
 # 72704 -> 72953: merge of main (#618) with the native DESC reader tests.
-# 73082 -> 72512: GKX 1.x root names and their table, run_*_case helpers, end-damping migration, deck/file version marker, set_plot_style, shift_solve_method, vmex boundary report, --estimate; deck choices table and Case.fit added.
-baseline = 72512
+# 73082 -> 72530: GKX 1.x root names and their table, run_*_case helpers, end-damping migration, deck/file version marker, set_plot_style, shift_solve_method, vmex boundary report, --estimate; deck choices table, per-route method sets and Case.fit added.
+baseline = 72530
 target = 45000
 
 [[line_budget_policy.counts]]
@@ -459,8 +460,8 @@ recursive = true
 # 66192 -> 66253: B -> -B and NFP -> 1 through the DESC reader on a line with alpha = 0.4.
 # 66151 -> 66481: merge of main (#604) with the native DESC reader tests.
 # 66246 -> 66576: merge of main (#618) with the native DESC reader tests.
-# 66628 -> 66255: tests of those removals; deck-choices, fit-table and shipped-deck round-trip gates added.
-baseline = 66255
+# 66628 -> 66274: tests of those removals; deck-choices, route-method, fit-table and shipped-deck round-trip gates added.
+baseline = 66274
 target = 35000
 
 [[line_budget_policy.counts]]

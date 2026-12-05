@@ -1770,7 +1770,7 @@ def test_every_enumerated_deck_option_is_checked_at_load(tmp_path, option) -> No
     section, key = option
     choices, _ = gkx_config.DECK_CHOICES[option]
     deck = tmp_path / "case.toml"
-    value = next(c for c in choices if c)
+    value = "rk4" if key == "method" else next(c for c in choices if c)
     deck.write_text(f'[{section}]\n{key} = " {value.upper()} "\n')
     _, data = load_runtime_from_toml(deck)
     assert data[section][key] == value
@@ -1779,3 +1779,22 @@ def test_every_enumerated_deck_option_is_checked_at_load(tmp_path, option) -> No
         ValueError, match=rf"\[{section}\] {key} = 'bogus' is not one of"
     ):
         load_runtime_from_toml(deck)
+
+
+@pytest.mark.parametrize(
+    "deck,message",
+    [
+        ('[time]\nmethod = "rk5"\n', "is not one of"),
+        ('[time]\nmethod = "lawson-rk4"\n', "does not run on a linear deck"),
+        (
+            '[physics]\nnonlinear = true\n[time]\nmethod = "implicit"\n',
+            "on a nonlinear",
+        ),
+        ('[run]\nmethod = "rk4-pi"\n', r"\[run\] method = 'rk4-pi' does not run"),
+    ],
+)
+def test_a_method_the_route_cannot_run_fails_at_load(tmp_path, deck, message) -> None:
+    path = tmp_path / "case.toml"
+    path.write_text(deck, encoding="utf-8")
+    with pytest.raises(ValueError, match=message):
+        load_runtime_from_toml(path)

@@ -15,6 +15,8 @@ except ModuleNotFoundError:  # Python 3.10
     import tomli as tomllib  # type: ignore[import-not-found,no-redef]
 from gkx.config import (
     DECK_CHOICES,
+    LINEAR_METHODS,
+    NONLINEAR_METHODS,
     FIT_KEYS,
     RETIRED_METHODS,
     method_error,
@@ -196,6 +198,20 @@ def _normalize_choices(data: dict[str, Any]) -> None:
                 )
             values.append(value)
         table[key] = values if isinstance(raw, list) else values[0]
+    nonlinear = bool((data.get("physics") or {}).get("nonlinear", False))
+    route = NONLINEAR_METHODS if nonlinear else LINEAR_METHODS
+    for section in ("time", "run"):
+        method = (data.get(section) or {}).get("method")
+        if (
+            method is not None
+            and method not in route
+            and (section, method) != ("run", "auto")
+        ):
+            kind = "nonlinear" if nonlinear else "linear"
+            raise ValueError(
+                f"[{section}] method = {method!r} does not run on a {kind} deck; "
+                f"use one of: {', '.join(sorted(route))}"
+            )
 
 
 def resolve_runtime_path(value: str | None, *, base_dir: Path) -> str | None:
