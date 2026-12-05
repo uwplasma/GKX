@@ -111,9 +111,10 @@ Measured on one NERSC Perlmutter A100 and its AMD EPYC 7763 host:
 Wall time against the faster of ``rk4`` and ``sspx3`` at their CFL step
 (float64, warm, including the fit): on the A100 with the dense inverse,
 1.7x faster at kinetic-electron ``Nm`` 4, 1.3x at ``Nm`` 16 (16x step) and
-1.2x on the KBM deck (4x step); without it 0.2-0.6x. From ``Nm`` 48 and on
-the production lines it is slower (0.2x), and on the adiabatic, collisional
-and mirror decks the explicit step is already the limit. On the EPYC it is at
+1.2x on the KBM and collisional decks (4x step; the diagonal ``imex`` is
+faster still on the latter); without it 0.2-0.6x. From ``Nm`` 48 and on the
+production lines it is slower (0.2-0.3x), and on the adiabatic Cyclone and
+mirror decks the explicit step is already the limit (0.2-1.0x). On the EPYC it is at
 best even with ``sspx3``. So it is opt-in: ``auto`` and runs without a method
 keep ``rk4``. GX reports 3.7-4.7x on linear Cyclone for the same split
 (arXiv:2611.00675, Table 1); its streaming inverse is a z-FFT plus a
