@@ -561,6 +561,16 @@ def _add_product_parsers(sub: argparse._SubParsersAction) -> None:
     inspect_p.add_argument("target", type=str)
     inspect_p.set_defaults(func=_cmd_inspect)
 
+    doctor = sub.add_parser(
+        "doctor", help="Report the environment, devices and parallel defaults"
+    )
+    doctor.add_argument(
+        "config", nargs="?", help="Deck to show the parallel choice for"
+    )
+    doctor.set_defaults(
+        func=lambda args: __import__("gkx.doctor").doctor.main(args.config)
+    )
+
     validate = sub.add_parser("validate", help="Check that a case TOML is runnable")
     validate.add_argument("config", type=str)
     validate.set_defaults(func=_cmd_validate)
