@@ -908,18 +908,35 @@ changed (``R/L_T = 2.778 a/L_T``):
      - 17.74
 
 The linear growth rate (maximum over ``k_y = 0.1 .. 0.5``, ``(12, 32)``,
-``Nz = 144``) crosses zero at ``R/L_T = 3.3``. Fitting ``Q_i`` linearly in
-``R/L_T`` over 5-8 extrapolates to zero at 4.2 (4.4 with 10 included), so the
-nonlinear threshold is shifted by about 1 above the linear one; at
-``R/L_T = 4`` the flux is intermittent, with zonally dominated quiet spells
-covering most of the run. The fit of Dimits et al. [Dimits00]_, Eq. (1),
-``chi_i L_n / (rho_i^2 v_ti) = 15.4 (1 - 6.0 L_T / R)`` with
-``v_ti = sqrt(T_i/m_i)``, becomes
+``Nz = 144``) crosses zero at ``R/L_T = 3.3``. The fit of Dimits et al.
+[Dimits00]_, Eq. (1), ``chi_i L_n / (rho_i^2 v_ti) = 15.4 (1 - 6.0 L_T / R)``
+with ``v_ti = sqrt(T_i/m_i)``, becomes
 ``Q_i / Q_GB = 15.4 (1 - 6.0 L_T/R) (a/L_n)(a/L_T)`` in these units (derived
 here from ``Q = n chi dT/dr``): 4.07 at the deck's gradient. It was fitted to
-collisionless s-alpha runs with a shifted threshold of 6.0 and a linear one of
-4.0; the circular Miller equilibrium here has a lower linear threshold and a
-smaller shift, and at ``R/L_T`` = 8 and 10 the two differ by 18% and 4%.
+collisionless s-alpha runs with a nonlinear threshold of 6.0 and a linear one
+of 4.0. The circular Miller tube carries more flux at the same gradient; at
+``R/L_T`` = 8 and 10 it differs from the fit by 18% and 4%.
+
+On the s-alpha deck (``benchmarks/cases/cyclone_nonlinear_t400.toml`` with
+``Nx = 192``, collisionless, ``(4, 8)``, one to three seeds, runs to
+``t = 600 .. 3000``), the flux is within 13% of Eq. (1) for ``R/L_T >= 7``, and
+``(8, 16)`` equals ``(4, 8)`` at 7.0. Its linear threshold is 3.1 at ``(4, 8)``
+and 3.5 at ``(12, 32)``.
+
+The nonlinear threshold depends on how long the runs are. Below
+``R/L_T = 6`` the s-alpha flux decays over thousands of ``a/v_ti`` (at 5.5 from
+2.2 to 1.4 by ``t = 3000``, at 5.0 from 1.4 to 0.6 by ``t = 2000``, at 4.5 from
+0.8 to 0.13), the transient-then-quench behaviour Dimits et al. describe. With
+"second-half mean below 0.25 in a run to ``t = 2000``" the threshold lies
+between 4.5 and 5.0 at ``(4, 8)``; whether 5.0-5.5 quench needs runs much longer
+than 3000, and ``(8, 16)`` lowers the flux below 6 by up to three times. The
+Miller runs above go to ``t = 800`` below ``R/L_T = 7``, so their 2.5 at 5.0 and
+0.87 at 4.0 are values at that horizon, not stationary fluxes; a straight line
+through the Miller points at 5-8 vanishes at 4.2, which is a horizon-limited
+estimate of the same kind. The shift of the nonlinear threshold above the
+linear one is therefore at least 0.9 (Miller, ``t = 800``) and 1.0-1.9 (s-alpha,
+``t = 2000``) in ``R/L_T``; it reaches the 2.0 of Dimits et al. only if the
+fluxes at 5-5.5 quench in longer runs.
 
 GX on the deck with ``nu_ii = 0.01`` gives 7.21 and 7.18 and without collisions
 6.82 and 6.78 (two seeds each, ``t = 100 .. 1000``, same estimator, Perlmutter
