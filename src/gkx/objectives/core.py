@@ -463,29 +463,30 @@ def _matrix_free_dominant_linear_branch(
         # primal one, so it needs the same precision floor. These calls reach
         # solvax directly and would otherwise keep the unreachable request.
         adjoint_tol = certifiable_residual_tolerance(config.tolerance, initial.dtype)
-        if config.exponential_krylov_dim is None:
-            candidates = propagator_eigenpairs(
-                adjoint,
-                initial,
-                dt=primal.filter_dt,
-                steps=primal.filter_steps,
-                krylov_dim=adjoint_krylov_dim,
-                candidates=config.candidate_count,
-                tol=adjoint_tol,
-            )
-        else:
-            from solvax import exponential_eigenpairs  # type: ignore[attr-defined]
+        with jax.default_matmul_precision("highest"):  # as the primal solve
+            if config.exponential_krylov_dim is None:
+                candidates = propagator_eigenpairs(
+                    adjoint,
+                    initial,
+                    dt=primal.filter_dt,
+                    steps=primal.filter_steps,
+                    krylov_dim=adjoint_krylov_dim,
+                    candidates=config.candidate_count,
+                    tol=adjoint_tol,
+                )
+            else:
+                from solvax import exponential_eigenpairs  # type: ignore[attr-defined]
 
-            candidates = exponential_eigenpairs(
-                adjoint,
-                initial,
-                horizon=config.exponential_horizon,
-                inner_krylov_dim=min(config.exponential_krylov_dim, operator_size),
-                outer_krylov_dim=adjoint_krylov_dim,
-                candidates=config.candidate_count,
-                tol=adjoint_tol,
-                restarts=config.max_restarts,
-            )
+                candidates = exponential_eigenpairs(
+                    adjoint,
+                    initial,
+                    horizon=config.exponential_horizon,
+                    inner_krylov_dim=min(config.exponential_krylov_dim, operator_size),
+                    outer_krylov_dim=adjoint_krylov_dim,
+                    candidates=config.candidate_count,
+                    tol=adjoint_tol,
+                    restarts=config.max_restarts,
+                )
         converged = np.asarray(candidates.converged, dtype=bool)
         if not np.any(converged):
             raise RuntimeError(

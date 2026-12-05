@@ -516,10 +516,12 @@ def test_hermite_line_inverts_kz_hypercollisions(weight, linked) -> None:
 
     rate = jnp.asarray(params.nu_hyper_m)
     tangent = jax.jvp(solve_rate, (rate,), (jnp.ones_like(rate),))[1]
-    # The line solve is complex64 at either precision: h ~ eps32^(1/3) balances
-    # truncation against rounding (h = 1e-3 left 1.4e-3 of rounding in float32).
-    finite_difference = (solve_rate(rate + 3e-3) - solve_rate(rate - 3e-3)) / 6e-3
-    np.testing.assert_allclose(tangent, finite_difference, rtol=5e-3, atol=2e-4)
+    # The line solve is complex64 at either precision, so h = 1e-2 (h = 1e-3 left
+    # 1.4e-3 of rounding); in a float32 process the difference still carries
+    # ~4e-4 of rounding on an A100 (0.15 to 0.55 peak), hence its atol.
+    finite_difference = (solve_rate(rate + 1e-2) - solve_rate(rate - 1e-2)) / 2e-2
+    atol = by_precision(2e-4, 1e-3)
+    np.testing.assert_allclose(tangent, finite_difference, rtol=5e-3, atol=atol)
 
 
 def test_shifted_hermite_preconditioner_handles_a_zero_shift() -> None:
