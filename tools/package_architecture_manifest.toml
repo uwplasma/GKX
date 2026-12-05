@@ -424,8 +424,8 @@ recursive = true
 # 65576 -> 65610: merge of main (#606) with the implicit step-limit and GMRES-start tests.
 # 65610 -> 65661: implicit start on neutral modes and across its switch; nonlinear IMEX shares that start.
 # 65661 -> 65656: re-measured after merging main (#611) and the review fixes.
-# 65807 -> 66003: implicit "auto" choice and its edge cases, sweep/batched equality of the line solve, IMEX preconditioner routing (merge of main).
-baseline = 66003
+# 65807 -> 66035: implicit "auto" choice and its edge cases, sweep/batched equality of the line solve (Nm = 2 included), rows outside the chain cover, IMEX preconditioner routing (merge of main).
+baseline = 66035
 target = 35000
 
 [[line_budget_policy.counts]]

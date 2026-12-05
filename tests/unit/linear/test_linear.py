@@ -1653,28 +1653,33 @@ def test_implicit_preconditioner_auto_picks_by_streaming_vs_drift_spread(
         assert float(jnp.max(jnp.abs(herm - diag))) > 1e3 * float(scale)
 
 
-@pytest.mark.parametrize("boundary", ["periodic", "linked"])
+@pytest.mark.parametrize(
+    ("boundary", "nm"), [("periodic", 6), ("linked", 6), ("linked", 2)]
+)
 def test_hermite_line_batched_solve_matches_thomas_sweep(
-    cyclone_world, monkeypatch, boundary
+    cyclone_world, monkeypatch, boundary, nm
 ):
     """The accelerator branch (``lax.linalg.tridiagonal_solve``) and the CPU
     branch (SOLVAX's sequential sweeps on factors built once) agree to rounding
-    on periodic and linked lines, ky = 0 row included."""
+    on periodic and linked lines, ky = 0 row included; below three Hermite
+    moments (cuSPARSE ``gtsv2`` needs three) every backend takes the sweep.
+    Forcing a branch here compares algorithms: on a CPU runner the "accelerator"
+    branch is LAPACK ``gtsv``, on a GPU runner cuSPARSE ``gtsv2``."""
 
     _cfg, grid, geom = cyclone_world(
         Nx=4, Ny=6, Nz=8, Lx=6.28, Ly=6.28, boundary=boundary
     )
     params = LinearParams(vth=30.0, nu=0.05, kpar_scale=float(geom.gradpar()))
     dtype = jnp.complex128 if _x64_enabled() else jnp.complex64
-    G0 = jnp.zeros((1, 2, 6, grid.ky.size, grid.kx.size, grid.z.size), dtype=dtype)
-    cache = build_linear_cache(grid, geom, params, 2, 6)
+    G0 = jnp.zeros((1, 2, nm, grid.ky.size, grid.kx.size, grid.z.size), dtype=dtype)
+    cache = build_linear_cache(grid, geom, params, 2, nm)
     x = jax.random.normal(jax.random.PRNGKey(1), (G0.size,)).astype(dtype)
 
     def line(on_cpu):  # take one branch of jax.lax.platform_dependent on any backend
         monkeypatch.setattr(
             jax.lax,
             "platform_dependent",
-            lambda *a, cpu, default: (cpu if on_cpu else default)(*a),
+            lambda *a, cpu, default, **kw: (cpu if on_cpu else default)(*a),
         )
         return _build_implicit_operator(
             G0, cache, params, 0.3, LinearTerms(), "hermite-line"
@@ -1685,7 +1690,32 @@ def test_hermite_line_batched_solve_matches_thomas_sweep(
     np.testing.assert_allclose(
         np.asarray(parallel), np.asarray(sweep), rtol=0, atol=scale
     )
-    assert float(jnp.max(jnp.abs(parallel - sweep))) > 0.0  # a different evaluation
+    differ = float(jnp.max(jnp.abs(parallel - sweep))) > 0.0  # another evaluation
+    assert differ == (nm >= 3)
+
+
+def test_hermite_line_passes_rows_no_chain_covers(cyclone_line):
+    """On the linked line, (kx, ky) rows outside every chain (ky rows 3 and 4 of
+    Ny = 8 here) pass through the Hermite line unchanged, so GMRES converges on
+    a right-hand side that has components there; returning zero on them
+    stalled it at a relative residual of 0.62 after 200 iterations."""
+
+    G0, cache, params = cyclone_line.make()
+    _G, shape, size, _dt, prec, matvec, _ = _build_implicit_operator(
+        G0, cache, params, 0.1, LinearTerms(), "hermite-line"
+    )
+    x = cyclone_line.x(G0)
+    covered = np.unique(np.concatenate([np.ravel(i) for i in cache.linked_indices]))
+    rows = np.setdiff1d(np.arange(shape[3]), covered)  # Nx = 1: flat row = ky row
+    assert rows.size
+    y, xs = prec(x).reshape(shape), x.reshape(shape)
+    np.testing.assert_array_equal(np.asarray(y[..., rows, :, :]), xs[..., rows, :, :])
+    sol = _implicit_gmres_solution(
+        xs, size=size, matvec=matvec, precond_op=prec, implicit_tol=1e-6,
+        implicit_maxiter=200, implicit_iters=0, implicit_relax=0.5,
+        implicit_restart=20, guess=False,
+    )  # fmt: skip
+    assert bool(sol.converged)
 
 
 def test_implicit_auto_solve_jvp_and_vmap_over_the_choice(cyclone_line):

@@ -175,11 +175,13 @@ def test_nonlinear_imex_state_gradient_matches_finite_difference(
 
 
 @pytest.mark.parametrize(
-    ("name", "used"), [(None, "diag"), ("auto", "diag"), ("pas", "pas")]
+    ("name", "used"),
+    [(None, "diag"), ("auto", "diag"), (" Auto ", "diag"), ("pas", "pas")],
 )
 def test_nonlinear_imex_unset_and_auto_preconditioner_are_diagonal(name, used) -> None:
-    """Nonlinear IMEX keeps the diagonal for unset and ``auto`` (the Hermite line
-    measured slower there); a named preconditioner passes through."""
+    """Nonlinear IMEX keeps the diagonal for unset and ``auto`` in any case and
+    padding, as the linear resolver reads it (the Hermite line measured slower
+    there); a named preconditioner passes through."""
 
     seen = []
 

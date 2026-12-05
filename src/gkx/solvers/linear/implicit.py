@@ -468,6 +468,11 @@ def _hermite_line_solver(
         dropped = jnp.max(jnp.abs(c - jnp.mean(c, axis=-1, keepdims=True)))
         wins = wins | (stream * jnp.max(jnp.abs(kz_link)) > dropped)
 
+    # Identity on (kx, ky) rows no chain covers; a sum, not a scatter onto x,
+    # keeps the apply transposable.
+    covered = jnp.concatenate([jnp.ravel(i) for i in cache.linked_indices])
+    uncovered = jnp.ones(nx * ny, bool).at[covered].set(False)
+
     def apply(x: jnp.ndarray) -> jnp.ndarray:
         x_flat = flat(x)
         y_flat = jnp.zeros_like(x_flat)
@@ -478,6 +483,7 @@ def _hermite_line_solver(
             y_link = jnp.fft.ifft(jnp.moveaxis(solve(x_hat), -1, 2), axis=-1)
             y_link = y_link.astype(x.dtype).reshape(ns, nl, nm, n_chains * n_links, nz)
             y_flat = _scatter_unique_linked_modes(y_flat, idx, y_link)
+        y_flat = y_flat + jnp.where(uncovered[:, None], x_flat, 0.0)
         return jnp.swapaxes(y_flat.reshape(ns, nl, nm, nx, ny, nz), -3, -2)
 
     return apply, wins
