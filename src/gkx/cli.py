@@ -701,9 +701,6 @@ def main() -> int:
 
         return plot_saved_output_command(argv, plot_saved_output=plot_saved_output)
 
-    if argv[0].endswith((".toml", ".nc")) and not Path(argv[0]).exists():
-        print(f"gkx: no such file: {argv[0]}", file=sys.stderr)
-        return 2
     if argv[0] == "run" and argv[1:2] and argv[1].endswith(".toml"):
         argv = ["run", "--config", *argv[1:]]  # gkx run case.toml
     try:

@@ -1102,16 +1102,6 @@ def test_cli_validate_reports_a_missing_file_rather_than_raising(
     assert "not runnable" in capsys.readouterr().err
 
 
-@pytest.mark.parametrize("name", ["examples/absent.toml", "wout_absent.nc"])
-def test_cli_names_a_missing_input_file(name, tmp_path, capsys, monkeypatch) -> None:
-    """A deck that is not on disk is reported as such, not as an unknown command."""
-
-    monkeypatch.chdir(tmp_path)
-    monkeypatch.setattr(sys, "argv", ["gkx", name])
-    assert main() == 2
-    assert capsys.readouterr().err == f"gkx: no such file: {name}\n"
-
-
 def test_cli_reports_an_input_mistake_in_one_line(capsys, monkeypatch) -> None:
     """A misspelt solver stops the run with the valid names and no traceback."""
 
