@@ -1707,6 +1707,15 @@ def test_module_search_root_handles_paths_and_missing_modules(
     assert transport_config._module_search_root("missing_path_backend") is None
     assert transport_config._module_search_root("no_path_backend") is None
     assert transport_config._module_search_root("gkx_missing_backend_for_test") is None
+    # vmex and booz_xform_jax set jax_enable_x64 on import; finding them must not
+    # leave a float32 process in float64 (it did, for every later test).
+    (tmp_path / "x64_flipping_backend.py").write_text(
+        "import jax\njax.config.update('jax_enable_x64', not jax.config.jax_enable_x64)\n"
+    )
+    monkeypatch.syspath_prepend(str(tmp_path))
+    before = jax.config.read("jax_enable_x64")
+    assert transport_config._module_search_root("x64_flipping_backend") is not None
+    assert jax.config.read("jax_enable_x64") == before
 
 
 @pytest.mark.parametrize(

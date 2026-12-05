@@ -2422,8 +2422,8 @@ def test_linked_sheared_integrator_has_exact_zero_shear_trajectory_identity(
         compressed_real_fft=False,
     )
 
-    # Same arithmetic on two routes; float32 on a GPU fuses them differently, so
-    # there the identity holds to a few ulp of the 0.2 peak, not bitwise.
+    # Same arithmetic on two routes, but a GPU fuses them differently: in float32
+    # the identity holds to about 20 ulp of the 0.2 peak (2.7e-7 on an A100).
     atol = by_precision(2.0e-7, 1.0e-6)
     np.testing.assert_allclose(sheared_state, reference_state, atol=atol)
     np.testing.assert_allclose(sheared_fields.phi, reference_fields.phi, atol=atol)
