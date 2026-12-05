@@ -605,7 +605,8 @@ def _owns_host(cpus: Sequence[int]) -> bool:
 
 
 _CLAIMED: list[int] = []  # lock descriptors, held until the process exits
-_HINTED: list[int] = []
+_HINTED: list[None] = []
+_HINT = "gkx: CPU mask kept ({} CPUs); opt in: run --cpu-threads 8, scan --workers N"
 
 
 def _claim(domains: Sequence[Sequence[int]]) -> bool:
@@ -659,8 +660,7 @@ def limit_cpu_threads(
             domains = []
         if not domains:  # someone else's mask or cores: keep it, say how to opt in
             if not _HINTED:
-                _HINTED.append(len(cpus))
-                print(f"gkx: CPU mask kept ({len(cpus)} CPUs); opt in: --cpu-threads 8")
+                _HINTED.append(print(_HINT.format(len(cpus))))
             return None
     keep = [c for d in domains for c in d]
     keep = keep[: max(1, int(count))] if count else keep

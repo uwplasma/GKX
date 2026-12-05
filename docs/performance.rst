@@ -138,17 +138,33 @@ node under ``srun --cpu-bind=none``):
   When none is free, the process is left as it started.
 * A mask someone set is kept: a login node's (some CPUs are held back), a
   shared Slurm allocation, ``taskset``, and any ``srun`` binding, including
-  the default one on NERSC Perlmutter. GKX then prints one line,
-  ``gkx: CPU mask kept (N CPUs); opt in: --cpu-threads 8``.
+  the default one on NERSC Perlmutter. GKX then prints one line saying how to
+  opt in: ``--cpu-threads 8`` for ``gkx run``, ``--workers N`` for ``gkx scan``.
 * ``--cpu-threads N`` overrides the placement within the current mask, largest
   cache domain first; ``--cpu-threads 0`` keeps every CPU. From Python,
   ``gkx.parallel.limit_cpu_threads`` does the same before the first JAX
   computation.
 
 End to end, from process start to exit with import, geometry and compilation,
-``gkx run`` of the linear deck below took 22.5 s with these defaults against
-44.6 s with one pool on all 128 hardware threads, and ``gkx scan`` of eight
-``k_y`` 35 to 38 s against 309 to 312 s.
+on one exclusive Perlmutter GPU node's EPYC 7763 (``JAX_PLATFORMS=cpu``):
+
+.. list-table::
+   :header-rows: 1
+
+   * - Command
+     - ``srun`` (binds; mask kept)
+     - opted in under ``srun``
+     - ``srun --cpu-bind=none`` (placed)
+   * - ``gkx run``, linear deck below, one ``k_y``
+     - 49.0 s, 44.8 s
+     - 19.7 s, 19.6 s (``--cpu-threads 8``)
+     - 20.3 s, 20.0 s
+   * - ``gkx scan``, eight ``k_y``
+     - 320.8 s
+     - 36.7 s (``--workers 8``)
+     - 40.7 s
+
+So on a cluster whose ``srun`` binds by default, the placement is opt-in.
 
 Outside the CLI, start a process with ``taskset -c 0-7`` (or ``srun
 --cpu-bind``) to the same effect; the mask must be in place before JAX starts.

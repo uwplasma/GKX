@@ -1636,7 +1636,7 @@ def test_cpu_shares_and_pinning_keep_cache_domains_and_cores(
     # is left alone; an explicit count still applies, largest domain first.
     mask.difference_update(range(6))
     assert limit() is None and len(masks) == 5
-    assert "opt in: --cpu-threads 8" in capsys.readouterr().out  # said once
+    assert "opt in: run --cpu-threads 8" in capsys.readouterr().out  # said once
     mask.update(range(6))
     monkeypatch.setenv("SLURM_CPU_BIND_TYPE", "mask_cpu:")  # a Slurm binding is kept
     assert limit() is None and len(masks) == 5 and capsys.readouterr().out == ""
@@ -1724,7 +1724,7 @@ def test_cpu_placement_with_real_affinity_and_locks(tmp_path) -> None:
     kept, mask, full, hint = result(narrow)
     assert kept is None and mask == full[:1] and "--cpu-threads" in hint
     kept, mask, full, _ = result(zero)
-    assert kept == mask == full
+    assert sorted(kept) == mask == full  # in cache-domain order
     first = start("auto")
     k1, m1, full, _ = result(first)
     second = start("auto")
@@ -1732,7 +1732,7 @@ def test_cpu_placement_with_real_affinity_and_locks(tmp_path) -> None:
     for proc in (narrow, zero, first, second):
         proc.communicate("")
     assert not set(k1 or []) & set(k2 or [])  # disjoint, or left alone
-    assert (k1 is None) or m1 == k1
+    assert k1 is None or m1 == sorted(k1)
     before = os.sched_getaffinity(0)
     cli._place_cpu_threads(argparse.Namespace(cpu_threads=None), linear=True)
     assert os.sched_getaffinity(0) == before
