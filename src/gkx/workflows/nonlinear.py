@@ -325,7 +325,7 @@ def _prepare_context(
     status("building spectral grid")
     grid = build_spectral_grid(apply_geometry_grid_defaults(geom, cfg.grid))
     status("building runtime nonlinear parameters")
-    params = build_runtime_linear_params(cfg, Nm=Nm, geom=geom)
+    params = build_runtime_linear_params(cfg, Nm=Nm, geom=geom, nonlinear=True)
     if (zonal := zonal_flow_modes(cfg.physics.zonal_flow, grid)) is not None:
         params = replace(params, zonal_flow=zonal)
     if getattr(params, "mu_vperp_max", None) is not None:

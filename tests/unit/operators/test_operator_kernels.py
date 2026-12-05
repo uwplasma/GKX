@@ -3346,6 +3346,10 @@ def test_compact_mode_cache_slices_the_open_rhs() -> None:
 
 
 def test_open_refuses_what_needs_a_periodic_or_linked_z() -> None:
+    import dataclasses
+
+    import gkx
+    from gkx.config import open_line_errors
     from gkx.workflows.runtime.startup import build_runtime_linear_params
 
     with pytest.raises(ValueError, match="unknown"):
@@ -3380,13 +3384,32 @@ def test_open_refuses_what_needs_a_periodic_or_linked_z() -> None:
         RuntimeConfig(
             grid=GridConfig(boundary="open"), time=TimeConfig(method="imex")
         ).validate()
-    # Boltzmann electrons carry no sheath current: nonlinear open runs need kinetic ones.
-    nonlinear = RuntimeConfig(
-        grid=GridConfig(boundary="open"), physics=RuntimePhysicsConfig(nonlinear=True)
+    # Every route refuses what an open line cannot run, gkx.solve included (it does
+    # not call validate); a Boltzmann species carries no sheath current, so nonlinear
+    # open runs need every species kinetic, while linear work on such a deck runs.
+    examples = Path(__file__).resolve().parents[3] / "examples/18_open_mirror"
+    deck = gkx.load(examples / "absorbing.toml")
+    nonlinear = replace(deck.physics, linear=False, nonlinear=True)
+    for change, match in (
+        (dict(time=replace(deck.time, method="imex")), "explicit and serial"),
+        (dict(physics=replace(deck.physics, electromagnetic=True)), "electrostatic"),
+        (dict(parallel=RuntimeParallelConfig(strategy="shard_map")), "serial"),
+        (dict(physics=nonlinear), "Boltzmann species"),
+        (dict(physics=replace(nonlinear, adiabatic_ions=True)), "Boltzmann species"),
+    ):
+        case = dataclasses.replace(deck, **change)  # .replace() would validate
+        for refuse in (case.validate, lambda: gkx.solve(case, show_progress=False)):
+            with pytest.raises(ValueError, match=match):
+                refuse()
+    case = dataclasses.replace(deck, physics=nonlinear)
+    assert build_runtime_linear_params(case).sheath_lambda is None  # linear work runs
+    kinetic = gkx.load(examples / "sheath.toml")
+    assert not open_line_errors(
+        dataclasses.replace(
+            kinetic, physics=replace(kinetic.physics, linear=False, nonlinear=True)
+        ),
+        nonlinear=True,
     )
-    for refuse in (nonlinear.validate, lambda: build_runtime_linear_params(nonlinear)):
-        with pytest.raises(ValueError, match="kinetic electrons with open_wall"):
-            refuse()
     with pytest.raises(NotImplementedError, match="unsharded in Hermite"):
         open_stream(G0, cache, None, None, None, window=object())
     assert (

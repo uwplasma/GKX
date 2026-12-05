@@ -23,8 +23,9 @@ JAX execution model
 Implicit time steps and shift-invert inner solves use ``solvax.gmres``
 (right-preconditioned FGMRES); nonlinear IMEX reverse mode wraps it in
 ``solvax.linear_solve``, whose implicit-function VJP solves the transposed
-system instead of differentiating the iterations. The Hermite line solve uses
-``solvax.tridiagonal_solve``. ``solvax.chunked_jacfwd`` bounds memory for
+system instead of differentiating the iterations. On CPU the Hermite line
+solve factors its lines once with ``solvax.tridiagonal_factor``.
+``solvax.chunked_jacfwd`` bounds memory for
 geometry Jacobians; chunking changes batching, not the columns. Generic
 algebra lives in SOLVAX (the floor is declared once, in ``pyproject.toml``);
 state layout, linked-boundary assembly, preconditioner coefficients, branch
@@ -291,8 +292,9 @@ load-independent measurement (:ref:`q28-defaults`):
 - Step: a deck that sets ``[time] dt`` keeps ``rk2`` at that step; a deck
   without ``dt`` gets ``rk4`` with the CFL controller. Fixed-step linear paths
   warn when ``dt`` exceeds the CFL estimate and refuse a step over 1.5 times
-  it; ``implicit`` (backward Euler) has no step limit, its error is first
-  order in ``dt``, and without ``dt`` it takes the CFL step.
+  it. ``implicit`` (backward Euler) has no step limit; without ``dt`` it takes
+  the largest step at which GMRES converges (:doc:`solvers`), and its fitted
+  rate is mapped back to the eigenvalue of :math:`L` (below).
 - Resolution: ``(Nl, Nm) = (12, 24)`` linear, ``(4, 8)`` nonlinear, a
   starting point and not a convergence statement.
 - Nonlinear horizon: diagnosed runs stop at saturation, with ``t_max`` as
@@ -301,6 +303,58 @@ load-independent measurement (:ref:`q28-defaults`):
   enabled as terms with per-species ``nu = 0``; the persistent compilation
   cache on, so a second run skips compilation; the CPU FFT thread pool stays
   on (single-threaded measured 8--10% slower).
+
+Backward Euler multiplies an eigenmode of :math:`L` (eigenvalue
+:math:`\lambda = \gamma - i\omega`) by :math:`z = 1/(1 - \Delta t\,\lambda)`
+per step, and a time fit returns :math:`\lambda_\mathrm{fit}` with
+:math:`z = e^{\Delta t\,\lambda_\mathrm{fit}}`. An ``implicit`` run therefore
+reports
+
+.. math::
+
+   \lambda = \frac{1 - e^{-\Delta t\,\lambda_\mathrm{fit}}}{\Delta t},
+
+exact for each eigenmode (derived here), and only for one: on a fit that has
+not settled to one mode the map can move the rate further from the eigenvalue
+than the raw fit (Cyclone at :math:`k_y = 0.05`, 1.2 e-folds over the run:
++3.6% against +0.1%), so such a run warns. Its derivative
+:math:`e^{-\Delta t\,\lambda_\mathrm{fit}}` carries the fit's standard errors
+over to first order (the fit regresses log amplitude and phase separately, so
+their errors are uncorrelated), and the fit itself stays in the outputs
+(:doc:`outputs`). The fit knows the phase per sample only modulo :math:`2\pi`.
+Where :math:`\mathrm{Re}(1 - \Delta t\,\lambda) > 0` (every damped mode, and
+growth with :math:`\Delta t\,\gamma < 1`) a step advances the phase by less than
+:math:`\pi/2`, so with :math:`s` steps per sample the branch is unique when the
+fitted advance is at most :math:`\pi(2 - s/2)`: always for :math:`s \le 2` (at
+:math:`s = 1` the map has period :math:`2\pi/\Delta t` in :math:`\omega` and needs
+no branch), up to :math:`\pi/2` at :math:`s = 3`, never for :math:`s \ge 4`. A fit
+outside that is refused, as is one whose exponential overflows. The runtime
+samples an implicit run at least every second step (``t_max`` rounded up to
+whole samples), so its fits never meet that refusal. ``imex``/``imex2`` are not backward Euler on
+:math:`L` (only the diagonal damping is implicit, the rest explicit at the CFL
+step) and their split operators do not commute, so no per-mode map exists; their
+fit is reported as measured, as are the explicit and nonlinear IMEX methods'.
+Backward Euler also ranks
+modes by :math:`\ln|z|/\Delta t = \gamma + \Delta t\,(\gamma^2 - \omega^2)/2
++ O(\Delta t^2)`: a less oscillatory mode whose growth rate is within that shift
+of the leading one can lead the trajectory instead, and the map then returns
+that mode's eigenvalue exactly. A growing mode still grows in the trace only
+while :math:`|1 - \Delta t\,\lambda| < 1`, i.e. :math:`\Delta t < 2\gamma/|\lambda|^2`
+(2.3 for Cyclone at :math:`k_y = 0.3`).
+
+A time-centred step (stella's :math:`u_t = 0`, Barnes, Parra & Landreman, J.
+Comput. Phys. 391, 365 (2019), Sec. 5.3, Eqs. 41--43; GS2's ``fexpr = 0.5``) is
+second order, with :math:`z = (1 + \Delta t\lambda/2)/(1 - \Delta t\lambda/2)`:
+its uncorrected Cyclone rate is 0.2% low at 40 times the explicit step, where
+backward Euler is 12% low. With the map, backward Euler is exact per mode at no
+extra operator application, while the centred step keeps :math:`|z| = 1` on the
+stiff streaming modes that backward Euler damps by :math:`1/|1 - \Delta
+t\,\lambda|`. Backward Euler stays the scheme here, but the question is open:
+the :math:`\theta`-scheme has the exact map
+:math:`\lambda = (z - 1)/(\Delta t\,(1 - \theta + \theta z))` at the same cost, and
+slightly off-centre (:math:`\theta = 0.51`) it damps the stiff streaming modes
+over a fit window while shrinking the :math:`O(\Delta t)` ranking shift above by
+about two orders.
 
 .. _q28-defaults:
 
@@ -765,42 +819,47 @@ modes, no Boltzmann-electron sheath current.
 energy and free-energy flux through each wall (a function of the state, not yet a
 run output).
 
-Boltzmann electrons on an open line. Parallel force balance fixes the
-electron density only up to one constant per field line,
+Boltzmann species on an open line. Parallel force balance fixes a Boltzmann
+density only up to one constant per field line,
 :math:`\delta n_e/n_0 = e(\phi - C)/T_e`. On a closed surface :math:`C` is the
-flux-surface average. On an open line it is set by the electrons of that line
-(derived here; the conducting-sheath closure of [Shi17t]_ eqs. E.29-E.33 with
-Boltzmann electrons): the sheath electron flux
+flux-surface average. On an open line it is set by the electrons of that line.
+Linearised (derived here; the sheath closure of the electron continuity
+equation in [Shi17t]_ eqs. E.29-E.33): the sheath electron flux
 :math:`\Gamma_e\propto n\,e^{-e\phi_{sh}/T_e}` at a grounded wall changes by
 :math:`-\Gamma_0 eC/T_e`, so :math:`\epsilon = \langle\phi\rangle - C`, the
 electron content of the line, obeys
-:math:`d\epsilon/dt = \omega_t(\langle\phi\rangle - \epsilon)`,
-:math:`\omega_t = 2c_s/L`, :math:`\langle\cdot\rangle` the :math:`dl/B`
-average along the line. That is one more variable per :math:`(k_x, k_y)`; the
-field solve has two algebraic limits and neither holds nonlinearly. :math:`C = 0`
-(:math:`\omega\ll\omega_t`, what GKX applies) lets the electrons short out the
-zonal flow, the response with which streamers "grow indefinitely" [HBDCS93]_.
-:math:`C = \langle\phi\rangle` (:math:`\omega\gg\omega_t`) keeps the zonal
-flow but drops the sheath current that ties a line to the walls, whose damping
-of a flute is :math:`(2c_s/L)/(k_\perp\rho_s)^2` ([AUK12]_ eq. 3), largest at the
-box scale. Nonlinear runs with Boltzmann electrons on an open line are therefore
-refused; kinetic electrons with ``open_wall = "sheath"`` carry the sheath current
-themselves.
+:math:`d\epsilon/dt = \omega_t(\langle\phi\rangle - \epsilon)` with
+:math:`\omega_t = 2c_s/L`, :math:`L = B_{wall}\int dl/B` and
+:math:`\langle\cdot\rangle` the :math:`dl/B` average along the line. This drops
+the perturbation of the ion flux to the wall (ions too slow to carry current, as
+above [Shi17t]_ eq. E.32) and the :math:`E\times B` advection of the line content
+between modes. It is one more variable per :math:`(k_x, k_y)`, and the algebraic
+field solve has only its two limits, neither of which holds nonlinearly.
+:math:`C = 0` (:math:`\omega\ll\omega_t`, what GKX applies) lets the electrons
+short out the zonal flow, the response with which streamer-like structures "form
+and grow indefinitely" [HBDCS93]_. :math:`C = \langle\phi\rangle`
+(:math:`\omega\gg\omega_t`) keeps the zonal flow but drops the sheath current
+that ties a line to its walls, which damps a flute at
+:math:`(2c_s/L)/(k_y\rho_s)^2` ([AUK12]_ eq. 3), most at the box scale. The same
+holds for Boltzmann ions. Nonlinear runs on an open line therefore refuse a
+Boltzmann species, on every route; kinetic electrons with
+``open_wall = "sheath"`` carry the sheath current themselves.
 Measured on the ITG mirror cell of ``examples/15_mirror/case_nonlinear.toml``
 ended at walls beyond the throats (:math:`z = \pm 1.25\pi`, 32x32x24,
 :math:`(4, 8)`; heat flux in gyro-Bohm units). With Boltzmann electrons and
 :math:`C = 0` the flux reaches 2600-5900 over :math:`t = 240`-400, carried by the
 lowest :math:`k_y`, and 90-480 in a box twice as wide. With
-:math:`C = \langle\phi\rangle` (a prototype, not kept) it is 86-94 with 95% of
-:math:`\phi` in one :math:`k_\parallel = 0` flute at the lowest :math:`k_y`, while
-another seed stays at 4-10 for 200 time units first. Kinetic electrons
+:math:`C = \langle\phi\rangle` imposed in the field solve it is 86-94 with 95%
+of :math:`\phi` in one :math:`k_\parallel = 0` flute at the lowest :math:`k_y`,
+while another seed stays at 4-10 for 100 time units first. Kinetic electrons
 (:math:`m_i/m_e = 25`) between absorbing walls let that flute grow from
-:math:`t\approx 110`. With sheath walls the flux holds at 1.2-2.5 over
-:math:`t = 124`-210 (two seeds), but the same flute then grows at about 0.024
+:math:`t\approx 110`. With sheath walls the flux holds at 1.1-2.5 over
+:math:`t = 120`-216 (two seeds), but the same flute then grows at about 0.024
 :math:`v_{ti}/a` and the flux passes 1000 by :math:`t = 376`; at :math:`N_m = 12`
-the plateau is 0.2-0.5. The flute is the interchange of a simple mirror: the
-sheath delays it and does not hold it at this resolution and mass ratio, so no
-nonlinear open-line deck is shipped.
+the plateau is 0.2-0.5. Here :math:`\omega_t = 0.16` and the sheath damping of
+the :math:`k_y\rho_i = 0.2` flute is 4.0 :math:`v_{ti}/a`: the sheath delays the
+interchange of this simple mirror and does not hold it at this resolution and
+mass ratio, so no nonlinear open-line deck is shipped.
 
 Absorbing walls at low :math:`k_\perp`. With any number of kinetic species and
 the electrostatic field solve, quasineutrality makes
@@ -855,12 +914,37 @@ also when a linear run keeps only a subset of ``ky`` rows.
 Linear solver options
 ---------------------
 
-- Batched ``ky`` scans: ``ky_batch>1`` integrates several ``ky`` at once;
-  ``fixed_batch_shape=True`` pads the last batch to avoid recompiling.
-- Implicit preconditioners (``implicit_preconditioner``): ``"auto"``/
+- Combined ``ky`` scans: ``gkx.runtime.run_runtime_scan(..., batch_ky=True)``
+  (CLI ``--batch-ky``, or ``[parallel] strategy = "combined_ky"``) integrates
+  every ``ky`` of a time-integration scan as one state in one compiled pass.
+- Implicit preconditioners (``implicit_preconditioner``): ``"auto"``,
   ``"diag"``/``"physics"``/``"block"``, ``"damping"``, ``"pas"``,
   ``"pas-coarse"``, ``"hermite-line"``, ``"hermite-line-coarse"``,
-  ``"identity"``.
+  ``"identity"``. The diagonal inverts collisions and the *z*-local drift;
+  ``"hermite-line"`` inverts streaming exactly but the rest of the diagonal
+  (drift, collisions) only through its mean along the line, the whole chain on
+  a linked boundary. ``"auto"`` is a heuristic: it takes the line when
+  :math:`\max v_{th} |k_\parallel| \lambda_{N_m} > \max |D - \langle D \rangle|`,
+  with :math:`D` the diagonal, :math:`\langle D\rangle` the mean the line uses
+  and :math:`\lambda_{N_m}` the largest root of the Hermite polynomial
+  :math:`He_{N_m}` (the spectral radius of the streaming ladder; 12.7 at
+  :math:`N_m` = 48), and the diagonal otherwise. Both sides scale with ``dt``,
+  so the choice does not depend on it, although the faster preconditioner can:
+  on the stellarator deck at production resolution the diagonal is 4% faster
+  on an A100 and 1.2-1.3x faster on CPU at dt 0.05, the line 4-5x faster at dt
+  0.5. Kinetic electrons and the mirror cell get the line, ion-scale tokamak
+  runs on a sheared ballooning line the diagonal, where the averaged drift
+  stalls the line at large ``dt``. The maximum over species decides, so with
+  kinetic electrons the ions take the line too; giving each species its own
+  choice measured no faster. Nonlinear IMEX takes the diagonal for unset and
+  ``"auto"``: on the kinetic-electron deck the line needed 2.5x the GMRES
+  iterations at dt 0.001 and did not converge at dt 0.002, where the diagonal
+  did. On CPU the line's Hermite systems are factored once per build and
+  applied by sequential sweeps (1.2-1.8x faster than an unfactored sweep); on
+  GPU one batched ``lax.linalg.tridiagonal_solve`` (cuSPARSE ``gtsv2``)
+  replaces the sweep's :math:`2 N_m` sequential kernels: 26-91 µs for 1.5k-6k
+  lines of :math:`N_m` = 32-128 on an A100, where a whole sequential apply
+  took 300-1750 µs.
 - Shift-invert preconditioners (``KrylovConfig.shift_preconditioner``):
   ``"damping"``; ``"hermite-line"`` (FFT in :math:`z` plus a tridiagonal
   Hermite solve of the diagonal-plus-streaming symbol, :math:`O(n)`);
