@@ -1021,6 +1021,30 @@ def test_generate_runtime_miller_eik_reuses_existing_output(
     mock_gen.assert_not_called()
 
 
+def test_concurrent_miller_eik_writers_leave_one_readable_file(tmp_path: Path) -> None:
+    """Scan workers regenerate one eik file: threads share a lock, processes an atomic rename."""
+    from concurrent.futures import ThreadPoolExecutor
+    from functools import partial
+
+    from gkx.geometry.flux_tube import load_imported_geometry_netcdf
+    from gkx.parallel import independent_map
+
+    out = tmp_path / "shared.eiknc.nc"
+    cfg = _miller_runtime_cfg(tmp_path)
+    write = partial(generate_runtime_miller_eik, output_path=out, force=True)
+    reference = load_imported_geometry_netcdf(write(cfg)).bmag_profile
+    with ThreadPoolExecutor(4) as pool:
+        assert set(pool.map(write, [cfg] * 8)) == {out.resolve()}
+    assert (
+        independent_map(write, [cfg] * 2, workers=2, executor="process")
+        == [out.resolve()] * 2
+    )
+    np.testing.assert_array_equal(
+        load_imported_geometry_netcdf(out).bmag_profile, reference
+    )
+    assert [p.name for p in tmp_path.iterdir()] == [out.name]
+
+
 # ---- from test_vmec_eik.py ----
 
 
@@ -1194,6 +1218,33 @@ def test_generate_runtime_vmec_eik_default_cache_policy(
     if cache_state == "missing":
         _, kwargs = mock_gen.call_args
         assert Path(kwargs["output_path"]) == expected_out
+
+
+def test_vmec_geometry_netcdf_access_from_threads(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """HDF5 is not thread-safe: thread scan workers on a VMEC deck share NETCDF_LOCK."""
+    from concurrent.futures import ThreadPoolExecutor
+
+    from gkx.workflows.runtime.wout import _wout_nfp, is_wout_file
+
+    def write(*, output_path, request):  # stands in for the eik writer
+        _write_minimal_eik_cache(Path(output_path))
+        return Path(output_path)
+
+    cfg = _vmec_runtime_cfg(tmp_path, geometry_file=None)
+    cached = tmp_path / "cached.eik.nc"
+    _write_minimal_eik_cache(cached)
+    _patch_default_vmec_cache(monkeypatch, cached, backend=True, mock_gen=write)
+
+    def worker(k: int) -> bool:
+        out = tmp_path / f"own{k % 8}.eik.nc"
+        assert generate_runtime_vmec_eik(cfg) == cached.resolve()  # cache read
+        assert generate_runtime_vmec_eik(cfg, output_path=out, force=True) == out
+        return is_wout_file(out) or _wout_nfp(out) is not None
+
+    with ThreadPoolExecutor(8) as pool:
+        assert not any(pool.map(worker, range(400)))
 
 
 @pytest.mark.parametrize(
