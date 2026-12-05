@@ -618,6 +618,19 @@ and 5-6% lower on the ballooning branch above it. On W7-X, stella is 2-4% below
 for ``k_y rho_i >= 1``; for ``k_y rho_i <= 0.6`` near-degenerate modes make the
 fitted branch depend on the code.
 
+These GKX columns were run with the end layer on :math:`h`, as GX does. With
+the layer on :math:`g` (:ref:`end-damping`) at the same resolution
+(``nperiod`` 2), the kinetic-electron rates change by -3% at
+``k_y rho_i = 0.1`` and by +0.9%, +0.5%, 0.0% and -0.5% at 0.3 to 0.6
+(0.2356, 0.2681, 0.2593, 0.2225); the adiabatic rates by less than 0.01%. The
+``A_parallel`` scan at ``k_y rho_i = 0.3`` gives 0.2177, 0.1677, 0.2489 and
+0.5857 at ``beta_ref`` = 0.005 to 0.02 (+2.5%, +1.6%, -20%, -1.4%): at 0.015
+the ballooning mode is not converged in line length at ``nperiod`` 2 on either
+layer. At ``nperiod`` 3, the 5 turns of the GS2 and stella runs, the two
+layers agree within 1% on the ITG branch and at ``beta_ref`` 0.005 and 0.02;
+the ballooning mode at 0.015 is 0.317 on :math:`g` and 0.339 on :math:`h`
+(0.323 and 0.334 at ``nperiod`` 5; GS2 0.294).
+
 Cost. The linear time is one ``k_y`` to ``t v_ti/a = 60`` (GS2 and stella:
 the same physical time), taken from the initial-value route for GKX and GX. The
 certified eigensolver takes 43 s at ``(12, 32)`` on an RTX A4000
@@ -695,10 +708,13 @@ Nonlinear Cyclone. The deck of the GX paper uses
   default CFL control; stella keeps 0.02.
 
 GKX reaches ``t v_ti/a = 400`` in 35 s with the default end damping
-(``Q_i = 6.8 +- 0.2``) and GX in 136 s (``7.0 +- 0.2``; the paper gives
-7.2 +- 0.8). Over five seeds the default rate gives a mean of 6.8, with standard
-error 0.1 over seeds and seed-to-seed standard deviation 0.3; an end damping
-pinned at 0.1 gives the same mean (:ref:`common-deck`). The time-series error bar
+(``Q_i = 6.8 +- 0.2``, end layer on :math:`h`) and GX in 136 s (``7.0 +- 0.2``;
+the paper gives 7.2 +- 0.8). With the end layer on :math:`g`, six seeds on an
+A100 give ``6.96 +- 0.12`` (``6.87 +- 0.10`` with the layer on :math:`h` in the
+same runs; paired difference ``+0.09 +- 0.14``). An earlier five-seed study on
+:math:`h` gave a mean of 6.8, with standard error 0.1 over seeds and
+seed-to-seed standard deviation 0.3, and the same mean with 0.1 pinned
+(:ref:`common-deck`). The time-series error bar
 of one realisation does not cover the rare quiet, zonally dominated spells of a
 deck this close to the Dimits threshold [Dimits00]_. GKX takes about 5,040 steps of 7.0 ms (mean step 0.079), GX about
 15,500 of 8.3 ms (step 0.026). On 64 ranks

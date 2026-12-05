@@ -4030,7 +4030,8 @@ def test_chunked_nonlinear_run_ends_at_its_step_cap_or_at_t_max(monkeypatch) -> 
         )
         out = run_runtime_nonlinear(sat_cfg, Nl=2, Nm=4, steps=12, dt=1.0)
         assert bool(out.saturation["saturated"]) is saturated
-        assert bool(out.t[-1] < 0.1) is saturated  # the 12-step budget reaches t ~ 0.8
+        # the 12-step budget reaches t ~ 0.8; a stop ends the 4-step chunk past t_sat
+        assert bool(out.t[-1] < 0.4) is saturated
     # Progress lines show the detector, but a t_max run never reports its verdict.
     monkeypatch.undo()
     monkeypatch.setattr(nonlinear, "_saturation_check", lambda *a: detector(0.0))

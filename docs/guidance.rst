@@ -979,20 +979,23 @@ Electromagnetic and KBM
 - :math:`\beta` in the deck sets :math:`A_\parallel`; check the mode against
   the next :math:`N_m`.
 - The linear KBM branch moves with the end-damping rate and with ``nperiod``.
-  At ``nperiod = 1`` the layer is a quarter of the line: use 2 or more.
+  At :math:`\beta` = 0.015 it is not converged at ``nperiod = 2``: use 3 or
+  more (:ref:`common-deck`).
 - The Miller KBM needs more points along the line than the reference deck's
   ``ntheta = 32``. At :math:`\beta=0.015`, :math:`k_y=0.3`, ``nperiod = 2``, ``(16, 48)``,
   :math:`\gamma` is 0.3128, 0.2999, 0.2953 and 0.2920 at ``ntheta`` 32, 48, 64
-  and 96, falling as :math:`1/n_\theta^2`; use 64 or more and rerun at 1.5x.
+  and 96 with the layer on :math:`h`, falling as :math:`1/n_\theta^2` (on
+  :math:`g`, 0.249 at ``ntheta`` 32: ``nperiod`` 2 is the larger error); use
+  64 or more and rerun at 1.5x.
   ``Nm`` 96 moves it by 0.5%. The comparison with GS2 is in :doc:`validation`
   (``X-kbm-beta-gs2``).
 - A time run that stops without a stationary growth window falls back to a
   log-linear window of at least 30% of the samples and warns. Read the slope of
   the late trace before trusting a rate from such a run; an electron-only start
   (``init_electrons_only``) shows a faster transient for the first 10 to 20 time units.
-- Explicit steps must keep :math:`\nu_{end}\Delta t < 0.3`. An ``nperiod = 1``
-  KBM deck (rate 598) blew up at :math:`\Delta t = 10^{-3}` and ran at
-  :math:`5\times10^{-4}`.
+- The end layer damps :math:`g`, so it adds its own rate to the explicit
+  spectrum and no more; the adaptive explicit steppers measure streaming plus
+  the layer and stay inside it (:ref:`end-damping`).
 - Eigenvalues: ``auto`` (banded, else ``adaptive``) certifies KBM; a shift-invert
   with a poor shift can certify a non-dominant branch.
 
@@ -1066,7 +1069,9 @@ standard error of the mean over five seeds.
      - step halves at 29.5
    * - Kinetic electrons, 16x16x16, ES, ``t = 20``
      - 2.3e4 +- 4e3 (4 min)
-     - 2.5e-6, no runaway (one seed, 73 min, mean step 1e-5)
+     - 2.5e-6, no runaway (one seed, 73 min, mean step 1e-5); layer on
+       :math:`g`: 1.9e-6, mean step 6.9e-4 (79 s on an A100); 0.1 on
+       :math:`g` still runs away (7.9e3)
      -
      - explicit ``rk4-pi``
    * - KBM :math:`\beta` = 0.015, 16x16x16, ``t = 60``
@@ -1074,6 +1079,12 @@ standard error of the mean over five seeds.
      - not finished after 2 hours
      -
      - explicit ``rk4-pi``
+
+The table was measured with the layer on :math:`h`. With the layer on
+:math:`g` the Cyclone Miller default is 6.96 +- 0.12 over six seeds on an A100
+(6.87 +- 0.10 on :math:`h` in the same runs; on an RTX A4000, five seeds,
+6.90 +- 0.15 against 7.04 +- 0.15), and a rate scan from 1 to 100
+stays within one seed's error (:ref:`end-damping`).
 
 Heat fluxes are the mean over the saturated window, :math:`Q_i/Q_{GB}`, with the
 Sokal standard error (transient dropped at the first crossing of the
@@ -1146,7 +1157,17 @@ default rule where the rate off is spurious (kinetic electrons). Doubling
 For kinetic electrons the default rule is on a plateau: :math:`\gamma` at
 :math:`k_y` = 0.4 moves by 0.4% for a rate between 1/3 and 10 times the default
 (66 to 1990), is 2% high at a rate of 10, and is wrong at 1 and below. The KBM
-:math:`\gamma` moves by 0.8% between 1/3 and 3 times the default.
+:math:`\gamma` moves by 0.8% between 1/3 and 3 times the default. These two
+tables were measured with the layer on :math:`h`. With the layer on :math:`g`
+(Cyclone Miller, kinetic electrons, :math:`(N_l, N_m) = (12, 48)`, ``ntheta``
+32, time route): at :math:`k_y` = 0.3 the rate plateau is 100 to 1000 (default
+199; 0.2353 to 0.2356), 10 is 6% high and 1 is wrong; ``nperiod`` 2, 3, 4
+give 0.2356, 0.2356, 0.2361 (on :math:`h`: 0.2337, 0.2352, 0.2359). At
+``nperiod`` 3 the two layers agree within 1% from :math:`k_y` = 0.2 to 0.6
+and at :math:`\beta` = 0.005 and 0.02. The KBM at :math:`\beta` = 0.015 is
+not converged at ``nperiod`` 2 on either layer: :math:`\gamma` = 0.249,
+0.317, 0.320, 0.323 at ``nperiod`` 2 to 5 on :math:`g` (0.313, 0.339, 0.338,
+0.334 on :math:`h`); use ``nperiod`` 3 or more for it.
 
 Decision.
 
@@ -1160,7 +1181,7 @@ Decision.
   present. Without a layer the electron streaming reflects at the line ends and
   the linear problem returns spurious unstable modes; the nonlinear runs
   reach :math:`Q` of 10^3 to 10^4. A rate of 1 or below does not hold the
-  electrons either; 10 is within 2%.
+  electrons either; 10 is within 2% on :math:`h` and 6% high on :math:`g`.
 * Short lines are not rescued by any rate. At ``nperiod = 1`` (``npol`` below 3
   for the stellarators) :math:`\gamma` changes by tens of percent with the
   rate, and the answer without a layer is also unconverged. Use ``nperiod`` of
@@ -1168,22 +1189,17 @@ Decision.
   stellarators. The stellarator :math:`\gamma` still moves with the line at
   ``npol`` 4 (+39% QHS, -25% QI) at every rate, so check the next value
   (:ref:`end-damping`).
-* Cost: an explicit stepper must keep rate :math:`\times\ \Delta t` below about
-  0.3. For kinetic electrons at ``nperiod = 1`` the default rate is 598, which
-  holds an explicit ``rk4-pi`` step to 5e-4, at least 5 times smaller than the
-  electron-streaming step. The two kinetic-electron rows took 2 to 4 minutes
-  pinned; with the default rule the electrostatic run took 73 minutes (mean step
-  1e-5) and the KBM run did not finish in 2 hours. The
-  default ``imex-ark3`` of kinetic electrons at
-  :math:`\beta \le 3\times10^{-4}` advances the layer implicitly
-  with the rest of the stiff terms (:doc:`examples`), so the limit does not apply
-  to it: the tutorial deck runs at the same step, 0.1, with either rate. On a
-  4x4x8 grid its error estimate does see the rate (mean step 0.041 against 0.063).
+* Cost. The layer damps :math:`g` (:ref:`end-damping`), so an explicit step
+  sees the rate itself, not the rate times a field gain. On the example 05
+  tutorial deck (default rate 199) explicit ``rk4-pi`` to ``t = 0.3`` takes a
+  mean step of 1.6e-3 in 186 steps; damping :math:`h`, the gain of 372 held it
+  to 3.5e-5 in 8546 steps (shared RTX A4000, 80 s against 372 s with
+  compilation). The default ``imex-ark3`` of kinetic electrons advances the
+  layer implicitly and runs at the same step, 0.1, either way.
 * Pins that remain, each with a comment: the GX-matching rates of
   ``tools/comparison/fixtures/parity``; the fixed-step KBM replays of
   ``benchmarks/cases/kbm_nonlinear*.toml`` (recorded at 0.1, CFL margin gated
-  in ``tests/release``); the explicit pins of ``examples/05_kinetic_electrons``
-  (the step comparison); and rate 0 where the case has no field-line ends or no layer (zonal and
+  in ``tests/release``); and rate 0 where the case has no field-line ends or no layer (zonal and
   periodic decks, the electron-scale ETG and the provisional TEM deck).
 
 Linear time stepping. Resolution as listed, default precision, laptop CPU,

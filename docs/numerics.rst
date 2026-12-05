@@ -577,11 +577,12 @@ at each end of every non-zonal chain:
 
 .. math::
 
-   \partial_t h \;\mathrel{+}= -\nu_{end}\, d(z)\, h, \qquad
+   \partial_t g \;\mathrel{+}= -\nu_{end}\, d(z)\, g, \qquad
    d = 1 - \frac{2x^2}{1 + x^4},\quad x = \frac{\text{distance from the chain end}}{L_w},
 
 with :math:`L_w` = ``damp_ends_widthfrac`` (0.125) of the chain. The damped
-quantity is the non-adiabatic :math:`h`, as in GX.
+quantity is the evolved :math:`g`, as in GX v2 (GX pull request 77); the fields
+follow from :math:`g`, so :math:`h` decays with it.
 
 Contract. :math:`\nu_{end}` is a rate in :math:`v_{ti}/a` units and the
 same on every route: time integration (any step, fixed or adaptive), Krylov,
@@ -593,7 +594,11 @@ damp_ends_rate`` sets it. The default is
    \nu_{end} = C\,\frac{\max_s v_{ts}\,|\hat b\cdot\nabla z|}{w\,L_z},\qquad C = 30,
 
 that is, 30 e-folds per thermal transit of the fastest kinetic species across a
-layer of one segment (:math:`L_z` is the stored :math:`z` extent). Each run
+layer of one segment (:math:`L_z` is the stored :math:`z` extent). On a chain of
+:math:`n` links the layer is :math:`n` times longer and holds :math:`30n`
+e-folds per transit; a rate divided by :math:`n` per chain moved the nonlinear
+Cyclone heat flux by less than its seed scatter, and the single-link chains,
+which set the explicit step, are the same either way. Each run
 prints the rate it uses (``end damping: rate ...``). A deck that sets only the
 legacy ``damp_ends_amp`` is refused.
 
@@ -608,11 +613,27 @@ A GX nonlinear run applies :math:`A/\Delta t` at its own step, so matching it
 means setting ``damp_ends_rate`` to :math:`A/\Delta t_{GX}`. Match the same
 absorbing-layer policy before comparing transport.
 
-The absorber damps the non-adiabatic :math:`h`, so the field solve amplifies its
-largest eigenvalue past :math:`\nu_{end}` (about 2x with adiabatic electrons, about
-470x on the kinetic-electron Cyclone deck). The explicit nonlinear steppers
-measure that eigenvalue by Arnoldi, with streaming, and bound the step by it, so
-a large rate buys a proportionally small step rather than a non-finite run.
+Why :math:`g`. Damping :math:`h = (I + PQ)\,g` instead, with :math:`Q` the
+field solve and :math:`P` the :math:`(Z/T)J_l\phi` term, has the eigenvalues
+:math:`-\nu_{end}d\,(1 + QP)` at each damped point (derived here). Electrostatically
+
+.. math::
+
+   1 + QP = \frac{\tau_e + \sum_s Z_s^2 n_s/T_s}
+                  {\tau_e + \sum_s Z_s^2 n_s/T_s\,(1 - \Gamma_{0s})},
+
+at most 2 with adiabatic electrons (:math:`\tau_e = 1`) but about
+:math:`2/b_i` with kinetic ones, where only the ion polarization is left in
+the denominator; the :math:`A_\parallel` direction is instead weakened by
+:math:`k_\perp^2/(k_\perp^2 + \tfrac{\beta}{2}\sum_s Z_s^2 n_s\Gamma_{0s}/m_s)`.
+On the kinetic-electron Cyclone deck of example 05 (uniform :math:`(4, 48)`,
+:math:`\nu_{end} = 199`) an :math:`h` layer has the radius :math:`7.4\times10^4`,
+372 times :math:`\nu_{end}` and 47 times the streaming radius 1589, and
+on a 4x4x8 cut of it the :math:`A_\parallel` direction is damped at only
+0.16 of :math:`\nu_{end}` (0.002 at :math:`\beta = 0.01`). The :math:`g` layer has the eigenvalues
+:math:`-\nu_{end}d` exactly, with no field gain. The explicit nonlinear
+steppers measure the radius of streaming plus the layer by Arnoldi (1576 on
+that deck) and bound the step by it.
 
 Vary the end-damping rate and parallel domain together when checking a linked
 boundary. Report the rate, width and timestep policy in cross-code comparisons.

@@ -231,12 +231,12 @@ def measured_streaming_frequency(
     them). ``hypercollisions=1`` keeps the hypercollision damping, which for
     kinetic electrons (kz-dependent, ~ v_te k_z) is as large as the streaming
     rate and bounds an explicit linear step too. ``absorber_vs`` (an analytic
-    streaming bound) adds the end absorber, which damps ``h`` and so is amplified
-    far past ``nu_end`` by the field solve (|lambda| = 2.8e5 at the default rate
-    598 on the Cyclone kinetic-electron deck); it is skipped when even a gain of
-    5000 (light species) or 40 on its rate stays below that bound. Otherwise only
-    for decks with a light kinetic species (v_t ratio > 4), and not even then with
-    ``absorber_only``; returns 0 otherwise or when the cache is traced.
+    streaming bound) adds the end absorber: it damps ``g``, so its eigenvalues
+    are ``-nu_end d(z)`` with no field gain, and it is skipped when twice its
+    peak rate stays below that bound (the radius then grows by at most 12%).
+    Otherwise only for decks with a light kinetic species (v_t ratio > 4), and
+    not even then with ``absorber_only``; returns 0 otherwise or when the cache
+    is traced.
     """
 
     vth = np.abs(np.atleast_1d(np.asarray(params.vth, dtype=float)))
@@ -251,12 +251,7 @@ def measured_streaming_frequency(
         rate = float(np.max(np.asarray(cache.damp_profile))) * float(
             params.end_damping_rate(z_extent, cache.damp_profile.dtype)
         )
-        # Gain bound on the field-solve amplification of the absorber rate:
-        # measured 470 on Cyclone at m_e/m_i = 1/1836 (x473 at rate 598). The bound
-        # is generous because an unnecessary Arnoldi costs about 2 s while a wrong
-        # skip leaves the explicit step too large and gives NaN.
-        gain = 5000.0 if light else 40.0
-        absorber = rate > 0.0 and gain * rate >= absorber_vs
+        absorber = rate > 0.0 and 2.0 * rate >= absorber_vs
     if not (absorber or (light and not absorber_only)):
         return 0.0
     terms = TermConfig(
@@ -327,8 +322,7 @@ def _build_nonlinear_cfl_bounds(
         ),
         dtype=float,
     )
-    # The end absorber damps the non-adiabatic h, so the field solve amplifies it
-    # (x2 with adiabatic electrons, x470 with kinetic ones): measure it, never ``nu_end``.
+    # The end absorber adds -nu_end d(z) to the streaming spectrum: measure the sum.
     linear_omega[2] = max(
         linear_omega[2],
         measured_streaming_frequency(

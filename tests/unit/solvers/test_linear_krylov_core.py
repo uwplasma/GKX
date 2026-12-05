@@ -2923,7 +2923,7 @@ def test_linked_pilot_eigenpair_is_unchanged_on_linked_chain_modes(
     monkeypatch.setattr(krylov, "_linked_covered_mode_mask", lambda _cache: None)
     full_sparse, full_status = solve("sparse_shift_invert", shift=sigma)
     assert "n=4096 " in full_status
-    assert abs(sparse - (0.115621 - 0.241179j)) < 1.0e-6
+    assert abs(sparse - (0.116940 - 0.240590j)) < 1.0e-6
     for value in (sparse, adaptive):
         assert abs(value - full_sparse) <= 1.0e-12 * abs(full_sparse)
 
