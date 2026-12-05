@@ -156,6 +156,21 @@ def _line_terms(term_cfg: TermConfig) -> TermConfig:
     return replace(term_cfg, collisions=0.0)
 
 
+def _streaming_terms(term_cfg: TermConfig) -> TermConfig:
+    """Streaming alone, with the field switches: the line's field response."""
+
+    off = "mirror curvature gradb diamagnetic collisions hypercollisions"
+    off += " hyperdiffusion end_damping nonlinear"
+    return replace(term_cfg, **dict.fromkeys(off.split(), 0.0))
+
+
+def _magnetic(params: LinearParams, term_cfg: TermConfig) -> bool:
+    """Whether A_par or B_par can be non-zero (beta and a magnetic switch on)."""
+
+    switches = _static_off(term_cfg.apar) and _static_off(term_cfg.bpar)
+    return not (switches or _static_off(params.beta))
+
+
 def _static_off(value: Any) -> bool:
     """Whether the host can see ``value`` is zero (a JVP tracer shows its primal)."""
 
@@ -628,14 +643,24 @@ def build_pr3_apply(
     that no residual has to be recomputed.
     """
 
-    from gkx.solvers.linear.implicit import _build_shifted_hermite_preconditioner
+    from gkx.solvers.linear import implicit
 
     shape = _block_shape(tuple(int(s) for s in v0.shape))
     nl, nm = shape[1], shape[2]
     params, cache = _frozen((params, cache))
-    line = _build_shifted_hermite_preconditioner(
-        v0, cache, params, _line_terms(term_cfg), factors.s1
-    )
+    if _magnetic(params, term_cfg):
+        # The streaming half keeps its A_par (and B_par) coupling through a
+        # Woodbury correction over the line's field points (GX IMEX,
+        # arXiv:2611.00675 App. C): without it the shielded electron m = 1
+        # response is a near-zero eigenvalue of the preconditioned operator.
+        line = implicit._build_field_corrected_shifted_preconditioner(
+            v0, cache, params, _line_terms(term_cfg), factors.s1,
+            response_terms=_streaming_terms(term_cfg),
+        )  # fmt: skip
+    else:
+        line = implicit._build_shifted_hermite_preconditioner(
+            v0, cache, params, _line_terms(term_cfg), factors.s1
+        )
     block = _block_solver(factors, nl, nm)
     two_alpha = 2.0 * factors.alpha
 
@@ -671,13 +696,15 @@ def pr3_implicit_preconditioner(
     return lambda x_flat: (-sigma * apply(x_flat)).astype(x_flat.dtype)
 
 
-# ``auto`` takes pr3-cm where the line or diagonal it would pick leaves out a
-# dt-scaled stiffness above this (measured on examples 01, 02, 05-07, 15).
-AUTO_PR3_LEFT_OUT: float = 1.5
+# ``auto`` takes pr3-cm where the diagonal it would pick leaves out dt-scaled
+# streaming above 1.5, or the line leaves out a dt-scaled drift spread above 4
+# (measured on examples 01, 02, 05-07, 15 and the TEM benchmark).
+AUTO_PR3_LEFT_OUT: tuple[float, float] = (1.5, 4.0)
 
 
 def pr3_or(
     cheap: Callable[[jnp.ndarray], jnp.ndarray],
+    line: jax.Array,
     left_out: jax.Array,
     G: jnp.ndarray,
     cache: LinearCache,
@@ -685,13 +712,14 @@ def pr3_or(
     term_cfg: TermConfig | LinearTerms,
     dt: jax.Array,
 ) -> Callable[[jnp.ndarray], jnp.ndarray]:
-    """``auto``: pr3-cm when ``left_out > AUTO_PR3_LEFT_OUT``, ``cheap`` otherwise.
+    """``auto``: pr3-cm when ``left_out`` exceeds the bound for the ``cheap`` pick
+    (``line`` true: the Hermite line), ``cheap`` otherwise.
 
     pr3-cm needs one ``kx`` (zonal rows couple z) and factors under the memory
     limit; a traced ``left_out`` builds both and picks with ``lax.cond``.
     """
 
-    take = left_out > AUTO_PR3_LEFT_OUT
+    take = left_out > jnp.where(line, *AUTO_PR3_LEFT_OUT[::-1])
     concrete = not isinstance(take, jax.core.Tracer)
     if (
         G.shape[-2] != 1

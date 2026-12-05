@@ -171,8 +171,8 @@ reason = "Each deck dataclass checks its own values at construction, so the load
 
 [[complexity_policy.exceptions]]
 path = "solvers/linear/implicit.py"
-# 1200 -> 1212: the auto pick also reports what it leaves out, and names pr3-cm.
-baseline_lines = 1212
+# 1200 -> 1209: the auto pick reports what it leaves out, names pr3-cm, and the field-corrected line takes the streaming-only response.
+baseline_lines = 1209
 target_lines = 1200
 reason = "The preconditioner table and the auto pick between line, diagonal and pr3-cm read one set of implicit coefficients; pr3-cm itself lives in preconditioner.py."
 

@@ -1762,9 +1762,11 @@ def _pr3_line(cyclone_world, boundary, species):
     params = LinearParams(
         **(
             {"kpar_scale": float(geom.gradpar())}
-            | (_TWO_SPECIES if species == 2 else {})
+            | (_TWO_SPECIES if species != 1 else {})
+            | ({"beta": 0.01} if species == "em" else {})
         )
     )
+    species = 1 if species == 1 else 2
     dtype = jnp.complex128 if _x64_enabled() else jnp.complex64
     G0 = jnp.zeros((species, 2, 8, grid.ky.size, 1, grid.z.size), dtype=dtype)
     b = jax.random.normal(jax.random.PRNGKey(0), G0.shape, dtype)
@@ -1772,7 +1774,7 @@ def _pr3_line(cyclone_world, boundary, species):
     return grid, geom, params, G0, build_linear_cache(grid, geom, params, 2, 8), b
 
 
-@pytest.mark.parametrize("species", [1, 2])
+@pytest.mark.parametrize("species", [1, 2, "em"])
 @pytest.mark.parametrize("boundary", ["linked", "periodic"])
 def test_implicit_pr3_cuts_gmres_iterations_and_keeps_the_solution(
     cyclone_world, boundary, species
@@ -1781,9 +1783,12 @@ def test_implicit_pr3_cuts_gmres_iterations_and_keeps_the_solution(
     z-local block) changes the iteration count, not the solution. At
     dt = 1 (about 60x the explicit step of the ions, 3600x for v_th = 60
     electrons) the diagonal needs 200+ iterations on ions and fails within
-    400 with kinetic electrons; pr3-cm converges in 17-19 and 94-114
-    (measured), and its true residual is at the GMRES tolerance."""
+    400 with kinetic electrons; pr3-cm converges in 17-19 and 77-114
+    (measured; ``"em"`` adds beta = 0.01, which takes the field-corrected
+    line), and its true residual is at the GMRES tolerance."""
 
+    from gkx.operators.linear.params import linear_terms_to_term_config
+    from gkx.solvers.linear import preconditioner as pr3
     from gkx.solvers.linear.implicit import _implicit_gmres_solution
 
     _grid, _geom, params, G0, cache, b = _pr3_line(cyclone_world, boundary, species)
@@ -1801,6 +1806,9 @@ def test_implicit_pr3_cuts_gmres_iterations_and_keeps_the_solution(
     fast, slow = solved["pr3-cm"], solved["diag"]
     assert bool(fast.converged)
     assert int(fast.iterations) <= (25 if species == 1 else 130)
+    assert pr3._magnetic(params, linear_terms_to_term_config(LinearTerms())) == (
+        species == "em"
+    )
     x = fast.x
     residual = jnp.linalg.norm(b.reshape(-1) - matvec(x)) / jnp.linalg.norm(b)
     assert float(residual) < 10 * tol
@@ -1817,8 +1825,8 @@ def test_implicit_pr3_cuts_gmres_iterations_and_keeps_the_solution(
 def test_implicit_auto_takes_pr3_where_the_cheap_pick_leaves_out_too_much(
     cyclone_world,
 ):
-    """``auto`` is the diagonal (or line) while what that pick leaves out,
-    dt-scaled, is below 2, and pr3-cm above; with ``dt`` traced the same
+    """``auto`` is the diagonal while the streaming it leaves out, dt-scaled,
+    is below 1.5 (4 for the drift spread the line leaves out), and pr3-cm above; with ``dt`` traced the same
     choice is made per step by ``lax.cond``."""
 
     _grid, _geom, params, G0, cache, b = _pr3_line(cyclone_world, "linked", 1)

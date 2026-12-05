@@ -629,7 +629,7 @@ def _build_implicit_preconditioner_callable(
             x_flat,
         )
         return pr3.pr3_or(
-            cheap, left_out, state.G, cache, params, state.terms, state.dt_val
+            cheap, wins, left_out, state.G, cache, params, state.terms, state.dt_val
         )
     if canonical == "full":
         return lambda x_flat: _apply_factor_preconditioner(
@@ -745,6 +745,7 @@ def _build_field_corrected_shifted_preconditioner(
     sigma: jnp.ndarray,
     *,
     coarse: bool = False,
+    response_terms: TermConfig | None = None,
 ) -> Callable[[jnp.ndarray], jnp.ndarray]:
     r"""Add the exact low-moment field coupling to the Hermite-line inverse.
 
@@ -805,11 +806,7 @@ def _build_field_corrected_shifted_preconditioner(
     def field_response(field_vector: jnp.ndarray) -> jnp.ndarray:
         fields = _unpack_field_state(field_vector, field_template)
         response = assemble_rhs_cached_with_fields(
-            zero_state,
-            cache,
-            params,
-            fields,
-            terms=term_cfg,
+            zero_state, cache, params, fields, terms=response_terms or term_cfg
         )
         return (response - zero_rhs).astype(G0.dtype)
 
