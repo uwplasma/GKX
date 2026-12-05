@@ -164,7 +164,7 @@ nonlinear Cyclone run to t = 400 (54 s with compilation); GX takes 15 s and
 | VMEC or VMEX wout (`.nc`) | `[geometry] equilibrium_file` | `pip install gkx` |
 | GX-style geometry file (`*.eik.nc`) | `model = "eik"`, `geometry_file` | `pip install gkx` |
 | DESC equilibrium (`.h5`), or in memory | `equilibrium_file`; `gkx.geometry.desc_to_wout(eq, path)` | `pip install gkx` |
-| GVEC state (`GVEC_State_*.dat`, `parameter.ini` beside it) | `equilibrium_file` | `pip install "gkx[gvec]"` |
+| GVEC state (`*_State_*.dat`), or its run directory with `model = "gvec"` | `equilibrium_file` | `pip install gkx` |
 | VMEX state in memory, differentiable; VMEX stellarator-mirror line | `gkx.geometry.from_vmex`, `from_vmex_mirror` | `pip install vmex` |
 
 DESC and GVEC files are converted once to a cached wout, so that path is not

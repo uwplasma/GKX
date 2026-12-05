@@ -58,7 +58,8 @@ recursive = true
 # 129 -> 130: gkx.case_paths (deck-relative overrides, field-line length checks).
 # 130 -> 131: gkx/__main__.py so that python -m gkx runs the CLI.
 # 131 -> 132: operators/linear/open_boundary.py, characteristic streaming between open-line walls.
-baseline = 132
+# 132 -> 133: geometry/gvec_state.py, GVEC state files read without GVEC.
+baseline = 133
 target = 45
 
 [[topology_policy.counts]]
@@ -354,7 +355,9 @@ recursive = true
 # 72607 -> 72674: DESC .h5 files read natively (Fourier-Zernike series, profiles, B); the desc-package converter is removed.
 # 72674 -> 72695: DESC reader names an unreadable path; one surface count (64) for every reader.
 # 72695 -> 72706: merge of main (#604).
-baseline = 72706
+# 72695 -> 72880: geometry/gvec_state.py reads GVEC states; the gvec-package converter and the last reader-import branch are removed.
+# 72706 -> 72891: merge of feat/desc-native-reader (main #604) with the GVEC state reader.
+baseline = 72891
 target = 45000
 
 [[line_budget_policy.counts]]
@@ -438,7 +441,11 @@ recursive = true
 # 65923 -> 66192: merge of main (#612) with the native DESC reader tests.
 # 66192 -> 66253: B -> -B and NFP -> 1 through the DESC reader on a line with alpha = 0.4.
 # 66151 -> 66481: merge of main (#604) with the native DESC reader tests.
-baseline = 66481
+# 65858 -> 65918: GVEC states read natively: GVEC's own values, an analytic tokamak state in three bases, left-handed states, lambda beyond X1, refusals; the gvec API stand-ins and the missing-extra test are removed.
+# 66192 -> 66252: merge of feat/desc-native-reader (main through #612, the DESC review fixes) with the native GVEC reader tests.
+# 66253 -> 66364: merge of feat/desc-native-reader (the DESC sign test) with the GVEC reader tests, and B -> -B and NFP -> 1 through the GVEC reader at alpha = 0.4.
+# 66481 -> 66592: merge of feat/desc-native-reader (main #604) with the GVEC reader tests.
+baseline = 66592
 target = 35000
 
 [[line_budget_policy.counts]]
