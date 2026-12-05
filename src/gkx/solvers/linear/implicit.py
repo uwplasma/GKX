@@ -338,12 +338,16 @@ def _tridiagonal_line_solver(
     lower: jnp.ndarray,
     diagonal: jnp.ndarray,
     upper: jnp.ndarray,
+    *,
+    transpose: bool = True,
 ) -> Callable[[jnp.ndarray], jnp.ndarray]:
     """Solve independent tridiagonal systems stored on the last axis.
 
     The CPU factors them once and applies SOLVAX's sequential sweeps; other
     backends call ``lax.linalg.tridiagonal_solve`` (cuSPARSE ``gtsv2`` on GPU),
-    one batched kernel instead of 2 Nm launch-latency-bound scan steps.
+    one batched kernel instead of 2 Nm launch-latency-bound scan steps. The
+    solve is a ``custom_linear_solve`` whose transpose solves the transposed
+    bands the same way: jax 0.6.2 cannot transpose the sweep's scan.
     """
 
     factors = tridiagonal_factor(
@@ -359,9 +363,35 @@ def _tridiagonal_line_solver(
         bands = (a.astype(dtype) for a in (lower, diagonal, upper, rhs[..., None]))
         return jax.lax.linalg.tridiagonal_solve(*bands)[..., 0]
 
-    if diagonal.shape[-1] < 3:  # cuSPARSE gtsv2 needs m >= 3 (jax < 0.10 fails)
-        return sweep
-    return lambda rhs: jax.lax.platform_dependent(rhs, cpu=sweep, default=batched)
+    def solve(rhs: jnp.ndarray) -> jnp.ndarray:
+        if diagonal.shape[-1] < 3:  # cuSPARSE gtsv2 needs m >= 3 (jax < 0.10 fails)
+            return sweep(rhs)
+        return jax.lax.platform_dependent(rhs, cpu=sweep, default=batched)
+
+    if not transpose:
+        return solve
+    pad = [(0, 0)] * (diagonal.ndim - 1)
+    solve_t = _tridiagonal_line_solver(  # A^T: sub- and super-diagonal swap
+        jnp.pad(upper[..., :-1], pad + [(1, 0)]),
+        diagonal,
+        jnp.pad(lower[..., 1:], pad + [(0, 1)]),
+        transpose=False,
+    )
+
+    def matvec(x: jnp.ndarray) -> jnp.ndarray:
+        return (
+            diagonal * x
+            + lower * jnp.pad(x[..., :-1], pad + [(1, 0)])
+            + upper * jnp.pad(x[..., 1:], pad + [(0, 1)])
+        )
+
+    def solve_linear(rhs: jnp.ndarray) -> jnp.ndarray:
+        rhs = rhs.astype(jnp.result_type(lower, diagonal, upper, rhs))
+        return jax.lax.custom_linear_solve(
+            matvec, rhs, lambda _, r: solve(r), lambda _, r: solve_t(r)
+        )
+
+    return solve_linear
 
 
 def _streaming_line_solver(
