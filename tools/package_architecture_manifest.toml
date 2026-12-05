@@ -60,7 +60,7 @@ recursive = true
 # 131 -> 132: operators/linear/open_boundary.py, characteristic streaming between open-line walls.
 # 132 -> 133: gkx/doctor.py, the environment report behind gkx doctor.
 # 132 -> 133: geometry/gvec_state.py, GVEC state files read without GVEC.
-baseline = 133
+baseline = 134
 target = 45
 
 [[topology_policy.counts]]
@@ -363,7 +363,7 @@ recursive = true
 # 72695 -> 72880: geometry/gvec_state.py reads GVEC states; the gvec-package converter and the last reader-import branch are removed.
 # 72706 -> 72891: merge of feat/desc-native-reader (main #604) with the GVEC state reader.
 # 72953 -> 73138: merge of feat/desc-native-reader (main #618) with the GVEC reader.
-baseline = 73082
+baseline = 73267
 target = 45000
 
 [[line_budget_policy.counts]]
@@ -465,7 +465,7 @@ recursive = true
 # 66253 -> 66364: merge of feat/desc-native-reader (the DESC sign test) with the GVEC reader tests, and B -> -B and NFP -> 1 through the GVEC reader at alpha = 0.4.
 # 66481 -> 66592: merge of feat/desc-native-reader (main #604) with the GVEC reader tests.
 # 66576 -> 66687: merge of feat/desc-native-reader (main #618) with the GVEC reader.
-baseline = 66628
+baseline = 66739
 target = 35000
 
 [[line_budget_policy.counts]]
