@@ -153,17 +153,17 @@ on one exclusive Perlmutter GPU node's EPYC 7763 (``JAX_PLATFORMS=cpu``):
      - ``srun`` (Perlmutter's default binding)
      - ``srun --cpu-bind=none``
    * - ``gkx run``, linear deck below, one ``k_y``
-     - RUN_DEFAULT
-     - RUN_DEFAULT_UNBOUND
+     - 49.4 s
+     - 44.8 s
    * - ``gkx run --cpu-threads 8``
-     - RUN_8
-     - RUN_8_UNBOUND
+     - 20.3 s
+     - 20.1 s
    * - ``gkx scan``, eight ``k_y``
-     - 320.8 s (one process)
-     - SCAN_AUTO
+     - 320.8 s (one process; earlier job, same code path)
+     - 34.5 s (eight pinned workers)
    * - ``gkx scan --workers 8``
-     - SCAN_8
-     - SCAN_8_UNBOUND
+     - 28.8 s
+     - 38.1 s
 
 Outside the CLI, start a process with ``taskset -c 0-7`` (or ``srun
 --cpu-bind``) to the same effect; the mask must be in place before JAX starts.
