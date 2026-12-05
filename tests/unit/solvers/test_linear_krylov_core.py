@@ -2978,3 +2978,12 @@ def test_banded_route_ignores_moments_a_species_does_not_keep() -> None:
     assert abs(value("Rayleigh quotient") - exact) < 0.03 * abs(exact)
     np.testing.assert_allclose(result.gamma, exact.real, rtol=1e-3)
     np.testing.assert_allclose(result.omega, -exact.imag, rtol=1e-3)
+
+
+def test_banded_fits_reads_a_device_this_process_owns(monkeypatch) -> None:
+    class Remote:  # jax.devices()[0] of another process: its statistics raise
+        def memory_stats(self):
+            raise RuntimeError("MemoryStats is only supported for addressable devices")
+
+    monkeypatch.setattr(ap.jax, "devices", lambda *a: [Remote()])
+    assert ap.banded_fits((2, 1, 8, 1, 1, 4)) is True
