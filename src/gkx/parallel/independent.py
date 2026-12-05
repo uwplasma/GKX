@@ -4,8 +4,10 @@ from __future__ import annotations
 
 from collections.abc import Callable, Iterable
 import os
+import sys
 import pickle
 from dataclasses import asdict, dataclass, field
+from pathlib import Path
 from typing import Any
 
 import jax
@@ -583,87 +585,46 @@ def worker_cpu_shares(
     return [[int(c) for c in share] for share in np.array_split(ordered, count)]
 
 
-def _domains(cpus: Sequence[int], smt: bool = True) -> list[list[int]]:
-    """``cpus`` by last-level cache, most CPUs first; ``smt=False``: one thread
-    per core, a CPU of unknown core (no sysfs topology) being its own core."""
-    keys = {c: _cpu_sort_key(c) for c in sorted(cpus)}
-    if not smt:
-        cores: dict[tuple[int, ...], int] = {}
-        for c, k in keys.items():
-            cores.setdefault(k[:2] if k[1] >= 0 else (c,), c)
-        keys = {c: keys[c] for c in sorted(cores.values())}
+def _domains(cpus: Sequence[int]) -> list[list[int]]:
+    """``cpus`` by last-level cache (all in one without sysfs), most CPUs first."""
     groups: dict[int, list[int]] = {}
-    for c, k in keys.items():
-        groups.setdefault(k[0], []).append(c)
+    for c in sorted(cpus):
+        groups.setdefault(_cpu_sort_key(c)[0], []).append(c)
     return sorted(groups.values(), key=lambda g: (-len(g), g[0]))
 
 
-def _owns_host(cpus: Sequence[int]) -> bool:
-    """Not a smaller mask (login node, shared allocation, taskset) nor a Slurm binding."""
-    bind = os.environ.get("SLURM_CPU_BIND_TYPE", "none").strip(",")
-    return len(cpus) == os.cpu_count() and bind in ("", "none")
+def _owns_host(cpus: Sequence[int], root: str = "/") -> bool:
+    """Every CPU of the host, no Slurm binding, one launched rank, no CFS quota.
 
-
-_CLAIMED: list[int] = []  # lock descriptors, held until the process exits
-_HINTED: list[None] = []
-_HINT = "gkx: CPU mask kept ({} CPUs); opt in: run --cpu-threads 8, scan --workers N"
-
-
-def _claim(domains: Sequence[Sequence[int]]) -> bool:
-    """Lock all ``domains`` without waiting, or none, so GKX processes on one
-    host pin to different domains; another user's lock opens read-only."""
-    import fcntl
-    import tempfile
-
-    fds: list[int] = []
-    try:
-        for domain in domains:
-            path = os.path.join(tempfile.gettempdir(), f"gkx-cpu{domain[0]}.lock")
-            try:
-                fds.append(os.open(path, os.O_RDONLY))
-            except FileNotFoundError:
-                fds.append(os.open(path, os.O_RDONLY | os.O_CREAT, 0o644))
-            fcntl.flock(fds[-1], fcntl.LOCK_EX | fcntl.LOCK_NB)
+    A login node's mask (CPUs held back), a shared allocation, ``taskset``,
+    ``srun`` (Perlmutter binds by default), MPI ranks and a container's
+    ``cpu.max`` quota all mean the CPUs are someone else's to place."""
+    env = os.environ.get
+    ranks = env("SLURM_NTASKS") or env("OMPI_COMM_WORLD_SIZE") or env("PMI_SIZE")
+    try:  # cgroup v2: "max <period>" when unlimited
+        group = Path(f"{root}proc/self/cgroup").read_text().split("::")[-1].strip()
+        quota = Path(f"{root}sys/fs/cgroup{group}/cpu.max").read_text()[:3] != "max"
     except OSError:
-        for fd in fds:
-            os.close(fd)
-        return False
-    _CLAIMED.extend(fds)
-    return True
+        quota = False
+    bound = env("SLURM_CPU_BIND_TYPE", "none").strip(",") not in ("", "none")
+    return (
+        len(cpus) == os.cpu_count() and not bound and int(ranks or 1) == 1 and not quota
+    )
 
 
-def limit_cpu_threads(
-    count: int | None = None, *, smt: bool = True
-) -> list[int] | None:
-    """Keep this process on ``count`` CPUs, largest cache domain first; Linux only.
-
-    ``count=0`` keeps the whole mask, ``smt=False`` one thread per core.
-    ``count=None`` (``gkx run``/``scan``) acts only on a mask that is the whole
-    host, not bound by Slurm, and on domains no other GKX process holds: one
-    free L3 domain (8 cores and siblings on an EPYC 7763), or with ``smt=False``
-    every core if all are free; otherwise it prints how to opt in, once. Only
-    before the first JAX computation; else returns ``None``."""
+def limit_cpu_threads(count: int) -> list[int] | None:
+    """Keep this process on ``count`` CPUs of its mask, largest cache domain first
+    (``--cpu-threads``); 0 keeps every CPU. Linux only, and only before the first
+    JAX computation, when XLA:CPU sizes its pool from the mask; else ``None``."""
+    if count < 0:
+        raise ValueError(f"cpu_threads must be >= 0, got {count}")
     try:  # private; present in jax 0.6.2 through 0.12.1
         from jax._src.xla_bridge import backends_are_initialized as started
     except ImportError:
         return None
-    cpus = _affinity()
-    if cpus is None or started():
+    if (cpus := _affinity()) is None or started():
         return None
-    domains = _domains(cpus, smt)
-    if count is None:
-        if not _owns_host(cpus):
-            domains = []
-        elif smt:  # the first free one
-            domains = next(([d] for d in domains if _claim([d])), [])
-        elif not _claim(domains):
-            domains = []
-        if not domains:  # someone else's mask or cores: keep it, say how to opt in
-            if not _HINTED:
-                _HINTED.append(print(_HINT.format(len(cpus))))
-            return None
-    keep = [c for d in domains for c in d]
-    keep = keep[: max(1, int(count))] if count else keep
+    keep = [c for d in _domains(cpus) for c in d][: count or None]
     _set_cpus(keep)
     return keep
 
@@ -682,23 +643,26 @@ def jax_runs_on_cpu() -> bool:
 
 
 def scan_workers(args: Any, *, split: bool) -> dict[str, Any]:
-    """``gkx scan`` workers: unset, on a CPU host the process owns with every domain
-    free, a cold serial scan runs one pinned process per last-level-cache domain
-    (eight on an EPYC 7763); else one worker placed by ``limit_cpu_threads()``.
-    Processes are the default only where they can be pinned (Linux)."""
+    """``gkx scan`` workers. Unset, a cold serial scan on the JAX CPU backend of a
+    process that owns its host runs one process per last-level-cache domain, each
+    pinned to its own; otherwise one, with a line on how to opt in. Processes are
+    the default only where they can be pinned (Linux)."""
     cpus = _affinity() if jax_runs_on_cpu() else None  # None: nothing to pin
     workers = getattr(args, "workers", None)
-    executor = getattr(args, "parallel_executor", None)
     if getattr(args, "cpu_threads", None) is not None:
         limit_cpu_threads(args.cpu_threads)
-    elif workers is None and cpus is not None:
-        domains = _domains(cpus)
-        many = split and not getattr(args, "batch_ky", False) and len(domains) > 1
-        if many and _owns_host(cpus) and _claim(domains):
-            workers = len(domains)
-        else:
-            limit_cpu_threads()
-    executor = executor or ("process" if cpus else "thread")
+    elif workers is None and cpus and split and not getattr(args, "batch_ky", False):
+        n = len(_domains(cpus))
+        if n > 1 and _owns_host(cpus):
+            workers = n
+        elif n > 1 and not getattr(args, "no_progress", False):
+            print(
+                f"gkx: one process on {len(cpus)} CPUs; --workers {n} pins one per cache domain",
+                file=sys.stderr,
+            )
+    executor = getattr(args, "parallel_executor", None) or (
+        "process" if cpus else "thread"
+    )
     return {"workers": int(workers or 1), "parallel_executor": str(executor)}
 
 
@@ -713,8 +677,7 @@ def _pin_worker_process(workers: int) -> None:
     if _PINNED or (cpus := _affinity()) is None:
         return
     slot = (multiprocessing.current_process()._identity or (1,))[0] - 1
-    # At most one cache domain each: a linear k_y runs 1.8x slower on two.
-    share = worker_cpu_shares(cpus, max(workers, len(_domains(cpus))))[slot % workers]
+    share = worker_cpu_shares(cpus, workers)[slot % workers]  # the whole mask, split
     _set_cpus(share)
     _PINNED.extend(share)
 

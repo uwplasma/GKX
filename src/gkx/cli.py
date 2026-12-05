@@ -584,28 +584,38 @@ def _add_geometry_parser(sub: argparse._SubParsersAction) -> None:
         backend.set_defaults(func=_cmd_generate_geometry)
 
 
+def _cpu_count(text: str) -> int:
+    if (count := int(text)) < 0:
+        raise argparse.ArgumentTypeError(f"must be >= 0, got {count}")
+    return count
+
+
 def _add_cpu_threads_flag(cmd: argparse.ArgumentParser) -> None:
     cmd.add_argument(
         "--cpu-threads",
-        type=int,
+        type=_cpu_count,
         default=None,
-        help="CPUs for the JAX CPU backend, largest cache domain first; 0 keeps every "
-        "CPU (Linux). Default, on a host the process has to itself: one free "
-        "last-level-cache domain for linear runs, one thread per core for nonlinear",
+        help="Keep the JAX CPU backend on N CPUs of this process's mask, largest "
+        "cache domain first (Linux); 0 keeps every CPU. Default: the mask as given",
     )
 
 
 def _place_cpu_threads(args: argparse.Namespace, *, linear: bool) -> None:
-    """Pin before JAX starts: a one-k_y linear state (~0.5 MB) runs fastest in one L3."""
+    """``--cpu-threads`` before JAX starts; unset, say how a linear run opts in."""
 
     from gkx.parallel import independent
 
-    if getattr(args, "cpu_threads", None) is not None:
-        independent.limit_cpu_threads(args.cpu_threads)
-    elif (
-        independent.jax_runs_on_cpu()
-    ):  # nonlinear: every core, SMT siblings measured 13% slower
-        independent.limit_cpu_threads(None, smt=linear)
+    if (count := getattr(args, "cpu_threads", None)) is not None:
+        independent.limit_cpu_threads(count)
+        return
+    cpus = independent._affinity() if independent.jax_runs_on_cpu() else None
+    domains = independent._domains(cpus) if cpus and linear else []
+    if len(domains) > 1 and not getattr(args, "no_progress", False):
+        print(
+            f"gkx: JAX CPU threads span {len(domains)} cache domains; a linear run "
+            f"is often faster in one: --cpu-threads {len(domains[0])}",
+            file=sys.stderr,
+        )
 
 
 def _add_generic_run_parser(sub: argparse._SubParsersAction) -> None:

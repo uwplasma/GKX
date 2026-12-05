@@ -1583,81 +1583,43 @@ def _epyc(cpu: int) -> tuple[int, int, int]:
     return ((cpu % 64) // 8, cpu % 64, cpu)
 
 
-OWNS_HOST = parallel_batch._owns_host  # conftest makes every test process a guest
-
-
-def test_cpu_shares_and_pinning_keep_cache_domains_and_cores(
-    monkeypatch, tmp_path, capsys
-) -> None:
+def test_cpu_shares_and_pinning_keep_cache_domains(monkeypatch) -> None:
     import multiprocessing
-    import os
-    import tempfile
     from types import SimpleNamespace
     from jax._src import xla_bridge
 
-    # No sysfs topology reads as -1.
+    # No sysfs topology reads as -1: one domain.
     assert parallel_batch._cpu_sort_key(5, sysfs="/nonexistent") == (-1, -1, 5)
     shares = parallel_batch.worker_cpu_shares
-    eight, sixteen = shares(range(128), 8, key=_epyc), shares(range(128), 16, key=_epyc)
+    eight, two = shares(range(128), 8, key=_epyc), shares(range(128), 2, key=_epyc)
     assert all(
         sorted(s) == [*range(8 * k, 8 * k + 8), *range(64 + 8 * k, 72 + 8 * k)]
         for k, s in enumerate(eight)
     )
-    assert all({c % 64 for c in s} == {c - 64 for c in s if c > 63} for s in sixteen)
-    assert shares([4, 5], 3, key=lambda c: (c,)) == [[4], [5]]
+    assert sorted(two[0] + two[1]) == list(range(128))  # --workers 2 uses the mask
     masks: list[list[int]] = []
-    mask = set(range(128))
+    mask = set(range(6, 128))  # a login-node-like mask starting mid-domain
     monkeypatch.setattr(os, "sched_getaffinity", lambda pid: mask, raising=False)
     monkeypatch.setattr(
         os, "sched_setaffinity", lambda pid, c: masks.append(list(c)), raising=False
     )
-    monkeypatch.setattr(os, "cpu_count", lambda: 128)
-    monkeypatch.setattr(parallel_batch, "_owns_host", OWNS_HOST)
-    monkeypatch.setattr(tempfile, "gettempdir", lambda: str(tmp_path))
-    monkeypatch.setattr(parallel_batch, "_CLAIMED", [])
-    monkeypatch.setattr(parallel_batch, "_HINTED", [])
-    monkeypatch.delenv("SLURM_CPU_BIND_TYPE", raising=False)
     monkeypatch.setattr(parallel_batch, "_cpu_sort_key", _epyc)
     monkeypatch.setattr(xla_bridge, "backends_are_initialized", lambda: False)
     limit = parallel_batch.limit_cpu_threads
-    assert limit(10) == [*range(8), 64, 65] and limit(0, smt=False) == list(range(64))
-    # Automatic: one free domain each, so a second GKX process takes the next one
-    # (a held lock stands for it); one thread per core only when every domain is free.
-    assert limit() == [*range(8), *range(64, 72)]
-    assert limit() == [*range(8, 16), *range(72, 80)]
-    assert limit(None, smt=False) is None
-    for fd in parallel_batch._CLAIMED:
-        os.close(fd)
-    parallel_batch._CLAIMED.clear()
-    assert limit(None, smt=False) == list(range(64))
-    for fd in parallel_batch._CLAIMED:
-        os.close(fd)
-    # A mask that is not the whole host (login node, taskset, shared allocation)
-    # is left alone; an explicit count still applies, largest domain first.
-    mask.difference_update(range(6))
-    assert limit() is None and len(masks) == 5
-    assert "opt in: run --cpu-threads 8" in capsys.readouterr().out  # said once
-    mask.update(range(6))
-    monkeypatch.setenv("SLURM_CPU_BIND_TYPE", "mask_cpu:")  # a Slurm binding is kept
-    assert limit() is None and len(masks) == 5 and capsys.readouterr().out == ""
-    monkeypatch.delenv("SLURM_CPU_BIND_TYPE")
-    mask.difference_update(range(6))
-    assert limit(8) == [*range(8, 16)] and len(masks) == 6
-    # Without sysfs topology every CPU is its own core: nothing dropped.
-    monkeypatch.setattr(parallel_batch, "_cpu_sort_key", lambda c: (-1, -1, c))
-    assert limit(0, smt=False) == sorted(mask)
-    monkeypatch.setattr(parallel_batch, "_cpu_sort_key", _epyc)
-    # The third of three spawned workers takes the third L3 domain, once.
-    mask.update(range(6))
+    assert limit(8) == list(range(8, 16))  # a full domain, not the 6-7 sliver
+    assert sorted(limit(0)) == sorted(mask)
+    with pytest.raises(ValueError, match=">= 0"):
+        limit(-1)
+    # The third of three spawned workers takes the third share of the mask, once.
     monkeypatch.setattr(parallel_batch, "_PINNED", [])
     monkeypatch.setattr(
         multiprocessing, "current_process", lambda: SimpleNamespace(_identity=(3,))
     )
     parallel_batch._pin_worker_process(3)
     parallel_batch._pin_worker_process(3)
-    assert sorted(masks[-1]) == [*range(16, 24), *range(80, 88)] and len(masks) == 8
+    assert masks[-1] == shares(sorted(mask), 3, key=_epyc)[2] and len(masks) == 3
     monkeypatch.setattr(xla_bridge, "backends_are_initialized", lambda: True)
-    assert limit(8) is None and len(masks) == 8
+    assert limit(8) is None and len(masks) == 3
     monkeypatch.delattr(xla_bridge, "backends_are_initialized")
     assert limit(8) is None  # a JAX without the probe: leave the mask alone
     # A process task travels as bytes and is unpickled after the pin.
@@ -1677,23 +1639,51 @@ def test_cpu_shares_and_pinning_keep_cache_domains_and_cores(
         assert parallel_batch.jax_runs_on_cpu() is cpu
 
 
+def test_a_process_owns_its_host_only_when_nobody_placed_it(
+    monkeypatch, tmp_path
+) -> None:
+    """Whole mask, no Slurm binding, one rank, no cgroup v2 CPU quota (real files)."""
+
+    for name in (
+        "SLURM_CPU_BIND_TYPE",
+        "SLURM_NTASKS",
+        "OMPI_COMM_WORLD_SIZE",
+        "PMI_SIZE",
+    ):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setattr(os, "cpu_count", lambda: 8)
+    (tmp_path / "proc/self").mkdir(parents=True)
+    (tmp_path / "proc/self/cgroup").write_text("0::/job\n")
+    (tmp_path / "sys/fs/cgroup/job").mkdir(parents=True)
+
+    def owns(cpus=range(8)) -> bool:
+        return parallel_batch._owns_host(list(cpus), f"{tmp_path}/")
+
+    (tmp_path / "sys/fs/cgroup/job/cpu.max").write_text("max 100000\n")
+    assert owns() and not owns(range(7))
+    (tmp_path / "sys/fs/cgroup/job/cpu.max").write_text("400000 100000\n")
+    assert not owns()  # docker --cpus=4 on a full mask
+    (tmp_path / "sys/fs/cgroup/job/cpu.max").unlink()
+    assert owns()
+    for name, value in (("SLURM_CPU_BIND_TYPE", "mask_cpu:"), ("SLURM_NTASKS", "4")):
+        monkeypatch.setenv(name, value)
+        assert not owns()
+        monkeypatch.delenv(name)
+
+
 _PLACE = """
 import json, os, sys
 import gkx.parallel.independent as ind
 full = sorted(os.sched_getaffinity(0))
-if sys.argv[1] == "narrow":
-    os.sched_setaffinity(0, full[:1])
-kept = ind.limit_cpu_threads(0 if sys.argv[1] == "zero" else None)
-print(json.dumps([kept, sorted(os.sched_getaffinity(0)), full]), flush=True)
-sys.stdin.read()  # hold the domain lock until told
+kept = ind.limit_cpu_threads(int(sys.argv[1]))
+print(json.dumps([sorted(kept), sorted(os.sched_getaffinity(0)), full]))
 """
 
 
 @pytest.mark.skipif(not hasattr(os, "sched_setaffinity"), reason="Linux affinity")
-def test_cpu_placement_with_real_affinity_and_locks(tmp_path) -> None:
-    """Real sched_setaffinity and flock in fresh processes: a narrowed mask is kept
-    and the opt-in printed; ``--cpu-threads 0`` keeps every CPU; two concurrent
-    processes never share a cache domain; the test process is never narrowed."""
+def test_cpu_threads_with_real_affinity_calls() -> None:
+    """Real ``sched_setaffinity`` in fresh processes: ``--cpu-threads 1`` keeps one
+    CPU of the mask, 0 keeps the mask; nothing in the test process is narrowed."""
 
     import argparse
     import json
@@ -1701,41 +1691,19 @@ def test_cpu_placement_with_real_affinity_and_locks(tmp_path) -> None:
 
     import gkx.cli as cli
 
-    env = {**os.environ, "TMPDIR": str(tmp_path)}  # private domain locks
-    env.pop("SLURM_CPU_BIND_TYPE", None)
-
-    def start(mode: str):
-        return subprocess.Popen(
-            [sys.executable, "-c", _PLACE, mode],
-            stdin=subprocess.PIPE,
-            stdout=subprocess.PIPE,
-            text=True,
-            env=env,
+    def run(count: int) -> list:
+        out = subprocess.run(
+            [sys.executable, "-c", _PLACE, str(count)], capture_output=True, text=True
         )
+        return json.loads(out.stdout.splitlines()[-1])
 
-    def result(proc) -> tuple[list[int] | None, list[int], list[int], str]:
-        lines: list[str] = []
-        while not (line := proc.stdout.readline()).startswith("["):
-            assert line, proc.communicate("")  # the process died: show why
-            lines.append(line)
-        return (*json.loads(line), "".join(lines))
-
-    narrow, zero = start("narrow"), start("zero")
-    kept, mask, full, hint = result(narrow)
-    assert kept is None and mask == full[:1] and "--cpu-threads" in hint
-    kept, mask, full, _ = result(zero)
-    assert sorted(kept) == mask == full  # in cache-domain order
-    first = start("auto")
-    k1, m1, full, _ = result(first)
-    second = start("auto")
-    k2, m2, _, _ = result(second)
-    for proc in (narrow, zero, first, second):
-        proc.communicate("")
-    assert not set(k1 or []) & set(k2 or [])  # disjoint, or left alone
-    assert k1 is None or m1 == sorted(k1)
+    kept, mask, full = run(1)
+    assert len(kept) == 1 and mask == kept and set(kept) <= set(full)
+    kept, mask, full = run(0)
+    assert kept == mask == full
     before = os.sched_getaffinity(0)
     cli._place_cpu_threads(argparse.Namespace(cpu_threads=None), linear=True)
-    assert os.sched_getaffinity(0) == before
+    assert os.sched_getaffinity(0) == before  # gkx run never places by itself
 
 
 def test_scan_workers_are_processes_only_where_they_can_be_pinned() -> None:

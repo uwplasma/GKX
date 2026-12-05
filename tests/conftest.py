@@ -8,6 +8,10 @@ from pathlib import Path
 
 import pytest
 
+# Test processes and the CLI subprocesses they start count as Slurm-bound, so
+# ``gkx scan`` never spreads them over pinned workers on a many-domain runner.
+os.environ.setdefault("SLURM_CPU_BIND_TYPE", "mask_cpu:")
+
 # Tests compile in-process; a shared on-disk cache would only add cross-run state.
 os.environ.setdefault("GKX_JAX_CACHE", "0")
 
@@ -162,15 +166,6 @@ def pytest_runtest_logfinish(nodeid, location) -> None:
     gc.collect()
     getattr(ctypes.CDLL(None), "malloc_trim", lambda pad: 0)(0)
     _CLEARED_AT[0] = _resident() or 0
-
-
-@pytest.fixture(autouse=True)
-def _test_processes_are_never_pinned(monkeypatch) -> None:
-    """``gkx run``/``gkx scan`` called in-process must not narrow a test worker's CPUs."""
-
-    import gkx.parallel.independent as independent
-
-    monkeypatch.setattr(independent, "_owns_host", lambda cpus: False)
 
 
 def pytest_report_header(config) -> str:

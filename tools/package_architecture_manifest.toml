@@ -357,7 +357,8 @@ recursive = true
 # 72639 -> 72673: merge of main (#604).
 # 72673 -> 72676: placement keeps a Slurm-bound mask and says how to opt in, once.
 # 72704 -> 72923: merge of main (#618) with the CPU placement tests.
-baseline = 72923
+# 72923 -> 72896: lock files removed; gkx run placed only by --cpu-threads; scan workers split the mask.
+baseline = 72896
 target = 45000
 
 [[line_budget_policy.counts]]
@@ -443,7 +444,8 @@ recursive = true
 # 66151 -> 66300: merge of main (#604) with the CPU placement tests.
 # 66300 -> 66383: placement with real affinity calls and locks in fresh processes (Linux), a Slurm binding kept, scan executors where pinning exists.
 # 66246 -> 66478: merge of main (#618) with the CPU placement tests.
-baseline = 66478
+# 66478 -> 66439: placement tests without lock files; cgroup quota and rank checks on real files.
+baseline = 66439
 target = 35000
 
 [[line_budget_policy.counts]]

@@ -458,20 +458,19 @@ def test_cmd_scan_runtime_linear_writes_quasilinear_spectrum(
     assert "saved scan.ql.csv" in capsys.readouterr().out
 
 
-def test_cpu_scan_defaults_to_one_pinned_process_per_cache_domain(monkeypatch) -> None:
+def test_cpu_scan_defaults_to_one_pinned_process_per_cache_domain(
+    monkeypatch, capsys
+) -> None:
     import gkx.cli as cli
     import gkx.parallel.independent as parallel
 
     pinned: list[object] = []
-    claims: list[bool] = [True]
+    owner = [True]
     monkeypatch.setattr(parallel, "jax_runs_on_cpu", lambda: True)
     monkeypatch.setattr(parallel, "_affinity", lambda: list(range(16)))
     monkeypatch.setattr(parallel, "_cpu_sort_key", lambda c: (c // 2, c, c))
-    monkeypatch.setattr(parallel, "_owns_host", lambda cpus: True)
-    monkeypatch.setattr(parallel, "_claim", lambda domains: claims[-1])
-    monkeypatch.setattr(
-        parallel, "limit_cpu_threads", lambda n=None, smt=True: pinned.append(n)
-    )
+    monkeypatch.setattr(parallel, "_owns_host", lambda cpus: owner[-1])
+    monkeypatch.setattr(parallel, "limit_cpu_threads", pinned.append)
 
     def workers(warm=None, **flags):
         args = argparse.Namespace(**{"workers": None, "cpu_threads": None, **flags})
@@ -480,26 +479,25 @@ def test_cpu_scan_defaults_to_one_pinned_process_per_cache_domain(monkeypatch) -
     assert workers() == (8, "process") and pinned == []
     assert workers(warm=True) == workers(batch_ky=True) == (1, "process")
     assert workers(workers=3, parallel_executor="thread") == (3, "thread")
-    assert workers(cpu_threads=4)[0] == 1 and pinned == [None, None, 4]
-    claims.append(False)  # another GKX process holds a domain: one placed worker
-    assert workers() == (1, "process") and pinned[-1] is None
+    assert workers(cpu_threads=4)[0] == 1 and pinned == [4]
+    assert capsys.readouterr().err == ""
+    owner.append(False)  # placed by someone else: one process, and how to opt in
+    assert workers() == (1, "process") and pinned == [4]
+    assert "--workers 8 pins one per cache domain" in capsys.readouterr().err
+    assert workers(no_progress=True) == (1, "process") and not capsys.readouterr().err
     monkeypatch.setattr(parallel, "_affinity", lambda: None)  # macOS: never processes
     assert workers() == (1, "thread") and workers(workers=4) == (4, "thread")
-    monkeypatch.setattr(parallel, "jax_runs_on_cpu", lambda: False)
-    assert workers() == (1, "thread")
-    # gkx run: a linear deck keeps one domain, a nonlinear one every core;
-    # --cpu-threads 0 keeps every CPU.
-    del pinned[:]
-    for cpu, threads, linear in (
-        (False, None, True),
-        (True, None, False),
-        (True, None, True),
-        (True, 16, False),
-        (False, 0, True),
-    ):
-        monkeypatch.setattr(parallel, "jax_runs_on_cpu", lambda: cpu)
-        cli._place_cpu_threads(argparse.Namespace(cpu_threads=threads), linear=linear)
-    assert pinned == [None, None, 16, 0]
+    # gkx run never places itself; --cpu-threads N does, 0 keeps every CPU.
+    monkeypatch.setattr(parallel, "_affinity", lambda: list(range(16)))
+    for threads, linear in ((None, True), (None, False), (16, False), (0, True)):
+        args = argparse.Namespace(cpu_threads=threads, no_progress=False)
+        cli._place_cpu_threads(args, linear=linear)
+    assert pinned == [4, 16, 0]
+    assert capsys.readouterr().err.count("--cpu-threads 2") == 1  # linear only
+    with pytest.raises(SystemExit):
+        cli.build_parser().parse_args(
+            ["run", "--config", "c.toml", "--cpu-threads", "-1"]
+        )
     # Pinning must precede the backend: importing the CLI starts no JAX backend.
     probe = "import gkx.cli; from jax._src import xla_bridge as x; print(x.backends_are_initialized())"
     out = subprocess.run([sys.executable, "-c", probe], capture_output=True, text=True)

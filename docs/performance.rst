@@ -83,8 +83,8 @@ A warm nonlinear call also carries about 1.7 s of setup before the first step
 (geometry, initial condition, host handoffs), which dominates short runs.
 
 On the node's EPYC 7763 (JAX CPU backend, float32) the linear case takes
-12.9 s warm (18.9 s first call) on the eight cores of one L3 domain, the
-``gkx run`` placement of `CPU runs`_ below, against 37 s on all 128 hardware
+12.9 s warm (18.9 s first call) on the eight cores of one L3 domain
+(``--cpu-threads 8``, `CPU runs`_ below), against 37 s on all 128 hardware
 threads unpinned: 6 times the A100 cost. The nonlinear case takes about 20 min
 (21.4 min on the 64 cores, one thread per core; 20.3 min on 128 threads; first
 call, about 0.24 s per step), 35 times the A100 cost per step. CPU scaling with
@@ -118,32 +118,30 @@ XLA:CPU starts one thread pool per process, as wide as the process's CPU
 affinity mask at the first JAX computation. More threads do not make a run
 faster: one ``k_y`` of the linear Cyclone deck carries about 0.5 MB of state,
 and its kernels are too small to share across cache domains; the nonlinear
-step is bound by memory traffic and by FFT data movement. GKX therefore places
-threads itself on Linux, but only when the process owns its cores: its mask is
-every CPU of the host and Slurm has not bound it (a workstation, an exclusive
-node under ``srun --cpu-bind=none``):
+step is bound by memory traffic and by FFT data movement, so a smaller pool in
+one cache domain is often faster. On Linux:
 
-* ``gkx run`` of a linear deck keeps the JAX CPU backend in one
-  last-level-cache domain (one 8-core complex and its SMT siblings on an AMD
-  EPYC 7763; the whole socket where one L3 serves every core); a nonlinear deck
-  keeps one hardware thread per core.
-* ``gkx scan`` on a CPU runs a cold scan as one worker process per cache domain,
-  each pinned to its own domain. ``--workers`` and ``--parallel-executor`` set
-  them, and ``[parallel] strategy = "batch"`` with ``backend = "process"`` does
-  the same from a script. Process workers re-import the calling script, which
-  therefore needs an ``if __name__ == "__main__":`` guard.
-* GKX processes on one host do not share a domain: each takes a free one (a
-  lock file per domain in the temporary directory, released when the process
-  exits); a nonlinear run or a multi-process scan needs every domain free.
-  When none is free, the process is left as it started.
-* A mask someone set is kept: a login node's (some CPUs are held back), a
-  shared Slurm allocation, ``taskset``, and any ``srun`` binding, including
-  the default one on NERSC Perlmutter. GKX then prints one line saying how to
-  opt in: ``--cpu-threads 8`` for ``gkx run``, ``--workers N`` for ``gkx scan``.
-* ``--cpu-threads N`` overrides the placement within the current mask, largest
-  cache domain first; ``--cpu-threads 0`` keeps every CPU. From Python,
-  ``gkx.parallel.limit_cpu_threads`` does the same before the first JAX
-  computation.
+* ``gkx run`` never places itself. ``--cpu-threads N`` (opt-in) keeps the JAX
+  CPU backend on N CPUs of the process's mask, largest last-level-cache domain
+  first (8 cores on an AMD EPYC 7763; the whole socket where one L3 serves every
+  core); ``--cpu-threads 0`` keeps every CPU. A linear run on a mask spanning
+  several cache domains prints one line on stderr naming the domain size.
+* ``gkx scan`` of a cold serial scan runs one worker process per cache domain,
+  each pinned to its own, when the process owns its host: its mask is every CPU,
+  Slurm has not bound it, it is a single launched rank (``SLURM_NTASKS``,
+  ``OMPI_COMM_WORLD_SIZE``, ``PMI_SIZE``) and no cgroup ``cpu.max`` quota is
+  set. Otherwise (a login node, a shared allocation, ``taskset``, any ``srun``
+  binding including Perlmutter's default, a container quota) it runs one
+  process and prints how to opt in. ``--workers N`` splits the mask it is given
+  into N pinned shares; ``--parallel-executor`` and ``[parallel] strategy =
+  "batch"`` with ``backend = "process"`` work as before. Process workers
+  re-import the calling script, which therefore needs an ``if __name__ ==
+  "__main__":`` guard.
+* GKX keeps no state across processes: two concurrent ``gkx run --cpu-threads
+  8`` take the same CPUs; place them with ``taskset`` or ``srun``.
+* Placement needs JAX's CPU backend: with an accelerator plugin installed (e.g.
+  ``jax[cuda]`` on a CPU node) set ``JAX_PLATFORMS=cpu``. From Python,
+  ``gkx.parallel.limit_cpu_threads`` acts before the first JAX computation.
 
 End to end, from process start to exit with import, geometry and compilation,
 on one exclusive Perlmutter GPU node's EPYC 7763 (``JAX_PLATFORMS=cpu``):
@@ -152,25 +150,25 @@ on one exclusive Perlmutter GPU node's EPYC 7763 (``JAX_PLATFORMS=cpu``):
    :header-rows: 1
 
    * - Command
-     - ``srun`` (binds; mask kept)
-     - opted in under ``srun``
-     - ``srun --cpu-bind=none`` (placed)
+     - ``srun`` (Perlmutter's default binding)
+     - ``srun --cpu-bind=none``
    * - ``gkx run``, linear deck below, one ``k_y``
-     - 49.0 s, 44.8 s
-     - 19.7 s, 19.6 s (``--cpu-threads 8``)
-     - 20.3 s, 20.0 s
+     - RUN_DEFAULT
+     - RUN_DEFAULT_UNBOUND
+   * - ``gkx run --cpu-threads 8``
+     - RUN_8
+     - RUN_8_UNBOUND
    * - ``gkx scan``, eight ``k_y``
-     - 320.8 s
-     - 36.7 s (``--workers 8``)
-     - 40.7 s
-
-So on a cluster whose ``srun`` binds by default, the placement is opt-in.
+     - 320.8 s (one process)
+     - SCAN_AUTO
+   * - ``gkx scan --workers 8``
+     - SCAN_8
+     - SCAN_8_UNBOUND
 
 Outside the CLI, start a process with ``taskset -c 0-7`` (or ``srun
 --cpu-bind``) to the same effect; the mask must be in place before JAX starts.
-macOS has no affinity call: it keeps one pool for all cores, and a scan stays
-in one process, with ``--workers`` as threads unless ``--parallel-executor
-process`` asks for processes.
+macOS has no affinity call: it keeps one pool for all cores, and ``--workers``
+runs threads unless ``--parallel-executor process`` asks for processes.
 
 Measured on one AMD EPYC 7763 (64 cores, 128 hardware threads, four NUMA
 domains, eight 32 MB L3 domains) of a NERSC Perlmutter GPU node with
