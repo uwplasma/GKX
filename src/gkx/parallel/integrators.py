@@ -60,6 +60,10 @@ def check_device_memory(
         if budget_bytes is not None:
             free = int(budget_bytes)
         else:
+            # memory_stats() exists only for this process's devices; every
+            # process of a multi-process mesh checks its own.
+            if getattr(device, "process_index", 0) != jax.process_index():
+                continue
             stats = device.memory_stats()
             if not stats or "bytes_limit" not in stats:
                 continue

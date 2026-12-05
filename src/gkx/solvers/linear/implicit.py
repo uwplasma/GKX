@@ -371,19 +371,13 @@ def _tridiagonal_line_solver(
     if not transpose:
         return solve
     pad = [(0, 0)] * (diagonal.ndim - 1)
-    solve_t = _tridiagonal_line_solver(  # A^T: sub- and super-diagonal swap
-        jnp.pad(upper[..., :-1], pad + [(1, 0)]),
-        diagonal,
-        jnp.pad(lower[..., 1:], pad + [(0, 1)]),
-        transpose=False,
+    down = lambda a: jnp.pad(a[..., :-1], pad + [(1, 0)])  # noqa: E731
+    up = lambda a: jnp.pad(a[..., 1:], pad + [(0, 1)])  # noqa: E731
+    # A^T swaps the sub- and super-diagonal.
+    solve_t = _tridiagonal_line_solver(
+        down(upper), diagonal, up(lower), transpose=False
     )
-
-    def matvec(x: jnp.ndarray) -> jnp.ndarray:
-        return (
-            diagonal * x
-            + lower * jnp.pad(x[..., :-1], pad + [(1, 0)])
-            + upper * jnp.pad(x[..., 1:], pad + [(0, 1)])
-        )
+    matvec = lambda x: diagonal * x + lower * down(x) + upper * up(x)  # noqa: E731
 
     def solve_linear(rhs: jnp.ndarray) -> jnp.ndarray:
         rhs = rhs.astype(jnp.result_type(lower, diagonal, upper, rhs))
