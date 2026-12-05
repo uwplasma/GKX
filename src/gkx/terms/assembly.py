@@ -812,7 +812,6 @@ def _rhs_term_contributions(
 
 def _sum_rhs_terms(contrib: dict[str, jnp.ndarray]) -> jnp.ndarray:
     """Sum RHS terms in the historical fixed order used by diagnostics."""
-
     total = contrib["streaming"]
     for key in _TERM_SUM_ORDER:
         total = total + contrib[key]

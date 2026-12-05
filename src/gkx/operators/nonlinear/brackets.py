@@ -23,7 +23,18 @@ from gkx.core_ky_layout import (
 
 # Laguerre moment l advected by the l-th Laguerre coefficient J_l of the
 # gyroaverage, without the quadrature: exact only for Nl = 1.
-SPECTRAL_LAGUERRE_MODES = frozenset({"spectral", "fast", "spectral_fast", "spectral-fast"})
+SPECTRAL_LAGUERRE_MODES = {"spectral", "fast", "spectral_fast", "spectral-fast"}
+
+
+def refuse_spectral_laguerre(mode: str, nl: int) -> None:
+    """Raise for the spectral Laguerre bracket with more than one Laguerre moment."""
+    if nl > 1 and str(mode).lower() in SPECTRAL_LAGUERRE_MODES:
+        raise ValueError(
+            f"laguerre_nonlinear_mode = {mode!r} needs Nl = 1: it advects Laguerre "
+            "moment l by the gyroaverage's l-th coefficient J_l, which vanishes for "
+            "l >= 1 as k_perp rho -> 0, so those moments lose their E x B advection; "
+            "use 'grid'"
+        )
 
 
 def _fft2_xy(x: jnp.ndarray) -> jnp.ndarray:
