@@ -275,6 +275,7 @@ def _cmd_run(args: argparse.Namespace) -> int:
         return 1
 
     attach_preloaded_runtime_config(args, cfg, data)
+    _place_cpu_threads(args, linear=not cfg.physics.nonlinear)
     if cfg.physics.nonlinear:
         return _cmd_run_runtime_nonlinear(args)
     return _cmd_run_runtime_linear(args)
@@ -411,14 +412,15 @@ def _add_scan_worker_flags(cmd: argparse.ArgumentParser) -> None:
     cmd.add_argument(
         "--workers",
         type=int,
-        default=1,
-        help="Independent ky workers for the serial scan path, including quasilinear spectra.",
+        default=None,
+        help="Independent ky workers, including quasilinear spectra. Default on a "
+        "CPU: one process per last-level-cache domain for a cold scan; else 1",
     )
     cmd.add_argument(
         "--parallel-executor",
         choices=("thread", "process"),
-        default="thread",
-        help="Executor for independent ky workers.",
+        default=None,
+        help="Executor for independent ky workers (default: process on a CPU, else thread).",
     )
     cmd.add_argument(
         "--warm-start",
@@ -582,6 +584,30 @@ def _add_geometry_parser(sub: argparse._SubParsersAction) -> None:
         backend.set_defaults(func=_cmd_generate_geometry)
 
 
+def _add_cpu_threads_flag(cmd: argparse.ArgumentParser) -> None:
+    cmd.add_argument(
+        "--cpu-threads",
+        type=int,
+        default=None,
+        help="CPUs for the JAX CPU backend, largest cache domain first; 0 keeps every "
+        "CPU (Linux). Default, on a host the process has to itself: one free "
+        "last-level-cache domain for linear runs, one thread per core for nonlinear",
+    )
+
+
+def _place_cpu_threads(args: argparse.Namespace, *, linear: bool) -> None:
+    """Pin before JAX starts: a one-k_y linear state (~0.5 MB) runs fastest in one L3."""
+
+    from gkx.parallel import independent
+
+    if getattr(args, "cpu_threads", None) is not None:
+        independent.limit_cpu_threads(args.cpu_threads)
+    elif (
+        independent.jax_runs_on_cpu()
+    ):  # nonlinear: every core, SMT siblings measured 13% slower
+        independent.limit_cpu_threads(None, smt=linear)
+
+
 def _add_generic_run_parser(sub: argparse._SubParsersAction) -> None:
     generic_run = sub.add_parser(
         "run",
@@ -599,6 +625,7 @@ def _add_generic_run_parser(sub: argparse._SubParsersAction) -> None:
     _add_quasilinear_flags(generic_run)
     _add_progress_flags(generic_run)
     _add_plot_flags(generic_run)
+    _add_cpu_threads_flag(generic_run)
     generic_run.set_defaults(func=_cmd_run)
 
 
@@ -637,6 +664,7 @@ def _add_runtime_parsers(sub: argparse._SubParsersAction) -> None:
     _add_quasilinear_flags(scan_runtime)
     _add_progress_flags(scan_runtime)
     _add_plot_flags(scan_runtime)
+    _add_cpu_threads_flag(scan_runtime)
     scan_runtime.set_defaults(func=_cmd_scan_runtime_linear)
 
     run_runtime_nl = sub.add_parser(
@@ -704,9 +732,7 @@ def main() -> int:
         argv = ["run", "--config", *argv[1:]]  # gkx run case.toml
     shorthand_args = _direct_config_shorthand_args(argv)
     if shorthand_args is not None:
-        parser = build_parser()
-        args = parser.parse_args(shorthand_args)
-        return args.func(args)
+        argv = shorthand_args
 
     parser = build_parser()
     args = parser.parse_args(argv)

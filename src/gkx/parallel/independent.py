@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 from collections.abc import Callable, Iterable
+import os
+import pickle
 from dataclasses import asdict, dataclass, field
 from typing import Any
 
@@ -542,10 +544,185 @@ def independent_worker_metadata(
     )
 
 
+def _cpu_sort_key(cpu: int, sysfs: str = "/sys/devices/system/cpu") -> tuple[int, ...]:
+    """Order CPUs by last-level cache, then physical core: shares stay cache-local."""
+
+    def read(path: str) -> int:
+        try:
+            with open(f"{sysfs}/cpu{cpu}/{path}") as handle:
+                return int(handle.read())
+        except (OSError, ValueError):
+            return -1
+
+    return (read("cache/index3/id"), read("topology/core_id"), cpu)
+
+
+def _affinity() -> list[int] | None:
+    """This process's CPUs where the OS can pin them (Linux), else ``None``."""
+    get = getattr(os, "sched_getaffinity", None)
+    return sorted(get(0)) if get and hasattr(os, "sched_setaffinity") else None
+
+
+def _set_cpus(cpus: list[int]) -> None:
+    """Pin, then re-apply the two-to-three-CPU Eigen guard of ``import gkx``."""
+    from gkx import _cpu_thread_defaults
+
+    getattr(os, "sched_setaffinity")(0, cpus)
+    _cpu_thread_defaults()
+
+
+def worker_cpu_shares(
+    cpus: Sequence[int],
+    workers: int,
+    key: Callable[[int], tuple[int, ...]] | None = None,
+) -> list[list[int]]:
+    """``workers`` disjoint contiguous shares of ``cpus`` in cache order: on an AMD
+    EPYC 7763 eight workers get one L3 domain each, SMT siblings kept together."""
+    ordered = sorted(cpus, key=key or _cpu_sort_key)
+    count = max(1, min(int(workers), len(ordered)))
+    return [[int(c) for c in share] for share in np.array_split(ordered, count)]
+
+
+def _domains(cpus: Sequence[int], smt: bool = True) -> list[list[int]]:
+    """``cpus`` by last-level cache, most CPUs first; ``smt=False``: one thread
+    per core, a CPU of unknown core (no sysfs topology) being its own core."""
+    keys = {c: _cpu_sort_key(c) for c in sorted(cpus)}
+    if not smt:
+        cores: dict[tuple[int, ...], int] = {}
+        for c, k in keys.items():
+            cores.setdefault(k[:2] if k[1] >= 0 else (c,), c)
+        keys = {c: keys[c] for c in sorted(cores.values())}
+    groups: dict[int, list[int]] = {}
+    for c, k in keys.items():
+        groups.setdefault(k[0], []).append(c)
+    return sorted(groups.values(), key=lambda g: (-len(g), g[0]))
+
+
+def _owns_host(cpus: Sequence[int]) -> bool:
+    """A smaller mask (login node, shared Slurm allocation, taskset) is someone's choice."""
+    return len(cpus) == os.cpu_count()
+
+
+_CLAIMED: list[int] = []  # lock descriptors, held until the process exits
+
+
+def _claim(domains: Sequence[Sequence[int]]) -> bool:
+    """Lock all ``domains`` without waiting, or none, so GKX processes on one
+    host pin to different domains; another user's lock opens read-only."""
+    import fcntl
+    import tempfile
+
+    fds: list[int] = []
+    try:
+        for domain in domains:
+            path = os.path.join(tempfile.gettempdir(), f"gkx-cpu{domain[0]}.lock")
+            try:
+                fds.append(os.open(path, os.O_RDONLY))
+            except FileNotFoundError:
+                fds.append(os.open(path, os.O_RDONLY | os.O_CREAT, 0o644))
+            fcntl.flock(fds[-1], fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError:
+        for fd in fds:
+            os.close(fd)
+        return False
+    _CLAIMED.extend(fds)
+    return True
+
+
+def limit_cpu_threads(
+    count: int | None = None, *, smt: bool = True
+) -> list[int] | None:
+    """Keep this process on ``count`` CPUs, largest cache domain first; Linux only.
+
+    ``count=0`` keeps the whole mask, ``smt=False`` one thread per core.
+    ``count=None`` (``gkx run``/``scan``) acts only on a mask that is the whole
+    host and on domains no other GKX process holds: one free L3 domain (8 cores
+    and siblings on an EPYC 7763), or with ``smt=False`` every core if all are
+    free. Only before the first JAX computation; else returns ``None``."""
+    try:  # private; present in jax 0.6.2 through 0.12.1
+        from jax._src.xla_bridge import backends_are_initialized as started
+    except ImportError:
+        return None
+    cpus = _affinity()
+    if cpus is None or started():
+        return None
+    domains = _domains(cpus, smt)
+    if count is None:
+        if not _owns_host(cpus):
+            return None
+        if smt:  # the first free one
+            domains = next(([d] for d in domains if _claim([d])), [])
+        elif not _claim(domains):
+            domains = []
+        if not domains:
+            return None
+    keep = [c for d in domains for c in d]
+    keep = keep[: max(1, int(count))] if count else keep
+    _set_cpus(keep)
+    return keep
+
+
+def jax_runs_on_cpu() -> bool:
+    """Whether JAX will pick its CPU backend, decided without starting one."""
+    import importlib.util
+    import pkgutil
+
+    platforms = str(getattr(jax.config, "jax_platforms", None) or "").strip().lower()
+    if platforms:
+        return platforms.split(",")[0].strip() == "cpu"
+    spec = importlib.util.find_spec("jax_plugins")  # accelerator plugins register here
+    paths = list(spec.submodule_search_locations or []) if spec else []
+    return not any(pkgutil.iter_modules(paths))
+
+
+def scan_workers(args: Any, *, split: bool) -> dict[str, Any]:
+    """``gkx scan`` workers: unset, on a CPU host the process owns with every domain
+    free, a cold serial scan runs one pinned process per last-level-cache domain
+    (eight on an EPYC 7763); else one worker placed by ``limit_cpu_threads()``.
+    Processes are the default only where they can be pinned (Linux)."""
+    cpus = _affinity() if jax_runs_on_cpu() else None  # None: nothing to pin
+    workers = getattr(args, "workers", None)
+    executor = getattr(args, "parallel_executor", None)
+    if getattr(args, "cpu_threads", None) is not None:
+        limit_cpu_threads(args.cpu_threads)
+    elif workers is None and cpus is not None:
+        domains = _domains(cpus)
+        many = split and not getattr(args, "batch_ky", False) and len(domains) > 1
+        if many and _owns_host(cpus) and _claim(domains):
+            workers = len(domains)
+        else:
+            limit_cpu_threads()
+    return {
+        "workers": int(workers or 1),
+        "parallel_executor": str(executor or ("process" if cpus else "thread")),
+    }
+
+
+_PINNED: list[int] = []
+
+
+def _pin_worker_process(workers: int) -> None:
+    """Pin a spawned worker to its own CPU share before its backend starts, which
+    sizes the XLA:CPU pool from the mask (else each is machine-wide). Linux only."""
+    import multiprocessing
+
+    cpus = _affinity()
+    if _PINNED or cpus is None:
+        return
+    slot = (multiprocessing.current_process()._identity or (1,))[0] - 1
+    # At most one cache domain each: a linear k_y runs 1.8x slower on two.
+    share = worker_cpu_shares(cpus, max(workers, len(_domains(cpus))))[slot % workers]
+    _set_cpus(share)
+    _PINNED.extend(share)
+
+
 def _run_indexed_independent_task(
-    task: tuple[Callable[[Any], Any], int, Any, str, int],
+    task: tuple[Callable[[Any], Any] | None, int, Any, str, int],
 ) -> tuple[int, Any]:
     fn, index, item, executor, actual_workers = task
+    if fn is None:  # a process worker: pin, then unpickle
+        _pin_worker_process(actual_workers)
+        fn, item = pickle.loads(item)
     try:
         return index, fn(item)
     except Exception as exc:
@@ -629,10 +806,17 @@ def _independent_map_tasks(
     fn: Callable[[Any], Any],
     items: tuple[Any, ...],
     worker_metadata: IndependentWorkerMetadata,
-) -> tuple[tuple[Callable[[Any], Any], int, Any, str, int], ...]:
+) -> tuple[tuple[Callable[[Any], Any] | None, int, Any, str, int], ...]:
+    executor, workers = worker_metadata.executor, worker_metadata.actual_workers
+    if executor == "process":
+        # Unpickling ``fn`` imports its module, which may start JAX (the scan
+        # task does); ship bytes so the worker pins its CPUs first.
+        return tuple(
+            (None, index, pickle.dumps((fn, item)), executor, workers)
+            for index, item in enumerate(items)
+        )
     return tuple(
-        (fn, index, item, worker_metadata.executor, worker_metadata.actual_workers)
-        for index, item in enumerate(items)
+        (fn, index, item, executor, workers) for index, item in enumerate(items)
     )
 
 
@@ -1008,4 +1192,6 @@ __all__ = [
     "independent_map",
     "independent_map_identity_report",
     "independent_worker_metadata",
+    "limit_cpu_threads",
+    "worker_cpu_shares",
 ]
