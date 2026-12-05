@@ -34,6 +34,66 @@ indices so RHS evaluations can reuse them. Reuse a prepared case when topology
 is fixed. Batch independent parameter points only when the resulting live
 states fit device memory; increasing the worker count can increase peak memory.
 
+Measured cost
+-------------
+
+One NERSC Perlmutter GPU node (one 64-core AMD EPYC 7763 and four NVIDIA
+A100-SXM4-80GB), JAX 0.12.1, compilation cache off, December 2026. The first
+call in a process includes compilation; the warm call repeats it.
+
+.. list-table::
+   :header-rows: 1
+   :widths: 30 18 10 10 10 12
+
+   * - Case
+     - Device, precision
+     - First call
+     - Warm call
+     - Per step
+     - Peak device memory
+   * - Linear Cyclone, one ``k_y``, ``(Nl, Nm) = (12, 32)``, ``Nz = 144``,
+       ``rk4``, 12,868 steps
+     - A100, float32
+     - 11 s
+     - 2.1 s
+     - 0.16 ms
+     - below 0.3 GB
+   * - same
+     - A100, float64
+     - 7.7 s (own process, after the float32 one on the same node)
+     - 2.5 s
+     - 0.19 ms
+     - below 0.3 GB
+   * - Nonlinear Cyclone, ``192 x 64 x 24``, ``(4, 8)``, to ``t = 400``,
+       about 5,040 steps
+     - A100, float32
+     - 54 s
+     - 35 s
+     - 7.0 ms
+     - 1.7 GB
+   * - same
+     - A100, float64
+     - 84 s
+     - 63 s
+     - 12.5 ms
+     - 3.4 GB
+
+The decks are those of :doc:`validation` (comparison with GX, GS2 and stella).
+A warm nonlinear call also carries about 1.7 s of setup before the first step
+(geometry, initial condition, host handoffs), which dominates short runs.
+
+On the node's EPYC 7763 (JAX CPU backend, float32, one process on all 128
+hardware threads, unpinned) GKX is not yet competitive: the linear case takes 37 s warm and the nonlinear case 20 min
+(first call, about 0.24 s per step), 18 and 35 times the A100 cost per step.
+CPU speed and its scaling with cores are open work.
+
+During steady nonlinear stepping the A100 runs kernels 97% of the wall time.
+Of the kernel time, fused elementwise kernels take 57%, cuFFT 31%, reductions
+7% and device copies 4% (``jax.profiler`` trace of a warm call to ``t = 20``).
+Peak memory grows linearly with the Hermite count: 1.6, 6.2, 11.5 and 23.0 GB
+for ``Nm = 8, 32, 64, 128`` at this grid (fixed-step ``rk4``), about 0.18 GB
+per Hermite moment, so one 80 GB A100 holds about ``Nm = 400``.
+
 Chunk size and retained diagnostics
 -----------------------------------
 

@@ -8,6 +8,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, replace
 from pathlib import Path
+import threading
 from typing import Any
 
 import jax
@@ -498,6 +499,13 @@ def _pack_imported_geometry_data(
     )
 
 
+# HDF5, under netCDF4, is not thread-safe: thread-pool scan workers that open
+# geometry files at the same time crash the process. Geometry loading, wout
+# probing and the Miller and VMEC eik generation (wout reads and DESC/GVEC
+# conversion included) take this lock.
+NETCDF_LOCK = threading.RLock()
+
+
 def load_imported_geometry_netcdf(path: str | Path) -> FluxTubeGeometryData:
     """Load sampled flux-tube geometry from an imported NetCDF/eik file."""
 
@@ -508,7 +516,11 @@ def load_imported_geometry_netcdf(path: str | Path) -> FluxTubeGeometryData:
             "netCDF4 is required to load imported geometry NetCDF files"
         ) from exc
 
-    root = Dataset(Path(path), "r")
+    with NETCDF_LOCK:
+        return _load_imported_geometry(Dataset(Path(path), "r"))
+
+
+def _load_imported_geometry(root: Any) -> FluxTubeGeometryData:
     try:
         selection = _select_imported_geometry_variables(root)
         geom_vars = selection.geom_vars
