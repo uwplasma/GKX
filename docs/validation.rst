@@ -770,7 +770,7 @@ Collisions. Eight seeds each, ``t = 100 .. 1000``:
 Without collisions the zonal potential grows through the run, concentrated at
 the box scale (``|k_x|`` index 1-2 holds 67% of it in the first window and 86%
 in the last), and the late flux falls; with ``nu_ii = 0.01`` both are stationary
-after ``t = 400``. No run of either deck has a quiet spell (20-unit running mean
+after ``t = 400`` (to ``t = 3000``, below). No run of either deck has a quiet spell (20-unit running mean
 of ``Q_i`` below 1.7) in about 7,000 units of each. ``nu_ii`` = 0.003 and 0.03 give
 7.00 +- 0.11 and 7.50 +- 0.09; the linearized Landau operator at the same
 ``nu`` gives 6.86 +- 0.07. The collision frequency is GX's: the linear growth
@@ -778,6 +778,98 @@ rate at ``k_y = 0.3``, ``(12, 32)``, matches GX to 1e-4 at ``nu`` = 0.01, 0.1 an
 0.3 (GKX 0.12580, 0.11213, 0.07878; GX 0.12576, 0.11212, 0.07879), and
 ``test_cyclone_deck_nu_is_the_gx_vnewk_of_the_dougherty_operator`` checks the
 operator against GX's ``-nu (b + 2l + m)``.
+
+Long runs. Runs to ``t = 3000`` (four seeds unless marked; ``Q_i`` with the seed
+standard error, then the fraction of ``|phi|^2`` in the zonal row ``k_y = 0``):
+
+.. list-table::
+   :header-rows: 1
+   :widths: 30 17 17 17 17
+
+   * - Deck
+     - ``t`` = 100-400
+     - 400-1000
+     - 1000-2000
+     - 2000-3000
+   * - ``nu_ii = 0.01``, Dougherty (shipped)
+     - 6.92 +- 0.11; 0.57
+     - 7.05 +- 0.13; 0.62
+     - 7.15 +- 0.12; 0.62
+     - 7.06 +- 0.05; 0.64
+   * - same, ``(6, 8)``, ``Ny = 96`` (two seeds)
+     - 8.39 +- 0.62; 0.61
+     - 8.19 +- 0.02; 0.69
+     - 8.18 +- 0.00; 0.64
+     - 8.41 +- 0.29; 0.62
+   * - same, ``Lx`` x1.6 (two seeds)
+     - 7.27 +- 0.12; 0.58
+     - 7.15 +- 0.05; 0.64
+     - 6.98 +- 0.10; 0.64
+     - 7.10 +- 0.07; 0.62
+   * - ``nu_ii`` = 0.03 / 0.1 (two seeds each)
+     - 7.27 / 7.08
+     - 7.84 / 7.38
+     - 7.39 / 7.69
+     - 7.64 / 7.38
+   * - ``nu = 0.01``, Landau operator
+     - 6.89 +- 0.13; 0.45
+     - 6.90 +- 0.17; 0.56
+     - 6.66 +- 0.03; 0.60
+     - 4.76 +- 0.16; 0.81
+   * - ``nu = 0``
+     - 6.97 +- 0.11; 0.64
+     - 6.76 +- 0.14; 0.75
+     - 5.08 +- 0.19; 0.86
+     - 2.02 +- 0.07; 0.97
+   * - GX, ``nu_ii = 0.01`` (one seed)
+     - 7.16 +- 0.18; 0.55
+     - 7.18 +- 0.18; 0.56
+     - 7.07 +- 0.25; 0.66
+     - 6.97 +- 0.19; 0.57
+   * - GX, ``nu = 0`` (two seeds)
+     - 6.63, 6.96; 0.48, 0.69
+     - 6.86, 6.74; 0.59, 0.78
+     - 6.59, 6.59; 0.85, 0.89
+     - 6.81, 6.88; 0.64, 0.77
+
+With the Dougherty operator at ``nu_ii = 0.01``, the deck's collisionality, the
+flux and the zonal fraction are stationary to ``t = 3000`` in GKX and in GX, at
+the deck's resolution and at the converged one, and in a box 1.6 times longer in
+``x``. Without collisions GKX is not: from ``t`` of about 1000 the zonal fraction
+rises to 0.97, mostly at the box scale, and the flux falls to 2.0. Changing the end
+damping (rate 3.8 instead of 9.8), tripling the hypercollisions, the ``rk3``
+stepper, doubling ``D_hyper`` or running the full mode grid
+(``compact_modes = false``) does not stop the fall (two seeds each, one for the
+last; 1.7-2.9 over ``t = 2000 .. 3000``). GX without collisions does not lose its flux: in two seeds the zonal fraction
+rises to 0.85-0.89 over ``t = 1000 .. 2000`` and falls back, and ``Q_i`` stays at
+6.6-6.9. The linearized Landau
+operator at the same ``nu`` holds the flux to ``t = 2000`` and then loses a third
+of it, with the zonal fraction climbing as in the collisionless runs: its
+``nu`` is in the Sugama normalisation (:doc:`operators`), not GX's, so the same
+number is a weaker collisionality for the zonal flow here.
+
+The time scale fits collisional zonal-flow damping. The Hinton-Rosenbluth decay
+rate written above, with ``epsilon = 0.18`` and ``q = 1.4``, is
+``2.15 nu_ii`` (evaluated here); for ``nu_ii`` read as the Braginskii frequency (0.532 times the
+deck's ``nu``) this is an e-folding time of about 90 ``a/v_ti``, and GKX's own
+zonal decay is 2-3 times slower than the formula at this collisionality (above),
+so 90-270. Collisions at ``nu_ii = 0.01`` therefore remove zonal energy within a
+few hundred ``a/v_ti``, well inside the 1000-2000 over which the zonal fraction
+grows without them. Near the Dimits threshold the zonal state of collisionless
+flux-tube runs is known to evolve on long times: Dimits et al. [Dimits00]_ see
+the flux at ``R/L_T`` = 5.3 and 6.0 quench after a transient, and Ivanov,
+Schekochihin and Dorland (J. Plasma Phys. 2022, arXiv:2203.02769; abstract read)
+describe long-lived zonal staircases in that regime. Which part of the GKX
+collisionless decline is physics and which numerics is not settled here:
+the two codes agree with collisions at every window and differ without them
+after ``t`` of about 1000, and none of the GKX dissipation knobs tried closes the
+difference. It is an open item (the collisionless zonal-flow dynamics at long
+times), not a property of the shipped deck.
+
+The shipped deck's heat flux, 7.04 +- 0.07 over ``t = 100 .. 1000``, is
+therefore the steady value of that deck; it is not a transient-phase mean. A
+collisionless number from GKX is a mean of its first phase and should name its
+window (``t`` up to about 1000).
 
 Resolution and numerical parameters. Hypercollisions keep GX's exponent
 ``p_hyper_m = Nm/2`` [GX]_:
