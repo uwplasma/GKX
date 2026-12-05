@@ -159,47 +159,33 @@ tutorial size a whole run is bound by compilation, and the eight-task run of
 example 05 took as long as the one-GPU run; its energies agree with it to
 :math:`5\times10^{-6}`.
 
-Whole steps at production size (Perlmutter, A100 40 GB, complex64, warm
-compilation cache; 8-GPU Cyclone row on 80 GB nodes). Kinetic electrons:
-Cyclone 48 x 48 x 48, (4, 16), ``imex-ark3`` at fixed dt 0.02. Hermite mesh:
-adiabatic Cyclone 192 x 64 x 24, (8, 32), ``rk4`` at dt 0.008, ``[parallel]``
-species--Hermite mesh. Time per step:
+Kinetic-electron steps at production size (Perlmutter, A100 40 GB, complex64,
+warm compilation cache): Cyclone 48 x 48 x 48, (4, 16), ``imex-ark3`` at fixed
+dt 0.02, one task per GPU. Time per step:
 
 .. list-table::
    :header-rows: 1
 
    * - GPUs (tasks, nodes)
-     - kinetic electrons
-     - Hermite mesh
+     - time per step
    * - 1
      - 53.8 ms
-     - 61.0 ms
    * - 4 (4, 1)
      - 31.9 ms
-     - 27.4 ms
    * - 8 (8, 2)
      - 29.3 ms
-     - 23.6 ms
    * - 16 (16, 4)
      - 26.7 ms
-     - 22.4 ms
 
-That is 1.7 and 2.2 times faster on four GPUs than on one, and 2.0 and 2.7
-times on sixteen. About 62% of the kinetic-electron step is the chain solve, so
-the step cannot run more than 2.6 times faster however many tasks share it;
-the rest (the explicit right-hand side) runs whole on every task. What the
-Hermite mesh gains depends on the work per GPU, not on the moment count alone:
-collisionless HSX at (8, 16) steps 1.8 times faster on four GPUs (four moments
-per GPU: 27.4 ms against 50.0 ms), while Cyclone at (4, 32) on four GPUs steps
-12% slower than on one (27.4 ms against 24.4 ms). Decks with collisions do not
-take the mesh's named route and run on whole-state placement, which was slower
-in the one case measured (HSX (8, 16) with collisions: 85 ms against 54 ms). One process with four GPUs
-and the mesh runs as fast as four tasks (27.3 ms). Peak memory per GPU does not
-fall with the mesh: it is set before the first step by the streaming CFL
-estimate on the whole state (11.1 GB here; the steps hold 1.5 GB per GPU on
-eight). Between nodes the tasks need NCCL over Slingshot (Perlmutter's
-``nccl-cu13-plugin`` module): a pip-installed JAX without it took 19.3 ms per
-chain solve on eight tasks against 8.6 ms.
+That is 1.7 times faster on four GPUs than on one and 2.0 times on sixteen.
+About 62% of the step is the chain solve at 16 tasks, so the step cannot run
+more than about 2.6 times faster however many tasks share it; the rest (the
+explicit right-hand side) runs whole on every task. The species--Hermite mesh
+of explicit runs is measured under "Measured on NERSC Perlmutter" below. Decks with collisions do not
+take the mesh's named route and run on whole-state placement. Between nodes the
+tasks need NCCL over Slingshot (Perlmutter's ``nccl-cu13-plugin`` module): a
+pip-installed JAX without it took 19.3 ms per chain solve on eight tasks
+against 8.6 ms.
 
 On a workstation one process does not spread the chain solve over the cores
 (M3 Max, 14 cores: 139 ms with the default thread pool, 138 ms on one thread,
