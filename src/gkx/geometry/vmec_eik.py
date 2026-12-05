@@ -644,7 +644,7 @@ def desc_to_wout(
     toroidal field being reversed, gets phi(s) = -Psi s.
     """
 
-    with geometry_precision():  # float64 whatever the caller's JAX precision
+    with geometry_precision(), NETCDF_LOCK:  # float64; HDF5 is not thread-safe
         eq = read_desc(source, index)
         if not eq.sym:
             raise ValueError(
