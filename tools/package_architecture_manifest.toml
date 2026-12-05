@@ -472,7 +472,7 @@ recursive = true
 # 66151 -> 66184: merge of main (#604) with the k_y tie gate.
 # 66246 -> 66279: merge of main (#618) with the k_y tie gate.
 # 66279 -> 66304: the k_y gate's helper is tested on the zonal-row tie and the grid end; nonlinear decks held to their dealiased rows.
-baseline = 66739
+baseline = 66797
 target = 35000
 
 [[line_budget_policy.counts]]
