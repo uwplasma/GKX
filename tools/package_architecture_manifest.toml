@@ -354,7 +354,8 @@ recursive = true
 # 72008 -> 72038: mirror coefficient from the streaming derivative; Nyquist projection before the B^(1/2) factor.
 # 72607 -> 72644: backward-Euler map, probed implicit step and two-step implicit sampling (merge of main).
 # 72704 -> 72725: the CFL Arnoldi basis stays on the host when it does not fit on the device (after merging main).
-baseline = 72725
+# 72725 -> 72726: the scan projection drops the real-row z-Nyquist wave; ETG decks with Boltzmann ions take auto.
+baseline = 72726
 target = 45000
 
 [[line_budget_policy.counts]]
