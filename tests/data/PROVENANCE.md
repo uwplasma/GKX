@@ -9,9 +9,11 @@ factor is applied in the test, not in the stored file, so that a unit slip fails
 
 ### `four_code_linear.json`
 
-- Source: `docs/figures/four_code_comparison.json` (sha256 `4ca25ad5be9fea56e0f9b8659934674faa9ffc6edcb2feda8d651aad5d59b4e7`,
-  added in commit `e6265f41f`, pull request #457, 2026-11-10). Runs of the repository owner with GKX `c4e33e8b7`, GX
-  `3865a537`, GS2 8.2.1 (`4d8c94bc`) and stella `2b8e269f` (versions in `meta.versions`).
+- Source: `docs/figures/four_code_comparison.json` (sha256 `b678f5af52220f0c430478b8bbc59a8dcaa593ae8674af893be9a5cde5545c4a`;
+  added in commit `e6265f41f`, pull request #457, 2026-11-10; the kinetic-electron and `em` GKX columns rerun at
+  5 turns with the end layer on g, pull request #628). Runs of the repository owner with GKX `c4e33e8b7` (and the
+  #628 branch for those columns), GX `3865a537`, GS2 8.2.1 (`4d8c94bc`) and stella `2b8e269f` (versions in
+  `meta.versions`).
 - Made by: copying the keys `meta.units`, `meta.problem`, `meta.versions`, `meta.date`, `linear` and `em` of the figure
   JSON, unchanged, with `json.dump(indent=1)`. No script is kept; `test_four_code_extract_equals_the_figure_json`
   compares the two while both exist. The sections `convergence`, `timing` and `nonlinear` are not copied.
