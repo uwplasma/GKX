@@ -2620,6 +2620,39 @@ def test_every_shipped_deck_loads_and_validates_through_the_public_api() -> None
     )
 
 
+def test_no_shipped_deck_asks_for_a_ky_halfway_between_two_grid_rows() -> None:
+    """A tie in the nearest-row pick is broken by round-off, so the precision chose
+    the mode: example 02 (default k_y 0.3, rows 0.2 apart) ran k_y 0.4 in float64
+    and 0.2 in float32. ``select_ky_index`` ranks the magnitude error first, so the
+    zonal row takes part in the tie; a linear request beyond the grid is refused at
+    run time, while nonlinear decks take the nearest dealiased row by design."""
+    import gkx
+    import numpy as np
+    from gkx.core_grid import build_spectral_grid
+
+    bad: list[str] = []
+    for relative in _shipped_decks():
+        if relative in _DECKS_NOT_LOADABLE_AS_CASES:
+            continue
+        case = gkx.load(RUN_TO_REPO_ROOT / relative)
+        target = (
+            0.3 if case.run.ky is None else abs(float(case.run.ky))
+        )  # runtime default
+        if target == 0.0:  # the zonal row, picked exactly
+            continue
+        rows = np.unique(np.abs(np.asarray(build_spectral_grid(case.grid).ky, float)))
+        if target > rows.max() * (1 + 1e-6):
+            if not case.physics.nonlinear:
+                bad.append(f"{relative}: k_y {target} is beyond the grid")
+            continue
+        if rows.size < 2:
+            continue
+        first, second = np.sort(np.abs(rows - target))[:2]
+        if second - first <= 1e-6 * rows.max():
+            bad.append(f"{relative}: k_y {target} is equidistant from two rows")
+    assert not bad, "set [run] ky to a grid row:\n" + "\n".join(bad)
+
+
 # Loading a deck is not the same as being able to prepare one. ``gkx.prepare``
 # compiles a scan of a fixed length, so it refuses a deck whose ``[time] run_to``
 # is ``"saturation"`` -- the length is decided while that run is going. That
