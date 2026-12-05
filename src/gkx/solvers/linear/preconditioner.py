@@ -650,8 +650,8 @@ def build_pr3_apply(
     params, cache = _frozen((params, cache))
     if _magnetic(params, term_cfg):
         # The streaming half keeps its A_par (and B_par) coupling through a
-        # Woodbury correction over the line's field points (GX IMEX,
-        # arXiv:2611.00675 App. C): without it the shielded electron m = 1
+        # Woodbury correction over the line's field points (Appendix C of
+        # arXiv:2611.00675): without it the shielded electron m = 1
         # response is a near-zero eigenvalue of the preconditioned operator.
         line = implicit._build_field_corrected_shifted_preconditioner(
             v0, cache, params, _line_terms(term_cfg), factors.s1,
