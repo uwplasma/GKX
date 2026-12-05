@@ -223,16 +223,19 @@ Python demo
 
 .. code-block:: python
 
-   import gkx
+   from gkx import load_runtime_from_toml, run_runtime_linear
 
    # gkx_default_linear.toml is written by the no-argument ``gkx`` run above.
-   case = gkx.load("gkx_default_linear.toml")
-   result = gkx.solve(case, fit_signal="phi")
+   config, _ = load_runtime_from_toml("gkx_default_linear.toml")
+   result = run_runtime_linear(
+       config, ky_target=0.3, Nl=16, Nm=48, solver="time", fit_signal="phi"
+   )
 
    print(result.gamma, result.omega)  # gamma about 0.093
 
-Arguments left out of ``gkx.solve`` come from the deck's ``[run]`` table; with
-no ``Nl``/``Nm`` there either it falls back to ``(Nl, Nm) = (12, 24)``.
+Arguments left out of ``run_runtime_linear`` come from the deck's ``[run]``
+table; with no ``Nl``/``Nm`` there either it falls back to
+``(Nl, Nm) = (12, 24)``.
 
 Tracked comparison tables are available through :mod:`gkx.benchmarking_shared`.
 
