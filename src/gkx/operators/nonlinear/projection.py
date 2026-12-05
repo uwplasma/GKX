@@ -10,6 +10,7 @@ import jax.numpy as jnp
 import numpy as np
 
 from gkx.core_ky_layout import conjugate_kx_order, nyc_from_ny, to_half
+from gkx.operators.linear.streaming import _real_fft_nyquist_derivative
 from gkx.operators.nonlinear.brackets import _complete_hermitian_ky
 
 __all__ = [
@@ -272,8 +273,15 @@ def _make_nonlinear_state_projector(
     compressed_real_fft: bool,
     fixed_mode_ky_index: int | None,
     fixed_mode_kx_index: int | None,
+    ny_full: int | None = None,
 ) -> Callable[[jnp.ndarray], jnp.ndarray]:
-    """Compose fixed-mode and Hermitian projections for nonlinear state scans."""
+    """Compose fixed-mode and Hermitian projections for nonlinear state scans.
+
+    With ``ny_full`` the even-``Nz`` z-Nyquist wave of the real rows (``ky = 0``) is
+    removed: its parallel derivative is zero, so nothing streams it to the moments the
+    hypercollisions damp and turbulence would pile free energy into it (the Nevins et
+    al. 2006 ETG deck condensed half its zonal free energy there; docs/operators.rst).
+    """
 
     fixed_projector = _make_fixed_mode_projector(
         fixed_state,
@@ -289,7 +297,7 @@ def _make_nonlinear_state_projector(
     def project(G_state: jnp.ndarray) -> jnp.ndarray:
         if fixed_projector is not None:
             G_state = fixed_projector(G_state)
-        return hermitian_projector(G_state)
+        return _real_fft_nyquist_derivative(hermitian_projector(G_state), ny_full)
 
     return project
 

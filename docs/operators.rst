@@ -148,11 +148,13 @@ difference between the two codes' right-hand sides on ``ky > 0`` rows.
 
 The ``ky = 0`` row is real in :math:`(x, z)`, so the derivative of its sampled
 Nyquist wave is zero: nothing streams that wave to the Hermite moments the
-hypercollisions damp. The nonlinear right-hand side therefore leaves the
-:math:`(-1)^j` component of that row unchanged
-(``test_real_row_z_nyquist_mode_is_not_evolved``). Evolving it let the turbulence
-pile free energy into it: on the ETG benchmark of [Nevins06]_ half of the zonal
-free energy ended there and the heat flux fell twentyfold (:doc:`validation`). Linked chains
+hypercollisions damp. The nonlinear scans therefore remove the :math:`(-1)^j`
+component of that row from the state at every projection, as spectral codes drop
+the unresolved Nyquist mode (``test_real_row_z_nyquist_wave_is_not_evolved``); the
+right-hand side and its free-energy conservation are unchanged. Evolving it let
+turbulence pile free energy into it: on the ETG benchmark of [Nevins06]_ half of
+the zonal free energy ended there and the heat flux fell twentyfold
+(:doc:`validation`). Linked chains
 must use the total chain length and preserve their gather/scatter ordering.
 ``test_fft_highest_modes_and_ad_contract`` checks analytic derivatives, JVPs
 and real-parameter pullbacks on odd/even periodic and reordered linked chains.

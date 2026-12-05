@@ -140,6 +140,7 @@ def build_nonlinear_diagnostic_setup(
         compressed_real_fft=compressed_real_fft,
         fixed_mode_ky_index=fixed_mode_ky_index,
         fixed_mode_kx_index=fixed_mode_kx_index,
+        ny_full=getattr(grid, "ny_full", None),
     )
     return NonlinearDiagnosticSetup(
         geom=geom_eff,
