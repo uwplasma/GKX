@@ -257,5 +257,7 @@ def integrate_nonlinear_from_config(
             return_fields=True,
             collision_operator=_resolve_config_collision_operator(time_cfg, params, G0),
             return_solve_stats=return_solve_stats,
+            implicit_restart=time_cfg.implicit_restart,
+            implicit_preconditioner=time_cfg.implicit_preconditioner,
         ),
     )
