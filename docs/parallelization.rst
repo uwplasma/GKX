@@ -39,22 +39,23 @@ Request the nonlinear mesh explicitly:
    strict_identity = true
 
 When ``auto`` is unset, a nonlinear run in one process with several GPUs
-takes the largest species--Hermite mesh that keeps eight or more Hermite
-moments on every GPU, if its stepper and terms have the named route below;
-otherwise it stays on one device. The run log says which, in a line that
-starts with ``parallel auto:``. On four A100s Cyclone at
-``(Nl, Nm) = (8, 32)`` steps 2.2 times faster on the mesh (eight moments per
-GPU), but ``(4, 16)`` and ``(4, 32)`` step 7-12% slower, and collisionless
-HSX at ``(8, 16)`` steps 1.8 times faster at four moments per GPU, so the
-moment count alone does not predict the gain. ``auto = true`` takes the largest compatible mesh whatever
-the moment count; conflicting explicit strategy or axis settings then raise a
+takes the largest species--Hermite mesh that keeps 64 or more of the
+``Ns * Nl * Nm`` velocity moments on every GPU, if the run has 2000 or more
+steps and its stepper and terms have the named route below; otherwise it stays
+on one device. The run log says which, in a line that starts with
+``parallel auto:``. On four A100s (Cyclone 192 x 64 x 24, 2048 steps) the rule
+takes 2 GPUs at ``(Nl, Nm) = (4, 32)`` (21.4 against 24.3 ms per step), 4 GPUs at
+``(8, 32)`` (27.7 against 61.3) and ``(8, 64)`` (47.6 against 120.4), and 2 GPUs
+on collisionless HSX at ``(8, 16)`` (44.0 against 50.1), and keeps one GPU at
+``(4, 16)``. ``auto = true`` takes the largest compatible mesh whatever the
+moment count; conflicting explicit strategy or axis settings then raise a
 configuration error.
 
 .. csv-table:: Defaults and how to change them
    :header: "What", "Default", "Change it with"
    :widths: 22, 40, 38
 
-   "Nonlinear run, one process, several GPUs","Species--Hermite mesh at 8 or more Hermite moments per GPU, else one GPU","``[parallel] auto = false`` or ``true``; ``gkx case.toml --set parallel.auto=false``; ``GKX_PARALLEL_AUTO=0`` or ``1``"
+   "Nonlinear run, one process, several GPUs","Species--Hermite mesh at 64 or more Ns*Nl*Nm moments per GPU on runs of 2000 or more steps, else one GPU","``[parallel] auto = false`` or ``true``; ``gkx case.toml --set parallel.auto=false``; ``GKX_PARALLEL_AUTO=0`` or ``1``"
    "Linear ``k_y`` scan","One device, ``k_y`` after ``k_y``","``[parallel] strategy = ""batch""``; ``gkx scan --workers N``"
    "Compilation cache","On, in ``$XDG_CACHE_HOME/gkx/jax``","``GKX_JAX_CACHE=0``; ``GKX_JAX_CACHE_DIR``"
 
