@@ -317,7 +317,9 @@ reports
 exact for each eigenmode (derived here), and only for one: on a fit that has
 not settled to one mode the map can move the rate further from the eigenvalue
 than the raw fit (Cyclone at :math:`k_y = 0.05`, 1.2 e-folds over the run:
-+3.6% against +0.1%), so such a run warns. Its derivative
++3.6% against +0.1%). A fit window whose halves differ by more than 5%, that
+grows under two e-folds or that beats is therefore reported unmapped, with a
+status note and a warning. Its derivative
 :math:`e^{-\Delta t\,\lambda_\mathrm{fit}}` carries the fit's standard errors
 over to first order (the fit regresses log amplitude and phase separately, so
 their errors are uncorrelated), and the fit itself stays in the outputs

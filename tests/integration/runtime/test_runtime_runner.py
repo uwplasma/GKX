@@ -3974,7 +3974,8 @@ def test_implicit_cyclone_rate_is_the_inverted_fit_in_runs_scans_and_files(
     """Cyclone ITG at 40x its explicit step: backward Euler shifts the fit by
     1/(1 - dt lambda) (gamma -12%, numerics.rst); the reported rate is the
     inverted fit, within 0.3% of rk4, and the raw fit stays in the outputs. A
-    scan without dt probes one step and inverts each point."""
+    scan without dt probes one step and inverts each point whose window grows
+    two e-folds; ky 0.2 grows 1.8 there and keeps the raw fit."""
 
     from gkx.artifacts.io import write_runtime_linear_scan_artifacts
     from gkx.workflows.runtime.orchestration_scan import run_runtime_scan
@@ -3994,10 +3995,43 @@ def test_implicit_cyclone_rate_is_the_inverted_fit_in_runs_scans_and_files(
     scan = run_runtime_scan(auto, [0.2, 0.3], **kw)
     assert scan.implicit_dt > 0.05
     assert scan.gamma[1] == pytest.approx(ref.gamma, rel=3e-3)
-    assert np.all(scan.gamma_uncorrected < scan.gamma)
+    assert scan.gamma[0] == scan.gamma_uncorrected[0]
+    assert scan.gamma_uncorrected[1] < scan.gamma[1]
     paths = write_runtime_linear_scan_artifacts(tmp_path / "scan", scan)
     header = Path(paths["scan"]).read_text().splitlines()[0]
     assert header == "ky,gamma,omega,gamma_uncorrected,omega_uncorrected"
+
+
+def test_implicit_auto_falls_back_to_krylov_and_probes_the_run_operator() -> None:
+    """Cyclone at dt 8 (about 1000x the explicit step): GMRES does not converge,
+    so solver = "time" refuses and solver = "auto" returns the Krylov eigenpair.
+    The probe's params_for_collision_operator is the identity on the runtime
+    params for every built-in operator (the Sugama model and the zero rates of
+    "none" are set at startup), so the probe and the run share one operator."""
+
+    from jax.tree_util import tree_leaves, tree_structure
+
+    from gkx.operators.linear.params import params_for_collision_operator
+    from gkx.solvers.linear.implicit import ImplicitSolveError
+
+    cfg, _ = load_runtime_from_toml(REPO_ROOT / "examples/01_linear_tokamak/case.toml")
+    big = TimeConfig(t_max=48.0, dt=8.0, method="implicit")
+    cfg = replace(cfg, grid=replace(cfg.grid, ntheta=8), time=big)
+    kw = dict(Nl=4, Nm=8, ky_target=0.3)
+    with pytest.raises(ImplicitSolveError, match="did not converge"):
+        run_runtime_linear(cfg, solver="time", **kw)
+    auto = run_runtime_linear(cfg, solver="auto", **kw)
+    eig = run_runtime_linear(cfg, solver="krylov", **kw)
+    assert auto.eigen_status is not None and auto.implicit_dt is None
+    assert (auto.gamma, auto.omega) == pytest.approx((eig.gamma, eig.omega), rel=1e-9)
+    cfg = replace(cfg, species=[replace(sp, nu=0.01) for sp in cfg.species])
+    for op in ("none", "sugama", "improved_sugama", "landau"):
+        deck = replace(cfg, time=replace(big, collision_operator=op))
+        params = build_runtime_linear_params(deck, Nm=8)
+        probe = params_for_collision_operator(params, op)
+        assert tree_structure(probe) == tree_structure(params)
+        for a, b in zip(tree_leaves(probe), tree_leaves(params)):
+            np.testing.assert_array_equal(np.asarray(a), np.asarray(b))
 
 
 def test_runtime_imex_chunks_share_one_scan_and_end_on_a_short_final_chunk() -> None:

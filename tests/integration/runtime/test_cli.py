@@ -2183,6 +2183,48 @@ def test_a_beat_of_damped_modes_is_not_reported_as_settled_growth() -> None:
     assert growing.fit_settled is True
 
 
+def test_implicit_rate_is_mapped_only_for_a_settled_fit() -> None:
+    """Backward Euler multiplies a mode by z = 1/(1 - dt lambda) a step. One mode:
+    the inverted fit is lambda to round-off. A two-mode mixture whose rate drifts
+    over the run: the map assumes one mode, so the raw fit is reported, in the
+    single-run fit and in the combined-ky scan fit alike."""
+
+    from gkx.workflows.runtime.orchestration_scan import (
+        _BatchDiagnostics,
+        _fit_batch_scan_result,
+    )
+
+    dt, lam, n = 0.5, 0.3 - 0.8j, np.arange(1, 81)
+    pure = (1.0 - dt * lam) ** -n.astype(float)
+    mixed = pure + 5.0 * (1.0 - dt * (0.05 - 0.1j)) ** -n.astype(float)
+    opts = {**_AUTO_FIT_OPTIONS, "auto_window": False}
+    setup = SimpleNamespace(
+        ky_indices=[0], grid=SimpleNamespace(z=np.zeros(1)), params=SimpleNamespace(rho_star=1.0)
+    )  # fmt: skip
+    cfg = SimpleNamespace(normalization=SimpleNamespace(diagnostic_norm="none"))
+    scan_opts = SimpleNamespace(**opts, fit_signal="phi")
+    for signal, one_mode in ((pure, True), (mixed, False)):
+        phi = signal[:, None, None, None]
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore", RuntimeWarning)
+            one = fit_runtime_linear_diagnostics(
+                t=dt * n, phi_t=phi * np.ones((1, 1, 1, 2)), density_t=None,
+                selection=ModeSelection(ky_index=0, kx_index=0, z_index=0),
+                z=np.asarray([-1.0, 1.0]), fit_signal="phi", implicit_dt=dt, **opts,
+            )  # fmt: skip
+            scan = _fit_batch_scan_result(
+                cfg, np.ones(1), setup, _BatchDiagnostics(phi, phi, dt * n, dt),
+                options=scan_opts,
+            )  # fmt: skip
+        if one_mode:
+            assert (one.gamma, one.omega) == pytest.approx((0.3, 0.8), abs=1e-9)
+            assert (scan.gamma[0], scan.omega[0]) == pytest.approx((0.3, 0.8), abs=1e-9)
+        else:
+            assert one.omega == one.omega_uncorrected
+            assert one.gamma == one.gamma_uncorrected
+            assert scan.gamma[0] == scan.gamma_uncorrected[0] < 0.3
+
+
 def test_saved_physical_cadence_preserves_native_summary_and_result(
     tmp_path, monkeypatch
 ):

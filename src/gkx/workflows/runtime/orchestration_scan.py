@@ -5,6 +5,7 @@ from __future__ import annotations
 from dataclasses import dataclass, replace
 from dataclasses import asdict
 from typing import Any, Callable, Mapping, Sequence
+import warnings
 
 import numpy as np
 
@@ -40,6 +41,7 @@ from gkx.workflows.runtime.diagnostics import (
     _RuntimeLinearFitOptions,
     _fit_signal_key,
     ensure_finite_linear_history,
+    half_horizon_settled_probe,
 )
 from gkx.workflows.runtime.results import (
     RuntimeLinearResult,
@@ -739,11 +741,23 @@ def _fit_batch_scan_result(
         raw[:, i] = apply_diagnostic_normalization(
             g_val, o_val, rho_star=rho_star, diagnostic_norm=norm
         )
-        if diagnostics.implicit_dt is not None:
-            spacing = float(diagnostics.time[1] - diagnostics.time[0])
-            g_val, o_val, _ = invert_backward_euler(
-                g_val, o_val, diagnostics.implicit_dt, spacing
+        # The map is exact for one eigenmode: a run whose late half is off the
+        # fit by > 5% or that grows under 2 e-folds is reported unmapped.
+        t, dt = diagnostics.time, diagnostics.implicit_dt
+        if dt is not None and (
+            0.0 < g_val * (t[-1] - t[0]) < 2.0
+            or half_horizon_settled_probe(
+                t, extract_mode_time_series(diagnostics.phi_t, sel, options.mode_method),
+                gamma=g_val, tmin=None, tmax=None,
+            )[1] is False
+        ):  # fmt: skip
+            warnings.warn(
+                f"ky {ky_arr[i]:.4g}: implicit fit not settled to one mode; "
+                "backward-Euler map not applied, raw fit reported",
+                RuntimeWarning,
             )
+        elif dt is not None:
+            g_val, o_val, _ = invert_backward_euler(g_val, o_val, dt, t[1] - t[0])
         gamma[i], omega[i] = apply_diagnostic_normalization(
             g_val, o_val, rho_star=rho_star, diagnostic_norm=norm
         )
