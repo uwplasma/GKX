@@ -125,16 +125,13 @@ Versionless GKX 1.8.2 decks remain readable as legacy schema 0 and are not
 rewritten in place. Resolved decks written by the equilibrium shorthand are
 schema 1. A non-integer or unsupported future version fails before numerical
 work and points to this migration contract; upgrade GKX before reading a newer
-schema. The removed Diffrax keys (``use_diffrax``, ``diffrax_solver``,
-``diffrax_adaptive``, ``diffrax_rtol``, ``diffrax_atol``,
-``diffrax_max_steps``) in ``[time]`` are refused with the native replacement
-named in the error.
-Keys that no code read are removed from the schema (``geometry_helper_python``,
-``geometry_helper_repo``, ``tau_fac``, ``z_ion``, ``dealias_kz``, ``save_state``,
-``[parallel] profile`` and ``[quasilinear] species``, ``delta_ky``,
-``write_spectrum``). A deck from an earlier version that carries one at the
-value that version wrote still loads; any other value is refused with the key
-named.
+schema. Removed keys are refused, at any value, with the replacement named
+in the error: the Diffrax keys of ``[time]`` (``use_diffrax``,
+``diffrax_solver``, ``diffrax_adaptive``, ``diffrax_rtol``, ``diffrax_atol``,
+``diffrax_max_steps``), ``[physics] tau_fac`` (use ``tau_e``), and keys no code
+read (``geometry_helper_python``, ``geometry_helper_repo``, ``z_ion``,
+``dealias_kz``, ``save_state``, ``[parallel] profile`` and ``[quasilinear]
+species``, ``delta_ky``, ``write_spectrum``).
 
 Quasilinear diagnostics
 ^^^^^^^^^^^^^^^^^^^^^^^
@@ -441,8 +438,6 @@ Executable usage
 Krylov eigensolver at ``Nl = 16``, ``Nm = 48``; see :doc:`quickstart` for a
 fifteen-second demo. ``gkx CASE.toml`` dispatches to ``gkx run --config
 CASE.toml``, which picks the linear or nonlinear command from ``[physics]``.
-``run-runtime-linear``, ``scan-runtime-linear`` and ``run-runtime-nonlinear``
-are deprecated spellings of ``run`` and ``scan``.
 
 For a nonlinear ``gkx run`` with ``fixed_dt = false``, omit ``--steps`` unless
 you want a capped step count: the runtime then integrates in chunks until it

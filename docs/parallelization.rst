@@ -47,6 +47,11 @@ Alternatively, ``[parallel] auto = true`` selects the species--Hermite mesh
 from visible devices. The default ``auto`` is false. Conflicting explicit
 strategy or axis settings raise a configuration error.
 
+``gkx doctor case.toml`` prints the machine, the packages, the devices, the
+relevant environment, the deck's ``[parallel]`` settings and a seconds-long
+solve-and-gradient check on every device; its output is what a support
+request needs.
+
 The mesh factors devices across species first, then Hermite moments. The
 Hermite block count must divide the Hermite extent exactly, and each block
 must accommodate the width-two halo. Auto mode selects the largest compatible
