@@ -107,6 +107,113 @@ def test_version_exposed():
     assert __version__ == _project_version()
 
 
+def test_doctor_reports_without_private_names_and_fails_only_on_the_self_test(
+    monkeypatch, capsys
+) -> None:
+    """``gkx doctor`` prints the support report with zero GPUs: the sections, the
+    deck's ``[parallel]`` settings, warnings for known traps, and no home path,
+    user or host name; it exits 1 only when the self-test fails."""
+
+    import getpass
+    import platform
+
+    import jax
+
+    import gkx.doctor as doctor
+
+    home = str(Path.home())
+    monkeypatch.setenv("GKX_JAX_CACHE_DIR", f"{home}/{getpass.getuser()}-cache")
+    monkeypatch.setenv("OMP_NUM_THREADS", "100000")
+    monkeypatch.delenv("JAX_PLATFORMS", raising=False)
+    which = doctor.shutil.which
+    monkeypatch.setattr(doctor.shutil, "which", lambda n: n == "nvidia-smi" or which(n))
+    deck = REPO_ROOT / "examples/03_nonlinear_tokamak/case_full.toml"
+    monkeypatch.setattr(sys, "argv", ["gkx", "doctor", str(deck)])
+    assert main() == 0
+    out = capsys.readouterr().out
+    for section in ("JAX devices:", "Parallel:", "Self-test:", "Warnings:"):
+        assert section in out
+    assert "Nm = " in out and "strategy = " in out and "passed" in out
+    assert "100000 threads" in out
+    assert "GPU is present but JAX runs on the CPU" in out
+    for private in (home, platform.node(), getpass.getuser()):
+        assert len(private) < 2 or private not in out
+    monkeypatch.setattr(jax, "default_backend", lambda: "gpu")
+    monkeypatch.setenv("SLURM_STEP_NUM_TASKS", "4")
+    monkeypatch.setattr(doctor, "_self_test", lambda *_: 1 / 0)
+    assert doctor.main() == 1
+    out = capsys.readouterr().out
+    assert "FAILED" in out and "step_num_tasks=4" in out and "PREALLOCATE" in out
+    devices = jax.devices  # JAX_PLATFORMS=cuda leaves no CPU backend
+
+    def no_cpu(*backend):
+        if backend == ("cpu",):
+            raise RuntimeError("Unknown backend cpu")
+        return devices(*backend)
+
+    monkeypatch.setattr(jax, "devices", no_cpu)
+    assert doctor.main() == 0 and "Unknown backend" not in capsys.readouterr().out
+
+
+def test_doctor_reports_cache_plugin_install_and_macos_cpu(
+    monkeypatch, capsys, tmp_path
+) -> None:
+    from importlib import metadata
+    from types import SimpleNamespace
+
+    import jax
+
+    import gkx.compilation_cache as cache
+    import gkx.doctor as doctor
+
+    (tmp_path / "libnccl-net.so").touch()
+    monkeypatch.setenv("LD_LIBRARY_PATH", str(tmp_path))
+    monkeypatch.setattr(cache, "compilation_cache_enabled", lambda: True)
+    monkeypatch.setattr(doctor.os, "access", lambda *a: False)
+    old = getattr(jax.config, "jax_compilation_cache_dir")
+    jax.config.update("jax_compilation_cache_dir", str(tmp_path))
+    try:
+        assert doctor.main() == 0
+    finally:
+        jax.config.update("jax_compilation_cache_dir", old)
+    out = capsys.readouterr().out
+    assert (
+        "NOT writable" in out
+        and "every run recompiles" in out
+        and "found (libnccl-net.so)" in out
+    )
+
+    src = REPO_ROOT / "src"  # where the gkx under test lives
+
+    def distribution(name, url=None, root=src):
+        if url is None:
+            raise metadata.PackageNotFoundError(name)
+        return SimpleNamespace(
+            read_text=lambda _file: url, locate_file=lambda _p: root, version="9.9"
+        )
+
+    kinds = []
+    editable = f'{{"url": "file://{REPO_ROOT}", "dir_info": {{"editable": true}}}}'
+    for url, root in ((None, src), (editable, src), ("{}", src), ("{}", tmp_path)):
+        monkeypatch.setattr(
+            doctor.metadata,
+            "distribution",
+            lambda n, u=url, r=root: distribution(n, u, r),
+        )
+        kinds.append(doctor._install_kind())
+    assert kinds == [
+        "source tree on PYTHONPATH",
+        "editable install",
+        "wheel",
+        "source tree on PYTHONPATH, shadowing an installed gkx 9.9",
+    ]
+    monkeypatch.setattr(doctor.sys, "platform", "darwin")
+    monkeypatch.setattr(
+        doctor.subprocess, "run", lambda *a, **k: SimpleNamespace(stdout="7\n")
+    )
+    assert doctor._cpu()[0] == "7" and "7 physical" in doctor._cpu()[1]
+
+
 def test_cli_without_args_runs_default_demo(
     capsys, monkeypatch, tmp_path: Path
 ) -> None:
