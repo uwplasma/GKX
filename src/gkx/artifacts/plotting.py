@@ -16,16 +16,16 @@ from gkx.artifacts.figure_style import (
     _artifact_base,
     figure_style,
     panel_label,
-    set_plot_style,
+    panel_style,
 )
 from gkx.benchmarking_shared import CycloneReference, CycloneScanResult
 from gkx.diagnostics.growth_rates import fit_growth_rate
 
 
+@panel_style()
 def cyclone_reference_figure(ref: CycloneReference) -> Tuple[plt.Figure, np.ndarray]:
     """Create a two-panel Cyclone base case reference plot."""
 
-    set_plot_style()
     fig, axes = plt.subplots(2, 1, sharex=True, figsize=(5.5, 5.0))
     ax0, ax1 = axes
 
@@ -45,6 +45,7 @@ def cyclone_reference_figure(ref: CycloneReference) -> Tuple[plt.Figure, np.ndar
     return fig, axes
 
 
+@panel_style()
 def cyclone_comparison_figure(
     ref: CycloneReference,
     scan: CycloneScanResult,
@@ -52,7 +53,6 @@ def cyclone_comparison_figure(
 ) -> Tuple[plt.Figure, np.ndarray]:
     """Create a two-panel comparison plot between reference and solver output."""
 
-    set_plot_style()
     fig, axes = plt.subplots(2, 1, sharex=True, figsize=(5.5, 5.0))
     ax0, ax1 = axes
 
@@ -98,6 +98,7 @@ def cyclone_comparison_figure(
     return fig, axes
 
 
+@panel_style()
 def scan_comparison_figure(
     x: np.ndarray,
     gamma: np.ndarray,
@@ -113,7 +114,6 @@ def scan_comparison_figure(
 ) -> Tuple[plt.Figure, np.ndarray]:
     """Create a two-panel comparison plot for a generic scan."""
 
-    set_plot_style()
     fig, axes = plt.subplots(2, 1, sharex=True, figsize=(5.0, 5.0))
     ax0, ax1 = axes
 
@@ -169,6 +169,7 @@ class LinearValidationPanel:
     log_x: bool = False
 
 
+@panel_style()
 def linear_validation_figure(
     panels: list[LinearValidationPanel],
 ) -> Tuple[plt.Figure, np.ndarray]:
@@ -176,7 +177,6 @@ def linear_validation_figure(
 
     if len(panels) == 0:
         raise ValueError("panels must be non-empty")
-    set_plot_style()
     nrows = len(panels)
     fig, axes = plt.subplots(nrows, 3, figsize=(12.0, 3.0 * nrows), sharex="col")
     if nrows == 1:
@@ -238,6 +238,7 @@ def linear_validation_figure(
     return fig, axes
 
 
+@panel_style()
 def growth_fit_figure(
     t: np.ndarray,
     signal: np.ndarray,
@@ -248,7 +249,6 @@ def growth_fit_figure(
 ) -> Tuple[plt.Figure, np.ndarray]:
     """Plot :math:`|s|^2` and :math:`\\log |s|^2` with an optional fit window."""
 
-    set_plot_style()
     fig, axes = plt.subplots(2, 1, sharex=True, figsize=(5.0, 4.5))
     ax0, ax1 = axes
     energy = np.abs(signal) ** 2
@@ -390,6 +390,7 @@ def linear_runtime_panel_figure(
     return fig, axes
 
 
+@panel_style()
 def nonlinear_runtime_panel_figure(
     *,
     t: np.ndarray,
@@ -402,7 +403,6 @@ def nonlinear_runtime_panel_figure(
 ) -> Tuple[plt.Figure, np.ndarray]:
     """Create the default three-panel nonlinear runtime plot."""
 
-    set_plot_style()
     fig, axes = plt.subplots(1, 3, figsize=(14.0, 4.0))
     t_arr = np.asarray(t, dtype=float)
 
@@ -736,6 +736,5 @@ __all__ = [
     "nonlinear_runtime_panel_figure",
     "plot_saved_output",
     "scan_comparison_figure",
-    "set_plot_style",
     "show_saved_figures",
 ]

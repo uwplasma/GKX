@@ -644,14 +644,14 @@ stella master ``8fa139e8``.
      - 55,296
      - 2.1 s (11 s with compilation)
      - 35 s (54 s with compilation)
-     - 6.8 +- 0.2
+     - 7.04 +- 0.07 (eight seeds)
      - 0.1255
    * - GX
      - one A100
      - 55,296
      - 15 s
      - 136 s
-     - 7.0 +- 0.2
+     - 7.2 (two seeds)
      - 0.1255
    * - GS2
      - EPYC 7763: 4 cores linear, 64 nonlinear
@@ -680,28 +680,31 @@ communication outweigh the extra cores at this size.
    64 for the nonlinear step rate. Their solid bars are the measured 400-step
    runs; the hatched parts are extrapolated from that step rate.
 
-Nonlinear Cyclone. The deck of the GX paper uses
-``(Nx, Ny, Nz) = (192, 64, 24)``, ``y0 = 28.2`` and adiabatic electrons, with
-127 x 22 Fourier modes.
+Nonlinear Cyclone. The deck of the GX paper,
+``benchmarks/cases/cyclone_nonlinear_miller.toml``, uses
+``(Nx, Ny, Nz) = (192, 64, 24)``, ``y0 = 28.2``, adiabatic electrons and the
+paper's ion collisions, ``nu_ii = 0.01`` with the Dougherty operator
+(``collision_operator = "lenard_bernstein"``), with 127 x 22 Fourier modes.
 
 * GKX and GX use ``(Nl, Nm) = (4, 8)``, 2.1 M degrees of freedom, in single
   precision.
 * GS2 uses 21 pitch angles x 8 energies x 25 ``theta`` (23.5 M; its growth rate
   is 1.2% below the converged value at ``k_y rho_i = 0.3``).
 * stella uses 24 ``v_par`` x 6 ``mu`` x 25 ``z`` (10.1 M; 3% below).
-* GS2 and stella have no end damping or hypercollisions. All four codes use
-  hyperdiffusion with ``D = 0.05``.
+* GS2 and stella have no end damping or hypercollisions, and they ran without
+  collisions. All four codes use hyperdiffusion with ``D = 0.05``.
 * GS2 halves its time step to 0.01 (code units) at the first peak under its
   default CFL control; stella keeps 0.02.
 
-GKX reaches ``t v_ti/a = 400`` in 35 s with the default end damping
-(``Q_i = 6.8 +- 0.2``) and GX in 136 s (``7.0 +- 0.2``; the paper gives
-7.2 +- 0.8). Over five seeds the default rate gives a mean of 6.8, with standard
-error 0.1 over seeds and seed-to-seed standard deviation 0.3; an end damping
-pinned at 0.1 gives the same mean (:ref:`common-deck`). The time-series error bar
-of one realisation does not cover the rare quiet, zonally dominated spells of a
-deck this close to the Dimits threshold [Dimits00]_. GKX takes about 5,040 steps of 7.0 ms (mean step 0.079), GX about
-15,500 of 8.3 ms (step 0.026). On 64 ranks
+GKX reaches ``t v_ti/a = 400`` in 35 s with the default end damping and GX in
+136 s. On this deck GKX gives ``Q_i = 7.04 +- 0.07`` (mean of eight seeds over
+``t = 100 .. 1000``) and GX 7.21 and 7.18 (two seeds, same window and estimator;
+a third GX run gives 7.0 +- 0.2 over ``t = 80 .. 400``); the GX paper gives
+7.2 +- 0.8. Without collisions both codes give 6.8 (GKX 6.79 +- 0.07, eight
+seeds; GX 6.82 and 6.78, two seeds). The heat-flux traces below and the flux printed on
+the speed figure are single runs: GKX without collisions, GX with
+``nu_ii = 0.01``. GKX takes about 5,040 steps of
+7.0 ms (mean step 0.079), GX about 15,500 of 8.3 ms (step 0.026). On 64 ranks
 GS2 and stella take 0.61 and 0.27 s per step, measured as the difference between
 runs of 100 and 400 steps; at the step counts of their earlier runs (51,200 and
 28,300 to ``t = 400``) they need about 8.7 h and 2.2 h (557 and 138 core-hours).
@@ -711,7 +714,8 @@ step), reached ``t = 100`` (GS2) and ``140`` (stella) in 5.9 h and reproduce the
 first peak and the relaxation that follows. The stella mean over
 ``t = 104 .. 140`` is 6.1 +- 0.8 (GKX 7.2, GX 6.7 over the same interval) but
 spans five autocorrelation times, and GS2 has not left the relaxation. The heat
-flux uses the same estimator for every code.
+flux uses the same estimator for every code. ``(4, 8)`` at ``Ny = 64`` is not
+the converged heat flux; see :ref:`cyclone-convergence`.
 
 .. figure:: _static/four_code_traces.png
    :alt: Nonlinear Cyclone heat flux against time for GKX, GX, GS2 and stella
@@ -724,6 +728,311 @@ Speed benchmark deck. ``benchmarks/cases/cyclone_nonlinear_t400.toml``
 calculation. The saturated heat flux is ``Q = 7.3`` at ``Nx = 64`` and 5.2 at
 ``Nx = 192`` (9.1 and 5.0 with the end damping pinned at 0.1), and ``(4, 8)``
 overestimates the linear growth rate by 9 to 86% at ``k_y = 0.3`` to 0.5.
+
+.. _cyclone-convergence:
+
+Cyclone heat flux: estimator, collisions and convergence
+--------------------------------------------------------
+
+All numbers in this section come from one estimator. ``Q_i(t)`` is
+interpolated to a uniform grid (``dt = 0.5 a/v_ti``) and averaged over
+``t = 100 .. t_max``; the first overshoot has relaxed by ``t = 100`` (starting at
+80 or 150 moves the eight-seed mean by at most 0.07). The error of one run is
+``sigma sqrt(2 tau / T)`` with ``tau`` the integrated autocorrelation time in
+Sokal's self-consistent window [Sokal97]_ (``tau = 7 .. 27 a/v_ti`` on the deck;
+ten batch means give a median 0.93 of it over all 264 runs). A table entry is the mean over seeds with the
+standard error over seeds, ``sd / sqrt(n)``. Runs: NERSC Perlmutter, one A100
+per run, float32, the deck above with the change in the first column, four seeds
+(1-4) to ``t = 600`` unless marked.
+
+Collisions. Eight seeds each, ``t = 100 .. 1000``:
+
+.. list-table::
+   :header-rows: 1
+   :widths: 22 16 14 26 22
+
+   * - Deck
+     - ``Q_i``
+     - seed sd
+     - zonal ``|phi|^2``, ``t`` = 100-400 / 400-700 / 700-1000
+     - ``Q_i`` in the same windows
+   * - ``nu_ii = 0.01`` (shipped)
+     - 7.04 +- 0.07
+     - 0.19
+     - 28 / 37 / 37
+     - 7.05 / 7.02 / 7.04
+   * - ``nu = 0``
+     - 6.79 +- 0.07
+     - 0.19
+     - 39 / 54 / 82
+     - 6.88 / 6.90 / 6.58
+
+Without collisions the zonal potential grows through the run, concentrated at
+the box scale (``|k_x|`` index 1-2 holds 67% of it in the first window and 86%
+in the last), and the late flux falls; with ``nu_ii = 0.01`` both are stationary
+after ``t = 400`` (to ``t = 3000``, below). No run of either deck has a quiet spell (20-unit running mean
+of ``Q_i`` below 1.7) in about 7,000 units of each. ``nu_ii`` = 0.003 and 0.03 give
+7.00 +- 0.11 and 7.50 +- 0.09; the linearized Landau operator at the same
+``nu`` gives 6.86 +- 0.07. The collision frequency is GX's: the linear growth
+rate at ``k_y = 0.3``, ``(12, 32)``, matches GX to 1e-4 at ``nu`` = 0.01, 0.1 and
+0.3 (GKX 0.12580, 0.11213, 0.07878; GX 0.12576, 0.11212, 0.07879), and
+``test_cyclone_deck_nu_is_the_gx_vnewk_of_the_dougherty_operator`` checks the
+operator against GX's ``-nu (b + 2l + m)``.
+
+Long runs. Runs to ``t = 3000`` (four seeds unless marked; ``Q_i`` with the seed
+standard error, then the fraction of ``|phi|^2`` in the zonal row ``k_y = 0``):
+
+.. list-table::
+   :header-rows: 1
+   :widths: 30 17 17 17 17
+
+   * - Deck
+     - ``t`` = 100-400
+     - 400-1000
+     - 1000-2000
+     - 2000-3000
+   * - ``nu_ii = 0.01``, Dougherty (shipped)
+     - 6.92 +- 0.11; 0.57
+     - 7.05 +- 0.13; 0.62
+     - 7.15 +- 0.12; 0.62
+     - 7.06 +- 0.05; 0.64
+   * - same, ``(6, 8)``, ``Ny = 96`` (two seeds)
+     - 8.39 +- 0.62; 0.61
+     - 8.19 +- 0.02; 0.69
+     - 8.18 +- 0.00; 0.64
+     - 8.41 +- 0.29; 0.62
+   * - same, ``Lx`` x1.6 (two seeds)
+     - 7.27 +- 0.12; 0.58
+     - 7.15 +- 0.05; 0.64
+     - 6.98 +- 0.10; 0.64
+     - 7.10 +- 0.07; 0.62
+   * - ``nu_ii`` = 0.03 / 0.1 (two seeds each)
+     - 7.27 / 7.08
+     - 7.84 / 7.38
+     - 7.39 / 7.69
+     - 7.64 / 7.38
+   * - ``nu = 0.01``, Landau operator
+     - 6.89 +- 0.13; 0.45
+     - 6.90 +- 0.17; 0.56
+     - 6.66 +- 0.03; 0.60
+     - 4.76 +- 0.16; 0.81
+   * - ``nu = 0``
+     - 6.97 +- 0.11; 0.64
+     - 6.76 +- 0.14; 0.75
+     - 5.08 +- 0.19; 0.86
+     - 2.02 +- 0.07; 0.97
+   * - GX, ``nu_ii = 0.01`` (one seed)
+     - 7.16 +- 0.18; 0.55
+     - 7.18 +- 0.18; 0.56
+     - 7.07 +- 0.25; 0.66
+     - 6.97 +- 0.19; 0.57
+   * - GX, ``nu = 0`` (two seeds)
+     - 6.63, 6.96; 0.48, 0.69
+     - 6.86, 6.74; 0.59, 0.78
+     - 6.59, 6.59; 0.85, 0.89
+     - 6.81, 6.88; 0.64, 0.77
+
+With the Dougherty operator at ``nu_ii = 0.01``, the deck's collisionality, the
+flux and the zonal fraction are stationary to ``t = 3000`` in GKX and in GX, at
+the deck's resolution and at the converged one, and in a box 1.6 times longer in
+``x``. Without collisions GKX is not: from ``t`` of about 1000 the zonal fraction
+rises to 0.97, mostly at the box scale, and the flux falls to 2.0. Changing the end
+damping (rate 3.8 instead of 9.8), tripling the hypercollisions, the ``rk3``
+stepper, doubling ``D_hyper`` or running the full mode grid
+(``compact_modes = false``) does not stop the fall (two seeds each, one for the
+last; 1.7-2.9 over ``t = 2000 .. 3000``). GX without collisions does not lose its flux: in two seeds the zonal fraction
+rises to 0.85-0.89 over ``t = 1000 .. 2000`` and falls back, and ``Q_i`` stays at
+6.6-6.9. The linearized Landau
+operator at the same ``nu`` holds the flux to ``t = 2000`` and then loses a third
+of it, with the zonal fraction climbing as in the collisionless runs: its
+``nu`` is in the Sugama normalisation (:doc:`operators`), not GX's, so the same
+number is a weaker collisionality for the zonal flow here.
+
+The time scale fits collisional zonal-flow damping. The Hinton-Rosenbluth decay
+rate written above, with ``epsilon = 0.18`` and ``q = 1.4``, is
+``2.15 nu_ii`` (evaluated here); for ``nu_ii`` read as the Braginskii frequency (0.532 times the
+deck's ``nu``) this is an e-folding time of about 90 ``a/v_ti``, and GKX's own
+zonal decay is 2-3 times slower than the formula at this collisionality (above),
+so 90-270. Collisions at ``nu_ii = 0.01`` therefore remove zonal energy within a
+few hundred ``a/v_ti``, well inside the 1000-2000 over which the zonal fraction
+grows without them. Near the Dimits threshold the zonal state of collisionless
+flux-tube runs is known to evolve on long times: Dimits et al. [Dimits00]_ see
+the flux at ``R/L_T`` = 5.3 and 6.0 quench after a transient, and Ivanov,
+Schekochihin and Dorland (J. Plasma Phys. 2022, arXiv:2203.02769; abstract read)
+describe long-lived zonal staircases in that regime. Which part of the GKX
+collisionless decline is physics and which numerics is not settled here:
+the two codes agree with collisions at every window and differ without them
+after ``t`` of about 1000, and none of the GKX dissipation knobs tried closes the
+difference. It is an open item (the collisionless zonal-flow dynamics at long
+times), not a property of the shipped deck.
+
+The shipped deck's heat flux, 7.04 +- 0.07 over ``t = 100 .. 1000``, is
+therefore the steady value of that deck; it is not a transient-phase mean. A
+collisionless number from GKX is a mean of its first phase and should name its
+window (``t`` up to about 1000).
+
+Resolution and numerical parameters. Hypercollisions keep GX's exponent
+``p_hyper_m = Nm/2`` [GX]_:
+
+.. list-table::
+   :header-rows: 1
+   :widths: 32 50
+
+   * - Parameter
+     - ``Q_i`` (deck value in bold)
+   * - ``(Nl, Nm)`` at ``Ny = 64``
+     - **(4, 8) 7.04 +- 0.07**; (4, 12) 6.81 +- 0.11; (4, 16) 6.63 +- 0.12;
+       (6, 8) 7.66 +- 0.11; (8, 8) 7.65 +- 0.09; (6, 12) 7.80 +- 0.12;
+       (8, 16) 7.70 +- 0.08; (12, 24) 7.36 +- 0.14
+   * - ``(Nl, Nm)`` at ``Ny = 96``
+     - (4, 8) 7.36 +- 0.16; (6, 8) 8.47 +- 0.12 (8 seeds);
+       (6, 12) 8.26 +- 0.14 (8 seeds); (8, 16) 8.01 +- 0.23
+   * - ``Ny`` (``(4, 8)``; ``k_y`` max 0.53 to 2.2)
+     - 48: 6.15 +- 0.20; **64: 7.04**; 96: 7.36 +- 0.16; 128: 7.75 +- 0.27;
+       192: 7.65 +- 0.09
+   * - ``Ny`` at ``(6, 12)``
+     - 64: 7.80 +- 0.12; 96: 8.26 +- 0.14; 128: 8.02 +- 0.08
+   * - ``Nx`` (``Lx`` fixed)
+     - 128: 6.95 +- 0.18; **192**; 256: 6.88 +- 0.11
+   * - ``Nz`` (one segment); segments
+     - 16: 7.27 +- 0.16; **24**; 32: 6.79 +- 0.13; 48: 6.76 +- 0.08;
+       three segments (``nperiod = 2``, ``Nz = 72``): 6.83 +- 0.07
+   * - Box, constant spacing
+     - ``Lx`` x0.6 (``jtwist = 3``) 7.01 +- 0.26; x1.6 (``jtwist = 8``)
+       7.19 +- 0.06; ``Ly`` and ``Lx`` x0.67 (``y0 = 18.8``) 6.31 +- 0.15;
+       x1.5 (``y0 = 42.3``) 7.29 +- 0.13
+   * - ``D_hyper``; exponent ``p_hyper_kperp``
+     - 0.025: 7.24 +- 0.08; **0.05**; 0.1: 7.04 +- 0.08; 0.2: 6.86 +- 0.09;
+       exponent 1: 6.95 +- 0.12; **2**; 4: 6.97 +- 0.13; at ``(6, 12)``,
+       ``Ny = 96``, ``D = 0.1``: 8.11 +- 0.20
+   * - Hypercollisions ``nu_hyper_m``; ``p_hyper_m``
+     - x0.3: 6.94 +- 0.06; **1**; x3: 6.47 +- 0.15; ``p_hyper_m = 4`` instead
+       of ``Nm/2``: (6, 12) 7.60 +- 0.20, (8, 16) 7.35 +- 0.21
+   * - Hermite closure
+     - **hypercollision**; ``reflectionless``: 7.03 +- 0.08
+   * - End damping rate
+     - x0.1: 6.89 +- 0.21; **default rule (9.8)**; x3: 7.26 +- 0.12
+   * - Time step, method, precision
+     - ``cfl = 0.45``: 7.04 +- 0.08; ``imex-ark3``: 6.95 +- 0.13 (ten times
+       the wall time); float64: 6.96 +- 0.19
+
+What sets the number:
+
+* Velocity space and binormal resolution. Four Laguerre moments are too few:
+  every ``Nl >= 6`` gives 7.4-7.8 at ``Ny = 64``, 9% above ``(4, 8)``, as in the
+  GX paper's Table 1 [GX]_ (7.2 at ``(4, 8)``, 7.7 at ``(6, 12)``, 7.8 at
+  ``(16, 32)``). Raising ``Ny`` from 64 to 96 (``k_y rho_i`` up to 1.1) adds
+  another 5-10%; from 96 to 192 the mean moves by at most 0.3, within twice its
+  error. The plateau is
+  ``Nl >= 6``, ``Ny >= 96``: ``Q_i = 8.2 +- 0.2``, the mean and standard
+  deviation of its four rows (8.47, 8.26, 8.02, 8.01), which is larger than
+  their seed errors and is therefore the uncertainty.
+  The cheapest point inside it is ``(6, 8)``, ``Ny = 96``: 1.6 times the cost of
+  the deck (120 s against 73 s to ``t = 600`` on an A100).
+* Not limiting at this deck: ``Nx``, ``Lx``, the hyperdiffusion coefficient and
+  exponent, the closure, the time step and method, and the precision move ``Q_i``
+  by less than 3% (most by less than their error). ``Nz = 24`` is 0.25 above
+  ``Nz >= 32`` and three segments (4%); a box 0.67 times smaller in both
+  directions lowers it by 10%.
+* The earlier ladder 6.8 / 6.1 / 7.1 at (4, 8) / (6, 12) / (8, 16) (one
+  collisionless seed each, :doc:`guidance`) is not a resolution trend. Those
+  runs kept the deck's ``p_hyper_m = 4`` at every ``Nm``, which lowers ``Q_i`` by 0.2-0.4
+  (table) and by more without collisions (``(6, 12)``, ``p_hyper_m = 4``,
+  ``nu = 0``: 6.70 +- 0.05); a single realisation varies by 0.2-0.4 (seed sd);
+  and the collisionless flux drifts down late in a long window. With
+  ``p_hyper_m = Nm/2`` and collisions the ladder is 7.04 / 7.80 / 7.70.
+
+Restarts. An adaptive leg ends on the first step at or past ``t_max``, so legs
+continue the uninterrupted run bit for bit (two seeds in 10 and 100 legs to
+``t = 400`` on an A100; ``test_legs_ended_at_t_max_continue_the_uninterrupted_run``).
+A leg whose last step is shortened onto ``t_max`` starts a different
+trajectory: the state differs at 1e-3 after the first restart and ``Q_i`` by more
+than 10% from ``t`` = 60-230 on, but the statistics do not change. Eight seeds
+run that way uninterrupted, in 10 legs and in 100 legs give 7.05 +- 0.12,
+7.07 +- 0.11 and 7.07 +- 0.09 over ``t = 100 .. 400``.
+
+Temperature gradient and the Dimits shift. Shipped deck with ``a/L_T``
+changed (``R/L_T = 2.778 a/L_T``):
+
+.. list-table::
+   :header-rows: 1
+   :widths: 12 22 22 20 24
+
+   * - ``R/L_T``
+     - ``Q_i``, ``nu_ii = 0.01``
+     - ``Q_i``, ``nu = 0``
+     - max linear ``gamma``
+     - Dimits et al. fit
+   * - 3.0
+     - --
+     - --
+     - -0.011 (stable)
+     - --
+   * - 4.0
+     - 0.87 +- 0.13 (``t`` to 800)
+     - --
+     - 0.029
+     - 0 (below 6.0)
+   * - 5.0
+     - 2.51 +- 0.08 (to 800)
+     - 2.35 +- 0.07
+     - 0.069
+     - 0
+   * - 6.0
+     - 4.41 +- 0.04 (to 800)
+     - 4.61 +- 0.07
+     - 0.109
+     - 0
+   * - 6.92 (deck)
+     - 7.04 +- 0.07
+     - 6.79 +- 0.07
+     - 0.126
+     - 4.07
+   * - 8.0
+     - 10.46 +- 0.18
+     - --
+     - --
+     - 8.87
+   * - 10.0
+     - 18.42 +- 0.27
+     - --
+     - --
+     - 17.74
+
+The linear growth rate (maximum over ``k_y = 0.1 .. 0.5``, ``(12, 32)``,
+``Nz = 144``) crosses zero at ``R/L_T = 3.3``. The fit of Dimits et al.
+[Dimits00]_, Eq. (1), ``chi_i L_n / (rho_i^2 v_ti) = 15.4 (1 - 6.0 L_T / R)``
+with ``v_ti = sqrt(T_i/m_i)``, becomes
+``Q_i / Q_GB = 15.4 (1 - 6.0 L_T/R) (a/L_n)(a/L_T)`` in these units (derived
+here from ``Q = n chi dT/dr``): 4.07 at the deck's gradient. It was fitted to
+collisionless s-alpha runs with a nonlinear threshold of 6.0 and a linear one
+of 4.0. The circular Miller tube carries more flux at the same gradient; at
+``R/L_T`` = 8 and 10 it differs from the fit by 18% and 4%.
+
+On the s-alpha deck (``benchmarks/cases/cyclone_nonlinear_t400.toml`` with
+``Nx = 192``, collisionless, ``(4, 8)``, one to three seeds, runs to
+``t = 600 .. 3000``), the flux is within 13% of Eq. (1) for ``R/L_T >= 7``, and
+``(8, 16)`` equals ``(4, 8)`` at 7.0. Its linear threshold is 3.1 at ``(4, 8)``
+and 3.5 at ``(12, 32)``.
+
+The nonlinear threshold depends on how long the runs are. Below
+``R/L_T = 6`` the s-alpha flux decays over thousands of ``a/v_ti`` (at 5.5 from
+2.2 to 1.4 by ``t = 3000``, at 5.0 from 1.4 to 0.6 by ``t = 2000``, at 4.5 from
+0.8 to 0.13), the transient-then-quench behaviour Dimits et al. describe. With
+"second-half mean below 0.25 in a run to ``t = 2000``" the threshold lies
+between 4.5 and 5.0 at ``(4, 8)``; whether 5.0-5.5 quench needs runs much longer
+than 3000, and ``(8, 16)`` lowers the flux below 6 by up to three times. The
+Miller runs above go to ``t = 800`` below ``R/L_T = 7``, so their 2.5 at 5.0 and
+0.87 at 4.0 are values at that horizon, not stationary fluxes; a straight line
+through the Miller points at 5-8 vanishes at 4.2, which is a horizon-limited
+estimate of the same kind. The shift of the nonlinear threshold above the
+linear one is therefore at least 0.9 (Miller, ``t = 800``) and 1.0-1.9 (s-alpha,
+``t = 2000``) in ``R/L_T``; it reaches the 2.0 of Dimits et al. only if the
+fluxes at 5-5.5 quench in longer runs.
+
+GX on the deck with ``nu_ii = 0.01`` gives 7.21 and 7.18 and without collisions
+6.82 and 6.78 (two seeds each, ``t = 100 .. 1000``, same estimator, Perlmutter
+A100): equal to GKX within the seed spread at both collisionalities.
 
 Nonlinear transport
 -------------------

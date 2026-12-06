@@ -28,7 +28,6 @@ from scipy.optimize import least_squares
 from vmex import optimize as opt
 from vmex.core.turbulence import turbulent_growth_rate
 
-import gkx
 
 SEED = Path(__file__).parents[1] / "vmec" / "input.LandremanPaul2021_QA_lowres"
 OUTPUT = Path("outputs/10_vmex_optimization")
@@ -142,7 +141,6 @@ summary = {
     "residual_evaluations": int(result.nfev),
 }
 (OUTPUT / "summary.json").write_text(json.dumps(summary, indent=2) + "\n")
-gkx.set_plot_style()
 fig, (ax_cost, ax_shape) = plt.subplots(1, 2, figsize=(8.0, 3.2))
 ax_cost.semilogy(cost, "o-")
 ax_cost.set(xlabel="iteration", ylabel=r"$\sum r_i^2$", title="Objective")

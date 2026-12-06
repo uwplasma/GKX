@@ -2885,11 +2885,12 @@ def test_operator_names_select_models_exactly() -> None:
         params_for_collision_operator(base, " Improved_Sugama ").collision_model
         == "improved_sugama"
     )
-    for name in ("landau", "lenard_bernstein", "not_a_sugama_variant", None):
+    for name in ("landau", "lenard_bernstein", None):
         assert params_for_collision_operator(base, name) is base
     off = params_for_collision_operator(replace(base, _nu_ei=(0.0, 0.2)), " None ")
     assert float(off.nu) == 0.0 and off._nu_ei is None
-    assert collision_model_for("coulomb") == "landau"
+    with pytest.raises(ValueError, match="collision_operator must be one of"):
+        collision_model_for("coulomb")
 
 
 def _lenard_bernstein_state(ns=2, nl=3, nm=4):

@@ -433,19 +433,6 @@ def build_runtime_linear_params(
 
     if errors := open_line_errors(cfg, nonlinear=nonlinear):
         raise ValueError(f"case is not runnable: {'; '.join(errors)}")
-    if (
-        cfg.damping_reference is not None
-        and cfg.time.damp_ends_rate != cfg.damping_reference.rate
-    ):
-        raise ValueError(
-            "damp_ends_rate disagrees with damping_reference; clear stale provenance"
-        )
-    if cfg.collisions.damp_ends_scale_by_dt:
-        raise ValueError(
-            "damp_ends_scale_by_dt=true removed; use [time] damp_ends_rate. "
-            "Remove flag. Old rates: linear A/(dt_input*dt_step), timestep-free "
-            "A/dt_input. Adaptive steps: no constant equivalent. See docs/inputs.rst."
-        )
     _require_full_gk_runtime_model(cfg)
     if geom is None:
         geom = build_runtime_geometry(cfg)
@@ -533,34 +520,10 @@ def build_runtime_linear_params(
         nu_hermite=float(cfg.collisions.nu_hermite),
         nu_laguerre=float(cfg.collisions.nu_laguerre),
         damp_ends_widthfrac=float(cfg.collisions.damp_ends_widthfrac),
-        damp_ends_rate=_runtime_damp_ends_rate(cfg),
+        damp_ends_rate=cfg.time.damp_ends_rate,
         mu_vperp_max=cfg.run.mu_vperp_max,
         collision_model=model,
         sheath_lambda=sheath_drop(cfg.grid, species),
-    )
-
-
-def _runtime_damp_ends_rate(cfg: RuntimeConfig) -> float | None:
-    """Return ``[time] damp_ends_rate``, refusing the ambiguous legacy spelling.
-
-    ``None`` selects the default rate of :meth:`LinearParams.end_damping_rate`.
-    """
-
-    rate, amp = cfg.time.damp_ends_rate, cfg.collisions.damp_ends_amp
-    if rate is not None or amp is None:
-        return rate
-    if amp == 0.0:
-        return 0.0
-    if cfg.grid.boundary == "periodic":
-        return None
-    dt = float(cfg.time.dt)
-    raise ValueError(
-        f"[collisions] damp_ends_amp = {amp:g} without [time] damp_ends_rate is "
-        "ambiguous: GKX < 2.6 damped the field-line ends at damp_ends_amp/dt on "
-        f"the time route ({amp / dt:g} at dt = {dt:g}) and at damp_ends_amp on "
-        "the timestep-free and nonlinear routes. Set [time] damp_ends_rate to "
-        "the rate you mean, or delete damp_ends_amp to use the default rate "
-        "(docs/inputs.rst, end damping)."
     )
 
 

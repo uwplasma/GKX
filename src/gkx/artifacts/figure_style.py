@@ -194,23 +194,26 @@ def save_figure(
     return target
 
 
-def set_plot_style() -> None:
-    """Apply the shared publication style used by generated figures."""
+#: The plainer style of the classic result panels (``gkx.plot`` and the
+#: benchmark figures); applied only while they are drawn.
+_PANEL_RC: dict[str, Any] = {
+    "font.size": 12,
+    "axes.labelsize": 12,
+    "axes.titlesize": 12,
+    "legend.fontsize": 10,
+    "xtick.labelsize": 11,
+    "ytick.labelsize": 11,
+    "axes.grid": True,
+    "grid.alpha": 0.3,
+    "grid.linestyle": "--",
+    "figure.dpi": 120,
+}
 
-    plt.rcParams.update(
-        {
-            "font.size": 12,
-            "axes.labelsize": 12,
-            "axes.titlesize": 12,
-            "legend.fontsize": 10,
-            "xtick.labelsize": 11,
-            "ytick.labelsize": 11,
-            "axes.grid": True,
-            "grid.alpha": 0.3,
-            "grid.linestyle": "--",
-            "figure.dpi": 120,
-        }
-    )
+
+def panel_style() -> Any:
+    """Context (or decorator) for the result-panel style; global rcParams untouched."""
+
+    return plt.rc_context(cast(Any, _PANEL_RC))
 
 
 def _artifact_base(path: Path) -> Path:
