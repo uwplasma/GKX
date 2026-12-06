@@ -66,6 +66,7 @@ Auto placement applies to nonlinear runs. Linear and scan runs are serial on the
 default JAX device and print that route (choose the platform with
 ``JAX_PLATFORMS``).
 
+The memory estimate assumes a complex128 state under x64 and complex64 otherwise.
 The rule is the measured one in the table below: serial while the step's
 working set (14 times the state size, measured 12.5 to 12.7) fits 90% of one
 device, and a species--Hermite mesh over the largest device count that divides

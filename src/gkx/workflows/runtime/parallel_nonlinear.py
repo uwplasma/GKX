@@ -305,12 +305,23 @@ def choose_auto_placement(
     )
 
 
-def print_linear_route() -> None:
-    """Print the route of a linear run: serial on the default device."""
+_ROUTES_PRINTED: set[str] = set()
 
+
+def print_serial_route(kind: str) -> None:
+    """Print the serial route of a ``linear`` or ``nonlinear`` run once per process."""
+
+    if kind in _ROUTES_PRINTED:
+        return
+    _ROUTES_PRINTED.add(kind)
+    hint = (
+        "Set [parallel] auto = true or num_devices = N to choose devices."
+        if kind == "nonlinear"
+        else "Pick the platform with JAX_PLATFORMS (cpu, cuda)."
+    )
     print(
-        f"gkx placement: serial on {_device_name(jax.devices()[0])}: linear runs use "
-        "one device. Pick the platform with JAX_PLATFORMS (cpu, cuda).",
+        f"gkx placement: serial on {_device_name(jax.devices()[0])}: {kind} runs "
+        f"use one device. {hint}",
         flush=True,
     )
 
@@ -318,7 +329,7 @@ def print_linear_route() -> None:
 def place_auto(plan: NonlinearParallelPlan, shape: tuple[int, ...]) -> Any:
     """Apply :func:`choose_auto_placement` and print the route before compiling."""
 
-    # The state is complex: 8 bytes per element in single precision, 16 in double.
+    # The state does not exist yet: assume complex128 under x64, complex64 otherwise.
     itemsize = np.dtype(jax.dtypes.canonicalize_dtype(np.complex128)).itemsize
     chosen, why = choose_auto_placement(plan, shape, itemsize)
     print(
@@ -651,7 +662,7 @@ __all__ = [
     "assert_nonlinear_parallel_identity",
     "choose_auto_placement",
     "place_auto",
-    "print_linear_route",
+    "print_serial_route",
     "resolve_nonlinear_parallel_plan",
     "resolve_species_hermite_mesh",
     "shard_nonlinear_state",

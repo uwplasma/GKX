@@ -1993,12 +1993,20 @@ def test_auto_placement_announces_its_route_and_falls_back_to_serial(capsys) -> 
     assert np.isfinite(float(gkx.solve(case).diagnostics.Wg_t[-1]))
     out = capsys.readouterr().out
     assert "gkx placement: serial on " in out and "num_devices" in out
+    from gkx.workflows.runtime import parallel_nonlinear as pn
+
+    pn._ROUTES_PRINTED.clear()
+    gkx.solve(case.replace(parallel=RuntimeParallelConfig()))
+    assert "nonlinear runs use one device" in capsys.readouterr().out
 
 
 def test_linear_route_is_printed_serial(capsys) -> None:
     """Linear runs print their route: serial on the default device."""
 
-    from gkx.workflows.runtime.parallel_nonlinear import print_linear_route
+    from gkx.workflows.runtime import parallel_nonlinear as pn
 
-    print_linear_route()
-    assert "gkx placement: serial on " in capsys.readouterr().out
+    pn._ROUTES_PRINTED.clear()
+    pn.print_serial_route("linear")
+    pn.print_serial_route("linear")  # once per process
+    out = capsys.readouterr().out
+    assert out.count("gkx placement: serial on ") == 1 and "linear runs" in out

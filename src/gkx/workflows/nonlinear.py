@@ -69,6 +69,7 @@ from gkx.workflows.runtime.parallel_nonlinear import (
     _species_hermite_diagnostic_rhs,
     assert_nonlinear_parallel_identity,
     place_auto,
+    print_serial_route,
     resolve_nonlinear_parallel_plan,
     resolve_species_hermite_mesh,
     shard_nonlinear_state,
@@ -345,6 +346,8 @@ def _prepare_context(
             mesh, shape + tuple(np.size(a) for a in (grid.ky, grid.kx, grid.z))
         )
         sharded = mesh is not None or cfg.time.state_sharding is not None
+    elif mesh is None:
+        print_serial_route("nonlinear")
     status("building runtime nonlinear parameters")
     params = build_runtime_linear_params(cfg, Nm=Nm, geom=geom, nonlinear=True)
     if (zonal := zonal_flow_modes(cfg.physics.zonal_flow, grid)) is not None:

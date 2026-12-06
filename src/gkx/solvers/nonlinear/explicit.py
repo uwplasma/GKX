@@ -362,10 +362,8 @@ def cached_jit(fn: Callable[..., Any]) -> Callable[..., Any]:
         if key in _RAN or any(isinstance(x, jax.core.Tracer) for x in leaves):
             return jax.tree.unflatten(out_tree, run(*leaves))
         _RAN.add(key)  # the first call of a new executable compiles it
-        print("GKX: compiling the step ...", flush=True)
-        out = jax.block_until_ready(run(*leaves))
-        print("GKX: compile and first call done", flush=True)
-        return jax.tree.unflatten(out_tree, out)
+        print("GKX: compiling the step (first call) ...", flush=True)
+        return jax.tree.unflatten(out_tree, run(*leaves))
 
     def key(*args: Any) -> str | None:
         hit = resolve(args)
