@@ -9,8 +9,8 @@ execution time only after checking the observables against a serial run.
 Independent scans and ensembles
 -------------------------------
 
-Use ``gkx.ky_scan_batches`` and ``gkx.batch_map`` for JAX-array workloads,
-and ``gkx.independent_map`` for Python tasks. Independent tasks retain serial
+Use ``ky_scan_batches`` and ``batch_map`` from ``gkx.parallel`` for JAX-array
+workloads, and ``independent_map`` for Python tasks. Independent tasks retain serial
 result ordering. A runtime linear scan can request workers through TOML:
 
 .. code-block:: toml

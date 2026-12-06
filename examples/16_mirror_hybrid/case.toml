@@ -1,5 +1,3 @@
-schema_version = 1
-
 # Ion-temperature-gradient mode on one closed field line of a stellarator-mirror
 # hybrid: two straight 4 m legs joined by two 2 m returns, solved by VMEX at zero
 # current (mirror ratio 1.038 along the line, curvature favourable all along it).

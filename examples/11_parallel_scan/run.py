@@ -73,7 +73,6 @@ summary = {
     "identical_to_serial": identical,
 }
 (OUTPUT / "summary.json").write_text(json.dumps(summary, indent=2, default=str) + "\n")
-gkx.set_plot_style()
 fig, _ = gkx.plot(parallel)
 fig.savefig(OUTPUT / "parallel_scan.png", dpi=150)
 print(f"wrote {OUTPUT}/summary.json and {OUTPUT}/parallel_scan.png")

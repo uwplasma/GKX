@@ -941,7 +941,6 @@ def test_write_runtime_nonlinear_artifacts_writes_nonlinear_netcdf_bundle(
         assert Path(paths[key]).exists()
 
     with Dataset(paths["out"], "r") as root:
-        assert root.getncattr("schema_version") == 1
         assert set(root.groups) == {"Diagnostics", "Geometry", "Grids", "Inputs"}
         for name, value in (
             ("ny", 8),
@@ -982,14 +981,12 @@ def test_write_runtime_nonlinear_artifacts_writes_nonlinear_netcdf_bundle(
             np.testing.assert_allclose(variables[name][:], expected)
 
     with Dataset(paths["restart"], "r") as root:
-        assert root.getncattr("schema_version") == 1
         assert root.dimensions["Nkx"].size == 5
         assert root.dimensions["Nky"].size == 3
         assert root.variables["G"].shape[-1] == 2
         assert "time" in root.variables
 
     with Dataset(paths["big"], "r") as root:
-        assert root.getncattr("schema_version") == 1
         assert root.variables["code_info"].getncattr("value") == "gkx"
         for name in (
             "Phi",
@@ -1183,13 +1180,9 @@ def test_load_nonlinear_netcdf_diagnostics_fills_missing_turbulent_heating(
         )
     with pytest.raises(ValueError, match="timesteps must match"):
         load_nonlinear_netcdf_diagnostics(malformed)
-    with Dataset(out_nc, "a") as root:
-        root.setncattr("schema_version", 2)
-    with pytest.raises(ValueError, match="unsupported GKX NetCDF schema_version 2"):
-        load_nonlinear_netcdf_diagnostics(out_nc)
 
 
-def test_run_runtime_nonlinear_with_artifacts_append_preserves_loaded_netcdf_schema(
+def test_run_runtime_nonlinear_with_artifacts_append_preserves_loaded_netcdf_layout(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
 ) -> None:
@@ -1245,16 +1238,16 @@ def test_run_runtime_nonlinear_with_artifacts_append_preserves_loaded_netcdf_sch
             t=np.asarray([0.1]), diagnostics=diag, ky_selected=0.2, kx_selected=0.0
         )
 
-    def _schema(root) -> dict:
+    def _layout(root) -> dict:
         variables = root.groups["Diagnostics"].variables
         return {name: tuple(var.dimensions) for name, var in variables.items()}
 
     write_runtime_nonlinear_artifacts(out, _chunk(1.0), cfg)
     with Dataset(out, "r") as root:
-        before_schema = _schema(root)
+        before_layout = _layout(root)
         assert root.dimensions["time"].size == 1
-    assert "Phi_zonal_line_kxt" in before_schema
-    assert all("phi_mode" not in name.lower() for name in before_schema)
+    assert "Phi_zonal_line_kxt" in before_layout
+    assert all("phi_mode" not in name.lower() for name in before_layout)
 
     def _fake_run_runtime_nonlinear(run_cfg, **_kwargs):
         assert run_cfg.init.init_file == str(restart)
@@ -1269,7 +1262,7 @@ def test_run_runtime_nonlinear_with_artifacts_append_preserves_loaded_netcdf_sch
     assert result.diagnostics is not None
     assert result.diagnostics.phi_mode_t is None
     with Dataset(paths["out"], "r") as root:
-        assert _schema(root) == before_schema
+        assert _layout(root) == before_layout
         assert root.dimensions["time"].size == 2
         np.testing.assert_allclose(
             root.groups["Grids"].variables["time"][:], np.asarray([0.1, 0.2])
@@ -1489,7 +1482,7 @@ def test_state_mask_and_apply_mask_remove_dealiased_and_zonal00_modes() -> None:
     np.testing.assert_allclose(masked[1, 1], np.asarray(state[1, 1]))
 
 
-def test_validate_finite_runtime_diagnostics_covers_optional_and_resolved_schema() -> (
+def test_validate_finite_runtime_diagnostics_covers_optional_and_resolved_fields() -> (
     None
 ):
     n = 3
@@ -2649,14 +2642,6 @@ def test_load_netcdf_restart_state_rejects_malformed_netcdf(tmp_path: Path) -> N
         _write_restart_G(path, np.zeros(shape, dtype=np.float32))
         with pytest.raises(ValueError, match=match):
             load(path)
-
-
-def test_restart_reader_rejects_unsupported_future_schema(tmp_path: Path) -> None:
-    path = tmp_path / "future.restart.nc"
-    with Dataset(path, "w") as root:
-        root.setncattr("schema_version", 2)
-    with pytest.raises(ValueError, match="unsupported GKX NetCDF schema_version 2"):
-        load_netcdf_restart_state(path, nspecies=1, Nl=1, Nm=1, ny=1, nx=1, nz=1)
 
 
 # --- Q29: the saved summary carries the solver status the result carries ------
