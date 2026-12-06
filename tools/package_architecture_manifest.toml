@@ -60,7 +60,8 @@ recursive = true
 # 131 -> 132: operators/linear/open_boundary.py, characteristic streaming between open-line walls.
 # 132 -> 133: gkx/doctor.py, the environment report behind gkx doctor.
 # 132 -> 133: geometry/gvec_state.py, GVEC state files read without GVEC.
-baseline = 134
+# 134 -> 133: the gkx/api package (188-name root table) becomes the module gkx/api.py.
+baseline = 133
 target = 45
 
 [[topology_policy.counts]]
@@ -152,7 +153,6 @@ description = "Catch runaway modules. This is a tripwire, not a design target: c
 default_max_lines = 1200
 public_facade_max_lines = 500
 public_facades = [
-  "api/__init__.py",
   "benchmarks.py",
   "linear.py",
   "nonlinear.py",
@@ -168,7 +168,10 @@ path = "config.py"
 # 1225 -> 1229: geometry.mirror_ratio and its load-time check.
 # 1229 -> 1241: grid.boundary validated; boundary = "open" refusals at load.
 # 1241 -> 1247: grid.open_wall and grid.sheath_lambda (linearised conducting sheath).
-baseline_lines = 1259
+# 1259 -> 1276: DECK_CHOICES, every enumerated deck option checked at load from one table; EndDampingReference removed.
+# 1276 -> 1282: the deck's [fit] table kept on the case (Case.fit, FIT_KEYS), read by gkx.solve and gkx run; no version constant.
+# 1282 -> 1286: LINEAR_METHODS and NONLINEAR_METHODS, the steppers each route runs, checked at load.
+baseline_lines = 1286
 target_lines = 1200
 reason = "Each deck dataclass checks its own values at construction, so the load-time checks sit beside the fields they check."
 
@@ -363,7 +366,8 @@ recursive = true
 # 72695 -> 72880: geometry/gvec_state.py reads GVEC states; the gvec-package converter and the last reader-import branch are removed.
 # 72706 -> 72891: merge of feat/desc-native-reader (main #604) with the GVEC state reader.
 # 72953 -> 73138: merge of feat/desc-native-reader (main #618) with the GVEC reader.
-baseline = 73267
+# 73267 -> 72715: GKX 1.x root names and their table, run_*_case helpers, end-damping migration, deck/file version marker, set_plot_style, shift_solve_method, vmex boundary report, --estimate; deck choices table, per-route method sets and Case.fit added.
+baseline = 72715
 target = 45000
 
 [[line_budget_policy.counts]]
@@ -472,7 +476,8 @@ recursive = true
 # 66151 -> 66184: merge of main (#604) with the k_y tie gate.
 # 66246 -> 66279: merge of main (#618) with the k_y tie gate.
 # 66279 -> 66304: the k_y gate's helper is tested on the zonal-row tie and the grid end; nonlinear decks held to their dealiased rows.
-baseline = 66797
+# 66797 -> 66443: tests of those removals; deck-choices, route-method, fit-table and shipped-deck round-trip gates added.
+baseline = 66443
 target = 35000
 
 [[line_budget_policy.counts]]

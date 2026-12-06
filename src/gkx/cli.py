@@ -418,7 +418,10 @@ def _cmd_estimate(args: argparse.Namespace) -> int:
     )
 
     estimate = estimate_resolution(
-        args.equilibrium, torflux=args.torflux, target_error=args.tier
+        args.equilibrium,
+        torflux=args.torflux,
+        target_error=args.tier,
+        deck_path=args.config,
     )
     print(f"equilibrium: {args.equilibrium}")
     print(format_estimate_table(estimate))
@@ -482,6 +485,9 @@ def _add_product_parsers(sub: argparse._SubParsersAction) -> None:
         default="standard",
     )
     estimate.add_argument("--torflux", type=float, default=None)
+    estimate.add_argument(
+        "--config", default=None, help="deck whose settings the estimate starts from"
+    )
     estimate.set_defaults(func=_cmd_estimate)
 
     inspect_p = sub.add_parser(
@@ -579,8 +585,7 @@ def build_parser() -> argparse.ArgumentParser:
         epilog=(
             "Run without arguments for the self-contained linear demo. "
             "Run a VMEC/VMEX equilibrium with: %(prog)s wout_XXX.nc [deck.toml] "
-            "[--linear]; add --estimate to print the minimum-grid estimate and "
-            "exit without running. "
+            "[--linear]. "
             "Plot a saved result with: %(prog)s plot OUTPUT_FILE [--out FIGURE.png]."
         ),
     )
@@ -610,14 +615,17 @@ _REMOVED_SPELLINGS = {
     "--plot": "gkx plot OUTPUT_FILE",
     "--vmec": "gkx wout_XXX.nc [deck.toml]",
     "--vmex": "gkx wout_XXX.nc [deck.toml]",
+    "--estimate": "gkx estimate wout_XXX.nc [--tier TIER] [--config deck.toml]",
 }
+# Removed flags that may follow a positional (the rest are only checked first).
+_REMOVED_FLAGS = {"--vmec", "--vmex", "--estimate"}
 
 
 def _refuse_removed_or_missing(argv: list[str], commands: Sequence[str]) -> int | None:
     """Exit 2 naming the replacement of a removed spelling or a missing input file."""
 
     names = [arg.split("=", 1)[0] for arg in argv]
-    for name in names[:1] + [n for n in names[1:] if n in {"--vmec", "--vmex"}]:
+    for name in names[:1] + [n for n in names[1:] if n in _REMOVED_FLAGS]:
         if name in _REMOVED_SPELLINGS:
             print(
                 f"gkx: '{name}' was removed; use {_REMOVED_SPELLINGS[name]}",

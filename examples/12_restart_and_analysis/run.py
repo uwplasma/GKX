@@ -91,7 +91,6 @@ summary = {
 }
 (OUTPUT / "summary.json").write_text(json.dumps(summary, indent=2) + "\n")
 
-gkx.set_plot_style()
 fig, (ax_energy, ax_flux) = plt.subplots(1, 2, figsize=(10.0, 3.8))
 for ax, joined, full, label in (
     (ax_energy, energy_joined, reference.diagnostics.Wg_t, r"$W_g$"),

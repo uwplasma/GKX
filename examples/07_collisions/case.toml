@@ -1,5 +1,3 @@
-schema_version = 1
-
 # Cyclone ITG with the gyrokinetic (finite-Larmor) Coulomb collision operator,
 # tutorial resolution. run.py compares the shipped collision operators on it;
 # only "coulomb_finite_kperp" is tabulated, at (Nl, Nm) = (2, 4) on the
