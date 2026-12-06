@@ -242,8 +242,9 @@ Keys in ``[time]`` besides ``t_max``, ``dt`` and ``method``:
   ``rk4-pi`` elsewhere. It prints the choice, the share and the ratio
   (``stepper auto: ...``). The sharded
   routes (``[parallel]``, ``state_sharding``) and decks with per-species moment
-  counts take ``rk4-pi``. Kinetic electrons at :math:`\beta \le 3\times10^{-4}`
-  default to ``imex-ark3`` instead.
+  counts take ``rk4-pi``. Kinetic electrons without Boltzmann ions at
+  :math:`\beta \le 3\times10^{-4}` default to ``imex-ark3`` instead; with
+  Boltzmann ions (ETG) they take ``auto``.
 - ``method = "rk4-pi"`` (nonlinear, ``fixed_dt = false``): RK4 whose step is
   chosen from an embedded error estimate and capped at twice the CFL step; see
   :doc:`solvers`. ``cfl_fac`` defaults to ``2.82`` as for ``rk4``.
@@ -259,7 +260,12 @@ Keys in ``[time]`` besides ``t_max``, ``dt`` and ``method``:
   Laguerre-coefficient basis, and raise otherwise.
 - ``laguerre_nonlinear_mode``: ``"grid"`` (reference quadrature, default) or
   ``"spectral"`` (spectral ``Jl`` without the quadrature transform) for the
-  Laguerre handling in nonlinear brackets.
+  Laguerre handling in nonlinear brackets. ``"spectral"`` advects moment ``l``
+  by the gyroaverage's ``l``-th coefficient ``J_l``, which vanishes for
+  ``l >= 1`` as ``k_perp rho -> 0``. Runtime nonlinear runs (``gkx.solve``,
+  ``prepare``, the command line and restarts, which all pass through
+  ``run_runtime_nonlinear``) refuse it unless ``Nl = 1``; the operator-level
+  ``integrate_nonlinear`` keeps it for tests.
 - ``nonlinear_dealias`` (default ``true``): 2/3 dealias masking. With masking
   on, nonlinear mode selection is dealias-aware: a requested ``ky`` removed by
   the mask is replaced by the nearest retained ``ky``, and the executable prints
@@ -912,7 +918,11 @@ Notable runtime-only keys:
   ``NotImplementedError`` instead of silently routing through the wrong equations.
 * ``[collisions] hypercollisions_const`` / ``hypercollisions_kz``: defaults are
   ``0.0`` / ``1.0`` (kz-proportional hypercollisions enabled by
-  default, constant hypercollisions off).
+  default, constant hypercollisions off). The ``|k_z|`` branch also carries
+  the sink of the ``k_y = 0`` row's z-Nyquist wave (:doc:`operators`); with it
+  off (or ``nu_hyper_m = 0``, or the reflectionless closure) and no collisions,
+  that wave is undamped and long nonlinear runs can collapse; nonlinear runs
+  warn at setup, and an odd ``Nz`` has no such wave.
   The parallel multiplier is spectral:
   :math:`|\partial_z|G=\mathcal{F}^{-1}(|k_z|\mathcal{F}G)`,
   on each periodic line or linked chain. It is not pointwise multiplication
