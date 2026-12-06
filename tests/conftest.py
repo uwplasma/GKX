@@ -8,6 +8,10 @@ from pathlib import Path
 
 import pytest
 
+# Test processes and the CLI subprocesses they start count as Slurm-bound, so
+# ``gkx scan`` never spreads them over pinned workers on a many-domain runner.
+os.environ.setdefault("SLURM_CPU_BIND_TYPE", "mask_cpu:")
+
 # Tests compile in-process; a shared on-disk cache would only add cross-run state.
 os.environ.setdefault("GKX_JAX_CACHE", "0")
 

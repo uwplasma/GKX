@@ -727,7 +727,7 @@ def _dissipation_contributions(
         weight=weights.hyperdiffusion,
     )
     end_damping = end_damping_contribution(
-        H,
+        G,
         ky=cache.ky,
         damp_profile=cache.damp_profile,
         linked_damp_profile=cache.linked_damp_profile,

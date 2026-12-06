@@ -37,6 +37,11 @@ Linear methods run inside a JAX ``scan``:
        converge refuses the run.
        Nonlinear ``imex`` (this solve on the linear operator, the bracket
        explicit) starts the same way from its previous state.
+   * - ``imex-ars3``, ``imex-ark3``
+     - third-order IMEX: streaming, the fields and the electron mirror
+       implicit by a direct per-chain solve (dense on a GPU), drifts and
+       drive explicit; the step is the drift bound, opt-in
+       (:ref:`measured <linear-streaming-implicit>`)
 
 ``integrate_linear`` defaults to ``rk4``.  A runtime deck that sets ``dt`` gets
 ``rk2`` at that fixed step; a deck without ``dt`` gets ``rk4`` with the CFL
@@ -287,7 +292,39 @@ returns a pair above its original-operator residual gate
   the status callback reports it as uncertified, with its residual.  It does
   not relax the other gates;
 * a zero or non-finite eigenvector has infinite residual, so a breakdown that
-  returns ``(0, 0)`` cannot pass any gate.
+  returns ``(0, 0)`` cannot pass any gate;
+* the ``banded`` and ``sparse_shift_invert`` gates also admit the rounding floor of
+  :math:`Av`, ten times :math:`\epsilon\lVert A\rVert/|\lambda|` (with
+  :math:`\lVert A\rVert` measured on a random vector), capped at
+  :math:`\sqrt{\epsilon}`. In ``float32`` the s-alpha Dannert--Jenko TEM pair at
+  ``(4, 12)`` has residual 1.55e-4, 0.9 of that floor; the fixed
+  :math:`1000\epsilon` gate (1.2e-4) refused it, and spurious pairs sit 25 to 80
+  times above the floor.
+
+A small residual says the pair is an eigenpair, not that it is the fastest one.
+Without a shift, ``banded`` starts from a dense truncation of the operator and
+converges the Ritz values nearest it, so it also checks dominance. The Cayley
+step :math:`x \mapsto x + 2h(A-(\ell+h)I)^{-1}x`, with :math:`\ell` the pair's
+growth rate and :math:`h` the drift frequency :math:`k_y\max(a/L_T, a/L_n)`,
+multiplies an eigenvalue :math:`\lambda` by
+:math:`|\lambda-\ell+h|/|\lambda-\ell-h|`, which exceeds one exactly when
+:math:`\mathrm{Re}\,\lambda > \ell`, whatever the frequency. It is the Cayley
+transform :math:`(A-\sigma I)^{-1}(A+\nu I)` of SLEPc's spectral transformations
+with :math:`\sigma=\ell+h`, :math:`\nu=h-\ell`; Meerbergen, Spence and Roose
+(BIT 34, 409 (1994)) use it to detect rightmost eigenvalues and note that it can
+miss those with large imaginary parts. A state that grows by more than 1% per
+step over the last quarter of 100 steps refuses the pair and its Rayleigh quotient
+is the next shift; if that shift leads back to the same pair, the growth was the
+polynomial growth of a defective or clustered pair and the pair is accepted. A
+non-finite state, or three refusals, end the route and ``auto`` uses
+``adaptive``. A mode a gap :math:`\delta` right of the pair gains
+:math:`2\delta h/(h^2+\omega^2)` per step, so the check finds gaps above about
+three times :math:`(h^2+\omega^2)/(200h)`; closer to the threshold, whether the
+mode emerges in 100 steps depends on its share of the start. On the s-alpha
+Dannert--Jenko TEM deck at ``(Nl, Nm) = (8, 24)`` the truncation sits on a damped
+oscillator at :math:`-0.002+12.96i` and the nearest converged pair is the damped
+:math:`-0.043+0.158i`; one Cayley check finds the TEM at :math:`0.611+1.202i`.
+An explicit ``shift`` asks for the mode near it and is not checked.
 
 The raw ``"propagator"`` (``KrylovConfig.method``) and ``"power"``
 (``dominant_eigenpair(method=...)``) routes return unchecked pairs; on the

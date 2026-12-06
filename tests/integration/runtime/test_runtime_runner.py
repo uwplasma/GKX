@@ -752,9 +752,11 @@ def test_runtime_linear_auto_fit_prefers_density_signal(
     assert diagnostic_kwargs["implicit_preconditioner"] == "hermite-line"
 
 
+@pytest.mark.parametrize("eig", [0.3 + 0.4j, -0.05 + 0.1j])
 def test_runtime_linear_auto_solver_falls_back_to_krylov(
-    monkeypatch: pytest.MonkeyPatch,
+    monkeypatch: pytest.MonkeyPatch, eig: complex
 ) -> None:
+    """A damped fallback eigenvalue answers require_positive with NaN, not a rate."""
     cfg = _ion_cfg("none")
     grid = build_spectral_grid(cfg.grid)
     geom = SAlphaGeometry.from_config(cfg.geometry)
@@ -786,7 +788,7 @@ def test_runtime_linear_auto_solver_falls_back_to_krylov(
         monkeypatch,
         "dominant_eigenpair",
         lambda *args, **kwargs: (
-            np.asarray(0.3 + 0.4j, dtype=np.complex64),
+            np.asarray(eig, dtype=np.complex64),
             np.zeros((1, 3, 4, 1, 1, grid.z.size), dtype=np.complex64),
             EigenSolveStatus("adaptive", "adaptive", 1.0e-12, 1.0e-9, True),
         ),
@@ -797,20 +799,25 @@ def test_runtime_linear_auto_solver_falls_back_to_krylov(
         lambda gamma, omega, **kwargs: (gamma, omega),
     )
 
-    res = run_runtime_linear(
-        cfg,
-        ky_target=0.1,
-        Nl=3,
-        Nm=4,
-        solver="auto",
-        fit_signal="phi",
-        dt=0.01,
-        steps=3,
-        status_callback=status.append,
-    )
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        res = run_runtime_linear(
+            cfg,
+            ky_target=0.1,
+            Nl=3,
+            Nm=4,
+            solver="auto",
+            fit_signal="phi",
+            dt=0.01,
+            steps=3,
+            status_callback=status.append,
+        )
 
-    assert res.gamma == pytest.approx(0.3)
-    assert res.omega == pytest.approx(-0.4)
+    damped = [w for w in caught if "no growing mode" in str(w.message)]
+    if eig.real > 0:
+        assert (res.gamma, res.omega) == pytest.approx((0.3, -0.4)) and not damped
+    else:
+        assert np.isnan(res.gamma) and np.isnan(res.omega) and len(damped) == 1
     assert any("falling back to Krylov solve" in msg for msg in status)
     assert res.eigen_status is not None and res.eigen_status.route == "adaptive"
     assert res.summary()["eigen_certified"] is True
@@ -3857,6 +3864,15 @@ def test_runtime_linear_kinetic_electron_time_route_step_limits() -> None:
     for run in (implicit, auto):
         assert run.gamma == pytest.approx(time.gamma, rel=3e-3)
         assert run.omega == pytest.approx(time.omega, rel=3e-3)
+    # imex-ars3 without dt: streaming, fields and the electron mirror implicit,
+    # the step set by the drifts (here the 0.1 cap, 27x rk4's); the same rate.
+    chain = replace(cfg, time=replace(cfg.time, method="imex-ars3"))
+    imex = run_runtime_linear(chain, solver="time", **kw)
+    assert imex.gamma == pytest.approx(time.gamma, rel=1e-3)
+    assert imex.omega == pytest.approx(time.omega, rel=1e-3)
+    assert float(np.diff(imex.t)[0]) > 2 * float(
+        np.diff(time.t)[0]
+    )  # every step vs every 10th
 
 
 def test_implicit_runs_sample_at_most_every_second_step() -> None:
@@ -3989,7 +4005,8 @@ def test_chunked_nonlinear_run_ends_at_its_step_cap_or_at_t_max(monkeypatch) -> 
         )
         out = run_runtime_nonlinear(sat_cfg, Nl=2, Nm=4, steps=12, dt=1.0)
         assert bool(out.saturation["saturated"]) is saturated
-        assert bool(out.t[-1] < 0.1) is saturated  # the 12-step budget reaches t ~ 0.8
+        # the 12-step budget reaches t ~ 0.8; a stop ends the 4-step chunk past t_sat
+        assert bool(out.t[-1] < 0.4) is saturated
     # Progress lines show the detector, but a t_max run never reports its verdict.
     monkeypatch.undo()
     monkeypatch.setattr(nonlinear, "_saturation_check", lambda *a: detector(0.0))
@@ -4168,3 +4185,34 @@ def test_solve_and_gkx_run_read_the_same_fit_table(tmp_path, monkeypatch) -> Non
     assert (solved.gamma, solved.omega) == (seen[0].gamma, seen[0].omega)
     default = gkx.solve(case.replace(fit=()))
     assert default.gamma != solved.gamma  # the table changed the fit
+
+
+def test_linear_deck_selects_imex_ars3_through_the_loader(tmp_path: Path) -> None:
+    """A linear deck asking for imex-ars3 loads and solves (the loader's
+    per-route method set lists it) and gives rk4's rate at 10x its step."""
+
+    import gkx
+
+    text = (REPO_ROOT / "examples/01_linear_tokamak/case.toml").read_text()
+    text = text.replace("ntheta = 12", "ntheta = 8").replace(
+        "nperiod = 2", "nperiod = 1"
+    )
+    text = text.replace("t_max = 96.0", "t_max = 24.0").replace("Nl = 16", "Nl = 2")
+    text = text.replace("Nm = 48", "Nm = 4").replace(
+        "sample_stride = 50", "sample_stride = 1"
+    )
+    runs = {}
+    for method, dt in (("rk4", "0.01"), ("imex-ars3", "0.1")):
+        deck = tmp_path / f"{method}.toml"
+        deck.write_text(
+            text.replace('method = "rk4"', f'method = "{method}"').replace(
+                "dt = 0.008", f"dt = {dt}"
+            )
+        )
+        case = gkx.load(deck)
+        assert case.time.method == method
+        runs[method] = gkx.solve(
+            case, ky_target=0.3, auto_window=False, tmin=12.0, tmax=24.0
+        )
+    assert runs["imex-ars3"].gamma == pytest.approx(runs["rk4"].gamma, rel=2e-3)
+    assert runs["imex-ars3"].omega == pytest.approx(runs["rk4"].omega, rel=2e-3)

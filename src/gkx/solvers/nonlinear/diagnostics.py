@@ -52,7 +52,6 @@ from gkx.operators.moments import (
     zonal_phi_mode_kxt,
 )
 from gkx.operators.nonlinear.collisions import (
-    NonlinearCollisionSplitPolicy,
     _apply_collision_split,
     _collision_damping,
     collision_rate_bound,
@@ -380,7 +379,7 @@ class PreparedExplicitNonlinearDiagnostics:
         return jnp.asarray(diag_out.t), diag_out, G_final, fields_final
 
 
-# Largest dt * |eigenvalue| of the once-per-step collision update (Euler's limit is 2).
+# Largest dt * |eigenvalue| of the collision operator an adaptive explicit step takes.
 _COLLISION_EULER_LIMIT = 1.0
 _EXPLICIT_OPTION_FIELDS = tuple(_ExplicitDiagnosticOptions.__annotations__)
 
@@ -516,25 +515,23 @@ def _build_explicit_runtime_policies(
         mesh_operator=mesh_streaming_operator(prepared.G0),
     )
 
-    def build_policy(split: bool | None) -> NonlinearCollisionSplitPolicy:
-        return build_nonlinear_collision_split_policy(
-            prepared.cache,
-            params,
-            prepared.term_cfg,
-            prepared.real_dtype,
-            squeeze_species=prepared.G0.ndim == 5,
-            collision_split=split,
-            collision_damping_fn=_collision_damping,
-            split_collisions=method not in IMEX_CHAIN_METHODS,
-        )
-
-    collision_policy = build_policy(collision_split)
+    collision_policy = build_nonlinear_collision_split_policy(
+        prepared.cache,
+        params,
+        prepared.term_cfg,
+        prepared.real_dtype,
+        squeeze_species=prepared.G0.ndim == 5,
+        collision_split=collision_split,
+        collision_damping_fn=_collision_damping,
+        split_collisions=method not in IMEX_CHAIN_METHODS,
+    )
     leaves = jax.tree_util.tree_leaves((prepared.cache, params))
     if collision_policy.collision_terms is not None and not any(
         isinstance(x, jax.core.Tracer) for x in leaves
     ):
-        # Forward Euler once per step is stable for dt * rate < 2, and no CFL bound
-        # includes the collision rate (it grows with Nm and a light species' nu).
+        # No CFL bound includes the collision rate (it grows with Nm and a light
+        # species' nu): an adaptive step keeps dt * rate <= 1, inside forward
+        # Euler's limit (split) and the RK stages' real-axis limits (2 to 2.8).
         terms, cache = collision_policy.collision_terms, prepared.cache
         rate = collision_rate_bound(
             lambda G: nonlinear_rhs_cached(G, cache, params, terms)[0].astype(G.dtype),
@@ -542,9 +539,7 @@ def _build_explicit_runtime_policies(
         )
         if not fixed_dt or rate * collision_interval * dt <= _COLLISION_EULER_LIMIT:
             collision_policy = replace(collision_policy, rate=rate)
-        elif collision_split is None:  # fixed step too long for it: back in the stages
-            collision_policy = build_policy(False)
-        else:
+        elif collision_policy.active:
             raise ValueError(
                 f"collision_split = true: dt * collision rate = {rate * dt:.3g} exceeds "
                 f"{_COLLISION_EULER_LIMIT} (forward Euler); reduce dt or unset it"
@@ -822,7 +817,11 @@ def _run_explicit_diagnostic_scan_raw(
 
 
 def stiff_linear_split(
-    cache: Any, params: Any, terms: Any, compute_fields_fn: Callable[..., Any]
+    cache: Any,
+    params: Any,
+    terms: Any,
+    compute_fields_fn: Callable[..., Any],
+    fast: np.ndarray | None = None,
 ) -> tuple[Callable, Callable, Callable | None, Callable]:
     """Return ``(split_rhs, fields, mirror_rhs, collision_rhs)`` for :func:`build_chain_implicit_linear`.
 
@@ -832,14 +831,16 @@ def stiff_linear_split(
     at (4, 8)). It couples Laguerre moments, so those species get ``Nl N``
     blocks. Drifts, the ion mirror and drive stay explicit with the bracket.
     ``mirror_rhs`` is the mirror part of ``split_rhs`` (``None`` without a fast
-    species); ``collision_rhs`` is the collision operator alone.
+    species); ``collision_rhs`` is the collision operator alone. ``fast``, the
+    fast-species mask, is read from ``params.vth`` unless given (traced params).
     """
     from gkx.terms.assembly import assemble_rhs_cached_with_fields
     from gkx.terms.config import FieldState
 
-    vth = np.atleast_1d(np.asarray(params.vth, dtype=float))
-    fast = (vth > 4.0 * vth.min()).astype(float)
-    mirror = jnp.asarray(fast * float(terms.mirror)).reshape(-1, 1, 1, 1, 1, 1)
+    if fast is None:
+        vth = np.atleast_1d(np.asarray(params.vth, dtype=float))
+        fast = (vth > 4.0 * vth.min()).astype(float)
+    mirror = (jnp.asarray(fast, float) * terms.mirror).reshape(-1, 1, 1, 1, 1, 1)
     off = dict(curvature=0.0, gradb=0.0, diamagnetic=0.0, collisions=0.0, nonlinear=0.0)
     implicit_terms = dataclasses.replace(terms, mirror=mirror, **off)
     mirror_terms = dataclasses.replace(

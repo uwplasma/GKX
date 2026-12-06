@@ -30,6 +30,7 @@ htmlcov/
 # Generated simulation, benchmark and analysis outputs
 outputs/
 tools_out/
+gkx_default_linear.*
 *.nc
 *.mp4
 *.png
