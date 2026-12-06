@@ -863,6 +863,12 @@ def _write_diagnostics_group(
         if native_dt.shape != np.shape(diag.t):
             raise ValueError("native NetCDF timesteps must match the time records")
         diag_group.createVariable("dt_t", "f8", ("time",))[:] = native_dt
+    if (budget := getattr(diag, "free_energy_budget", None)) is not None:
+        budget = np.asarray(budget, dtype=np.float64)  # FREE_ENERGY_BUDGET_LABELS
+        diag_group.createDimension("budget", budget.shape[1])
+        diag_group.createVariable("FreeEnergyBudget_t", "f8", ("time", "budget"))[
+            :, :
+        ] = budget
     resolved = diag.resolved
     phi2_t, phi2_kx_out, phi2_ky_out, phi2_kykx_out = _phi2_outputs_for_netcdf(
         resolved,

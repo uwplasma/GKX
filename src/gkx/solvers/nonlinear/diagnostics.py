@@ -73,6 +73,7 @@ from gkx.operators.nonlinear.projection import (
     _make_compressed_real_fft_projector,
 )
 from gkx.operators.nonlinear.rhs import (
+    free_energy_budget as step_free_energy_budget,
     linear_rhs_jit_for_terms_impl,
     nonlinear_em_term_cached_impl,
     nonlinear_rhs_cached_impl,
@@ -170,6 +171,7 @@ class _ExplicitDiagnosticOptions:
     resolved_diagnostics: bool
     show_progress: bool
     compact_modes: bool
+    free_energy_budget: bool
     # Shorten the last step onto time_horizon (a step-capped run's steps * dt).
     land_on_horizon: bool
 
@@ -575,6 +577,24 @@ def _make_explicit_rhs_fn(
     return rhs_fn
 
 
+def _budget_fn(
+    prepared: Any, params: LinearParams, enabled: bool, **bracket_options: Any
+) -> Callable[..., Any] | None:
+    """The step's free-energy budget at diagnostic cadence, or None when off."""
+
+    if not enabled:
+        return None
+    return partial(
+        step_free_energy_budget,
+        cache=prepared.cache,
+        params=params,
+        terms=prepared.term_cfg,
+        vol_fac=prepared.setup.vol_fac,
+        use_dealias=prepared.setup.use_dealias,
+        **bracket_options,
+    )
+
+
 def _make_explicit_diagnostic_callable(
     prepared: _ExplicitPreparedState,
     grid: SpectralGrid,
@@ -585,6 +605,7 @@ def _make_explicit_diagnostic_callable(
     flux_scale: float,
     wphi_scale: float,
     resolved_diagnostics: bool,
+    budget_fn: Callable[..., Any] | None = None,
 ) -> Callable[..., Any]:
     """Return the state-to-diagnostic tuple closure for explicit scans."""
 
@@ -604,6 +625,7 @@ def _make_explicit_diagnostic_callable(
         wphi_scale=wphi_scale,
         resolved_diagnostics=resolved_diagnostics,
         kernels=_nonlinear_diagnostic_kernels(),
+        budget_fn=budget_fn,
     )
 
 
@@ -1047,6 +1069,13 @@ def _build_explicit_scan_closures(
         flux_scale=options.flux_scale,
         wphi_scale=options.wphi_scale,
         resolved_diagnostics=options.resolved_diagnostics,
+        budget_fn=_budget_fn(
+            full,
+            params,
+            options.free_energy_budget,
+            compressed_real_fft=options.compressed_real_fft,
+            laguerre_mode=options.laguerre_mode,
+        ),
     )
     if options.compact_modes:  # diagnostics read the full grid
         diagnose = compute_diag_from_state
@@ -1267,6 +1296,7 @@ def prepare_explicit_nonlinear_diagnostics_impl(
     fixed_mode_ky_index: int | None = None,
     fixed_mode_kx_index: int | None = None,
     external_phi: jnp.ndarray | float | None = None,
+    free_energy_budget: bool = False,
     resolved_diagnostics: bool = True,
     show_progress: bool = False,
     compact_modes: bool = True,
@@ -1511,6 +1541,7 @@ def _integrate_nonlinear_explicit_diagnostics_impl(
     fixed_mode_ky_index: int | None = None,
     fixed_mode_kx_index: int | None = None,
     external_phi: jnp.ndarray | float | None = None,
+    free_energy_budget: bool = False,
     resolved_diagnostics: bool = True,
     show_progress: bool = False,
     compact_modes: bool = True,
@@ -1701,6 +1732,7 @@ def build_nonlinear_simulation_diagnostics(
         turbulent_heat_s_t,
         phi_mode_t,
         resolved_t,
+        budget_t,
     ) = diag
 
     if sample_indices is not None:
@@ -1716,6 +1748,8 @@ def build_nonlinear_simulation_diagnostics(
         pflux_s_t = _sample_axis0(pflux_s_t, sample_indices)
         turbulent_heat_s_t = _sample_axis0(turbulent_heat_s_t, sample_indices)
         phi_mode_t = _sample_axis0(phi_mode_t, sample_indices)
+        if not isinstance(budget_t, tuple):  # () when the budget is off
+            budget_t = _sample_axis0(budget_t, sample_indices)
         if resolved_diagnostics:
             resolved_t = _sample_resolved_axis0(
                 resolved_t,
@@ -1744,6 +1778,7 @@ def build_nonlinear_simulation_diagnostics(
         turbulent_heating_species_t=turbulent_heat_s_t,
         phi_mode_t=phi_mode_t,
         cfl_scales=cfl_scales,
+        free_energy_budget=None if isinstance(budget_t, tuple) else budget_t,
         resolved=resolved,
     )
 
@@ -2006,6 +2041,7 @@ def _make_imex_diagnostic_callable(
     omega_kx_index: int | None,
     flux_scale: float,
     wphi_scale: float,
+    budget_fn: Callable[..., Any] | None = None,
 ) -> DiagnosticFn:
     """Return the state-to-diagnostic tuple closure for fixed-step IMEX scans."""
 
@@ -2025,6 +2061,7 @@ def _make_imex_diagnostic_callable(
         wphi_scale=wphi_scale,
         resolved_diagnostics=True,
         kernels=_nonlinear_diagnostic_kernels(),
+        budget_fn=budget_fn,
     )
 
 
@@ -2162,6 +2199,7 @@ def integrate_imex_nonlinear_diagnostics_impl(
     fixed_mode_ky_index: int | None = None,
     fixed_mode_kx_index: int | None = None,
     external_phi: jnp.ndarray | float | None = None,
+    free_energy_budget: bool = False,
     show_progress: bool = False,
     return_solve_stats: bool = False,
 ) -> tuple[Any, ...]:
@@ -2208,6 +2246,13 @@ def integrate_imex_nonlinear_diagnostics_impl(
         omega_kx_index=omega_kx_index,
         flux_scale=flux_scale,
         wphi_scale=wphi_scale,
+        budget_fn=_budget_fn(
+            prepared,
+            params,
+            free_energy_budget,
+            compressed_real_fft=compressed_real_fft,
+            laguerre_mode=laguerre_mode,
+        ),
     )
     step = _make_imex_scan_step(
         prepared,
@@ -2274,6 +2319,7 @@ _EXPLICIT_DIAGNOSTIC_OPTION_KEYS = (
     "fixed_mode_ky_index",
     "fixed_mode_kx_index",
     "external_phi",
+    "free_energy_budget",
     "resolved_diagnostics",
     "show_progress",
     "compact_modes",
@@ -2365,6 +2411,7 @@ def integrate_nonlinear_explicit_diagnostics(
     fixed_mode_ky_index: int | None = None,
     fixed_mode_kx_index: int | None = None,
     external_phi: jnp.ndarray | float | None = None,
+    free_energy_budget: bool = False,
     resolved_diagnostics: bool = True,
     show_progress: bool = False,
     compact_modes: bool = True,
@@ -2445,6 +2492,7 @@ def integrate_nonlinear_explicit_diagnostics_state(
     fixed_mode_ky_index: int | None = None,
     fixed_mode_kx_index: int | None = None,
     external_phi: jnp.ndarray | float | None = None,
+    free_energy_budget: bool = False,
     resolved_diagnostics: bool = True,
     show_progress: bool = False,
     compact_modes: bool = True,
@@ -2581,6 +2629,7 @@ def integrate_nonlinear_imex_diagnostics(
     fixed_mode_ky_index: int | None = None,
     fixed_mode_kx_index: int | None = None,
     external_phi: jnp.ndarray | float | None = None,
+    free_energy_budget: bool = False,
     show_progress: bool = False,
     return_solve_stats: bool = False,
 ) -> tuple[Any, ...]:
