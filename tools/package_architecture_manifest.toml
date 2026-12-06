@@ -216,7 +216,8 @@ path = "solvers/nonlinear/diagnostics.py"
 # 2937 -> 2951: a short last chunk runs the cached full-length scan with a step limit.
 # 2937 -> 2945: the final-state IMEX route passes the implicit preconditioner and restart length.
 # 2951 -> 2961: the static land_on_horizon option of a step-capped run, threaded through four entry points (merge of #604).
-baseline_lines = 2961
+# 2961 -> 2962: the mesh step is digest-cached with its traces replicated inside it (merge of main).
+baseline_lines = 2962
 target_lines = 1200
 reason = "The explicit and IMEX diagnostic drivers, the state integrators and the cached RHS share one set of kernels and options; the split modules only forwarded names to each other."
 
@@ -272,7 +273,8 @@ path = "workflows/nonlinear.py"
 # 1519 -> 1520: an explicit steps < 1 names the value given.
 # 1520 -> 1528: a chain IMEX chunk crossing t_max never has its step clipped; adaptive imex-ars3 refused.
 # 1520 -> 1521: a step-capped chunk asks the scan to land on its budget.
-baseline_lines = 1528
+# 1528 -> 1577: mesh start, restart and returned state placed per process; the fixed-step CFL report falls back to the analytic bound when the streaming estimate cannot run.
+baseline_lines = 1577
 target_lines = 1000
 reason = "One nonlinear-runtime dispatcher keeps the solver branches reporting the same result contract; reduce the per-branch duplication rather than splitting the dispatcher."
 
@@ -376,7 +378,8 @@ recursive = true
 # 72704 -> 72721: an adaptive leg ends on the step reaching t_max; a step-capped run still lands on steps * dt.
 # 72757 -> 72773: objective omega sign; scan fit quality; zero signal raises (after merging main).
 # 72773 -> 72789: a restarted run appends the uninterrupted run's history, spectra included, also after a second restart (after merging main).
-baseline = 72789
+# 72773 -> 72977: mesh state, Krylov basis and gathers held per process; agreed basis-memory check; CFL report fallback.
+baseline = 72994
 target = 45000
 
 [[line_budget_policy.counts]]
@@ -490,7 +493,8 @@ recursive = true
 # 66246 -> 66315: restart legs ended by t_max; Cyclone deck nu against GX's Dougherty vnewk (merge of #618).
 # 66712 -> 66775: objective omega sign; scan fit quality; zero signal raises (after merging main).
 # 66775 -> 66816: a restarted run appends the uninterrupted run's history, spectra included, also after a second restart (after merging main).
-baseline = 66816
+# 66775 -> 66954: the mesh never holds a whole state on one device; two processes place and gather their shards.
+baseline = 66995
 target = 35000
 
 [[line_budget_policy.counts]]
