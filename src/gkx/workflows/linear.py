@@ -358,6 +358,14 @@ def _resolve_linear_time_config(
     tcfg = ctx.cfg.time
     if method is not None:
         tcfg = replace(tcfg, method=str(method))
+    if dt is not None and steps is None and tcfg.fixed_dt:
+        if sample_stride in (None, tcfg.sample_stride):
+            # The deck's sample interval dt * sample_stride is a time: a new dt
+            # keeps it, so the auto fit window sees the same samples at any dt.
+            interval = float(tcfg.dt) * int(tcfg.sample_stride)
+            sample_stride = max(1, round(interval / float(dt)))
+            n_samples = max(1, round(tcfg.t_max / (float(dt) * sample_stride)))
+            tcfg = replace(tcfg, t_max=n_samples * sample_stride * float(dt))
     if dt is not None:
         tcfg = replace(tcfg, dt=float(dt))
     if steps is not None:

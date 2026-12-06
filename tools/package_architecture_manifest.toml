@@ -81,7 +81,8 @@ name = "tool_python_files"
 path = "tools"
 pattern = "*.py"
 recursive = true
-baseline = 64726
+# 64726 -> 0: tools/ holds no Python; the old value was a copy of a line count.
+baseline = 0
 target = 0
 
 [[topology_policy.counts]]
@@ -107,7 +108,8 @@ name = "flat_tool_python_files"
 path = "tools"
 pattern = "*.py"
 recursive = false
-baseline = 64726
+# 64726 -> 0: tools/ holds no Python; the old value was a copy of a line count.
+baseline = 0
 target = 0
 
 [layer_policy]
@@ -380,8 +382,9 @@ recursive = true
 # 72757 -> 72773: objective omega sign; scan fit quality; zero signal raises (after merging main).
 # 72773 -> 72789: a restarted run appends the uninterrupted run's history, spectra included, also after a second restart (after merging main).
 # 72773 -> 72977: mesh state, Krylov basis and gathers held per process; agreed basis-memory check; CFL report fallback.
-# 72994 -> 72955: auto falls back to Krylov on unconverged GMRES; the combined-ky scan checks GMRES and the CFL step, takes the deck's implicit options, fits with the single-run fit, falls back to Krylov per rejected ky under auto and records fit_settled (after merging main).
-baseline = 72955
+# 72789 -> 72782: field solve rematerialised by jax.checkpoint; removed device_batch/pmap/pjit.
+# 72994 -> 72948: auto falls back to Krylov on unconverged GMRES; the combined-ky scan checks GMRES and the CFL step, takes the deck's implicit options, fits with the single-run fit, falls back to Krylov per rejected ky under auto and records fit_settled (after merging main).
+baseline = 72948
 target = 45000
 
 [[line_budget_policy.counts]]
@@ -496,8 +499,9 @@ recursive = true
 # 66712 -> 66775: objective omega sign; scan fit quality; zero signal raises (after merging main).
 # 66775 -> 66816: a restarted run appends the uninterrupted run's history, spectra included, also after a second restart (after merging main).
 # 66775 -> 66954: the mesh never holds a whole state on one device; two processes place and gather their shards.
-# 66995 -> 67136: implicit map on both fit paths, combined-ky equals per-ky, Krylov fallback under auto, combined-ky options, CFL refusal and per-ky equality with the serial scan, probe and run share the collision operator (after merging main).
-baseline = 67136
+# 66816 -> 66907: dt-invariant fit window, halfway k_y tie, jvp = grad through integrate_linear, removed strategy values, OpenBLAS threads per xdist worker.
+# 67086 -> 67227: implicit map on both fit paths, combined-ky equals per-ky, Krylov fallback under auto, combined-ky options, CFL refusal and per-ky equality with the serial scan, probe and run share the collision operator (after merging main).
+baseline = 67227
 target = 35000
 
 [[line_budget_policy.counts]]
@@ -505,7 +509,8 @@ name = "tool_python_lines"
 path = "tools"
 pattern = "*.py"
 recursive = true
-baseline = 64726
+# 64726 -> 0: tools/ holds no Python; the old value was a copy of the test count.
+baseline = 0
 target = 0
 
 [[line_budget_policy.counts]]
