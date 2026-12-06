@@ -9,8 +9,8 @@ execution time only after checking the observables against a serial run.
 Independent scans and ensembles
 -------------------------------
 
-Use ``gkx.ky_scan_batches`` and ``gkx.batch_map`` for JAX-array workloads,
-and ``gkx.independent_map`` for Python tasks. Independent tasks retain serial
+Use ``ky_scan_batches`` and ``batch_map`` from ``gkx.parallel`` for JAX-array
+workloads, and ``independent_map`` for Python tasks. Independent tasks retain serial
 result ordering. A runtime linear scan can request workers through TOML:
 
 .. code-block:: toml
@@ -65,6 +65,11 @@ configuration error.
    "Compilation cache","On, in ``$XDG_CACHE_HOME/gkx/jax``","``GKX_JAX_CACHE=0``; ``GKX_JAX_CACHE_DIR``"
 
 The deck key wins over the environment variable.
+
+``gkx doctor case.toml`` prints the machine, the packages, the devices, the
+relevant environment, the deck's ``[parallel]`` settings and a seconds-long
+solve-and-gradient check on every device; its output is what a support
+request needs.
 
 The mesh factors devices across species first, then Hermite moments. The
 Hermite block count must divide the Hermite extent exactly, and each block

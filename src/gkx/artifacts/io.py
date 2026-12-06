@@ -23,7 +23,6 @@ from gkx.artifacts.spectral_layout import (
     _dealiased_kx_indices,
     _dealiased_ky_count,
     _require_netcdf4,
-    _validate_netcdf_schema_version,
 )
 from gkx._version import __version__
 from gkx.core_ky_layout import (
@@ -368,6 +367,7 @@ def _runtime_linear_scan_summary(
     warm_start = getattr(result, "warm_start", None)
     if isinstance(warm_start, dict):
         summary["warm_start"] = warm_start
+    summary["implicit_dt"] = getattr(result, "implicit_dt", None)
     return summary
 
 
@@ -519,6 +519,10 @@ def _runtime_linear_summary(result: Any) -> dict[str, Any]:
         "omega_stderr": _optional_float(getattr(result, "omega_stderr", None)),
         "fit_r2": _optional_float(getattr(result, "fit_r2", None)),
         "fit_settled": getattr(result, "fit_settled", None),
+        **{
+            key: _optional_float(getattr(result, key, None))
+            for key in ("implicit_dt", "gamma_uncorrected", "omega_uncorrected")
+        },
         "selection": {
             "ky_index": int(result.selection.ky_index),
             "kx_index": int(result.selection.kx_index),
@@ -652,11 +656,11 @@ def write_runtime_linear_scan_artifacts(out: str | Path, result: Any) -> dict[st
             ql_payloads=ql_payloads,
         ),
     )
-    _write_csv(
-        targets.scan_path,
-        ["ky", "gamma", "omega"],
-        [arrays.ky, arrays.gamma, arrays.omega],
-    )
+    names = ["ky", "gamma", "omega", "gamma_uncorrected", "omega_uncorrected"]
+    raw = [getattr(result, name, None) for name in names[3:]]
+    cols = [arrays.ky, arrays.gamma, arrays.omega]
+    cols += [] if raw[0] is None else [np.asarray(r, dtype=float) for r in raw]
+    _write_csv(targets.scan_path, names[: len(cols)], cols)
     paths = {"summary": str(targets.summary_path), "scan": str(targets.scan_path)}
     ql_spectrum = _write_quasilinear_scan_spectrum(
         base=targets.base,
@@ -963,7 +967,6 @@ def load_netcdf_restart_state(
         raise ImportError("netCDF4 is required to load NetCDF restart files") from exc
 
     with Dataset(Path(path), "r") as root:
-        _validate_netcdf_schema_version(root)
         if "G" not in root.variables:
             raise ValueError(f"restart file {path} does not contain variable 'G'")
         g_var = root.variables["G"]
@@ -1057,7 +1060,7 @@ def _condense_diagnostics_for_netcdf_output(
 ) -> SimulationDiagnostics:
     # Nonlinear NetCDF output artifacts do not persist the monitored complex mode trace.
     # Drop it when appending from an existing artifact so restart concatenation
-    # preserves the exact on-disk schema instead of mixing persisted and transient
+    # preserves the exact on-disk layout instead of mixing persisted and transient
     # diagnostics.
     return replace(
         diag,
@@ -1069,7 +1072,6 @@ def _condense_diagnostics_for_netcdf_output(
 def load_nonlinear_netcdf_diagnostics(path: str | Path) -> SimulationDiagnostics:
     Dataset = _require_netcdf4()
     with Dataset(Path(path), "r") as root:
-        _validate_netcdf_schema_version(root)
         grids = root.groups["Grids"]
         diag_group = root.groups["Diagnostics"]
         time_vals = np.asarray(grids.variables["time"][:], dtype=np.float64)

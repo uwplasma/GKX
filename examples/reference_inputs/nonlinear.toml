@@ -3,8 +3,6 @@
 # `case:` marks a value that differs from the default; commented keys are unset.
 # tests/release/test_release_gates.py keeps this file equal to the defaults.
 
-schema_version = 1
-
 [[species]]
 name = "ion"  # Species label
 charge = 1.0  # Charge in units of the proton charge

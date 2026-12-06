@@ -1,5 +1,3 @@
-schema_version = 1
-
 # Ions leaving an open field line between two absorbing walls (grid.boundary = "open"):
 # a shear-free slab of length L = 2 pi a, an initial ion density perturbation uniform
 # along the line, Boltzmann electrons, no gradients. With hot ions (T_i/T_e = 100) the

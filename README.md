@@ -51,9 +51,11 @@ A nonlinear run stops when heat flux, field energy and free energy are
 stationary, or reports that it did not, and writes figures, a restartable NetCDF
 bundle and the resolved deck. [Inputs](docs/inputs.rst) lists every deck key;
 [guidance](docs/guidance.rst) the defaults and the settings for kinetic electrons
-and electromagnetic runs. With several GPUs a nonlinear run splits velocity
-space over them where that is measured to be faster; `--set parallel.auto=false`
-or `GKX_PARALLEL_AUTO=0` keeps one ([parallelization](docs/parallelization.rst)).
+and electromagnetic runs. `gkx doctor case.toml` reports the machine, the
+packages and the devices for a support request
+([parallelization](docs/parallelization.rst)). With several GPUs a nonlinear
+run splits velocity space over them where that is measured to be faster;
+`--set parallel.auto=false` or `GKX_PARALLEL_AUTO=0` keeps one.
 
 ## What GKX does
 
@@ -165,8 +167,8 @@ nonlinear Cyclone run to t = 400 (54 s with compilation); GX takes 15 s and
 | s-alpha (default), Miller, slab, mirror cell | `model = "s-alpha"`, `"miller"`, `"slab"`, `"mirror"` | `pip install gkx` |
 | VMEC or VMEX wout (`.nc`) | `[geometry] equilibrium_file` | `pip install gkx` |
 | GX-style geometry file (`*.eik.nc`) | `model = "eik"`, `geometry_file` | `pip install gkx` |
-| DESC equilibrium (`.h5`) | `equilibrium_file` | `pip install "gkx[desc]"` |
-| GVEC state (`GVEC_State_*.dat`, `parameter.ini` beside it) | `equilibrium_file` | `pip install "gkx[gvec]"` |
+| DESC equilibrium (`.h5`), or in memory | `equilibrium_file`; `gkx.geometry.desc_to_wout(eq, path)` | `pip install gkx` |
+| GVEC state (`*_State_*.dat`), or its run directory with `model = "gvec"` | `equilibrium_file` | `pip install gkx` |
 | VMEX state in memory, differentiable; VMEX stellarator-mirror line | `gkx.geometry.from_vmex`, `from_vmex_mirror` | `pip install vmex` |
 
 DESC and GVEC files are converted once to a cached wout, so that path is not
