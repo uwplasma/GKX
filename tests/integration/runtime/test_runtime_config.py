@@ -167,6 +167,11 @@ def test_runtime_toml_refuses_removed_keys_naming_the_replacement(
         ("[physics]\ntau_fac = 2.0\n", r"\[physics\] tau_fac \(\[physics\] tau_e\)"),
         # Older resolved decks wrote these at their old value; that is refused too.
         ("[physics]\nz_ion = 1.0\n[time]\nsave_state = false\n", r"z_ion.*save_state"),
+        # A removed value: these strategies ran one serial worker.
+        (
+            '[parallel]\nstrategy = "pmap"\n',
+            r"strategy = 'pmap' \(strategy = \"batch\"",
+        ),
     ):
         path.write_text(body, encoding="utf-8")
         with pytest.raises(ValueError, match="removed deck key") as excinfo:
@@ -175,6 +180,8 @@ def test_runtime_toml_refuses_removed_keys_naming_the_replacement(
 
     path.write_text('[time]\nmethod = "rk4"\n', encoding="utf-8")
     assert load_runtime_from_toml(path)[0].time.method == "rk4"
+    path.write_text('[parallel]\nstrategy = "batch"\n', encoding="utf-8")
+    assert load_runtime_from_toml(path)[0].parallel.strategy == "batch"
 
 
 def test_runtime_toml_rejects_misspelled_keys_and_sections(tmp_path: Path) -> None:
