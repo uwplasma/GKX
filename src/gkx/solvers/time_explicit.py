@@ -1416,7 +1416,9 @@ def warn_if_fixed_dt_exceeds_cfl(
         wmax = float(np.sum(bound[:2] if chain else bound))
         if chain and np.any(np.asarray(params.nu) != 0.0):
             cache = build_linear_cache(grid, geom_eff, params, n_laguerre, n_hermite)
-            wmax += float(jnp.max(jnp.abs(collision_damping(cache, params, float))))
+            wmax += float(
+                jnp.max(jnp.abs(collision_damping(cache, params, np.dtype(float))))
+            )
     except Exception:  # noqa: BLE001 - a startup hint must never stop a run
         return None
     if not np.isfinite(wmax) or wmax <= 0.0:

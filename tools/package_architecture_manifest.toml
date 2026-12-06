@@ -171,7 +171,8 @@ path = "config.py"
 # 1259 -> 1276: DECK_CHOICES, every enumerated deck option checked at load from one table; EndDampingReference removed.
 # 1276 -> 1282: the deck's [fit] table kept on the case (Case.fit, FIT_KEYS), read by gkx.solve and gkx run; no version constant.
 # 1282 -> 1286: LINEAR_METHODS and NONLINEAR_METHODS, the steppers each route runs, checked at load.
-baseline_lines = 1286
+# 1286 -> 1288: imex-ars3 and imex-ark3 in the linear deck's method set.
+baseline_lines = 1288
 target_lines = 1200
 reason = "Each deck dataclass checks its own values at construction, so the load-time checks sit beside the fields they check."
 
@@ -219,14 +220,16 @@ path = "solvers/nonlinear/diagnostics.py"
 # 2951 -> 2961: the static land_on_horizon option of a step-capped run, threaded through four entry points (merge of #604).
 # 2937 -> 2943: stiff_linear_split takes the fast-species mask for traced params (linear imex-ars3).
 # 2951 -> 2956: merge of main (#604) with linear imex-ars3.
-baseline_lines = 2961
+# 2961 -> 2967: stiff_linear_split takes the fast-species mask for traced params (after merging main).
+baseline_lines = 2967
 target_lines = 1200
 reason = "The explicit and IMEX diagnostic drivers, the state integrators and the cached RHS share one set of kernels and options; the split modules only forwarded names to each other."
 
 [[complexity_policy.exceptions]]
 path = "solvers/linear/integrators.py"
 # 1114 -> 1280: linear imex-ars3/imex-ark3: chain factor, its tangent rule, dense GPU inverse, run plumbing.
-baseline_lines = 1280
+# 1280 -> 1296: a factor of another dt or method is refused; dense budget from free memory; the factor rides in the scan carry.
+baseline_lines = 1296
 target_lines = 1200
 reason = "The linear time integrators share one scan, sampler and RHS binding; the chain step is one more advance of the same scan."
 
@@ -234,7 +237,8 @@ reason = "The linear time integrators share one scan, sampler and RHS binding; t
 path = "solvers/time_explicit.py"
 # 1701 -> 1703: open lines take the upwind stencil's CFL bound.
 # 1703 -> 1712: open walls with kinetic electrons bound the step by the wall discharge.
-baseline_lines = 1712
+# 1712 -> 1717: the chain step bound counts the largest collision rate.
+baseline_lines = 1717
 target_lines = 1200
 reason = "The CFL estimate, the one-step kernels and the linear explicit drivers are one integrator; the offcuts had a single consumer."
 
@@ -388,7 +392,8 @@ recursive = true
 # 72773 -> 72789: a restarted run appends the uninterrupted run's history, spectra included, also after a second restart (after merging main).
 # 72607 -> 72704: linear imex-ars3/imex-ark3 with exact tangents and a dense GPU chain inverse; nested cached_jit key.
 # 72704 -> 72925: merge of main (#618) with linear imex-ars3.
-baseline = 72789
+# 72789 -> 73051: merge of main (#627-#645) with linear imex-ars3 and its review fixes (loader route, factor checks, collision bound, dense budget).
+baseline = 73051
 target = 45000
 
 [[line_budget_policy.counts]]
@@ -506,7 +511,8 @@ recursive = true
 # 65923 -> 66090: merge of main (#612) with linear imex-ars3.
 # 66151 -> 66318: merge of main (#604) with linear imex-ars3.
 # 66246 -> 66413: merge of main (#618) with linear imex-ars3.
-baseline = 66816
+# 66816 -> 67062: merge of main (#627-#645) with linear imex-ars3 and its review fixes (loader route, factor checks, collision bound, dense budget).
+baseline = 67062
 target = 35000
 
 [[line_budget_policy.counts]]
