@@ -6,7 +6,8 @@
    "GKX": "main at c4e33e8b7 (jax 0.12.0.1, solvax 0.35.1)",
    "GX": "bitbucket gyrokinetics/gx 3865a537",
    "GS2": "8.2.1 (4d8c94bc)",
-   "stella": "master 2b8e269f with the range-grid neigen fix"
+   "stella": "master 2b8e269f with the range-grid neigen fix",
+   "GKX_linear_kinetic_e": "fix/end-damping-on-g (end layer on g), initial-value route, rk4 dt 8e-4 to t = 40, fp32, one RTX A4000 shared with other jobs, 2026-12-04"
   },
   "date": "2026-11-09/10"
  },
@@ -138,21 +139,21 @@
       0.6
      ],
      "gamma": [
-      0.15535,
-      0.23358,
-      0.26669,
-      0.25915,
-      0.22336
+      0.15991,
+      0.23559,
+      0.26783,
+      0.25935,
+      0.21976
      ],
      "omega": [
-      0.13555,
-      0.23758,
-      0.35309,
-      0.46658,
-      0.56893
+      0.10342,
+      0.23964,
+      0.3559,
+      0.46929,
+      0.56503
      ],
-     "dof": 110592,
-     "resolution": "(Nl, Nm) = (12, 48) per species, Nz = 96"
+     "dof": 184320,
+     "resolution": "(Nl, Nm) = (12, 48) per species, Nz = 160 (5 turns, as GS2 and stella)"
     },
     "GX": {
      "ky": [
@@ -331,20 +332,20 @@
   "codes": {
    "GKX": {
     "gamma": [
-     0.23358,
-     0.21202,
-     0.16463,
-     0.31305,
-     0.59407
+     0.23559,
+     0.21088,
+     0.17524,
+     0.31742,
+     0.59956
     ],
     "omega": [
-     0.23758,
-     0.27322,
-     0.31692,
-     1.07801,
-     0.86365
+     0.23964,
+     0.28275,
+     0.34588,
+     0.99015,
+     0.83399
     ],
-    "resolution": "(Nl, Nm) = (12, 48) per species, Nz = 96"
+    "resolution": "(Nl, Nm) = (12, 48) per species, Nz = 160 (5 turns, as GS2)"
    },
    "GX": {
     "gamma": [
