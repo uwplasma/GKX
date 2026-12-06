@@ -37,7 +37,7 @@ from gkx.solvers.linear.krylov import KrylovConfig
 from gkx.geometry.miller_eik import generate_runtime_miller_eik
 from gkx.diagnostics.normalization import get_normalization_contract
 from gkx.artifacts.io import load_netcdf_restart_state
-from gkx.config import RuntimeConfig, RuntimeSpeciesConfig
+from gkx.config import RuntimeConfig, RuntimeSpeciesConfig, open_line_errors
 from gkx.terms.config import TermConfig
 from gkx.geometry.vmec_eik import generate_runtime_vmec_eik
 from gkx.core_grid import SpectralGrid
@@ -427,9 +427,12 @@ def build_runtime_linear_params(
     *,
     Nm: int | None = None,
     geom: FluxTubeGeometryLike | None = None,
+    nonlinear: bool = False,
 ) -> LinearParams:
-    """Build `LinearParams` from a unified runtime config."""
+    """Build `LinearParams` from a unified runtime config; ``nonlinear`` for that runtime."""
 
+    if errors := open_line_errors(cfg, nonlinear=nonlinear):
+        raise ValueError(f"case is not runnable: {'; '.join(errors)}")
     _require_full_gk_runtime_model(cfg)
     if geom is None:
         geom = build_runtime_geometry(cfg)

@@ -743,14 +743,13 @@ operations stay differentiable. ``context.fields`` carries ``phi``, ``apar``,
 and ``bpar``; ``context.hamiltonian`` follows the same enabled-field policy as
 the gyrokinetic RHS.
 
-Unless ``[time] collision_split = false``, the explicit steppers apply the
-conserving collision term once per step after the Runge--Kutta stages (one
-forward-Euler step, with its field-particle corrections); ``true`` also splits
-the diagonal hypercollisions. The largest collision eigenvalue :math:`\lambda`
-(power iteration at start-up; :math:`\lambda \approx 19\nu` for a (4, 48)
-electron species) caps an adaptive step at :math:`1/\lambda`; a fixed step
-above that keeps the collisions in the stages, or is refused with
-``collision_split = true``. The chain IMEX steps (``imex-ars3``, ``imex-ark3``)
+The explicit steppers evaluate the conserving collision term in every
+Runge--Kutta stage. The largest collision eigenvalue :math:`\lambda` (power
+iteration at start-up; :math:`\lambda \approx 19\nu` for a (4, 48) electron
+species) caps an adaptive step at :math:`1/\lambda`. ``[time] collision_split =
+true`` applies the collision term and the diagonal hypercollisions once per step
+after the stages instead (one forward-Euler step, first order in time) and
+refuses a fixed step above :math:`1/\lambda`. The chain IMEX steps (``imex-ars3``, ``imex-ark3``)
 advance the Landau operator by a local backward-Euler sub-step instead
 (``collision_scheme = "implicit"``) when the explicit collision bound would
 bind, which removes :math:`\nu_e` from the step-size bound (:doc:`guidance`).
@@ -869,6 +868,36 @@ Hermite/Laguerre branch, and a :math:`|k_z|`-scaled Hermite branch:
    \mathcal{R}_{hyper}^{|k_z|}
    \propto
    -w_{hyper}\,\nu_{k_z}\,|k_z|\,m^{p_m}\,G.
+
+The real ``k_y = 0`` row carries one more piece of the :math:`|k_z|` branch. Its
+sampled z-Nyquist wave :math:`(-1)^j` has zero parallel derivative (the row is real,
+so the derivative of that wave is zero), streaming never carries it to the moments
+:math:`m > 2` the branch damps, and nothing else removes it at :math:`m \le 2`
+without collisions. There the branch acts on every moment at the top moment's rate,
+:math:`-w_{hyper}\nu_{k_z}|k_N|\,P_N G` with :math:`P_N` the projection on that
+wave, so it adds no rate the explicit step does not already resolve (acting on
+:math:`h` would multiply the rate by the field response, as for the end layer). It
+removes :math:`w_{hyper}\nu_{k_z}|k_N|\,\mathrm{Re}\langle P_N h, P_N G\rangle` of
+free energy, positive whenever the wave dominates the row
+(``test_real_row_z_nyquist_wave_decays_at_the_top_hypercollision_rate``).
+Without it turbulence piles free energy into the wave until the zonal flow it carries
+quenches the flux: half the zonal free energy on the ETG deck of Nevins et al.
+(2006, Phys. Plasmas 13, 122306) by ``t ~ 1000 L_T/v_te``, and a third of it on
+collisionless Cyclone by ``t ~ 3000 a/v_ti``, where the ion heat flux falls from 6.9
+to 1.9.
+GX streams the wave with :math:`k_{N/2} = +\pi/\Delta z` on every row; GS2 and
+stella difference along the field line with a little upwinding (``bakdif``,
+``zed_upwind``), which damps the grid-scale wave.
+
+The sink acts on ``k_y = 0`` only; the ``Ny/2`` row is a reported ``k_y > 0`` row and
+keeps the :math:`m^{p}` law. It is part of the :math:`|k_z|` branch: with that branch
+off, ``nu_hyper_m = 0``, only the constant branch on, or a species on the
+reflectionless closure (whose last-moment sink replaces the band and this sink with
+it), a collisionless species' wave is undamped, and nonlinear runs warn at setup. An
+odd ``Nz`` has no such wave. At 4 points per turn the wave also carries resolved
+geodesic content: with the :math:`|k_z|` branch on, the Rosenbluth-Hinton residual of
+example 14 drops by 24% at ``Nz = 4`` per turn, 1% at 8, and not at all at 16. Zonal
+decks with hypercollisions on therefore need ``Nz >= 16`` per turn.
 
 Controls, and the branch each one reaches:
 
