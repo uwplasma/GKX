@@ -336,7 +336,7 @@ def collision_operator_from_config(
     """Resolve a TOML ``collision_operator`` name to a solver collision operator.
 
     ``"none"``, ``"lenard_bernstein"``, ``"landau"``, ``"sugama"``,
-    ``"improved_sugama"`` and the alias ``"coulomb"`` return ``None``: the linear
+    and ``"improved_sugama"`` return ``None``: the linear
     RHS applies them from the cache at any ``(Nl, Nm)``. ``"coulomb_finite_kperp"``
     builds the tabulated gyrokinetic Coulomb operator (Frei et al. 2021), which
     replaces the built-in term and runs on the fixed-step integrator.

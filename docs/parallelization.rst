@@ -9,8 +9,8 @@ execution time only after checking the observables against a serial run.
 Independent scans and ensembles
 -------------------------------
 
-Use ``gkx.ky_scan_batches`` and ``gkx.batch_map`` for JAX-array workloads,
-and ``gkx.independent_map`` for Python tasks. Independent tasks retain serial
+Use ``ky_scan_batches`` and ``batch_map`` from ``gkx.parallel`` for JAX-array
+workloads, and ``independent_map`` for Python tasks. Independent tasks retain serial
 result ordering. A runtime linear scan can request workers through TOML:
 
 .. code-block:: toml
@@ -47,6 +47,11 @@ Alternatively, ``[parallel] auto = true`` selects the species--Hermite mesh
 from visible devices. The default ``auto`` is false. Conflicting explicit
 strategy or axis settings raise a configuration error.
 
+``gkx doctor case.toml`` prints the machine, the packages, the devices, the
+relevant environment, the deck's ``[parallel]`` settings and a seconds-long
+solve-and-gradient check on every device; its output is what a support
+request needs.
+
 The mesh factors devices across species first, then Hermite moments. The
 Hermite block count must divide the Hermite extent exactly, and each block
 must accommodate the width-two halo. Auto mode selects the largest compatible
@@ -59,6 +64,16 @@ Hermite neighbours use halo exchanges when that axis is split.
 the named-collective integration path. Named collectives support ``rk2``,
 ``rk3``, ``rk4``, ``sspx3`` and adaptive ``rk4-pi`` with production diagnostics, adaptive chunks, progress and saturation
 checks. Fixed-step diagnostics-off runs use a final-state scan when supported.
+With ``method = "auto"`` a mesh run always takes ``rk4-pi``: the exact-drift
+``lawson-rk4-pi`` transforms the whole Hermite axis at once. A serial ``auto``
+run that picks ``lawson-rk4-pi`` therefore takes other, larger steps (on the
+Cyclone box at 192 x 64, ``Nm = 32``: a first step of 0.073 against 0.014);
+compare routes with an explicit method. With the same method the mesh
+reproduces the serial steps: the CFL-limited ``rk4`` to the last bit over
+``t = 12`` on a 64 x 32 box, ``rk4-pi`` to rounding at first, but its error
+controller amplifies the reordered sum of its error norm (the one reduction it
+adds), by about ten per output sample here, so ``strict_identity`` holds for ``rk4-pi`` only over short
+horizons.
 Diagnosed preparation uses the same backend with ``strict_identity = false``.
 Its fixed-step array interface supports matched model differentiation under the
 prepared topology constraints described in :doc:`api`.

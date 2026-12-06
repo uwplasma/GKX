@@ -2,7 +2,7 @@ Input Files and Executable
 ==========================
 
 Every GKX input is one runtime TOML deck, loaded by
-``gkx.load_runtime_from_toml`` into a ``RuntimeConfig``. The ``[grid]``,
+``gkx.load`` into a ``Case``. The ``[grid]``,
 ``[time]``, ``[geometry]`` and ``[init]`` tables merge into ``GridConfig``,
 ``TimeConfig``, ``GeometryConfig`` and ``InitializationConfig``; species,
 physics toggles, collisions, normalization, operator terms, output, quasilinear
@@ -10,8 +10,8 @@ and parallel policy have their own tables (listed under `Runtime sections`_).
 The same deck drives the executable and the Python API, for Cyclone, ETG, KBM
 or any other case, through one solver path.
 
-Unified Runtime Schema
-----------------------
+Deck layout
+-----------
 
 Resolution and time-step defaults
 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
@@ -70,8 +70,6 @@ Minimal runtime TOML example
 
 .. code-block:: toml
 
-   schema_version = 1
-
    [[species]]
    name = "ion"
    charge = 1.0
@@ -117,24 +115,18 @@ Minimal runtime TOML example
 ``Nl = 16, Nm = 48`` is the velocity resolution of the shipped Cyclone deck
 ``examples/01_linear_tokamak/case_full.toml``.
 
-Schema compatibility
-^^^^^^^^^^^^^^^^^^^^
+Keys from earlier versions
+^^^^^^^^^^^^^^^^^^^^^^^^^^
 
-Maintained runtime decks declare ``schema_version = 1`` at the document root.
-Versionless GKX 1.8.2 decks remain readable as legacy schema 0 and are not
-rewritten in place. Resolved decks written by the equilibrium shorthand are
-schema 1. A non-integer or unsupported future version fails before numerical
-work and points to this migration contract; upgrade GKX before reading a newer
-schema. The removed Diffrax keys (``use_diffrax``, ``diffrax_solver``,
-``diffrax_adaptive``, ``diffrax_rtol``, ``diffrax_atol``,
-``diffrax_max_steps``) in ``[time]`` are refused with the native replacement
-named in the error.
-Keys that no code read are removed from the schema (``geometry_helper_python``,
-``geometry_helper_repo``, ``tau_fac``, ``z_ion``, ``dealias_kz``, ``save_state``,
-``[parallel] profile`` and ``[quasilinear] species``, ``delta_ky``,
-``write_spectrum``). A deck from an earlier version that carries one at the
-value that version wrote still loads; any other value is refused with the key
-named.
+A deck needs no version line. Removed keys are refused, at any value, with the replacement named
+in the error: the Diffrax keys of ``[time]`` (``use_diffrax``,
+``diffrax_solver``, ``diffrax_adaptive``, ``diffrax_rtol``, ``diffrax_atol``,
+``diffrax_max_steps``), ``[physics] tau_fac`` (use ``tau_e``),
+``[collisions] damp_ends_amp`` and ``damp_ends_scale_by_dt`` and the
+``[damping_reference]`` table (use ``[time] damp_ends_rate``), and keys no code
+read (``geometry_helper_python``, ``geometry_helper_repo``, ``z_ion``,
+``dealias_kz``, ``save_state``, ``[parallel] profile`` and ``[quasilinear]
+species``, ``delta_ky``, ``write_spectrum``).
 
 Quasilinear diagnostics
 ^^^^^^^^^^^^^^^^^^^^^^^
@@ -236,6 +228,10 @@ Keys in ``[time]`` besides ``t_max``, ``dt`` and ``method``:
   error-controlled ``rk4-pi`` and ``lawson-rk4-pi`` take no cap beyond twice
   the CFL step, their error estimate and the collision limit
   (:math:`1/|\lambda|`, measured at start-up), so ``dt`` is only their first step.
+  ``imex-ark3`` chooses its step between chunks from its embedded error estimate;
+  ``imex-ars3`` has none and is refused with ``fixed_dt = false``. An adaptive
+  run, chain IMEX included, ends on its first whole step at or past ``t_max``;
+  a fixed-step run takes ``round(t_max / dt)`` steps.
 - ``method = "auto"`` (the default of a nonlinear deck with no ``dt``): the run
   takes ``lawson-rk4-pi`` where the radial and binormal drift frequencies are at
   least 56% of the linear frequency bound (drift plus streaming) and the step cap
@@ -267,10 +263,10 @@ Keys in ``[time]`` besides ``t_max``, ``dt`` and ``method``:
   the effective ``ky_sel``/``kx_sel``. ``false`` keeps all configured modes for
   reference/debug runs.
 - ``state_sharding``: ``"auto"`` or ``"ky"`` shards the packed state over
-  multiple JAX devices along ``ky``; ``"kx"``, ``"z"``, ``"l"``, ``"m"`` and
-  ``"species"`` shard along that axis. A nonlinear run honors it only with a
-  fixed step and diagnostics off, and every device still does the whole step;
-  with diagnostics on it is refused, and ``[parallel] auto = true`` is the
+  multiple JAX devices along ``ky``, ``"kx"`` along ``kx``; a nonlinear run
+  refuses any other axis. A nonlinear run honors it only with a
+  fixed step, diagnostics off and no returned state, and every device still
+  does the whole step; otherwise it is refused, and ``[parallel] auto = true`` is the
   route that divides the work. One-device runs ignore it.
 
 The explicit steppers evaluate the conserving collision operator in every
@@ -281,10 +277,14 @@ stability limit. ``collision_split = true`` instead applies the collision operat
 once per step after the stages, as one forward-Euler step with its field-particle
 corrections, and also splits the diagonal hypercollisions. It evaluates the
 operator once per step instead of once per stage, but it is first order in
-time: on example 05 (4 x 4 x 8, linked, (2, 4), nonlinear term off,
-:math:`\nu_e = 0.61`) ``rk4`` converges at order 1.0 to 1.6 instead of 4. It
-refuses a fixed step above :math:`1/|\lambda|`. The chain IMEX methods keep
-collisions in the RHS. The ``collision_scheme`` key selects the hypercollision update:
+time: on the kinetic-electron deck of example 05 (4 x 4 x 8, linked, (2, 4),
+nonlinear term off, :math:`\nu_e = 0.61`), ``rk4`` converges at order 1.1 to 1.6
+instead of 4, with an error 1.3 times that of the unsplit run at
+:math:`\nu_e \Delta t = 1.2\times10^{-3}` and 500 times at :math:`1.5\times10^{-4}`
+(``rk3``: the same error at :math:`1.2\times10^{-3}`, 5 times at
+:math:`1.5\times10^{-4}`). It refuses a fixed step above :math:`1/|\lambda|`.
+The chain IMEX methods keep collisions in the RHS. The ``collision_scheme`` key
+selects the hypercollision update:
 ``implicit`` (backward-Euler), ``exp`` (exact diagonal exponential), and
 ``sts``/``rkc`` aliases (treated as stabilized explicit/exponential updates for
 diagonal operators).
@@ -328,7 +328,7 @@ geometry path as the VMEC examples. Set ``vmec_file`` plus the flux-tube keys
 ``torflux``, ``npol`` and optionally ``alpha``. ``geometry_file`` can be used
 as an explicit output path for the generated ``*.eik.nc`` file.
 The VMEC path uses the ``booz_xform_jax`` backend, which is installed with
-GKX; ``GKX_BOOZ_XFORM_JAX_PATH`` or ``BOOZ_XFORM_JAX_PATH`` point to a source
+GKX; ``GKX_BOOZ_XFORM_JAX_PATH`` points to a source
 checkout instead. This is the recommended imported-geometry route for new
 stellarator cases. The shipped VMEC TOMLs
 point to locally generated files under ``examples/vmec``; generate those files
@@ -441,8 +441,6 @@ Executable usage
 Krylov eigensolver at ``Nl = 16``, ``Nm = 48``; see :doc:`quickstart` for a
 fifteen-second demo. ``gkx CASE.toml`` dispatches to ``gkx run --config
 CASE.toml``, which picks the linear or nonlinear command from ``[physics]``.
-``run-runtime-linear``, ``scan-runtime-linear`` and ``run-runtime-nonlinear``
-are deprecated spellings of ``run`` and ``scan``.
 
 For a nonlinear ``gkx run`` with ``fixed_dt = false``, omit ``--steps`` unless
 you want a capped step count: the runtime then integrates in chunks until it
@@ -577,7 +575,7 @@ rates and departures from the stepper carry a comment (:ref:`common-deck`).
    "``collision_split``","bool","``false``","``true``: explicit steppers apply the collisions and hypercollisions once per step after the stages (first order in time); ``false``: in every stage."
    "``collision_interval``","int","``1``","Apply the split collision operator every N steps with N times the step. N > 1 requires a single fixed-step diagnostic scan with an active explicit collision split and a step count divisible by N. Adaptive horizons, host chunks, checkpoint/restart and sharding require N = 1."
    "``collision_scheme``","str","``""implicit""``","Split update: ``implicit``, ``exp``, ``sts`` or ``rkc``."
-   "``collision_operator``","str","``""landau""``","Collision model: ``landau``, ``none``, ``lenard_bernstein``, ``sugama``, ``improved_sugama``, ``coulomb``, ``coulomb_finite_kperp``. ``none`` switches collisions off whatever the species ``nu``."
+   "``collision_operator``","str","``""landau""``","Collision model: ``landau``, ``none``, ``lenard_bernstein``, ``sugama``, ``improved_sugama``, ``coulomb_finite_kperp``. ``none`` switches collisions off whatever the species ``nu``."
    "``compressed_real_fft``","bool","``true``","Evaluate the nonlinear bracket on the half spectrum with paired real FFTs."
    "``compact_modes``","bool","``true``","Explicit nonlinear step on the kept 2/3 modes only, where that is exact; ``false`` forces the full grid."
    "``nonlinear_dealias``","bool","``true``","Apply the 2/3 dealiasing mask to the nonlinear term."
@@ -693,9 +691,7 @@ rates and departures from the stepper carry a comment (:ref:`common-deck`).
    "``p_hyper_kperp``","float","``2.0``","Perpendicular hyperdiffusion exponent."
    "``hypercollisions_const``","float","``0.0``","Weight of the constant-coefficient hypercollision branch."
    "``hypercollisions_kz``","float","``1.0``","Weight of the ``|k_z|`` hypercollision branch."
-   "``damp_ends_amp``","float","unset","Removed spelling of the end-damping strength; refused unless 0."
    "``damp_ends_widthfrac``","float","``0.125``","End-damping layer width as a fraction of the chain."
-   "``damp_ends_scale_by_dt``","bool","``false``","Removed; refused when true."
    "``electron_ion``","bool","``false``","Scoped beta = 0 electron-ion collision terms with fixed ion flow."
 
 ``[normalization]``
@@ -863,32 +859,17 @@ table when the call does not pass them; an argument passed to the call wins.
    "``window_fraction``","float","``0.4``","Fraction of the signal in the automatic window."
    "``window_method``","str","``""stationary""``","Window selection: ``stationary``, ``loglinear`` or ``fixed``."
 
-``[damping_reference]``
-^^^^^^^^^^^^^^^^^^^^^^^
-
-.. csv-table::
-   :header: "Key", "Type", "Default", "Meaning"
-   :widths: 18, 9, 14, 59
-
-   "``source``","str","required","Path of the legacy deck that was converted."
-   "``sha256``","str","required","SHA-256 of that deck."
-   "``route``","str","required","``fixed_linear`` or ``timestep_free``."
-   "``amplitude``","float","required","Legacy ``damp_ends_amp``."
-   "``dt_input``","float","required","Legacy input timestep."
-   "``dt_step``","float","required","Actual reference step of a fixed linear route; 0 for ``timestep_free``."
-   "``scale_by_dt``","bool","required","Legacy ``damp_ends_scale_by_dt`` flag."
-
 Runtime sections
 ----------------
 
-``load_runtime_from_toml`` reads these tables. An unknown key in ``[grid]``,
+``gkx.load`` reads these tables. An unknown key in ``[grid]``,
 ``[time]``, ``[geometry]`` or ``[init]`` raises ``ValueError`` (so do the
 removed Diffrax ``[time]`` keys). An unknown key in ``[[species]]``,
 ``[physics]``, ``[collisions]``, ``[normalization]``, ``[terms]``, ``[expert]``,
-``[output]``, ``[quasilinear]`` or ``[parallel]`` raises ``TypeError``. ``[run]``, ``[scan]``
-and ``[fit]`` are read by the commands that use them.
+``[output]``, ``[quasilinear]`` or ``[parallel]`` raises ``TypeError``. ``[run]`` and ``[scan]``
+are read by the commands that use them; ``[fit]`` is kept on the case and
+applied to the linear fit by both ``gkx run`` and ``gkx.solve`` (an argument wins).
 
-* ``schema_version`` (document root; see `Schema compatibility`_)
 * ``[grid]`` (``GridConfig``), ``[time]`` (``TimeConfig``),
   ``[geometry]`` (``GeometryConfig``), ``[init]`` (``InitializationConfig``)
 * ``[[species]]`` (kinetic species definitions); the per-species moment
@@ -901,8 +882,6 @@ and ``[fit]`` are read by the commands that use them.
 * ``[output]`` (artifact path and restart controls)
 * ``[quasilinear]`` (quasilinear transport diagnostics)
 * ``[parallel]`` (parallelization policy; defaults to serial)
-* ``[damping_reference]`` (provenance written by
-  ``migrate_end_damping_reference``; see `Explicit reference migration`_)
 * ``[run]`` / ``[scan]`` / ``[fit]`` (driver controls: ``ky``, ``Nl``, ``Nm``,
   ``mu_vperp_max`` (nodal magnetic-moment grid, see :doc:`numerics`),
   ``solver``, ``method``, ``dt``, ``steps``, the scan ``ky`` list, and the
@@ -925,11 +904,6 @@ Notable runtime-only keys:
   The maintained runtime supports full gyrokinetics via ``"gyrokinetic"``
   and its full-GK aliases. Non-promoted reduced-model values raise
   ``NotImplementedError`` instead of silently routing through the wrong equations.
-* ``[collisions] damp_ends_amp`` (removed): a positive value without
-  ``damp_ends_rate`` on a non-periodic deck is refused, because GKX < 2.6 read
-  it as ``damp_ends_amp/dt`` on the time route and as a rate elsewhere.
-  ``damp_ends_amp = 0`` still means no damping. ``damp_ends_scale_by_dt = true``
-  is refused too.
 * ``[collisions] hypercollisions_const`` / ``hypercollisions_kz``: defaults are
   ``0.0`` / ``1.0`` (kz-proportional hypercollisions enabled by
   default, constant hypercollisions off).
@@ -1186,7 +1160,7 @@ The velocity-space RHS route is diagnostic: ``strategy = "velocity"``, ``axis = 
 ``backend = "electrostatic_linear_slices"``. ``backend = "auto"`` selects the
 electrostatic-slices route when the active terms satisfy that gate; otherwise
 the runtime raises instead of silently falling back to an unvalidated path.
-These backends are accepted only by ``gkx.linear_rhs_parallel_cached``.
+These backends are accepted only by ``gkx.solvers.linear.parallel.linear_rhs_parallel_cached``.
 The first two require all non-streaming linear terms disabled. The
 electrostatic-slices backend allows only streaming, mirror, curvature, grad-B,
 and diamagnetic-drive weights; collisions, linked boundaries, electromagnetic
@@ -1199,7 +1173,7 @@ Density-assisted automatic fitting is serial only, so requesting velocity
 parallelization there raises an error.
 
 For independent scan, sensitivity, and UQ workloads, use
-``gkx.batch_map`` for JAX-array maps and ``gkx.independent_map``
+``gkx.parallel.batch_map`` for JAX-array maps and ``gkx.parallel.independent_map``
 for file-backed Python tasks such as calibration rows or leave-one-out UQ
 holdouts. Require a serial identity artifact before using timing results in a
 publication claim. The helpers preserve ordering, so diagnostics such as growth
@@ -1309,44 +1283,3 @@ parameter moves by no more than ``warm_start_max_step`` (relative, default
 which follows one branch and requires every point to return a state.
 
 For the explicit equations attached to these controls, see :doc:`operators`.
-
-Explicit reference migration
-~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-
-For a resolved legacy deck with a known execution route:
-
-.. code-block:: python
-
-   from gkx.workflows.runtime.toml import migrate_end_damping_reference
-
-   case = migrate_end_damping_reference(
-       "legacy.toml", route="fixed_linear", dt_step=0.02,
-   )  # actual reference step, not an assumed input default
-   case.to_toml("fixed_rate.toml")
-
-Use ``route="timestep_free"`` without ``dt_step`` for a reference RHS that
-received no solver timestep. The helper does not run a simulation or overwrite
-the source. It records ``[damping_reference]``: source path/SHA-256, route,
-amplitude, input timestep, actual reference step and old scaling flag. The
-record survives ``gkx.load`` / ``case.to_toml``; no source file is needed to
-reload it. A changed rate with stale provenance is rejected at runtime: clear
-``damping_reference`` when intentionally defining a new model.
-Migration is host-side bookkeeping; differentiate the resulting
-``LinearParams.damp_ends_rate``, not the file-reading helper.
-
-Let :math:`s=1` for the old true scaling flag and :math:`s=0` otherwise:
-
-.. math::
-
-   \nu_{ref} = \frac{A}{\Delta t_{input}^{s}}
-   \begin{cases}
-     1/\Delta t_{step}, & \text{fixed linear route},\\
-     1, & \text{timestep-free RHS}.
-   \end{cases}
-
-This preserves the isolated RHS and RK stage map at the reference step.
-Subsequent timestep refinement holds :math:`\nu_{ref}` fixed; it does not
-preserve the legacy per-step model at every timestep. Adaptive linear sources,
-conflicting ``run.dt`` overrides and already-converted decks are rejected.
-Resolve any command-line timestep override into the source deck first.
-This is provenance and algebraic equivalence, not benchmark recertification.

@@ -43,7 +43,8 @@ def solve(case: Case, **options: Any) -> RuntimeLinearResult | RuntimeNonlinearR
     if case.physics.nonlinear:
         return run_runtime_nonlinear(case, **options)
     if case.physics.linear:
-        return run_runtime_linear(case, **options)
+        # The deck's [fit] table, as `gkx run` applies it; arguments win.
+        return run_runtime_linear(case, **{**dict(case.fit), **options})
     raise ValueError("case must enable linear or nonlinear physics")
 
 

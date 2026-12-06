@@ -90,7 +90,6 @@ radius = np.sqrt(bmag.min() / bmag)
 r_grid = np.linspace(-1.05, 1.05, 81)
 tube = np.ma.masked_where(np.abs(r_grid[:, None]) > radius, np.tile(bmag, (81, 1)))
 
-gkx.set_plot_style()
 fig, (ax_b, ax_p, ax_a) = plt.subplots(
     1, 3, figsize=(9.6, 3.0), dpi=90, layout="constrained"
 )
