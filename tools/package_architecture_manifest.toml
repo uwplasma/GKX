@@ -496,7 +496,8 @@ recursive = true
 # 66775 -> 66816: a restarted run appends the uninterrupted run's history, spectra included, also after a second restart (after merging main).
 # 66775 -> 66954: the mesh never holds a whole state on one device; two processes place and gather their shards.
 # 66995 -> 67091: float32 bounds from one helper, by_precision, at every float64-only assertion the float32 census failed; the x64 import leak (merge of main through #645).
-baseline = 67091
+# 67091 -> 67093: float32 bound on main's refactored-against-fresh chain factor check (#639).
+baseline = 67093
 target = 35000
 
 [[line_budget_policy.counts]]

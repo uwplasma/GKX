@@ -4220,9 +4220,11 @@ def test_chain_collisions_are_a_conserving_local_implicit_substep():
         split, fields, shape, 4 * 0.05, modes=np.ones(shape[3:5], bool),
         scheme="imex-ars3", dtype=jnp.complex128, mirror_rhs=mirror, collision_rhs=coll,
     )  # fmt: skip
+    # float32: the two factorizations round apart, 4.5e-5 measured on CPU.
+    bound = by_precision(1e-12, 5e-4)
     for apply in (lambda o: o.solve(G), lambda o: o.collide(G)):
         ref = apply(fresh)
-        assert float(jnp.abs(apply(again) - ref).max() / jnp.abs(ref).max()) < 1e-12
+        assert float(jnp.abs(apply(again) - ref).max() / jnp.abs(ref).max()) < bound
 
 
 def test_collision_substep_is_used_only_when_explicit_collisions_would_bind():
