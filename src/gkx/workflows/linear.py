@@ -822,6 +822,14 @@ def _run_linear_runtime_branch(
             time_config = _implicit_auto_time_config(
                 ctx, time_config, fit_policy, dt_cfl, status_callback
             )
+        elif dt_cfl is not None and time_config.method in {"imex-ars3", "imex-ark3"}:
+            # The drift-collision bound, not the deck's dt (often rk4's); its steps
+            # are as long as rk4's samples, so each is kept.
+            n_fit = math.ceil(fit_policy.min_points / fit_policy.window_fraction)
+            n = math.ceil(time_config.t_max / min(dt_cfl, time_config.t_max / n_fit))
+            time_config = replace(
+                time_config, dt=time_config.t_max / n, sample_stride=1
+            )
         elif dt_cfl is not None and dt_cfl < time_config.dt:
             stride = int(time_config.sample_stride)
             n_chunks = math.ceil(time_config.t_max / (dt_cfl * stride))

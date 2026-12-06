@@ -52,7 +52,9 @@ def _one_of(words: str, sep: str | None = None) -> tuple[tuple[str, ...], str | 
 
 #: ``[time] method`` per route: the loader refuses a method the deck's route
 #: (``[physics] nonlinear``) cannot run. A new stepper is added here.
-LINEAR_METHODS = frozenset("rk2 rk3 rk4 sspx3 imex imex2 implicit".split())
+LINEAR_METHODS = frozenset(
+    "rk2 rk3 rk4 sspx3 imex imex2 implicit imex-ars3 imex-ark3".split()
+)
 NONLINEAR_METHODS = frozenset(
     "auto rk2 rk3 rk4 rk4-pi sspx3 imex imex-ars3 imex-ark3 "
     "lawson-rk3 lawson-rk4 lawson-rk4-pi".split()

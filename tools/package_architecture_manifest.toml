@@ -174,6 +174,7 @@ path = "config.py"
 # 1276 -> 1282: the deck's [fit] table kept on the case (Case.fit, FIT_KEYS), read by gkx.solve and gkx run; no version constant.
 # 1282 -> 1286: LINEAR_METHODS and NONLINEAR_METHODS, the steppers each route runs, checked at load.
 # 1286 -> 1302: one open-line refusal check for validate and every runtime route (after merging main).
+# 1286 -> 1288: imex-ars3 and imex-ark3 in the linear deck's method set.
 baseline_lines = 1302
 target_lines = 1200
 reason = "Each deck dataclass checks its own values at construction, so the load-time checks sit beside the fields they check."
@@ -201,7 +202,8 @@ reason = "The runtime builds LinearParams and LinearTerms from the deck in one p
 path = "solvers/nonlinear/imex.py"
 # 1966 -> 1967: the host dt probe cuts a full-grid state to the kept block.
 # 1967 -> 1971: rejected steps and chain residual.
-baseline_lines = 1971
+# 1971 -> 2003: dense chain inverse for GPU linear runs; transposable chain scatters (reverse mode).
+baseline_lines = 2003
 target_lines = 1200
 reason = "The chain factor, its probes and its solve share one block layout; splitting the mirror blocks out would leave a helper with one consumer."
 
@@ -222,15 +224,28 @@ path = "solvers/nonlinear/diagnostics.py"
 # 2937 -> 2945: the final-state IMEX route passes the implicit preconditioner and restart length.
 # 2951 -> 2961: the static land_on_horizon option of a step-capped run, threaded through four entry points (merge of #604).
 # 2961 -> 2962: the mesh step is digest-cached with its traces replicated inside it (merge of main).
-baseline_lines = 2962
+# 2937 -> 2943: stiff_linear_split takes the fast-species mask for traced params (linear imex-ars3).
+# 2951 -> 2956: merge of main (#604) with linear imex-ars3.
+# 2961 -> 2967: stiff_linear_split takes the fast-species mask for traced params (after merging main).
+# 2962 -> 2968: stiff_linear_split takes the fast-species mask for traced params (after merging main, #625).
+baseline_lines = 2968
 target_lines = 1200
 reason = "The explicit and IMEX diagnostic drivers, the state integrators and the cached RHS share one set of kernels and options; the split modules only forwarded names to each other."
+
+[[complexity_policy.exceptions]]
+path = "solvers/linear/integrators.py"
+# 1114 -> 1280: linear imex-ars3/imex-ark3: chain factor, its tangent rule, dense GPU inverse, run plumbing.
+# 1280 -> 1296: a factor of another dt or method is refused; dense budget from free memory; the factor rides in the scan carry.
+baseline_lines = 1296
+target_lines = 1200
+reason = "The linear time integrators share one scan, sampler and RHS binding; the chain step is one more advance of the same scan."
 
 [[complexity_policy.exceptions]]
 path = "solvers/time_explicit.py"
 # 1701 -> 1703: open lines take the upwind stencil's CFL bound.
 # 1703 -> 1712: open walls with kinetic electrons bound the step by the wall discharge.
-baseline_lines = 1712
+# 1712 -> 1717: the chain step bound counts the largest collision rate.
+baseline_lines = 1717
 target_lines = 1200
 reason = "The CFL estimate, the one-step kernels and the linear explicit drivers are one integrator; the offcuts had a single consumer."
 
@@ -405,7 +420,13 @@ recursive = true
 # 72994 -> 73184: merge of main (#625) with the CPU placement tests.
 # 72994 -> 73177: merge of main (#631) with the CPU placement tests.
 # 72994 -> 73180: merge of main (#643) with the CPU placement tests.
-baseline = 73403
+# 72607 -> 72704: linear imex-ars3/imex-ark3 with exact tangents and a dense GPU chain inverse; nested cached_jit key.
+# 72704 -> 72925: merge of main (#618) with linear imex-ars3.
+# 72789 -> 73053: merge of main (#627-#645) with linear imex-ars3 and its review fixes (loader route, factor checks, collision bound, dense budget).
+# 72994 -> 73258: merge of main (#625) with linear imex-ars3.
+# 72994 -> 73251: merge of main (#631) with linear imex-ars3.
+# 72994 -> 73254: merge of main (#643) with linear imex-ars3.
+baseline = 73667
 target = 45000
 
 [[line_budget_policy.counts]]
@@ -542,7 +563,15 @@ recursive = true
 # 66995 -> 67249: merge of main (#625) with the CPU placement tests; worker-share test independent of the host topology.
 # 67086 -> 67340: merge of main (#631) with the CPU placement tests.
 # 67087 -> 67341: merge of main (#643) with the CPU placement tests.
-baseline = 67835
+# 65883 -> 66050: merge of main (#601); linear imex-ars3 tests and the nested cached_jit key.
+# 65923 -> 66090: merge of main (#612) with linear imex-ars3.
+# 66151 -> 66318: merge of main (#604) with linear imex-ars3.
+# 66246 -> 66413: merge of main (#618) with linear imex-ars3.
+# 66816 -> 67072: merge of main (#627-#645) with linear imex-ars3 and its review fixes (loader route, factor checks, collision bound, dense budget).
+# 66995 -> 67251: merge of main (#625) with linear imex-ars3.
+# 67086 -> 67342: merge of main (#631) with linear imex-ars3.
+# 67087 -> 67343: merge of main (#643) with linear imex-ars3.
+baseline = 68091
 target = 35000
 
 [[line_budget_policy.counts]]
