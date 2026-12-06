@@ -25,6 +25,7 @@ import jax.numpy as jnp
 import matplotlib.pyplot as plt
 import numpy as np
 
+import gkx
 from gkx.config import CycloneBaseCase, GridConfig
 from gkx.core_grid import build_spectral_grid
 from gkx.geometry import SAlphaGeometry
@@ -32,6 +33,8 @@ from gkx.objectives.autodiff_validation import covariance_diagnostics
 from gkx.operators.linear.cache_builder import build_linear_cache
 from gkx.operators.linear.params import LinearParams, Species, build_linear_params
 from gkx.solvers.linear.integrators import integrate_linear
+
+print(f"GKX {gkx.__version__} on {jax.devices()}, route auto ([parallel])", flush=True)
 
 OUTPUT = Path("outputs/09_autodiff")
 STEPS = 120  # forward-integration steps per observable evaluation
@@ -113,7 +116,8 @@ jac_rel_error = np.linalg.norm(jac_ad - jac_fd, axis=0) / (
     np.linalg.norm(jac_fd, axis=0) + 1.0e-12
 )
 print(
-    f"autodiff vs finite-difference Jacobian, relative error per column: {jac_rel_error}"
+    f"autodiff vs finite-difference Jacobian, relative error per column: {jac_rel_error}",
+    flush=True,
 )
 
 # ---- Research path: Gauss-Newton inverse solve with a backtracking line search ----
@@ -137,10 +141,11 @@ for _ in range(GN_STEPS):
         break
 residual = values(gradients) - target
 uq = covariance_diagnostics(jac_ad, residual, regularization=1.0e-9)
-print(f"planted   a/L_Ti = {TRUE[0]:.4f}, a/L_n = {TRUE[1]:.4f}")
-print(f"guess     a/L_Ti = {GUESS[0]:.4f}, a/L_n = {GUESS[1]:.4f}")
+print(f"planted   a/L_Ti = {TRUE[0]:.4f}, a/L_n = {TRUE[1]:.4f}", flush=True)
+print(f"guess     a/L_Ti = {GUESS[0]:.4f}, a/L_n = {GUESS[1]:.4f}", flush=True)
 print(
-    f"recovered a/L_Ti = {gradients[0]:.4f}, a/L_n = {gradients[1]:.4f} after {len(path) - 1} steps"
+    f"recovered a/L_Ti = {gradients[0]:.4f}, a/L_n = {gradients[1]:.4f} after {len(path) - 1} steps",
+    flush=True,
 )
 
 sweep_t, sweep_n = np.linspace(1.2, 3.8, 16), np.linspace(0.4, 1.6, 16)
@@ -193,4 +198,4 @@ axes[1, 1].set(
 axes[1, 1].legend(frameon=False)
 fig.tight_layout()
 fig.savefig(OUTPUT / "autodiff.png", dpi=150)
-print(f"wrote {OUTPUT}/summary.json and {OUTPUT}/autodiff.png")
+print(f"wrote {OUTPUT}/summary.json and {OUTPUT}/autodiff.png", flush=True)

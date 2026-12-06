@@ -24,10 +24,13 @@ import json
 from dataclasses import replace
 from pathlib import Path
 
+import jax
 import matplotlib.pyplot as plt
 import numpy as np
 
 import gkx
+
+print(f"GKX {gkx.__version__} on {jax.devices()}, route auto ([parallel])", flush=True)
 
 CASE = Path(__file__).with_name("case.toml")
 CASE_MILLER = Path(__file__).with_name("case_miller.toml")
@@ -43,7 +46,7 @@ scan = gkx.scan(case, KY, show_progress=True)
 peak_ky = float(scan.ky[int(np.argmax(scan.gamma))])
 peak = gkx.solve(case, ky_target=peak_ky, show_progress=True)
 for ky, gamma, omega in zip(scan.ky, scan.gamma, scan.omega):
-    print(f"ky = {ky:.2f}: gamma = {gamma:+.5f}, omega = {omega:+.5f}")
+    print(f"ky = {ky:.2f}: gamma = {gamma:+.5f}, omega = {omega:+.5f}", flush=True)
 
 # ---- Research path: velocity resolution and eigensolver ----
 convergence = []
@@ -54,7 +57,8 @@ for nl, nm in RESOLUTIONS:
             {"Nl": nl, "Nm": nm, "solver": solver, "gamma": r.gamma, "omega": r.omega}
         )
         print(
-            f"Nl, Nm = {nl}, {nm} {solver:>7}: gamma = {r.gamma:+.5f}, omega = {r.omega:+.5f}"
+            f"Nl, Nm = {nl}, {nm} {solver:>7}: gamma = {r.gamma:+.5f}, omega = {r.omega:+.5f}",
+            flush=True,
         )
 
 # ---- Research path: Miller geometry ----
@@ -65,12 +69,15 @@ for label, shape in SHAPES.items():
     shaped = miller_case.replace(geometry=replace(miller_case.geometry, **shape))
     r = gkx.solve(shaped, ky_target=peak_ky, Nl=nl, Nm=nm, solver="krylov")
     miller[label] = {"gamma": r.gamma, "omega": r.omega}
-    print(f"Miller {label:>9}: gamma = {r.gamma:+.5f}, omega = {r.omega:+.5f}")
+    print(
+        f"Miller {label:>9}: gamma = {r.gamma:+.5f}, omega = {r.omega:+.5f}", flush=True
+    )
 s_alpha = next(
     c for c in convergence if (c["Nl"], c["Nm"], c["solver"]) == (nl, nm, "krylov")
 )
 print(
-    f"s-alpha reference      : gamma = {s_alpha['gamma']:+.5f}, omega = {s_alpha['omega']:+.5f}"
+    f"s-alpha reference      : gamma = {s_alpha['gamma']:+.5f}, omega = {s_alpha['omega']:+.5f}",
+    flush=True,
 )
 
 # ---- Outputs ----
@@ -109,4 +116,4 @@ ax_mode.set(
 ax_mode.legend(frameon=False)
 fig.tight_layout()
 fig.savefig(OUTPUT / "linear_tokamak.png", dpi=150)
-print(f"wrote {OUTPUT}/summary.json and {OUTPUT}/linear_tokamak.png")
+print(f"wrote {OUTPUT}/summary.json and {OUTPUT}/linear_tokamak.png", flush=True)

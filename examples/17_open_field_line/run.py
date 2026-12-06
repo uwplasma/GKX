@@ -30,12 +30,15 @@ import json
 from dataclasses import replace
 from pathlib import Path
 
+import jax
 import matplotlib.pyplot as plt
 import numpy as np
 from numpy.polynomial.hermite_e import hermegauss
 from scipy.special import erf
 
 import gkx
+
+print(f"GKX {gkx.__version__} on {jax.devices()}, route auto ([parallel])", flush=True)
 
 CASE = Path(__file__).with_name("case.toml")
 SHEATH = Path(__file__).with_name("sheath.toml")
@@ -67,15 +70,16 @@ t, number, run = ion_number(case)
 free = number / number[0] * rule(t[:1])
 s = length / (np.sqrt(2.0) * t)
 formula = erf(s) - (1.0 - np.exp(-s * s)) / (s * np.sqrt(np.pi))
-print(f"max |N - rule| = {np.abs(free - rule(t)).max():.1e}")
-print(f"max |rule - formula| = {np.abs(rule(t) - formula).max():.1e}")
+print(f"max |N - rule| = {np.abs(free - rule(t)).max():.1e}", flush=True)
+print(f"max |rule - formula| = {np.abs(rule(t) - formula).max():.1e}", flush=True)
 
 # ---- Research path: an ambipolar potential, T_i/T_e = 1 ----
 warm = case.replace(physics=replace(case.physics, tau_e=TAU_E))
 t_warm, number_warm, _ = ion_number(warm)
 pushed = number_warm / number_warm[0] * rule(t_warm[:1])
 print(
-    f"N/N0 at t = {t[-1]:g}: {free[-1]:.3f} free, {pushed[-1]:.3f} at T_i/T_e = {TAU_E:g}"
+    f"N/N0 at t = {t[-1]:g}: {free[-1]:.3f} free, {pushed[-1]:.3f} at T_i/T_e = {TAU_E:g}",
+    flush=True,
 )
 
 # ---- Sheath path: the conducting-wall mode needs the sheath ----
@@ -84,7 +88,7 @@ walls = {}
 for wall in ("sheath", "absorbing"):
     walls[wall] = gkx.solve(deck.replace(grid=replace(deck.grid, open_wall=wall)))
     note = "" if walls[wall].fit_settled else " (fit not settled)"
-    print(f"{wall} walls: gamma = {walls[wall].gamma:.3f} v_ti/a{note}")
+    print(f"{wall} walls: gamma = {walls[wall].gamma:.3f} v_ti/a{note}", flush=True)
 
 # ---- Outputs ----
 OUTPUT.mkdir(parents=True, exist_ok=True)
@@ -120,4 +124,4 @@ ax_w.set(
 ax_w.legend(frameon=False, fontsize="small")
 fig.tight_layout()
 fig.savefig(OUTPUT / "open_field_line.png", dpi=110)
-print(f"wrote {OUTPUT}/summary.json and {OUTPUT}/open_field_line.png")
+print(f"wrote {OUTPUT}/summary.json and {OUTPUT}/open_field_line.png", flush=True)

@@ -28,12 +28,15 @@ import json
 from dataclasses import replace
 from pathlib import Path
 
+import jax
 import matplotlib.pyplot as plt
 import numpy as np
 from scipy.special import roots_laguerre
 
 import gkx
 from gkx.operators.linear.open_boundary import floating_lambda
+
+print(f"GKX {gkx.__version__} on {jax.devices()}, route auto ([parallel])", flush=True)
 
 HERE = Path(__file__).parent
 OUTPUT = Path("outputs/18_open_mirror")
@@ -43,6 +46,7 @@ NU = [0.05, 0.1]  # ion collision frequencies, in v_ti / a
 
 def solve(case, **changes):
     """Final state of the run; ``changes`` are [time] fields."""
+    print(f"solve {changes} ...", flush=True)
     run = gkx.solve(case.replace(time=replace(case.time, **changes)), return_state=True)
     return run.state[:, 0, 0, 0, 0].real, run.z
 
@@ -82,7 +86,10 @@ for ratio in RATIOS:
     g, _ = solve(mirror)
     kept.append(float(number(g, z, ratio)[0] / number(g0, z, ratio)[0]))
     expected.append(retained(g0[0], z, ratio))
-    print(f"R = {ratio:g}: N/N0 = {kept[-1]:.3f}, trapped fraction {expected[-1]:.3f}")
+    print(
+        f"R = {ratio:g}: N/N0 = {kept[-1]:.3f}, trapped fraction {expected[-1]:.3f}",
+        flush=True,
+    )
 
 # ---- Collisions empty the trapped population ----
 lost = []
@@ -93,7 +100,10 @@ for nu in [0.0] + NU:
     long[nu] = float(number(g, z, 4.0)[0] / number(g0, z, 4.0)[0])
 for nu in NU:
     lost.append(np.log(long[0.0] / long[nu]) / 40.0)
-    print(f"nu = {nu:g}: N(40)/N0 = {long[nu]:.3f}, extra loss rate {lost[-1]:.4f}")
+    print(
+        f"nu = {nu:g}: N(40)/N0 = {long[nu]:.3f}, extra loss rate {lost[-1]:.4f}",
+        flush=True,
+    )
 
 # ---- Sheath walls: reflected electrons stay too ----
 deck = gkx.load(HERE / "sheath.toml")
@@ -102,6 +112,7 @@ e0, _ = solve(deck, t_max=0.008, sample_stride=1)  # the launch
 electrons = {}
 for wall in ("sheath", "absorbing"):
     walls = deck.replace(grid=replace(deck.grid, open_wall=wall))
+    print(f"solve {wall} walls ...", flush=True)
     run = gkx.solve(walls, return_state=True)
     g = run.state[:, 0, 0, 0, 0].real
     electrons[wall] = float(number(g, z, 4.0)[1] / number(e0, z, 4.0)[1])
@@ -109,11 +120,13 @@ for wall in ("sheath", "absorbing"):
     flux = run.wall_flux[-1, 0, :, :, 0, 0].real / number(e0, z, 4.0)
     print(
         f"{wall} walls: electrons N/N0 = {electrons[wall]:.3f}; particle flux to the"
-        f" z_max wall per N0 (ions, electrons) = {flux[0, 0]:.4f}, {flux[0, 1]:.4f}"
+        f" z_max wall per N0 (ions, electrons) = {flux[0, 0]:.4f}, {flux[0, 1]:.4f}",
+        flush=True,
     )
 orbit = {"sheath": retained(e0[1], z, 4.0, lam), "absorbing": retained(e0[1], z, 4.0)}
 print(
-    f"orbits: {orbit['sheath']:.3f} with the sheath, {orbit['absorbing']:.3f} without"
+    f"orbits: {orbit['sheath']:.3f} with the sheath, {orbit['absorbing']:.3f} without",
+    flush=True,
 )
 
 # ---- Outputs ----
@@ -156,4 +169,4 @@ ax_e.set(
 ax_e.legend(frameon=False, fontsize="small", loc="upper left")
 fig.tight_layout()
 fig.savefig(OUTPUT / "open_mirror.png", dpi=110)
-print(f"wrote {OUTPUT}/summary.json and {OUTPUT}/open_mirror.png")
+print(f"wrote {OUTPUT}/summary.json and {OUTPUT}/open_mirror.png", flush=True)

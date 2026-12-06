@@ -25,12 +25,15 @@ import json
 from dataclasses import replace
 from pathlib import Path
 
+import jax
 import matplotlib.pyplot as plt
 import numpy as np
 
 import gkx
-from gkx.diagnostics.saturation import assess_saturation
 from gkx.artifacts.io import write_netcdf_restart_state
+from gkx.diagnostics.saturation import assess_saturation
+
+print(f"GKX {gkx.__version__} on {jax.devices()}, route auto ([parallel])", flush=True)
 
 CASE = Path(__file__).parents[1] / "03_nonlinear_tokamak" / "case.toml"
 OUTPUT = Path("outputs/12_restart_and_analysis")
@@ -66,18 +69,25 @@ if mean_flux is None:  # no saturated window: the plain mean, no error bar
 else:
     t_window = (verdict["window_tmin"], verdict["window_tmax"])
 error = "no error bar" if sem_flux is None else f"+/- {sem_flux:.1e} (batch means)"
-print(f"leg 1 ends at t = {t_first[-1]:.2f}; leg 2 restarts from {restart_file.name}")
-print(f"saturation verdict: {verdict['status']}")
-print(f"Q_i over t in [{t_window[0]:.1f}, {t_window[1]:.1f}]: {mean_flux:.3e}, {error}")
+print(
+    f"leg 1 ends at t = {t_first[-1]:.2f}; leg 2 restarts from {restart_file.name}",
+    flush=True,
+)
+print(f"saturation verdict: {verdict['status']}", flush=True)
+print(
+    f"Q_i over t in [{t_window[0]:.1f}, {t_window[1]:.1f}]: {mean_flux:.3e}, {error}",
+    flush=True,
+)
 
 # ---- Research path: uninterrupted reference ----
 reference = gkx.solve(case, steps=2 * STEPS_PER_LEG, show_progress=True)
 final = reference.diagnostics.Wg_t[-1]
 restart_error = abs(energy_joined[-1] - final) / abs(final)
 print(
-    f"final free energy: restarted {energy_joined[-1]:.8e}, uninterrupted {final:.8e}"
+    f"final free energy: restarted {energy_joined[-1]:.8e}, uninterrupted {final:.8e}",
+    flush=True,
 )
-print(f"relative restart difference = {restart_error:.2e}")
+print(f"relative restart difference = {restart_error:.2e}", flush=True)
 
 # ---- Outputs ----
 summary = {
@@ -113,4 +123,4 @@ ax_flux.set_title("Ion heat flux")
 ax_flux.legend(frameon=False, fontsize="small")
 fig.tight_layout()
 fig.savefig(OUTPUT / "restart_and_analysis.png", dpi=150)
-print(f"wrote {OUTPUT}/summary.json and {OUTPUT}/restart_and_analysis.png")
+print(f"wrote {OUTPUT}/summary.json and {OUTPUT}/restart_and_analysis.png", flush=True)

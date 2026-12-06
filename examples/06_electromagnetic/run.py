@@ -20,9 +20,12 @@ the run files and ``electromagnetic.png`` (potential trace and eigenfunction) to
 import json
 from pathlib import Path
 
+import jax
 import numpy as np
 
 import gkx
+
+print(f"GKX {gkx.__version__} on {jax.devices()}, route auto ([parallel])", flush=True)
 
 CASE = Path(__file__).with_name("case.toml")
 CASE_KBM = Path(__file__).with_name("case_full.toml")
@@ -31,9 +34,12 @@ OUTPUT = Path("outputs/06_electromagnetic")
 
 # ---- Fast path ----
 case = gkx.load(CASE)
-print(f"beta = {case.physics.beta}, A_parallel = {case.physics.use_apar}")
+print(f"beta = {case.physics.beta}, A_parallel = {case.physics.use_apar}", flush=True)
 result = gkx.solve(case, show_progress=True)
-print(f"ky = {result.ky:.2f}: gamma = {result.gamma:+.4f}, omega = {result.omega:+.4f}")
+print(
+    f"ky = {result.ky:.2f}: gamma = {result.gamma:+.4f}, omega = {result.omega:+.4f}",
+    flush=True,
+)
 
 # ---- Research path: kinetic ballooning mode ----
 kbm_case = gkx.load(CASE_KBM)
@@ -45,8 +51,14 @@ data = np.genfromtxt(
     Path(gkx.__file__).parent / "data" / "kbm_reference.csv", delimiter=",", names=True
 )
 ref = data[int(np.argmin(np.abs(data["ky"] - kbm.ky)))]
-print(f"KBM ky = {kbm.ky:.2f}: gamma = {kbm.gamma:+.4f}, omega = {kbm.omega:+.4f}")
-print(f"GX reference: gamma = {ref['gamma']:+.4f}, omega = {ref['omega']:+.4f}")
+print(
+    f"KBM ky = {kbm.ky:.2f}: gamma = {kbm.gamma:+.4f}, omega = {kbm.omega:+.4f}",
+    flush=True,
+)
+print(
+    f"GX reference: gamma = {ref['gamma']:+.4f}, omega = {ref['omega']:+.4f}",
+    flush=True,
+)
 
 # ---- Outputs ----
 OUTPUT.mkdir(parents=True, exist_ok=True)
@@ -66,4 +78,4 @@ summary = {
 (OUTPUT / "summary.json").write_text(json.dumps(summary, indent=2) + "\n")
 fig, _ = gkx.plot(result)
 fig.savefig(OUTPUT / "electromagnetic.png", dpi=150)
-print(f"wrote {OUTPUT}/summary.json and {OUTPUT}/electromagnetic.png")
+print(f"wrote {OUTPUT}/summary.json and {OUTPUT}/electromagnetic.png", flush=True)

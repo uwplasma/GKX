@@ -28,10 +28,13 @@ import time
 from dataclasses import replace
 from pathlib import Path
 
+import jax
 import matplotlib.pyplot as plt
 import numpy as np
 
 import gkx
+
+print(f"GKX {gkx.__version__} on {jax.devices()}, route auto ([parallel])", flush=True)
 
 CASE = Path(__file__).parents[1] / "03_nonlinear_tokamak" / "case.toml"
 OUTPUT = Path("outputs/13_advanced_time_stepping")
@@ -66,7 +69,8 @@ for label, pin in PINS.items():
         "free_energy_final": float(np.asarray(d.Wg_t)[-1]),
     }
     print(
-        f"{label}: {summary[label]['steps']} steps, mean dt {dt.mean():.3f}, {wall:.1f} s"
+        f"{label}: {summary[label]['steps']} steps, mean dt {dt.mean():.3f}, {wall:.1f} s",
+        flush=True,
     )
 
 sim = gkx.prepare(case, Nl=NL, Nm=NM)
@@ -77,7 +81,9 @@ start = time.perf_counter()
 sim.solve()  # reuses the compiled step
 repeat_s = time.perf_counter() - start
 summary["prepared"] = {"warmup_s": compile_s, "repeat_solve_s": repeat_s}
-print(f"gkx.prepare: warmup {compile_s:.1f} s, repeat solve {repeat_s:.1f} s")
+print(
+    f"gkx.prepare: warmup {compile_s:.1f} s, repeat solve {repeat_s:.1f} s", flush=True
+)
 
 # ---- Outputs ----
 OUTPUT.mkdir(parents=True, exist_ok=True)
@@ -89,4 +95,4 @@ ax.set(xlabel=r"$t\,v_{ti}/a$", ylabel=r"$\Delta t$", title="Step history by ste
 ax.legend(frameon=False, fontsize="small")
 fig.tight_layout()
 fig.savefig(OUTPUT / "advanced_steppers.png", dpi=150)
-print(f"wrote {OUTPUT}/summary.json and {OUTPUT}/advanced_steppers.png")
+print(f"wrote {OUTPUT}/summary.json and {OUTPUT}/advanced_steppers.png", flush=True)
