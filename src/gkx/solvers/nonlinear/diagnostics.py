@@ -171,6 +171,8 @@ class _ExplicitDiagnosticOptions:
     resolved_diagnostics: bool
     show_progress: bool
     compact_modes: bool
+    # Shorten the last step onto time_horizon (a step-capped run's steps * dt).
+    land_on_horizon: bool
 
 
 @dataclass(frozen=True)
@@ -482,6 +484,8 @@ def _build_explicit_runtime_policies(
 ) -> _ExplicitRuntimePolicies:
     """Build timestep and collision-splitting policies for explicit scans."""
 
+    from gkx.parallel.integrators import mesh_streaming_operator
+
     def cfl_components(fields: FieldState, *args: Any, **kwargs: Any):
         fields = FieldState(
             fields.phi,
@@ -509,6 +513,7 @@ def _build_explicit_runtime_policies(
         linear_frequency_bound_fn=_linear_frequency_bound,
         laguerre_velocity_max_fn=_laguerre_velocity_max,
         cfl_frequency_components_fn=cfl_components,
+        mesh_operator=mesh_streaming_operator(prepared.G0),
     )
 
     def build_policy(split: bool | None) -> NonlinearCollisionSplitPolicy:
@@ -623,6 +628,7 @@ def _make_explicit_scan_step(
     time_horizon: float | None,
     collision_interval: int = 1,
     step_limit: Any = None,
+    land_on_horizon: bool = False,
 ) -> Callable[..., Any]:
     """Build the explicit scan-step closure from prepared policies."""
 
@@ -656,6 +662,7 @@ def _make_explicit_scan_step(
         time_horizon=time_horizon,
         collision_interval=collision_interval,
         step_limit=step_limit,
+        land_on_horizon=land_on_horizon,
         collision_dt_cap=(
             _COLLISION_EULER_LIMIT
             / (policies.collision_policy.rate * collision_interval)
@@ -1070,6 +1077,7 @@ def _build_explicit_scan_closures(
         external_phi=options.external_phi,
         collision_scheme=options.collision_scheme,
         collision_interval=options.collision_interval,
+        land_on_horizon=options.land_on_horizon,
     )
     step = make_step(time_horizon=options.time_horizon)
     # The adaptive chunk loop changes only the horizon between chunks; this
@@ -1267,6 +1275,7 @@ def prepare_explicit_nonlinear_diagnostics_impl(
     resolved_diagnostics: bool = True,
     show_progress: bool = False,
     compact_modes: bool = True,
+    land_on_horizon: bool = False,
     _rhs_factory: Callable[..., Any] | None = None,
 ) -> PreparedExplicitNonlinearDiagnostics:
     """Prepare one compile-stable explicit nonlinear diagnostic simulation."""
@@ -1424,29 +1433,27 @@ def prepare_explicit_nonlinear_diagnostics_impl(
         )
 
     chain = _chain_operand(components.step)
-    output_shardings = None
-    if named_sharding is not None:
-        from gkx.parallel.integrators import stage_from_host
+    mesh = getattr(named_sharding, "mesh", None)
+    whole = mesh and jax.sharding.NamedSharding(mesh, jax.sharding.PartitionSpec())
 
-        replicated = jax.sharding.NamedSharding(
-            named_sharding.mesh, jax.sharding.PartitionSpec()
-        )
-        output_shardings = (None, replicated, replicated, replicated)
+    def replicated_traces(fn):  # traces, fields and next step are read on every process
+        def run(*args):
+            final, *rest = fn(*args)
+            return final, *jax.lax.with_sharding_constraint(tuple(rest), whole)
 
-    # Digest-keyed executables survive re-preparation on the same deck.
-    exe = (
-        cached_jit
-        if output_shardings is None
-        else partial(jax.jit, out_shardings=output_shardings)
-    )
-    # The named RHS is an argument: a multi-process mesh holds its operands
-    # across tasks, and jit may not close over such arrays.
-    run_exec = exe(run_raw)
+        return fn if whole is None else run
+
+    # Digest-keyed executables survive re-preparation on the same deck. The named
+    # RHS is an argument: a multi-process mesh holds its operands across tasks,
+    # and jit may not close over such arrays.
+    run_exec = cached_jit(replicated_traces(run_raw))
 
     def run_keyed(
         initial_state, time_horizon=None, chain=None, initial_dt=None, step_limit=None
     ):
         if named_sharding is not None:  # every chunk enters with one placement
+            from gkx.parallel.integrators import stage_from_host
+
             initial_state = stage_from_host(initial_state, named_sharding)
         return run_exec(
             initial_state, time_horizon, chain, initial_dt, named_rhs, step_limit
@@ -1458,7 +1465,7 @@ def prepare_explicit_nonlinear_diagnostics_impl(
         cache=components.prepared.cache,
         params=params,
         _run_raw=partial(run_keyed, chain=chain),
-        _run_dynamic_raw=exe(run_dynamic_raw),
+        _run_dynamic_raw=cached_jit(replicated_traces(run_dynamic_raw)),
         _finalize=finalize_nonlinear_scan_diagnostics,
         stride=stride,
         sampled_scan=sampled_scan,
@@ -1512,6 +1519,7 @@ def _integrate_nonlinear_explicit_diagnostics_impl(
     resolved_diagnostics: bool = True,
     show_progress: bool = False,
     compact_modes: bool = True,
+    land_on_horizon: bool = False,
 ) -> tuple[jnp.ndarray, SimulationDiagnostics, jnp.ndarray, FieldState]:
     """Integrate an explicit nonlinear run and return diagnostics plus final state."""
 
@@ -2274,6 +2282,7 @@ _EXPLICIT_DIAGNOSTIC_OPTION_KEYS = (
     "resolved_diagnostics",
     "show_progress",
     "compact_modes",
+    "land_on_horizon",
 )
 _IMEX_DIAGNOSTIC_OPTION_KEYS = tuple(
     key
@@ -2289,6 +2298,7 @@ _IMEX_DIAGNOSTIC_OPTION_KEYS = tuple(
         "collision_interval",
         "resolved_diagnostics",
         "compact_modes",
+        "land_on_horizon",
     }
 )
 
@@ -2363,6 +2373,7 @@ def integrate_nonlinear_explicit_diagnostics(
     resolved_diagnostics: bool = True,
     show_progress: bool = False,
     compact_modes: bool = True,
+    land_on_horizon: bool = False,
     return_solve_stats: bool = False,
 ) -> tuple[Any, ...]:
     """Integrate nonlinear system and return runtime diagnostics.
@@ -2442,6 +2453,7 @@ def integrate_nonlinear_explicit_diagnostics_state(
     resolved_diagnostics: bool = True,
     show_progress: bool = False,
     compact_modes: bool = True,
+    land_on_horizon: bool = False,
     compile_cache: dict[Any, Any] | None = None,
 ) -> tuple[jnp.ndarray, SimulationDiagnostics, jnp.ndarray, FieldState]:
     """Return diagnostics and final state using the prepared reference graph.
@@ -2723,6 +2735,8 @@ def integrate_nonlinear_cached(
     return_fields: bool = True,
     collision_operator: CollisionOperator | None = None,
     return_solve_stats: bool = False,
+    implicit_restart: int = 20,
+    implicit_preconditioner: str | None = None,
 ) -> tuple[Any, ...] | jnp.ndarray:
     """Integrate the nonlinear system using a cached geometry object.
 
@@ -2757,6 +2771,8 @@ def integrate_nonlinear_cached(
             laguerre_mode=laguerre_mode,
             show_progress=show_progress,
             return_solve_stats=True,
+            implicit_restart=implicit_restart,
+            implicit_preconditioner=implicit_preconditioner,
         )
         head = (G_out, fields_t) if return_fields else (G_out,)
         if return_solve_stats:
@@ -2811,6 +2827,8 @@ def integrate_nonlinear(
     return_fields: bool = True,
     collision_operator: CollisionOperator | None = None,
     return_solve_stats: bool = False,
+    implicit_restart: int = 20,
+    implicit_preconditioner: str | None = None,
 ) -> tuple[Any, ...] | jnp.ndarray:
     """Integrate the nonlinear system using built-in cache construction.
 
@@ -2839,6 +2857,8 @@ def integrate_nonlinear(
         return_fields=return_fields,
         collision_operator=collision_operator,
         return_solve_stats=return_solve_stats,
+        implicit_restart=implicit_restart,
+        implicit_preconditioner=implicit_preconditioner,
     )
 
 

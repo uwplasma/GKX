@@ -125,7 +125,7 @@ the field response) and :math:`R` the drifts, mirror, drive and collisions.
      - diagonal damping only; streaming stays explicit
    * - ``implicit`` (linear)
      - kinetic electrons at a fixed ``dt`` past the electron-streaming limit
-     - backward Euler, first order in ``dt``; without ``dt`` it takes the explicit step. Measured on ``examples/05_kinetic_electrons`` (linear, Nl 2, Nm 4) and ``examples/01_linear_tokamak`` (Nl 8, Nm 16), GMRES converges to 20 (kinetic electrons) and 40 (Cyclone) times the explicit step under the default preconditioner, and to 100 times with ``implicit_preconditioner = "hermite-line"`` on kinetic electrons
+     - explicit ``rk4`` is faster for linear runs today: at the probed step and the default preconditioner, ``implicit`` took 2--5 times the wall time of ``rk4`` at the CFL step on these decks (A100 and CPU), so it pays only where the explicit step is set by a frequency far above the physics. Backward Euler; the reported rate is the inverted map, exact per eigenmode (within 0.012% of rk4 on Cyclone to 40x the explicit step; 0.13% / 0.28% / 0.69% in gamma on kinetic electrons at 20x / 40x / 100x, against an rk4 fit over 6 <= t <= 12 that is itself 2.6% from the eigenvalue because the trace is not yet one eigenmode there; over 12 <= t <= 24 the gap is about 0.01%). Without ``dt`` it takes the largest doubled CFL step at which GMRES converges: 16x (kinetic electrons) and 32x (Cyclone) under the diagonal preconditioner, 64x with ``implicit_preconditioner = "hermite-line"`` on kinetic electrons. An explicit ``dt`` is always kept, and the run is refused if GMRES does not converge there (``solver = "auto"`` does not fall back to the eigensolver on that refusal)
    * - ``imex-ars3``
      - nonlinear kinetic electrons at 32x32 and up
      - fixed ``dt``, chosen by hand; factor memory and build time
@@ -400,7 +400,7 @@ Resolution
   ``Nl`` and ``Nm`` unset, or give the electrons their own ``[[species]]
   Nl``/``Nm``.
 - Perpendicular. Nonlinear production runs use 64-96 points in
-  :math:`x` and :math:`y`; ``gkx --estimate`` prints the grid the geometry
+  :math:`x` and :math:`y`; ``gkx estimate wout.nc`` prints the grid the geometry
   asks for, with the reason.
 - Parallel. Analytic geometry: ``ntheta`` = 24-64 per :math:`2\pi` segment, and
   ``nperiod >= 2`` for any linear run with linked boundaries. VMEC: ``ntheta``
@@ -1048,7 +1048,7 @@ standard error of the mean over five seeds.
      - 6.79 +- 0.09 (5 seeds)
      - 6.79 +- 0.14 (5 seeds)
      - 0%
-     - laptop CPU; seed-to-seed std 0.2 and 0.3
+     - ``nu = 0``; laptop CPU; seed-to-seed std 0.2 and 0.3
    * - HSX-like QHS, 96x96x48, ``t = 300``
      - 6.95 +- 0.10
      - 7.17 +- 0.10
@@ -1261,9 +1261,9 @@ time is 300, adjusted for shorter horizons. The common deck uses 96x96x48,
 Mesh, flux-tube length and moment convergence must be checked for the chosen
 case. Use ``run_to = "t_max"`` to follow possible late transitions.
 Setup: Landreman-Paul QA (``torflux`` 0.64, ``y0`` 14,
-:math:`\nu` = 0.01) and the Miller Cyclone deck of the GX paper
-(``benchmarks/cases/cyclone_nonlinear_miller.toml``), one A4000, float32,
-November 2026. The moment-resolution reference is (8, 16) at the deck's grid. Means are over the
+:math:`\nu` = 0.01; the stop-rule check below also runs the Cyclone deck without
+collisions), one A4000, float32, November 2026. The moment-resolution reference
+is (8, 16) at the deck's grid. Means are over the
 MSER-cut window with the batch-means standard error.
 
 .. list-table:: Heat flux against resolution
@@ -1314,46 +1314,30 @@ MSER-cut window with the batch-means standard error.
      - 7.16 +- 0.13
      - +17% against (4, 8) at 96x96x48
      - 0.24
-   * - Cyclone Miller, 192x64x24, (8, 16), ``t = 600``
-     - 7.11 +- 0.21
-     - reference
-     - 3.5 (shared card)
-   * - Cyclone Miller, 192x64x24, (4, 8), ``t = 800``
-     - 6.83 +- 0.15
-     - -4% +- 4%
-     - 0.78
-   * - Cyclone Miller, 192x64x24, (6, 12), ``t = 800``
-     - 6.06 +- 0.22
-     - -15%
-     - 4.9 (shared card)
-   * - Same as (4, 8), ``t = 1500``, stop rule
-     - 6.75 +- 0.12 at ``t = 1000``
-     - -5%
-     - 1.46 (shared card)
 
-The QA runs go to ``t = 600`` unless marked. GX gives 7.2 +- 0.8 at (4, 8) and
-7.3 +- 0.9 at (8, 16) on the Cyclone deck (:doc:`validation`).
+The QA runs go to ``t = 600`` unless marked. The Cyclone deck's convergence,
+with seed ensembles, is in :ref:`cyclone-convergence`.
 
 **Decision.**
 
 * Velocity resolution is the largest error on the stellarator: (4, 8) is 12%
   high and both counts matter, so the common deck takes (6, 12), the cheapest
   pair within 5% of (8, 16).
-* Cyclone does not reach 5% at any resolution tried. (4, 8), (6, 12) and
-  (8, 16) give 6.8, 6.1 and 7.1: the differences exceed the standard errors and
-  are not ordered by resolution, so the time average of this deck varies by
-  about 15% between 400-wide windows, more than its batch-means error says.
-  Separating resolution from that variation needs several seeds or much
-  longer windows, which was not done.
+* On Cyclone (:ref:`cyclone-convergence`) ``Nl = 4`` is 9% low and
+  ``Ny = 64`` another 5-10%; ``Nl >= 6`` with ``Ny >= 96`` is converged within
+  4%. Keep ``p_hyper_m = Nm/2`` when raising ``Nm``: a fixed exponent lowers
+  :math:`Q` at higher ``Nm``. One seed's 400-wide window varies by 0.2-0.4
+  between seeds, so compare resolutions over several seeds.
 * The configuration grid stays at 96x96x48. Dropping ``Nz`` to 32 moves
   :math:`Q` by 4%, ``Ny`` to 64 by 6%, ``Nx`` to 64 by 15% and 64x64x32 by
   17%, so no cheaper grid fits inside the 5%.
 * The stop rule ends the run at a 5% standard error, not before ``t = 300``.
   On QA at (6, 12) it stops at ``t = 481`` with 5.36 +- 0.16. The Cyclone
-  trace has a correlation time of 13 to 16; the rule calls it saturated at
-  ``t = 1000`` (6.75 +- 0.12). Past that the Cyclone flux is not stationary:
-  its 100-wide means fall from 6.5 to 3.7 by ``t = 1500`` and the rule reports
-  ``drifting``. A Cyclone average depends on where it stops.
+  trace has a correlation time of 7 to 27. Without collisions its zonal
+  potential keeps growing and the flux drifts down late (100-wide means fall to
+  3.7 by ``t = 1500``, and the rule reports ``drifting``); with the deck's
+  ``nu_ii = 0.01`` the 300-wide means stay within 0.03 of each other to
+  ``t = 1000``.
 * The stop rule needs about one sample per :math:`a/v_t`. With samples every
   5 :math:`a/v_t` the QA (6, 12) trace was still ``intermittent`` at 600, so
   the common deck samples every 10 steps.
@@ -1361,8 +1345,8 @@ The QA runs go to ``t = 600`` unless marked. GX gives 7.2 +- 0.8 at (4, 8) and
   2.11 s plus 65 s of compilation). On 8 CPU threads (Xeon W-2295, load 20 to
   30) a step takes 13.7 s, about 19 hours for the same run; use a GPU.
 
-Not measured here: the hyperdiffusion coefficient, the CFL factor, the box
-size and float64 at these resolutions.
+Not measured on the QA tube: the hyperdiffusion coefficient, the CFL factor,
+the box size and float64 (Cyclone: :ref:`cyclone-convergence`).
 
 Collisions
 ----------

@@ -83,7 +83,6 @@ OUTPUT.mkdir(parents=True, exist_ok=True)
 summary = {"ky": case.run.ky, "default": default.summary(), "rows": rows}
 (OUTPUT / "summary.json").write_text(json.dumps(summary, indent=2) + "\n")
 
-gkx.set_plot_style()
 fig, ax = plt.subplots(figsize=(7.5, 3.8))
 height = 0.8 / len(NU)
 for i, nu in enumerate(NU):

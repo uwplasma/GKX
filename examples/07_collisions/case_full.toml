@@ -1,5 +1,3 @@
-schema_version = 1
-
 # Cyclone ITG with the gyrokinetic (finite-Larmor) Coulomb collision operator.
 #
 #   JAX_ENABLE_X64=1 gkx examples/07_collisions/case_full.toml

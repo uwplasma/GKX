@@ -824,6 +824,7 @@ def solver_objective_vector_from_geometry(
         )
     weights = _linear_transport_weights(context.geometry, context, branch)
     gamma = jnp.real(branch.eigenvalue)
+    omega = -jnp.imag(branch.eigenvalue)  # the runtime's sign: omega = -Im(lambda)
     ql_proxy = (
         gamma
         * weights.heat_flux_weight
@@ -835,7 +836,7 @@ def solver_objective_vector_from_geometry(
     return jnp.asarray(
         [
             gamma,
-            jnp.imag(branch.eigenvalue),
+            omega,
             weights.kperp_eff2,
             weights.heat_flux_weight,
             weights.particle_flux_weight,

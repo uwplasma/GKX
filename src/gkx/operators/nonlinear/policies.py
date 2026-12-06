@@ -17,6 +17,7 @@ from gkx.solvers.linear.implicit import _build_implicit_operator
 from gkx.operators.linear.cache_model import LinearCache
 from gkx.operators.linear.params import (
     LinearParams,
+    _resolve_implicit_preconditioner,
     term_config_to_linear_terms,
 )
 from gkx.operators.nonlinear.collisions import (
@@ -207,6 +208,55 @@ def _streaming_operator(G, *, keep, cache, params, terms, shape):
     )
 
 
+@jax.jit
+def _inner(v: jnp.ndarray, w: jnp.ndarray) -> jnp.ndarray:
+    """``<v, w>`` summed over the unflattened arrays: ``vdot`` ravels, which reshards
+    a mesh state (two to three times slower than serial on two A100s)."""
+
+    return jnp.sum(jnp.conj(v) * w)
+
+
+def _require_basis_memory(shape: tuple, dtype: Any, sharding: Any, k: int) -> None:
+    """Refuse the estimate on every process of a mesh alike when a device cannot
+    hold its share of the basis.
+
+    About ``k + 10`` state blocks per device at the peak (the basis, the operator
+    and its temporaries; measured on A100). An out-of-memory error on one process
+    inside the sharded iteration would leave the others waiting in its
+    collectives, so the decision is agreed before the first one.
+    """
+
+    from jax.experimental.multihost_utils import process_allgather
+
+    need = (
+        (k + 10) * int(np.prod(sharding.shard_shape(shape))) * np.dtype(dtype).itemsize
+    )
+    stats = [device.memory_stats() or {} for device in sharding.addressable_devices]
+    fits = all(s["bytes_limit"] - s.get("bytes_in_use", 0) >= need for s in stats if "bytes_limit" in s)  # fmt: skip
+    if jax.process_count() > 1:
+        fits = bool(process_allgather(np.asarray(fits)).all())
+    if not fits:
+        raise MemoryError(
+            f"the streaming-frequency estimate needs about {need / 1e9:.1f} GB per "
+            f"device for its {k + 1}-vector Krylov basis"
+        )
+
+
+def _krylov_basis_module(nbytes: int) -> Any:
+    """Return ``jnp`` when ``nbytes`` (the Krylov basis plus the operator's working
+    states) fits in the free memory of this process's first device, else ``np`` (the
+    basis then lives in host memory and the device holds one state at a time).
+
+    On an A100 the device basis is ten times faster at Nm = 64 (9 s against 105 s);
+    on a CPU backend, which reports no memory statistics, the host arrays are the
+    faster.
+    """
+
+    stats = jax.local_devices()[0].memory_stats() or {}
+    free = stats.get("bytes_limit", 0) - stats.get("bytes_in_use", 0)
+    return jnp if nbytes <= free else np
+
+
 def measured_streaming_frequency(
     params: LinearParams,
     cache: LinearCache,
@@ -216,6 +266,7 @@ def measured_streaming_frequency(
     hypercollisions: float = 0.0,
     absorber_vs: float | None = None,
     absorber_only: bool = False,
+    mesh_operator: Callable[..., Any] | None = None,
 ) -> float:
     """Largest |eigenvalue| of parallel streaming plus the field solve.
 
@@ -236,6 +287,9 @@ def measured_streaming_frequency(
     5000 (light species) or 40 on its rate stays below that bound. Otherwise only
     for decks with a light kinetic species (v_t ratio > 4), and not even then with
     ``absorber_only``; returns 0 otherwise or when the cache is traced.
+    ``mesh_operator`` (``gkx.parallel.integrators.mesh_streaming_operator``) applies
+    the operator on the run's device mesh, so each device keeps only its shards of
+    the Krylov basis (31 state-sized vectors).
     """
 
     vth = np.abs(np.atleast_1d(np.asarray(params.vth, dtype=float)))
@@ -287,24 +341,44 @@ def measured_streaming_frequency(
         terms=terms,
         shape=shape,
     )
+
+    def start():
+        return jax.random.normal(jax.random.PRNGKey(0), shape).astype(dtype) * keep
+
+    sharding = None
+    if mesh_operator is not None:
+        op, sharding = mesh_operator(keep, cache, params, terms, shape, dtype)
+        start = jax.jit(start, out_shardings=sharding)
     k = _STREAMING_ARNOLDI_STEPS
-    v = jax.random.normal(jax.random.PRNGKey(0), shape).astype(dtype) * keep
-    basis = [v / jnp.linalg.norm(v)]
+    v = start()
+    # Arnoldi (Saad, Numerical Methods for Large Eigenvalue Problems, 2nd ed.,
+    # 2011, Sec. 6.2) by classical Gram-Schmidt, repeated when the norm falls
+    # below 1/sqrt(2) of its value (Daniel, Gragg, Kaufman & Stewart, Math.
+    # Comp. 30, 772, 1976), as ARPACK does.
+    if sharding is None:
+        xp = _krylov_basis_module((k + 9) * v.nbytes)  # basis + 8 working states
+    else:  # a mesh keeps its shards on the devices, if every process can
+        xp = jnp
+        _require_basis_memory(shape, dtype, sharding, k)
+    inner = np.vdot if xp is np else _inner
+    basis = [xp.asarray(v / jnp.linalg.norm(v))]
     hess = np.zeros((k + 1, k), dtype=complex)
     for j in range(k):
-        w = op(basis[j])
-        for _ in range(2):  # classical Gram-Schmidt with one reorthogonalization
-            for i in range(j + 1):
-                c = complex(jnp.vdot(basis[i], w))
-                hess[i, j] += c
-                w = w - c * basis[i]
-        hess[j + 1, j] = float(jnp.linalg.norm(w))
-        if hess[j + 1, j].real <= 1e-12 * max(
-            float(np.abs(hess[: j + 1, j]).max()), 1e-300
-        ):
+        w = xp.asarray(op(jnp.asarray(basis[j])))
+        norm = float(xp.linalg.norm(w))
+        for _ in range(2):
+            # One host read per pass: on a multi-process mesh each read is a barrier.
+            c = np.asarray(jax.device_get([inner(b, w) for b in basis]))
+            hess[: j + 1, j] += c
+            w = w - sum(complex(ci) * b for ci, b in zip(c, basis))
+            norm, before = float(xp.linalg.norm(w)), norm
+            if norm > before / np.sqrt(2.0):
+                break
+        hess[j + 1, j] = norm
+        if norm <= 1e-12 * max(float(np.abs(hess[: j + 1, j]).max()), 1e-300):
             k = j + 1
             break
-        basis.append(w / hess[j + 1, j])
+        basis.append(w / norm)
     return float(np.max(np.abs(np.linalg.eigvals(hess[:k, :k]))))
 
 
@@ -318,6 +392,7 @@ def _build_nonlinear_cfl_bounds(
     linear_frequency_bound_fn: Callable[..., Any],
     laguerre_velocity_max_fn: Callable[..., float],
     drift_exact: bool = False,
+    mesh_operator: Callable[..., Any] | None = None,
 ) -> _NonlinearCFLBounds:
     nl, nm = int(cache.l.shape[0]), int(cache.m.shape[1])
     linear_omega = np.array(
@@ -331,7 +406,12 @@ def _build_nonlinear_cfl_bounds(
     linear_omega[2] = max(
         linear_omega[2],
         measured_streaming_frequency(
-            params, cache, nl=nl, nm=nm, absorber_vs=linear_omega[2]
+            params,
+            cache,
+            nl=nl,
+            nm=nm,
+            absorber_vs=linear_omega[2],
+            mesh_operator=mesh_operator,
         ),
     )
     if drift_exact:  # the drift is advanced exactly: no explicit limit
@@ -438,6 +518,7 @@ def build_nonlinear_time_step_policy(
     linear_frequency_bound_fn: Callable[..., Any],
     laguerre_velocity_max_fn: Callable[..., float],
     cfl_frequency_components_fn: Callable[..., tuple[jnp.ndarray, jnp.ndarray]],
+    mesh_operator: Callable[..., Any] | None = None,
 ) -> NonlinearTimeStepPolicy:
     """Build the fixed/adaptive nonlinear time-step update policy."""
 
@@ -473,6 +554,7 @@ def build_nonlinear_time_step_policy(
         linear_frequency_bound_fn=linear_frequency_bound_fn,
         laguerre_velocity_max_fn=laguerre_velocity_max_fn,
         drift_exact=method in LAWSON_METHODS,
+        mesh_operator=mesh_operator,
     )
     update_dt = _make_nonlinear_dt_update(
         grid,
@@ -772,7 +854,11 @@ def build_nonlinear_imex_operator(
             params,
             dt,
             linear_terms,
-            implicit_preconditioner,
+            # Unset and "auto" are the diagonal here: on nonlinear kinetic-electron
+            # IMEX steps the Hermite line took 2.5x the GMRES iterations, or stalled.
+            "diag"
+            if _resolve_implicit_preconditioner(implicit_preconditioner) == "auto"
+            else implicit_preconditioner,
         )
     )
     return IMEXLinearOperator(
