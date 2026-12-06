@@ -258,7 +258,7 @@ def choose_auto_placement(
     ``None`` is the serial route on the default device. ``[parallel]
     num_devices`` skips the rule: ``1`` is serial, ``N`` an N-device mesh.
     Measured on A100 GPUs with NVLink, a species-Hermite mesh does not beat one
-    device while the state fits it (0.8 to 1.3 times serial speed at 2 and 4
+    device while the state fits it (0.6 to 1.04 times serial speed at 2 and 4
     devices, up to 52 million state elements), and logical CPU devices share the
     cores XLA already uses. Auto therefore runs serial and splits the state only
     when its working set does not fit one device, over the widest mesh in one

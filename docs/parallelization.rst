@@ -94,7 +94,12 @@ count). The A100 and EPYC columns come from one Perlmutter GPU node (the EPYC
    "","high",478,9479,4242
 
 The A100 beats 32 EPYC cores from the medium box on (3.5 to 4.5 times) and
-ties at the low one, where launch latency sets the time. The cold first solve takes
+ties at the low one, where launch latency sets the time. A consumer card
+is different: on a 36-core x86 host (loaded by other jobs) the RTX A4000, whose
+float64 rate is 1/64 of its float32 rate, takes 1.25 s per step for the
+adiabatic electrostatic high box against 5.4 s on the cores, but 211 and
+449 ms at the low and medium boxes against 74 and 265 ms. Auto does not move a
+run between a GPU and the CPU; set ``JAX_PLATFORMS=cpu`` to run on the cores. The cold first solve takes
 6 to 27 s on the A100 and 3 to 102 s on the EPYC cores. A species--Hermite mesh does not
 beat one A100 while the state fits it:
 
