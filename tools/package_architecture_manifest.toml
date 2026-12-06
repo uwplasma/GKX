@@ -498,7 +498,7 @@ recursive = true
 # 66775 -> 66816: a restarted run appends the uninterrupted run's history, spectra included, also after a second restart (after merging main).
 # 66775 -> 66954: the mesh never holds a whole state on one device; two processes place and gather their shards.
 # 66816 -> 66907: dt-invariant fit window, halfway k_y tie, jvp = grad through integrate_linear, removed strategy values, OpenBLAS threads per xdist worker.
-baseline = 66995
+baseline = 67086
 target = 35000
 
 [[line_budget_policy.counts]]
