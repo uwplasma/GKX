@@ -1,4 +1,6 @@
-# Runtime benchmark example.
+# Kinetic ballooning mode, GX's linear KBM benchmark (benchmarks/linear/KBM/kbm_miller.in):
+# circular Miller Cyclone surface, kinetic electrons, beta = 0.015, collisionless.
+# src/gkx/data/kbm_reference.csv holds GX's output for this input.
 # Use JAX_ENABLE_X64=1 when reproducing tracked parity-sensitive outputs.
 # Leave it unset for faster exploratory runs with the default precision policy.
 # Starts from examples/common_input.toml: the species, geometry, grid, resolution and horizon
@@ -45,10 +47,18 @@ method = "imex2"  # 2nd-order implicit-explicit
 sample_stride = 2  # steps between stored samples
 
 [geometry]
+model = "miller"  # GX's geo_option = "miller"; s-alpha gives gamma 30% lower at ky 0.3
+rhoc = 0.5  # r/a of the flux surface
 q = 1.4
 s_hat = 0.8
-epsilon = 0.18
-R0 = 2.77778
+R0 = 2.77778  # Rmaj
+R_geo = 2.77778
+shift = 0.0  # Shafranov shift gradient dR0/dr
+akappa = 1.0  # elongation
+akappri = 0.0
+tri = 0.0  # triangularity
+tripri = 0.0
+betaprim = 0.0  # GX's input: no beta' in the equilibrium
 
 [init]
 init_field = "all"
@@ -102,9 +112,6 @@ nonlinear = 0.0
 ky = 0.3  # k_y rho_i of the single mode, the nearest grid row (spacing 0.1)
 Nl = 16  # Laguerre moments (v_perp); default 12
 Nm = 48  # Hermite moments (v_par); default 24
-# This experimental shift-invert path fails closed unless its physical
-# eigenpair residual passes. Use the benchmark comparison driver for the
-# promoted KBM result.
 solver = "krylov"  # eigenpair of the linear operator
 
 [scan]
