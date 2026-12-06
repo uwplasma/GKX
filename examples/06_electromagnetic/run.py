@@ -69,7 +69,6 @@ summary = {
     },
 }
 (OUTPUT / "summary.json").write_text(json.dumps(summary, indent=2) + "\n")
-gkx.set_plot_style()
 fig, _ = gkx.plot(result)
 fig.savefig(OUTPUT / "electromagnetic.png", dpi=150)
 print(f"wrote {OUTPUT}/summary.json and {OUTPUT}/electromagnetic.png")

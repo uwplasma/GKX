@@ -118,22 +118,22 @@ the package helpers:
 .. code-block:: python
 
    import jax.numpy as jnp
-   import gkx
+   from gkx.parallel import batch_map, independent_map, ky_scan_batches
 
    ky = jnp.asarray([0.1, 0.2, 0.3, 0.4])
-   chunks = gkx.ky_scan_batches(ky, n_batches=2)
-   values = gkx.batch_map(
+   chunks = ky_scan_batches(ky, n_batches=2)
+   values = batch_map(
        lambda x: {"gamma": x, "ql_weight": x**2},
        ky,
        batch_size=2,
    )
 
 For file-backed calibration and uncertainty workflows that are independent but
-not JAX-array ``vmap`` workloads, use ``gkx.independent_map``:
+not JAX-array ``vmap`` workloads, use ``independent_map``:
 
 .. code-block:: python
 
-   rows = gkx.independent_map(
+   rows = independent_map(
        lambda case: {"case": case, "score": len(case)},
        ["cyclone", "hsx", "w7x"],
        workers=2,
@@ -231,7 +231,9 @@ largest linear frequency on the grid. With kinetic electrons that is electron
 parallel streaming, :math:`\sim v_{te}k_{z,\max}`, about
 :math:`\sqrt{m_i/m_e}\approx 60` times the ion rate. For decks with a light
 kinetic species the controller measures the largest eigenvalue of streaming
-plus the field solve by a 30-step Arnoldi at startup and takes it when it
+plus the field solve by a 30-step Arnoldi at startup (its 31 Krylov vectors
+stay on the device when they and eight working states fit in its free memory, otherwise in host
+memory with one state on the device) and takes it when it
 exceeds the GX-parity estimate :math:`v_t k_{z,\max}\max(2\sqrt{N_m},
 \omega_H)`. The estimate misses an electromagnetic electron :math:`m=1` mode
 of the linked box: 702 against 500 on the 16x16x16 tutorial grid at

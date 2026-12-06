@@ -457,7 +457,6 @@ from scripts.checks.check_package_architecture_manifest import (
 ROOT = REPO_ROOT
 LARGE_MODULE_DIRECT_ROW_MIN_SOURCE_LINES = 2_000
 PUBLIC_PACKAGE_API_INIT_EXCEPTIONS = {
-    "gkx.api",
     "gkx.geometry",
     "gkx.operators",
     "gkx.operators.linear",
@@ -1071,7 +1070,7 @@ COMPARISON_CODE_PATTERN = re.compile(
     r"\bGX\b|\bgx\b|gx_|_gx|GX-reference|comparison-code"
 )
 # The gate keeps the comparison code out of the physics, not out of the two
-# files that exist to read its output. ``gkx --plot`` accepts a bundle written
+# files that exist to read its output. ``gkx plot`` accepts a bundle written
 # by another code so a cross-code comparison is one command rather than a
 # bespoke script, and a reader cannot describe what it parses without naming
 # it. Confining that to a reader plus the registry that selects it is the
@@ -1086,11 +1085,9 @@ COMPARISON_ALLOWED_SOURCE_PREFIXES: tuple[Path, ...] = (
 def test_readme_python_quickstart_imports_exist() -> None:
     """Keep the concise README example on the installed public import surface."""
 
-    from gkx import (
-        CycloneBaseCase,
-        LinearParams,
-        integrate_linear_from_config,
-    )
+    from gkx.config import CycloneBaseCase
+    from gkx.operators.linear.params import LinearParams
+    from gkx.solvers.time_runners import integrate_linear_from_config
     from gkx.core_grid import build_spectral_grid
     from gkx.geometry import SAlphaGeometry
 
@@ -1110,27 +1107,25 @@ def _deck_defaults() -> dict[str, dict[str, object]]:
     import dataclasses
     import inspect
 
-    from gkx.config import EndDampingReference, RuntimeConfig
+    from gkx.config import RuntimeConfig
     from gkx.workflows.linear import run_runtime_linear
     from gkx.workflows.runtime import toml as deck_loader
-    from gkx.workflows.runtime.commands import RUNTIME_CASE_FIT_KEYS
+    from gkx.config import FIT_KEYS
 
     cfg = RuntimeConfig()
     tables: dict[str, dict[str, object]] = {}
     for field in dataclasses.fields(cfg):
-        if field.name == "source_dir":  # the deck's directory, set by the loader
+        if field.name in ("source_dir", "fit"):  # loader-set; [fit] is filled below
             continue
         table = cfg.species[0] if field.name == "species" else getattr(cfg, field.name)
-        if table is None:
-            table = EndDampingReference
         tables[field.name] = {
             f.name: getattr(table, f.name, None) for f in dataclasses.fields(table)
         }
     tables["run"] |= dict.fromkeys(deck_loader.RUNTIME_RUN_KEYS)
     tables["scan"] = dict.fromkeys(deck_loader.RUNTIME_SCAN_KEYS)
     params = inspect.signature(run_runtime_linear).parameters
-    tables["fit"] = {k: params[k].default for k in RUNTIME_CASE_FIT_KEYS}
-    assert set(tables) == set(deck_loader.RUNTIME_TOML_SECTIONS) - {"schema_version"}
+    tables["fit"] = {k: params[k].default for k in FIT_KEYS}
+    assert set(tables) == set(deck_loader.RUNTIME_TOML_SECTIONS)
     return tables
 
 
@@ -1197,13 +1192,12 @@ def test_reference_decks_set_every_key_at_its_default(deck: Path) -> None:
             unset.setdefault((section, entry), set()).add(found[1])
         elif found := re.match(r"(\w+) = .*# case:", line):
             cased.add((section, entry, found[1]))
-    legacy = {"damp_ends_amp", "damp_ends_scale_by_dt"}
-    for name in set(data) - {"schema_version"}:
+    for name in data:
         for index, table in enumerate(
             data[name] if name == "species" else [data[name]]
         ):
             known = defaults[name]
-            assert set(table) | unset.get((name, index), set()) == set(known) - legacy
+            assert set(table) | unset.get((name, index), set()) == set(known)
             if name in ("run", "fit"):
                 continue
             for key, value in table.items():
@@ -2104,7 +2098,7 @@ _RUN_TO_PROMOTED = {
 # audit silently by the same door.
 _NOT_A_GKX_RUNTIME_DECK = {
     "benchmarks/cases/reference_hsx_nonlinear_adiabatic_electrons.toml": (
-        "reference-code input deck, [Dimensions]/[Physics] schema, not a GKX runtime TOML"
+        "reference-code input deck, [Dimensions]/[Physics] tables, not a GKX runtime TOML"
     ),
     "benchmarks/capability_matrix.toml": (
         "capability registry ([metadata]/[capabilities] tables), not a runtime deck"
@@ -2564,7 +2558,7 @@ def test_run_to_audit_discovery_sees_a_deck_that_only_the_flags_reveal() -> None
 # ---- every shipped deck loads through the public API ----------------------
 #
 # The CLI never calls ``RuntimeConfig.validate``; the Python facade does. So a
-# deck could run fine under ``gkx run-runtime-nonlinear`` and raise under
+# deck could run fine under ``gkx run`` and raise under
 # ``gkx.load``, and five shipped decks did -- including
 # ``runtime_cyclone_nonlinear.toml``, which the README advertises as the
 # nonlinear example. They set ``nonlinear = true`` and left ``linear`` at its
@@ -2621,6 +2615,64 @@ def test_every_shipped_deck_loads_and_validates_through_the_public_api() -> None
         "invited to run. If it cannot be loaded as a case, either fix it or add "
         "it to _DECKS_NOT_LOADABLE_AS_CASES with the reason."
     )
+
+
+def _ky_request_problem(rows, target: float) -> str | None:
+    """Why a nonzero ``|k_y|`` request on these ``|k_y|`` rows (zonal row included)
+    does not name one row: beyond the last, or equidistant from two."""
+    import numpy as np
+
+    rows = np.unique(np.abs(np.asarray(rows, float)))
+    if target > rows.max() * (1 + 1e-6):
+        return f"k_y {target} is beyond the grid (last row {rows.max():.6g})"
+    first, second = np.sort(np.abs(rows - target))[:2]
+    return (
+        f"k_y {target} is equidistant from two rows"
+        if second - first <= 1e-6 * rows.max()
+        else None
+    )
+
+
+def test_ky_request_problems_include_the_zonal_row_and_the_grid_end() -> None:
+    import numpy as np
+
+    rows = np.arange(5) * 0.2
+    assert "equidistant" in _ky_request_problem(rows, 0.1)  # zonal row vs 0.2
+    assert "equidistant" in _ky_request_problem(rows, 0.3)
+    assert "beyond" in _ky_request_problem(rows, 0.9)
+    assert (
+        _ky_request_problem(rows, 0.4) is None
+        and _ky_request_problem(rows, 0.25) is None
+    )
+
+
+def test_no_shipped_deck_asks_for_a_ky_halfway_between_two_grid_rows() -> None:
+    """A tie in the nearest-row pick is broken by round-off, so the precision chose
+    the mode: example 02 (default k_y 0.3, rows 0.2 apart) ran k_y 0.4 in float64
+    and 0.2 in float32. ``select_ky_index`` ranks the magnitude error first, so the
+    zonal row takes part in the tie. A linear request beyond the grid is refused at
+    run time; a nonlinear one silently took the last dealiased row, so nonlinear
+    decks are held to the dealiased rows, ``(Ny - 1) // 3`` and below."""
+    import gkx
+    import numpy as np
+    from gkx.core_grid import build_spectral_grid
+
+    bad: list[str] = []
+    for relative in _shipped_decks():
+        if relative in _DECKS_NOT_LOADABLE_AS_CASES:
+            continue
+        case = gkx.load(RUN_TO_REPO_ROOT / relative)
+        target = (
+            0.3 if case.run.ky is None else abs(float(case.run.ky))
+        )  # runtime default
+        if target == 0.0:  # the zonal row, picked exactly
+            continue
+        rows = np.abs(np.asarray(build_spectral_grid(case.grid).ky, float))
+        if case.physics.nonlinear:
+            rows = rows[: (int(case.grid.Ny) - 1) // 3 + 1]
+        if rows.size > 1 and (why := _ky_request_problem(rows, target)):
+            bad.append(f"{relative}: {why}")
+    assert not bad, "set [run] ky to a grid row:\n" + "\n".join(bad)
 
 
 # Loading a deck is not the same as being able to prepare one. ``gkx.prepare``

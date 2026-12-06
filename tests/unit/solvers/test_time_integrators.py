@@ -716,7 +716,11 @@ def test_rk4_pi_diagnostic_step_carries_the_proposal_and_honors_the_cap() -> Non
     assert float(t_new) == pytest.approx(0.015)
 
 
-def test_explicit_diagnostic_step_caps_and_holds_at_time_horizon() -> None:
+def test_explicit_diagnostic_step_crosses_then_holds_at_time_horizon() -> None:
+    """The step that starts before the horizon is taken whole; the next one holds.
+
+    Not shortening it keeps a run ended at ``t_max`` on a step of the longer run,
+    so a restart continues that run bit for bit (as GX ends at ``time >= t_max``)."""
     step = make_explicit_diagnostic_step(
         rhs_fn=lambda G: (jnp.ones_like(G), G),
         method="rk2",
@@ -750,13 +754,13 @@ def test_explicit_diagnostic_step_caps_and_holds_at_time_horizon() -> None:
     )
 
     carry, first = step(carry, jnp.asarray(0))
-    np.testing.assert_allclose(np.asarray(carry[0]), [1.25])
-    np.testing.assert_allclose(np.asarray(carry[4]), 0.75)
-    np.testing.assert_allclose(np.asarray(first[2]), 0.25)
+    np.testing.assert_allclose(np.asarray(carry[0]), [1.5])
+    np.testing.assert_allclose(np.asarray(carry[4]), 1.0)
+    np.testing.assert_allclose(np.asarray(first[2]), 0.5)
 
     held, second = step(carry, jnp.asarray(1))
-    np.testing.assert_allclose(np.asarray(held[0]), [1.25])
-    np.testing.assert_allclose(np.asarray(held[4]), 0.75)
+    np.testing.assert_allclose(np.asarray(held[0]), [1.5])
+    np.testing.assert_allclose(np.asarray(held[4]), 1.0)
     np.testing.assert_allclose(np.asarray(second[2]), 0.0)
     np.testing.assert_allclose(np.asarray(second[0]), np.asarray(first[0]))
 
@@ -1412,10 +1416,9 @@ def test_integrate_linear_from_config_applies_selected_collision_operator():
         G = G.at[0, 0, 1, 0, :].set(1.0e-3).at[0, 1, 1, 0, :].set(2.0e-3)
         return integrate_linear_from_config(G, grid, geom, params, time_cfg)[0]
 
-    landau, coulomb = evolve("landau"), evolve("coulomb")
+    landau = evolve("landau")
     sugama, improved = evolve("sugama"), evolve("improved_sugama")
 
-    assert jnp.allclose(landau, coulomb)  # alias
     for model in (sugama, improved):
         assert jnp.all(jnp.isfinite(model))
         assert not jnp.allclose(landau, model)

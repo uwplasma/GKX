@@ -1,5 +1,3 @@
-schema_version = 1
-
 # Cyclone base case ITG: s-alpha geometry, one kinetic ion species, adiabatic
 # electrons. The cheapest resolution at which gamma and omega are within 2% of
 # the GX reference (src/gkx/data/cyclone_reference_adiabatic.csv) and of the next

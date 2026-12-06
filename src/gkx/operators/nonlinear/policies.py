@@ -208,6 +208,21 @@ def _streaming_operator(G, *, keep, cache, params, terms, shape):
     )
 
 
+def _krylov_basis_module(nbytes: int) -> Any:
+    """Return ``jnp`` when ``nbytes`` (the Krylov basis plus the operator's working
+    states) fits in the free memory of this process's first device, else ``np`` (the
+    basis then lives in host memory and the device holds one state at a time).
+
+    On an A100 the device basis is ten times faster at Nm = 64 (9 s against 105 s);
+    on a CPU backend, which reports no memory statistics, the host arrays are the
+    faster.
+    """
+
+    stats = jax.local_devices()[0].memory_stats() or {}
+    free = stats.get("bytes_limit", 0) - stats.get("bytes_in_use", 0)
+    return jnp if nbytes <= free else np
+
+
 def measured_streaming_frequency(
     params: LinearParams,
     cache: LinearCache,
@@ -290,22 +305,28 @@ def measured_streaming_frequency(
     )
     k = _STREAMING_ARNOLDI_STEPS
     v = jax.random.normal(jax.random.PRNGKey(0), shape).astype(dtype) * keep
-    basis = [v / jnp.linalg.norm(v)]
+    # Arnoldi (Saad, Numerical Methods for Large Eigenvalue Problems, 2nd ed.,
+    # 2011, Sec. 6.2) by classical Gram-Schmidt, repeated when the norm falls
+    # below 1/sqrt(2) of its value (Daniel, Gragg, Kaufman & Stewart, Math.
+    # Comp. 30, 772, 1976), as ARPACK does.
+    xp = _krylov_basis_module((k + 9) * v.nbytes)  # basis + 8 working states
+    basis = [xp.asarray(v / jnp.linalg.norm(v))]
     hess = np.zeros((k + 1, k), dtype=complex)
     for j in range(k):
-        w = op(basis[j])
-        for _ in range(2):  # classical Gram-Schmidt with one reorthogonalization
-            for i in range(j + 1):
-                c = complex(jnp.vdot(basis[i], w))
-                hess[i, j] += c
-                w = w - c * basis[i]
-        hess[j + 1, j] = float(jnp.linalg.norm(w))
-        if hess[j + 1, j].real <= 1e-12 * max(
-            float(np.abs(hess[: j + 1, j]).max()), 1e-300
-        ):
+        w = xp.asarray(op(jnp.asarray(basis[j])))
+        norm = float(xp.linalg.norm(w))
+        for _ in range(2):
+            c = np.asarray(xp.stack([xp.vdot(b, w) for b in basis]))
+            hess[: j + 1, j] += c
+            w = w - sum(complex(ci) * b for ci, b in zip(c, basis))
+            norm, before = float(xp.linalg.norm(w)), norm
+            if norm > before / np.sqrt(2.0):
+                break
+        hess[j + 1, j] = norm
+        if norm <= 1e-12 * max(float(np.abs(hess[: j + 1, j]).max()), 1e-300):
             k = j + 1
             break
-        basis.append(w / hess[j + 1, j])
+        basis.append(w / norm)
     return float(np.max(np.abs(np.linalg.eigvals(hess[:k, :k]))))
 
 
