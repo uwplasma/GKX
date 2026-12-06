@@ -1406,7 +1406,7 @@ def _selected_linked_case(nx: int = 8, nl: int = 2, nm: int = 4):
     params = LinearParams(damp_ends_rate=0.1)
     cache = build_linear_cache(grid, geom, params, Nl=nl, Nm=nm)
     shape = (nl, nm, grid.ky.size, grid.kx.size, grid.z.size)
-    index = jnp.arange(int(np.prod(shape)), dtype=jnp.float64)
+    index = jnp.arange(int(np.prod(shape)), dtype=float)
     # Golden-angle start, nonzero on every row like gkx.objectives.core's.
     seed = jnp.reshape(jnp.exp(1j * (index + 1.0) * 0.6180339887498948), shape)
     return cache, params, seed, LinearTerms()
@@ -1545,6 +1545,25 @@ def test_banded_shift_invert_finds_the_dense_chain_eigenvalue(nm, use_shift) -> 
     assert abs(complex(value) - target) <= 1.0e-8 * abs(target)
     assert _off_chain_weight(vector, _chain_modes(cache)) == 0.0
     assert any("truncation" in m for m in messages) == (not use_shift)
+
+
+def test_banded_refinement_requests_no_dtype_jax_has_disabled() -> None:
+    """With x64 off the refinement runs in complex64 instead of asking for float64."""
+
+    import warnings
+
+    with jax.enable_x64(False), warnings.catch_warnings():
+        warnings.filterwarnings("error", message="Explicitly requested dtype")
+        cache, params, seed, terms = _selected_linked_case()
+        values, _vectors, _shift = ap.banded_ritz_pairs(
+            seed,
+            cache,
+            params,
+            linear_terms_to_term_config(terms),
+            None,
+            None,
+        )
+    assert np.all(np.isfinite(np.asarray(values)))
 
 
 def test_banded_shift_invert_refuses_what_it_cannot_certify(monkeypatch) -> None:

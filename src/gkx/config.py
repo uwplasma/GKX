@@ -58,6 +58,8 @@ NONLINEAR_METHODS = frozenset(
     "lawson-rk3 lawson-rk4 lawson-rk4-pi".split()
 )
 _METHODS = (tuple(sorted(LINEAR_METHODS | NONLINEAR_METHODS)), None)
+#: Linear solvers of [run]/[scan] solver, --solver and gkx.solve; "explicit" runs the time path.
+LINEAR_SOLVERS = ("auto", "krylov", "explicit_time", "time", "explicit")
 _LAGUERRE = _one_of("grid spectral fast spectral_fast spectral-fast")
 
 #: Every enumerated deck option -> (accepted values, separator). The loader
@@ -114,10 +116,7 @@ DECK_CHOICES: dict[tuple[str, str], tuple[tuple[str, ...], str | None]] = {
         "linear_electrostatic_slices",
         "_",
     ),
-    **{
-        (s, "solver"): _one_of("auto krylov explicit_time time explicit", "_")
-        for s in ("run", "scan")
-    },
+    **{(s, "solver"): (LINEAR_SOLVERS, "_") for s in ("run", "scan")},
     **{(s, "fit_signal"): _one_of("auto phi density") for s in ("run", "scan", "fit")},
     ("fit", "mode_method"): _one_of("z_index max project svd"),
     ("fit", "window_method"): _one_of("stationary loglinear fixed"),

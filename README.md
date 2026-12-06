@@ -35,8 +35,8 @@ those need one more package each ([Geometry](#geometry)).
 
 ```bash
 gkx                                           # linear Cyclone ITG: prints gamma and omega
-gkx examples/01_linear_tokamak/case.toml      # any TOML deck
-gkx examples/03_nonlinear_tokamak/case.toml   # a short nonlinear run, to t = 10
+git clone https://github.com/uwplasma/GKX && cd GKX    # the example decks
+gkx examples/03_nonlinear_tokamak/case.toml --out tools_out/cyclone.out.nc  # nonlinear, to t = 10
 ```
 
 ```python
@@ -48,8 +48,8 @@ print(result.gamma, result.omega)
 ```
 
 A nonlinear run stops when heat flux, field energy and free energy are
-stationary, or reports that it did not, and writes figures, a restartable NetCDF
-bundle and the resolved deck. [Inputs](docs/inputs.rst) lists every deck key;
+stationary, or reports that it did not; with `--out` it writes figures, a restartable
+NetCDF bundle and the resolved deck. [Inputs](docs/inputs.rst) lists every deck key;
 [guidance](docs/guidance.rst) the defaults and the settings for kinetic electrons
 and electromagnetic runs. `gkx doctor case.toml` reports the machine, the
 packages and the devices for a support request

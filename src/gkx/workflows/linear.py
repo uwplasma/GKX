@@ -15,7 +15,7 @@ from gkx.diagnostics.modes import (
     ModeSelection,
 )
 from gkx.case_paths import resolution_shortfalls, warn_resolution_shortfalls
-from gkx.config import RuntimeConfig
+from gkx.config import LINEAR_SOLVERS, RuntimeConfig
 from gkx.operators.linear.cache_builder import mask_off_chain_rows
 from gkx.core_grid import build_spectral_grid, select_ky_grid
 from gkx.diagnostics.modes import select_ky_index
@@ -53,8 +53,8 @@ _StatusCallback = Callable[[str], None] | None
 
 def _normalize_linear_solver_name(solver: str) -> str:
     solver_key = solver.strip().lower().replace("-", "_")
-    if solver_key == "explicit_time":
-        return "explicit_time"
+    if solver_key not in LINEAR_SOLVERS:  # a typo must not run another solver
+        raise ValueError(f"solver must be one of {LINEAR_SOLVERS}, got {solver!r}")
     return solver_key
 
 

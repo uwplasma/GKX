@@ -755,9 +755,11 @@ def _banded_ritz_pairs(
             return jnp.append(x.reshape(-1), 0)[positions].astype(v0.dtype)
 
         residual = lambda x: apply(x) - sigma * x  # noqa: E731
-        return iterative_refinement(residual, b, bare, iterations=_REFINE)[0].astype(
-            v0.dtype
-        )
+        # Widest float JAX has enabled; solvax's float64 default warns when x64 is off.
+        wide = jnp.result_type(float)
+        return iterative_refinement(
+            residual, b, bare, iterations=_REFINE, residual_dtype=wide
+        )[0].astype(v0.dtype)
 
     # A seeded random start: the seed state can be orthogonal to the fastest mode.
     start = np.asarray(probe)

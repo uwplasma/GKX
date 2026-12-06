@@ -449,7 +449,7 @@ Executable usage
 
 ``examples/01_linear_tokamak/case_full.toml`` solves the eigenpair with the
 Krylov eigensolver at ``Nl = 16``, ``Nm = 48``; see :doc:`quickstart` for a
-fifteen-second demo. ``gkx CASE.toml`` dispatches to ``gkx run --config
+half-minute demo. ``gkx CASE.toml`` dispatches to ``gkx run --config
 CASE.toml``, which picks the linear or nonlinear command from ``[physics]``.
 
 For a nonlinear ``gkx run`` with ``fixed_dt = false``, omit ``--steps`` unless
