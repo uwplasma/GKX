@@ -43,9 +43,28 @@ Request the nonlinear mesh explicitly:
    num_devices = 2
    strict_identity = true
 
-Alternatively, ``[parallel] auto = true`` selects the species--Hermite mesh
-from visible devices. The default ``auto`` is false. Conflicting explicit
-strategy or axis settings raise a configuration error.
+When ``auto`` is unset, a nonlinear run in one process with several GPUs
+takes the largest species--Hermite mesh that keeps 64 or more of the
+``Ns * Nl * Nm`` velocity moments on every GPU, if its stepper and terms
+have the named route below; otherwise it stays
+on one device. The run log says which, in a line that starts with
+``parallel auto:``. On four A100s (Cyclone 192 x 64 x 24, 2048 steps) the rule
+takes 2 GPUs at ``(Nl, Nm) = (4, 32)`` (21.4 against 24.3 ms per step), 4 GPUs at
+``(8, 32)`` (27.7 against 61.3) and ``(8, 64)`` (47.6 against 120.4), and 2 GPUs
+on collisionless HSX at ``(8, 16)`` (44.0 against 50.1), and keeps one GPU at
+``(4, 16)``. ``auto = true`` takes the largest compatible mesh whatever the
+moment count; conflicting explicit strategy or axis settings then raise a
+configuration error.
+
+.. csv-table:: Defaults and how to change them
+   :header: "What", "Default", "Change it with"
+   :widths: 22, 40, 38
+
+   "Nonlinear run, one process, several GPUs","Species--Hermite mesh at 64 or more Ns*Nl*Nm moments per GPU, else one GPU","``[parallel] auto = false`` or ``true``; ``gkx case.toml --set parallel.auto=false``; ``GKX_PARALLEL_AUTO=0`` or ``1``"
+   "Linear ``k_y`` scan","One device, ``k_y`` after ``k_y``","``[parallel] strategy = ""batch""``; ``gkx scan --workers N``"
+   "Compilation cache","On, in ``$XDG_CACHE_HOME/gkx/jax``","``GKX_JAX_CACHE=0``; ``GKX_JAX_CACHE_DIR``"
+
+The deck key wins over the environment variable.
 
 ``gkx doctor case.toml`` prints the machine, the packages, the devices, the
 relevant environment, the deck's ``[parallel]`` settings and a seconds-long
