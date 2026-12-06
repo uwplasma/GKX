@@ -479,7 +479,8 @@ recursive = true
 # 66279 -> 66304: the k_y gate's helper is tested on the zonal-row tie and the grid end; nonlinear decks held to their dealiased rows.
 # 66797 -> 66443: tests of those removals; deck-choices, route-method, fit-table and shipped-deck round-trip gates added.
 # 66443 -> 66506: objective omega sign; scan fit quality; zero signal raises (after merging main).
-baseline = 66506
+# 66506 -> 66522: a batch scan fits each k_y as the serial scan does.
+baseline = 66522
 target = 35000
 
 [[line_budget_policy.counts]]

@@ -585,6 +585,22 @@ def test_a_scan_keeps_each_points_fit_quality_and_refuses_a_zero_signal() -> Non
         run_runtime_linear(dead, ky_target=ky_vals[0], fit_signal="phi", **kw)
 
 
+def test_a_batch_scan_fits_each_ky_as_the_serial_scan_does() -> None:
+    """The combined-k_y scan fits every point with the single-run fit: same window,
+    signal choice, beat check and fit quality. At k_y 0.1 of example 01 (Nl 4,
+    Nm 16, 1500 steps) the trace is a beat of damped modes: the serial scan reports
+    the late-half rate -0.0182, the batch scan reported the rising window, 0.0119."""
+
+    cfg, _ = load_runtime_from_toml(REPO_ROOT / "examples/01_linear_tokamak/case.toml")
+    kw = dict(ky_values=[0.1, 0.3], Nl=4, Nm=16, steps=1500, solver="time")
+    serial = run_runtime_scan(cfg, **kw)
+    batch = run_runtime_scan(cfg, batch_ky=True, **kw)
+    np.testing.assert_allclose(batch.gamma, serial.gamma, rtol=1e-6, atol=1e-9)
+    np.testing.assert_allclose(batch.omega, serial.omega, rtol=1e-6, atol=1e-9)
+    assert batch.fit_settled == serial.fit_settled
+    np.testing.assert_allclose(batch.fit_r2, serial.fit_r2, rtol=1e-6)
+
+
 def test_runtime_linear_time_solver_can_return_state() -> None:
     cfg = _ion_cfg("none")
     res = run_runtime_linear(
