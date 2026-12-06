@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import dataclasses
 import difflib
-import hashlib
 from dataclasses import is_dataclass, replace
 from typing import Any, Callable, Sequence, cast
 import os
@@ -15,8 +14,13 @@ try:  # Python 3.11+
 except ModuleNotFoundError:  # Python 3.10
     import tomli as tomllib  # type: ignore[import-not-found,no-redef]
 from gkx.config import (
+    DECK_CHOICES,
+    LINEAR_METHODS,
+    NONLINEAR_METHODS,
+    FIT_KEYS,
+    RETIRED_METHODS,
+    method_error,
     Case,
-    EndDampingReference,
     RuntimeCollisionConfig,
     RuntimeConfig,
     RuntimeExpertConfig,
@@ -29,14 +33,6 @@ from gkx.config import (
     RuntimeSpeciesConfig,
     RuntimeTermsConfig,
 )
-
-RUNTIME_TOML_SCHEMA_VERSION = 1
-EXECUTABLE_TOML_SHORTHAND_COMMANDS = {
-    "run",
-    "run-runtime-linear",
-    "scan-runtime-linear",
-    "run-runtime-nonlinear",
-}
 
 
 # Leading bytes of the binary formats a user is most likely to hand the CLI by
@@ -118,8 +114,7 @@ def load_toml(path: str | Path) -> dict:
             raise ValueError(
                 f"{path} is {binary}, not a TOML input file. If this is a VMEC "
                 "equilibrium, it was not recognised as one: check that it "
-                "carries the wout variables (rmnc, zmns, xm, xn), or pass it "
-                "with --vmec to say so explicitly."
+                "carries the wout variables (rmnc, zmns, xm, xn)."
             ) from exc
         raise ValueError(
             f"{path} is not valid UTF-8, so it cannot be a TOML input file."
@@ -128,93 +123,95 @@ def load_toml(path: str | Path) -> dict:
         raise ValueError(f"{path} is not valid TOML: {exc}") from exc
 
 
-def _validate_runtime_schema_version(data: dict[str, Any]) -> None:
-    raw = data.get("schema_version", 0)
-    if isinstance(raw, bool) or not isinstance(raw, int):
-        raise ValueError("schema_version must be the integer 1")
-    if raw not in (0, RUNTIME_TOML_SCHEMA_VERSION):
+def _drop_format_marker(data: dict[str, Any]) -> None:
+    """Accept the ``schema_version = 1`` line older decks carry; refuse others."""
+
+    marker = data.pop("schema_version", 1)
+    if isinstance(marker, bool) or marker != 1:
         raise ValueError(
-            f"unsupported GKX TOML schema_version {raw}; upgrade GKX or migrate "
-            "the deck using the input-schema documentation"
+            "this deck was written for a different GKX version: delete its "
+            "schema_version line and check the keys against docs/inputs.rst"
         )
 
 
-# Time keys that selected the removed Diffrax integrator family, mapped to the
-# native replacement a deck should use instead. The dataclass merge silently
-# drops keys it does not recognise, so a deck that still selects Diffrax would
-# otherwise run on a different integrator without saying so.
-_REMOVED_TIME_KEYS: dict[str, str] = {
-    "use_diffrax": (
-        "the native explicit integrator is the only time-integration owner; "
-        'delete the key and select the scheme with method = "rk2"/"rk3"/"rk4"'
-    ),
-    "diffrax_solver": (
-        'select the native tableau with method = "rk2", "rk3", "rk4", or "sspx3"'
-    ),
-    "diffrax_adaptive": (
-        "the native linear owner is fixed-step; set dt from the reported CFL "
-        "bound, and use the nonlinear adaptive policy through fixed_dt = false"
-    ),
-    "diffrax_rtol": "the native fixed-step owner is controlled by dt, not a tolerance",
-    "diffrax_atol": "the native fixed-step owner is controlled by dt, not a tolerance",
-    "diffrax_max_steps": "the native owner runs t_max / dt steps with no step ceiling",
+# Removed deck keys and what replaces each. The unknown-key check would refuse
+# them too; this table only names the replacement in the error.
+_DIFFRAX = 'the Diffrax integrators are gone: method = "rk2", "rk3", "rk4" or "sspx3"'
+_UNREAD = "no code read it: delete it"
+_REMOVED_KEYS: dict[tuple[str, str], str] = {
+    **{("time", key): _DIFFRAX for key in ("use_diffrax", "diffrax_solver")},
+    ("time", "diffrax_adaptive"): "fixed_dt = false (nonlinear adaptive step)",
+    **{("time", key): "dt" for key in ("diffrax_rtol", "diffrax_atol")},
+    ("time", "diffrax_max_steps"): "t_max / dt",
+    ("physics", "tau_fac"): "[physics] tau_e",
+    ("collisions", "damp_ends_amp"): "[time] damp_ends_rate, a rate",
+    ("collisions", "damp_ends_scale_by_dt"): "[time] damp_ends_rate, a rate",
+    ("damping_reference", "*"): "[time] damp_ends_rate",
+    **{
+        key: _UNREAD
+        for key in (
+            ("geometry", "geometry_helper_python"),
+            ("geometry", "geometry_helper_repo"),
+            ("physics", "z_ion"),
+            ("expert", "dealias_kz"),
+            ("time", "save_state"),
+            ("parallel", "profile"),
+            ("quasilinear", "species"),
+            ("quasilinear", "delta_ky"),
+            ("quasilinear", "write_spectrum"),
+        )
+    },
 }
 
 
-def _validate_removed_time_keys(data: dict[str, Any]) -> None:
-    """Reject decks that still select the removed Diffrax integrator family."""
+def _refuse_removed_keys(data: dict[str, Any]) -> None:
+    """Raise on removed deck keys, naming what replaces each."""
 
-    time_section = data.get("time")
-    if not isinstance(time_section, dict):
-        return
-    present = [key for key in _REMOVED_TIME_KEYS if key in time_section]
-    if not present:
-        return
-    details = "; ".join(f"{key}: {_REMOVED_TIME_KEYS[key]}" for key in present)
-    raise ValueError(
-        "[time] "
-        + ", ".join(repr(key) for key in present)
-        + " selected the Diffrax integrator, which GKX no longer ships. "
-        + details
-        + "."
-    )
-
-
-# Deck keys no code read, with the value older resolved decks wrote for each.
-_REMOVED_KEYS: dict[str, dict[str, Any]] = {
-    "geometry": {"geometry_helper_python": None, "geometry_helper_repo": None},
-    "physics": {"tau_fac": None, "z_ion": 1.0},
-    "expert": {"dealias_kz": False},
-    "time": {"save_state": False},
-    "parallel": {"profile": False},
-    "quasilinear": {"species": "all", "delta_ky": "auto", "write_spectrum": True},
-}
-
-
-def _drop_removed_keys(data: dict[str, Any]) -> None:
-    """Drop removed keys at their old value (older resolved decks write them); refuse others."""
-
-    gone = []
-    for section, keys in _REMOVED_KEYS.items():
-        table = data.get(section) or {}
-        gone += [
-            f"[{section}] {key}"
-            for key, old in keys.items()
-            if key in table and table.pop(key) != old
-        ]
+    gone = [
+        f"[{section}]{'' if key == '*' else ' ' + key} ({why})"
+        for (section, key), why in _REMOVED_KEYS.items()
+        if isinstance(data.get(section), dict) and (key == "*" or key in data[section])
+    ]
     if gone:
-        raise ValueError(
-            "removed deck key(s) that no code read: "
-            + ", ".join(gone)
-            + "; delete them (the temperature ratio is [physics] tau_e)"
-        )
+        raise ValueError("removed deck key(s): " + "; ".join(gone))
 
 
-def toml_shorthand_command(data: dict[str, Any]) -> str:
-    """Return the executable command used for direct TOML path shorthand."""
+def _normalize_choices(data: dict[str, Any]) -> None:
+    """Normalize every enumerated deck option in place and refuse unknown values."""
 
-    _ = data
-    return "run"
+    for (section, key), (choices, sep) in DECK_CHOICES.items():
+        table = data.get(section)
+        if not isinstance(table, dict) or table.get(key) is None:
+            continue
+        raw = table[key]
+        values = []
+        for item in raw if isinstance(raw, list) else [raw]:
+            value = str(item).strip().lower()
+            if sep is not None:
+                value = value.replace("_" if sep == "-" else "-", sep)
+            if value not in choices:
+                if key == "method" and value in RETIRED_METHODS:
+                    raise method_error(value, choices)
+                raise ValueError(
+                    f"[{section}] {key} = {item!r} is not one of: "
+                    + ", ".join(repr(c) for c in choices)
+                )
+            values.append(value)
+        table[key] = values if isinstance(raw, list) else values[0]
+    nonlinear = bool((data.get("physics") or {}).get("nonlinear", False))
+    route = NONLINEAR_METHODS if nonlinear else LINEAR_METHODS
+    for section in ("time", "run"):
+        method = (data.get(section) or {}).get("method")
+        if (
+            method is not None
+            and method not in route
+            and (section, method) != ("run", "auto")
+        ):
+            kind = "nonlinear" if nonlinear else "linear"
+            raise ValueError(
+                f"[{section}] method = {method!r} does not run on a {kind} deck; "
+                f"use one of: {', '.join(sorted(route))}"
+            )
 
 
 def resolve_runtime_path(value: str | None, *, base_dir: Path) -> str | None:
@@ -236,7 +233,6 @@ def resolve_runtime_path(value: str | None, *, base_dir: Path) -> str | None:
 # (``[collision]``) that would otherwise be dropped without a word.
 RUNTIME_TOML_SECTIONS = frozenset(
     {
-        "schema_version",
         "species",
         "grid",
         "time",
@@ -250,7 +246,6 @@ RUNTIME_TOML_SECTIONS = frozenset(
         "output",
         "quasilinear",
         "parallel",
-        "damping_reference",
         "run",
         "scan",
         "fit",
@@ -341,7 +336,7 @@ def _merge_dataclass(base: Any, overrides: dict | None, section: str = "[deck]")
 
 
 def _normalize_geometry_overrides(overrides: dict | None) -> dict | None:
-    """Return geometry overrides using the canonical runtime schema."""
+    """Return the deck's geometry overrides."""
 
     if not isinstance(overrides, dict):
         return overrides
@@ -466,7 +461,6 @@ def _apply_runtime_section_overrides(
         ("output", RuntimeOutputConfig),
         ("quasilinear", RuntimeQuasilinearConfig),
         ("parallel", RuntimeParallelConfig),
-        ("damping_reference", EndDampingReference),
     )
     for key, constructor in section_constructors:
         cfg = _replace_runtime_section(cfg, data, key, constructor)
@@ -542,10 +536,10 @@ def load_runtime_from_toml(path: str | Path) -> tuple[RuntimeConfig, dict]:
 
     path = Path(path)
     data = load_toml(path)
-    _validate_runtime_schema_version(data)
-    _validate_removed_time_keys(data)
-    _drop_removed_keys(data)
+    _drop_format_marker(data)
+    _refuse_removed_keys(data)
     reject_unknown_keys(str(path), data, RUNTIME_TOML_SECTIONS)
+    _normalize_choices(data)
     for name, allowed in (("run", RUNTIME_RUN_KEYS), ("scan", RUNTIME_SCAN_KEYS)):
         if isinstance(data.get(name), dict):
             reject_unknown_keys(f"[{name}]", data[name], allowed)
@@ -557,6 +551,9 @@ def load_runtime_from_toml(path: str | Path) -> tuple[RuntimeConfig, dict]:
     run = _runtime_run_from_toml(data.get("run"))
     if run is not None:
         cfg = replace(cfg, run=run)
+    if isinstance(data.get("fit"), dict):
+        reject_unknown_keys("[fit]", data["fit"], FIT_KEYS)
+        cfg = replace(cfg, fit=tuple(sorted(data["fit"].items())))
     return _resolve_runtime_config_paths(cfg, base_dir=base_dir), data
 
 
@@ -579,41 +576,3 @@ def _runtime_run_from_toml(section: Any) -> RuntimeRunConfig | None:
 def load(path: str | Path) -> Case:
     """Load a resolved immutable GKX case from TOML."""
     return load_runtime_from_toml(path)[0]
-
-
-def migrate_end_damping_reference(
-    path: str | Path, *, route: str, dt_step: float = 0.0
-) -> RuntimeConfig:
-    """Explicitly convert a legacy deck; write the returned case with to_toml().
-
-    dt_step is the actual fixed linear reference step, not an inferred input
-    default. timestep_free identifies RHS calls without a solver timestep.
-    """
-    path = Path(path).resolve()
-    source = path.read_bytes()
-    cfg, _ = load_runtime_from_toml(path)
-    if source != path.read_bytes():
-        raise ValueError("source deck changed during migration")
-    if cfg.time.damp_ends_rate is not None or cfg.damping_reference is not None:
-        raise ValueError("source already has an explicit damping rate or reference")
-    if cfg.run.dt is not None and cfg.run.dt != cfg.time.dt:
-        raise ValueError("resolve conflicting run.dt and time.dt before migration")
-    if route == "fixed_linear" and not cfg.time.fixed_dt:
-        raise ValueError("adaptive linear damping has no equivalent constant rate")
-    if route == "timestep_free" and dt_step != 0.0:
-        raise ValueError("timestep_free conversion must not specify dt_step")
-    reference = EndDampingReference(
-        str(path),
-        hashlib.sha256(source).hexdigest(),
-        route,
-        0.1 if cfg.collisions.damp_ends_amp is None else cfg.collisions.damp_ends_amp,
-        cfg.time.dt,
-        dt_step,
-        cfg.collisions.damp_ends_scale_by_dt,
-    )
-    return replace(
-        cfg,
-        damping_reference=reference,
-        time=replace(cfg.time, damp_ends_rate=reference.rate),
-        collisions=replace(cfg.collisions, damp_ends_scale_by_dt=False),
-    )

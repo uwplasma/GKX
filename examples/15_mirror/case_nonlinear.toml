@@ -1,5 +1,3 @@
-schema_version = 1
-
 # Nonlinear ion-temperature-gradient turbulence in the mirror cell of case.toml:
 # mirror ratio 4, a/L_T = 6, kinetic ions, adiabatic electrons, periodic in z.
 # The interchange and the higher-k_y branch (gamma up to 0.33 near k_y rho_i = 1.4)

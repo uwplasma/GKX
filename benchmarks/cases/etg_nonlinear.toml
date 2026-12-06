@@ -1,5 +1,3 @@
-schema_version = 1
-
 # Full-GK nonlinear ETG pilot lane.
 # This is the shipped full-GK ETG nonlinear pilot contract.
 # The audited startup path is Gaussian, not single-mode.
