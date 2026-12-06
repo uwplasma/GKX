@@ -564,11 +564,32 @@ def test_runtime_scan_batch_matches_serial() -> None:
     assert np.allclose(serial.omega, batched.omega, rtol=5.0e-2, atol=1.0e-8)
 
 
+def test_a_scan_keeps_each_points_fit_quality_and_refuses_a_zero_signal() -> None:
+    """A time-solver scan reports each k_y's fit R^2 and settled flag, as a single
+    run does; a run whose mode signal is identically zero raises instead of
+    reporting gamma = omega = 0."""
+
+    cfg = _ion_cfg("none")
+    ky_vals = [float(k) for k in build_spectral_grid(cfg.grid).ky[1:3]]
+    kw = dict(Nl=4, Nm=6, solver="time", method="rk2", dt=0.005, steps=20)
+    scan = run_runtime_scan(cfg, ky_values=ky_vals, fit_signal="phi", **kw)
+    single = [
+        run_runtime_linear(cfg, ky_target=k, fit_signal="phi", **kw) for k in ky_vals
+    ]
+    np.testing.assert_array_equal(scan.fit_r2, [r.fit_r2 for r in single])
+    assert scan.fit_settled == tuple(r.fit_settled for r in single)
+    unsettled = [k for k, r in zip(ky_vals, single) if r.fit_settled is False]
+    assert scan.summary()["unsettled_ky"] == unsettled
+    dead = replace(cfg, init=replace(cfg.init, init_amp=0.0))
+    with pytest.raises(RuntimeError, match="identically zero"):
+        run_runtime_linear(dead, ky_target=ky_vals[0], fit_signal="phi", **kw)
+
+
 def test_runtime_linear_time_solver_can_return_state() -> None:
     cfg = _ion_cfg("none")
     res = run_runtime_linear(
         cfg,
-        ky_target=0.1,
+        ky_target=1.0,  # the first finite row (spacing 1); 0.1 picks k_y = 0, phi = 0
         Nl=3,
         Nm=4,
         solver="time",
@@ -587,7 +608,7 @@ def test_runtime_linear_records_fit_window_metadata() -> None:
     cfg = _ion_cfg("none")
     res = run_runtime_linear(
         cfg,
-        ky_target=0.1,
+        ky_target=1.0,
         Nl=3,
         Nm=4,
         solver="time",
@@ -1752,7 +1773,7 @@ def _adiabatic_ion_cfg(**overrides) -> RuntimeConfig:
     ("solver", "time_overrides"),
     [
         ("krylov", {}),
-        ("explicit_time", {"dt": 0.02, "t_max": 0.08, "sample_stride": 1}),
+        ("explicit_time", {"dt": 0.008, "t_max": 0.08, "sample_stride": 1}),
     ],
 )
 def test_runtime_linear_accepts_root_level_gx_eik_geometry(
@@ -1767,10 +1788,9 @@ def test_runtime_linear_accepts_root_level_gx_eik_geometry(
             cfg.geometry, model="imported-netcdf", geometry_file=str(path)
         ),
     )
-    # The eigensolver needs a finite row (ky = 1): ky = 0.2 selects the all-neutral
-    # (0, 0) mode; the time run keeps it, inside its CFL step.
-    ky = 1.0 if solver == "krylov" else 0.2
-    out = run_runtime_linear(cfg_nc, ky_target=ky, Nl=4, Nm=6, solver=solver)
+    # A finite row (ky = 1): ky = 0.2 selects the all-neutral (0, 0) mode, whose
+    # phi is zero and has no growth rate.
+    out = run_runtime_linear(cfg_nc, ky_target=1.0, Nl=4, Nm=6, solver=solver)
 
     assert np.isfinite(out.gamma)
     assert np.isfinite(out.omega)
@@ -2404,15 +2424,15 @@ def test_scan_level_strategy_solves_every_ky_point_exactly_like_serial(
         species=(RuntimeSpeciesConfig(name="ion", tprim=3.0, fprim=1.0),),
         normalization=RuntimeNormalizationConfig(contract="cyclone"),
     )
-    ky_values = [0.2, 0.4]
+    ky_values = [1.0, 2.0]  # rows 1 apart: 0.2 and 0.4 both picked k_y = 0
     shared = dict(
         Nl=2,
         Nm=4,
         solver="time",
         method="rk4",
-        dt=0.05,
-        steps=200,
-        sample_stride=2,
+        dt=0.025,  # under the CFL step 0.029 at k_y = 2
+        steps=400,
+        sample_stride=4,
         fit_signal="phi",
     )
 
@@ -2447,15 +2467,15 @@ def test_combined_ky_on_its_fall_through_axis_still_reaches_the_worker() -> None
         species=(RuntimeSpeciesConfig(name="ion", tprim=3.0, fprim=1.0),),
         normalization=RuntimeNormalizationConfig(contract="cyclone"),
     )
-    ky_values = [0.2, 0.4]
+    ky_values = [1.0, 2.0]  # rows 1 apart: 0.2 and 0.4 both picked k_y = 0
     shared = dict(
         Nl=2,
         Nm=4,
         solver="time",
         method="rk4",
-        dt=0.05,
-        steps=200,
-        sample_stride=2,
+        dt=0.025,  # under the CFL step 0.029 at k_y = 2
+        steps=400,
+        sample_stride=4,
         fit_signal="phi",
     )
     dispatched = run_runtime_scan(
