@@ -101,7 +101,6 @@ summary = {
     "omega": np.asarray(scan.omega).tolist(),
 }
 (OUTPUT / "summary.json").write_text(json.dumps(summary, indent=2) + "\n")
-gkx.set_plot_style()
 fig, (ax_b, ax_g) = plt.subplots(1, 2, figsize=(8.6, 3.2))
 z = np.asarray(line.theta)
 ax_b.plot(z, bmag / bmag.min(), "k", label=r"$|B|/B_{min}$")

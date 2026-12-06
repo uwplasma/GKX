@@ -2,7 +2,7 @@
 
 This tree protects the promoted GKX product: solver physics, numerical
 methods, differentiability, executable workflows, release gates, and documented
-artifact schemas. It is not an archive of every historical branch or one-off
+artifact layouts. It is not an archive of every historical branch or one-off
 tool wrapper.
 
 The refactor target is fewer than 100 Python test files while preserving at
@@ -51,7 +51,7 @@ When reducing test count, keep or strengthen assertions that check:
   behavior;
 - serial-vs-parallel numerical identity;
 - finite-difference/JVP/VJP agreement and conditioning diagnostics;
-- artifact schemas and fail-closed release guards;
+- artifact layouts and fail-closed release guards;
 - documented executable behavior.
 
 Remove tests that only preserve retired compatibility paths, obsolete examples,
