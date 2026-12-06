@@ -491,13 +491,10 @@ def _resolve_implicit_preconditioner(
 
 #: Operators applied inside the linear RHS from the cache (every solver path);
 #: the others are finite-wavelength tables handed to the fixed-step integrator.
-#: ``coulomb`` is a compatibility alias of ``landau``, which reproduces the
-#: retired eight-moment table of Frei, Ernst & Ricci (2022) at half its nu.
 BUILTIN_COLLISION_OPERATORS: tuple[str, ...] = (
     "none",
     "lenard_bernstein",
     "landau",
-    "coulomb",
     "sugama",
     "improved_sugama",
 )
@@ -516,7 +513,10 @@ def collision_model_for(operator: str) -> str:
     """Map a ``collision_operator`` name to the cache-level ``collision_model``."""
 
     key = str(operator).strip().lower()
-    key = "landau" if key == "coulomb" else key
+    if key not in COLLISION_OPERATOR_NAMES:
+        raise ValueError(
+            f"collision_operator must be one of {COLLISION_OPERATOR_NAMES}"
+        )
     return key if key in BLOCK_COLLISION_MODELS else "dougherty"
 
 
@@ -544,7 +544,6 @@ COLLISION_OPERATOR_NAMES: tuple[str, ...] = (
     "lenard_bernstein",
     "sugama",
     "improved_sugama",
-    "coulomb",
     "coulomb_finite_kperp",
     "landau",
 )

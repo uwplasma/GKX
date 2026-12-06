@@ -80,6 +80,7 @@ from pathlib import Path
 from support.paths import REPO_ROOT
 from types import SimpleNamespace
 import argparse
+import subprocess
 import gkx.workflows.runtime.commands as runtime_commands
 import gkx.workflows.runtime.artifacts as runtime_artifacts
 import gkx.workflows.runtime.orchestration_scan as runtime_policies
@@ -262,7 +263,7 @@ def test_cli_without_args_runs_default_demo(
     assert run_kwargs["solver"] == "time"
     assert run_kwargs["sample_stride"] == 50
     assert run_kwargs["show_progress"] is True
-    assert (tmp_path / "gkx_default_linear.png").exists()
+    assert (tmp_path / "gkx_default_linear.plot.png").exists()
     assert (tmp_path / "gkx_default_linear.toml").exists()
     assert (tmp_path / "gkx_default_linear.summary.json").exists()
 
@@ -453,11 +454,18 @@ def test_cmd_run_handles_load_error_and_dispatches(monkeypatch, capsys) -> None:
     args = argparse.Namespace(config="bad.toml")
 
     def _boom(_path):
-        raise RuntimeError("forced")
+        raise ValueError("forced")
 
     patch_runtime(monkeypatch, "load_runtime_from_toml", _boom)
-    assert _cmd_run(args) == 1
-    assert "Error loading bad.toml" in capsys.readouterr().out
+    assert _cmd_run(args) == 2
+    assert "gkx: error: cannot load bad.toml: forced" in capsys.readouterr().err
+
+    def _bug(_path):
+        raise RuntimeError("an internal bug keeps its traceback")
+
+    patch_runtime(monkeypatch, "load_runtime_from_toml", _bug)
+    with pytest.raises(RuntimeError):
+        _cmd_run(args)
 
     nonlinear_cfg = type(
         "Cfg", (), {"physics": type("Phys", (), {"nonlinear": True})()}
@@ -476,7 +484,7 @@ def test_cmd_run_handles_load_error_and_dispatches(monkeypatch, capsys) -> None:
     assert _cmd_run(args) == 9
 
 
-def test_cmd_run_honours_fit_signal_from_the_fit_table(monkeypatch) -> None:
+def test_cmd_run_honours_fit_signal_from_the_fit_table(monkeypatch, tmp_path) -> None:
     """``[fit] fit_signal`` is honoured by ``gkx run``, as by the case helpers.
 
     The command path used to filter it out and fit ``auto`` instead, while
@@ -484,11 +492,18 @@ def test_cmd_run_honours_fit_signal_from_the_fit_table(monkeypatch) -> None:
     dropped the same silent way.
     """
 
+    from gkx.workflows.runtime.toml import load_runtime_from_toml
+
+    deck = tmp_path / "case.toml"
+    deck.write_text("[fit]\nwindow = 0.3\n", encoding="utf-8")
+    with pytest.raises(ValueError, match=r"\[fit\].*'window'"):
+        load_runtime_from_toml(deck)
+
     captured: dict[str, object] = {}
     decks: list[dict[str, object]] = []
 
-    def _load_runtime(_path):
-        return RuntimeConfig(), decks[-1]
+    def _load_runtime(_path):  # the loader keeps [fit] on the case
+        return RuntimeConfig(fit=tuple(sorted(decks[-1]["fit"].items()))), decks[-1]
 
     def _run_runtime_linear(_cfg, **kwargs):
         captured.update(kwargs)
@@ -513,10 +528,6 @@ def test_cmd_run_honours_fit_signal_from_the_fit_table(monkeypatch) -> None:
         {"run": {"ky": 0.2, "fit_signal": "density"}, "fit": {"fit_signal": "phi"}}
     )
     with pytest.raises(ValueError, match="fit_signal"):
-        _cmd_run(args)
-
-    decks.append({"run": {"ky": 0.2}, "fit": {"window": 0.3}})
-    with pytest.raises(ValueError, match=r"\[fit\].*'window'"):
         _cmd_run(args)
 
 
@@ -562,6 +573,52 @@ def test_scan_command_writes_quasilinear_spectrum(monkeypatch, capsys) -> None:
     assert captured["kwargs"]["workers"] == 3
     assert captured["kwargs"]["parallel_executor"] == "thread"
     assert "saved scan.ql.csv" in capsys.readouterr().out
+
+
+def test_cpu_scan_defaults_to_one_pinned_process_per_cache_domain(
+    monkeypatch, capsys
+) -> None:
+    import gkx.cli as cli
+    import gkx.parallel.independent as parallel
+
+    pinned: list[object] = []
+    owner = [True]
+    monkeypatch.setattr(parallel, "jax_runs_on_cpu", lambda: True)
+    monkeypatch.setattr(parallel, "_affinity", lambda: list(range(16)))
+    monkeypatch.setattr(parallel, "_cpu_sort_key", lambda c: (c // 2, c, c))
+    monkeypatch.setattr(parallel, "_owns_host", lambda cpus: owner[-1])
+    monkeypatch.setattr(parallel, "limit_cpu_threads", pinned.append)
+
+    def workers(warm=None, **flags):
+        args = argparse.Namespace(**{"workers": None, "cpu_threads": None, **flags})
+        return tuple(parallel.scan_workers(args, split=not warm).values())
+
+    assert workers() == (8, "process") and pinned == []
+    assert workers(warm=True) == workers(batch_ky=True) == (1, "process")
+    assert workers(workers=3, parallel_executor="thread") == (3, "thread")
+    assert workers(cpu_threads=4)[0] == 1 and pinned == [4]
+    assert capsys.readouterr().err == ""
+    owner.append(False)  # placed by someone else: one process, and how to opt in
+    assert workers() == (1, "process") and pinned == [4]
+    assert "opt in: --workers 8" in capsys.readouterr().err
+    assert workers(no_progress=True) == (1, "process") and not capsys.readouterr().err
+    monkeypatch.setattr(parallel, "_affinity", lambda: None)  # macOS: never processes
+    assert workers() == (1, "thread") and workers(workers=4) == (4, "thread")
+    # gkx run never places itself; --cpu-threads N does, 0 keeps every CPU.
+    cfg = type("Cfg", (), {"physics": type("Phys", (), {"nonlinear": False})()})()
+    patch_runtime(monkeypatch, "load_runtime_from_toml", lambda _path: (cfg, {}))
+    patch_runtime(monkeypatch, "run_runtime_linear_command", lambda _args: 0)
+    for threads in (None, 16, 0):
+        cli._cmd_run(argparse.Namespace(config="c.toml", cpu_threads=threads))
+    assert pinned == [4, 16, 0]
+    with pytest.raises(SystemExit):
+        cli.build_parser().parse_args(
+            ["run", "--config", "c.toml", "--cpu-threads", "-1"]
+        )
+    # Pinning must precede the backend: importing the CLI starts no JAX backend.
+    probe = "import gkx.cli; from jax._src import xla_bridge as x; print(x.backends_are_initialized())"
+    out = subprocess.run([sys.executable, "-c", probe], capture_output=True, text=True)
+    assert out.stdout.strip() == "False", out.stderr[-2000:]
 
 
 def test_nonlinear_run_command_branches(monkeypatch, capsys, tmp_path: Path) -> None:
@@ -920,7 +977,7 @@ def test_cli_nonlinear_run_does_not_shade_a_rejected_window(
     assert run_runtime_nonlinear_command(_nonlinear_namespace(out=str(bundle))) == 0
 
     assert captured["window"] is None
-    assert captured["warning_window"] is None
+    assert "warning_window" not in captured  # no resolution advice on a transient
     assert "not saturated; diagnostic only" in str(captured["title"])
 
 
@@ -1051,7 +1108,7 @@ def test_direct_config_shorthand_toml_plus_wout_both_orders_force_vmec_model(
         assert args == ["run", "--config", str(resolved)]
         data = tomllib.loads(resolved.read_text(encoding="utf-8"))
         # Non-VMEC deck geometry is forced onto the supplied equilibrium.
-        assert data["schema_version"] == 1
+        assert "schema_version" not in data
         assert data["geometry"]["model"] == "vmec"
         assert data["geometry"]["vmec_file"] == str(wout.resolve())
         # The rest of the user deck is preserved.
@@ -1178,6 +1235,30 @@ def test_cli_validate_reports_a_missing_file_rather_than_raising(
     assert "not runnable" in capsys.readouterr().err
 
 
+def test_a_deck_that_cannot_be_read_ends_in_one_line(tmp_path, capsys, monkeypatch):
+    """``gkx case.toml`` on a binary file: an input mistake, not a traceback."""
+
+    deck = tmp_path / "case.toml"
+    deck.write_bytes(b"CDF\x01\xff\xfe")
+    monkeypatch.setattr(sys, "argv", ["gkx", str(deck)])
+    assert main() == 2
+    assert capsys.readouterr().err.startswith("gkx: error:")
+
+
+def test_a_misspelt_solver_is_refused_with_the_valid_names(capsys, monkeypatch):
+    """--solver, [run] solver and gkx.solve share one list: a typo runs no solver."""
+
+    monkeypatch.setattr(
+        sys, "argv", ["gkx", "run", "--config", "case.toml", "--solver", "krylof"]
+    )
+    with pytest.raises(SystemExit) as exit_info:
+        main()
+    assert exit_info.value.code == 2 and "explicit_time" in capsys.readouterr().err
+    assert _normalize_linear_solver_name(" Explicit ") == "explicit"
+    with pytest.raises(ValueError, match="krylof"):
+        _normalize_linear_solver_name("krylof")
+
+
 @pytest.mark.parametrize(
     "line",
     ['model = "vmec"\nvmec_file = "absent.nc"', 'equilibrium_file = "absent.nc"'],
@@ -1196,8 +1277,8 @@ def test_cli_validate_rejects_a_missing_equilibrium_file(
 def test_run_takes_the_deck_as_a_positional(tmp_path, capsys, monkeypatch) -> None:
     deck = str(tmp_path / "absent.toml")
     monkeypatch.setattr(sys, "argv", ["gkx", "run", deck])
-    assert main() == 1
-    assert f"Error loading {deck}" in capsys.readouterr().out
+    assert main() == 2
+    assert f"cannot load {deck}" in capsys.readouterr().err
 
 
 def test_python_dash_m_gkx_runs_the_cli(tmp_path, capsys, monkeypatch) -> None:
@@ -1252,6 +1333,7 @@ def test_cli_removed_spellings_and_missing_inputs_name_the_fix(
         (["--plot", "x.out.nc"], "use gkx plot OUTPUT_FILE"),
         (["c.toml", "--vmec", "w.nc"], "use gkx wout_XXX.nc"),
         (["--vmex=w.nc"], "use gkx wout_XXX.nc"),
+        (["w.nc", "--estimate=preview"], "use gkx estimate wout_XXX.nc"),
         (["missing.toml"], "'missing.toml' is neither a command (plot, run, scan"),
     ):
         monkeypatch.setattr(sys, "argv", ["gkx", *argv])
@@ -2421,6 +2503,47 @@ def test_cli_split_restart_equals_uninterrupted_run(tmp_path: Path, x64: bool) -
     g = [Dataset(tmp_path / leg / "run.restart.nc")["G"][:] for leg in ("one", "two")]
     np.testing.assert_array_equal(g[1], g[0])
     assert g[0].dtype == (np.float64 if x64 else np.float32)
+
+
+def test_cli_split_restart_appends_the_uninterrupted_history(tmp_path: Path) -> None:
+    """The history a restarted run appends to ``*.out.nc`` is the 200-step run's.
+
+    Every time-resolved diagnostic, totals and ``k_y``/``k_x`` spectra alike, of a
+    fixed-step run split 100 + 50 + 50 (a restart of a restarted run) equals the
+    uninterrupted run's rows. The
+    appended leg's ``k_y > 0`` rows of Phi2, Wg, Wphi and TurbulentHeating, and
+    Phi2_t, used to be twice the uninterrupted values.
+    """
+
+    from netCDF4 import Dataset
+
+    deck = tmp_path / "case.toml"
+    deck.write_text(
+        (REPO_ROOT / "examples/03_nonlinear_tokamak/case.toml").read_text()
+        + "save_for_restart = true\nrestart_if_exists = true\n"
+    )
+    _restart_cli(deck, tmp_path / "one" / "run.out.nc", 200, x64=True)
+    for steps in (100, 50, 50):
+        _restart_cli(deck, tmp_path / "two" / "run.out.nc", steps, x64=True)
+    with (
+        Dataset(tmp_path / "one" / "run.out.nc") as one,
+        Dataset(tmp_path / "two" / "run.out.nc") as two,
+    ):
+        # Each leg also records its own end: compare at the shared times.
+        t_one, t_two = one["Grids"]["time"][:], two["Grids"]["time"][:]
+        rows = np.flatnonzero(np.isin(np.round(t_two, 9), np.round(t_one, 9)))
+        assert rows.size == t_one.size
+        ref, got = one["Diagnostics"].variables, two["Diagnostics"].variables
+        assert sorted(got) == sorted(ref)
+        for name in ref:
+            want = np.asarray(ref[name][:])
+            np.testing.assert_allclose(
+                np.asarray(got[name][:])[rows],
+                want,
+                rtol=1e-6,
+                atol=1e-6 * np.abs(want).max(),
+                err_msg=name,
+            )
 
 
 def test_cli_split_adaptive_restart_equals_uninterrupted_run(tmp_path: Path) -> None:

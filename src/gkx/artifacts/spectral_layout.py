@@ -9,7 +9,6 @@ import numpy as np
 
 from gkx.core_ky_layout import half_ky_values, is_half, ky_row_weights, nyc_from_ny
 
-NETCDF_SCHEMA_VERSION = 1
 
 #: How a ``ky``-resolved diagnostic array counts a conjugate pair.
 #:
@@ -216,18 +215,6 @@ def write_netcdf_units(path: str | Path, dataset_class: Any) -> None:
         raise ValueError(f"{path}: no unit in NETCDF_UNITS for {sorted(missing)}")
 
 
-def _validate_netcdf_schema_version(root: Any) -> None:
-    raw = root.getncattr("schema_version") if "schema_version" in root.ncattrs() else 0
-    if isinstance(raw, bool) or not isinstance(raw, (int, np.integer)):
-        raise ValueError("NetCDF schema_version must be the integer 1")
-    version = int(raw)
-    if version not in (0, NETCDF_SCHEMA_VERSION):
-        raise ValueError(
-            f"unsupported GKX NetCDF schema_version {version}; upgrade GKX or "
-            "migrate the artifact"
-        )
-
-
 def _require_netcdf4():
     try:
         from netCDF4 import Dataset
@@ -260,6 +247,11 @@ def _dealiased_kx_indices(nx: int) -> np.ndarray:
     neg = np.arange(2 * nx_use // 3 + 1, nx_use, dtype=np.int32)
     pos = np.arange(0, split, dtype=np.int32)
     return np.concatenate([neg, pos], axis=0)
+
+
+def _restart_kx_indices(nx: int) -> np.ndarray:
+    """Dealiased ``kx`` rows in FFT order, the interchange order of restart files."""
+    return np.sort(_dealiased_kx_indices(nx))
 
 
 def _dealiased_ky_indices(ny: int) -> np.ndarray:
@@ -380,7 +372,7 @@ def _restart_to_netcdf_layout(
             f"state stores {rows} ky rows but the dealiased restart block of "
             f"ny_full={ny_full} needs {int(ky_idx.size)}"
         )
-    kx_idx = _dealiased_kx_indices(state_arr.shape[4])
+    kx_idx = _restart_kx_indices(state_arr.shape[4])
     state_arr = _take_axis(state_arr, ky_idx, axis=3)
     state_arr = _take_axis(state_arr, kx_idx, axis=4)
     packed = np.transpose(state_arr, (0, 2, 1, 5, 4, 3))
@@ -408,7 +400,6 @@ def _species_matrix(
 def _write_runtime_root_metadata(
     root: Any, cfg: Any, *, nspecies: int, nl: int, nm: int
 ) -> None:
-    root.setncattr("schema_version", NETCDF_SCHEMA_VERSION)
     root.createVariable("ny", "i4", ())[:] = np.int32(cfg.grid.Ny)
     root.createVariable("nx", "i4", ())[:] = np.int32(cfg.grid.Nx)
     root.createVariable("ntheta", "i4", ())[:] = np.int32(
@@ -676,6 +667,7 @@ __all__ = [
     "_dealiased_ky_values",
     "_real_space_axis",
     "_require_netcdf4",
+    "_restart_kx_indices",
     "_restart_to_netcdf_layout",
     "_species_matrix",
     "_spectral_species_to_ri",

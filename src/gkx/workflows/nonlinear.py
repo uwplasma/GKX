@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import os
 import warnings
 from collections.abc import Callable
@@ -10,10 +11,10 @@ from functools import partial
 from pathlib import Path
 from typing import Any
 
+import jax
 import jax.numpy as jnp
 import numpy as np
 from jax import tree_util
-from jax.experimental.multihost_utils import process_allgather
 
 from gkx.compilation_cache import enable_persistent_compilation_cache
 from gkx.core_grid import SpectralGrid, build_spectral_grid
@@ -22,8 +23,12 @@ from gkx.diagnostics_contract import SimulationDiagnostics
 from gkx.diagnostics.saturation import SaturationStopConfig, make_saturation_check
 from gkx.geometry import apply_geometry_grid_defaults
 from gkx.operators.linear.linked import project_to_linked_cover
+from gkx.operators.linear.dissipation import warn_unsunk_nyquist
+from gkx.operators.nonlinear.brackets import refuse_spectral_laguerre
 from gkx.operators.nonlinear.policies import bracket_cfl_rate
+from gkx.parallel.integrators import host_copy
 from gkx.solvers.nonlinear.imex import (
+    ARS_TABLEAUX,
     IMEX_CHAIN_METHODS,
     ImexDtControl,
     refactor_chain_implicit_linear,
@@ -309,6 +314,13 @@ class _DiagnosticPolicy:
         )
 
 
+def _host_device() -> Any:
+    try:
+        return jax.local_devices(backend="cpu")[0]
+    except RuntimeError:  # CPU backend excluded by JAX_PLATFORMS
+        return None
+
+
 def _prepare_context(
     cfg: RuntimeConfig,
     *,
@@ -320,17 +332,19 @@ def _prepare_context(
     steps: int | None,
     status: Callable[[str], None],
     sharded: bool = False,
+    mesh: NonlinearParallelPlan | None = None,
 ) -> tuple[_RunContext, RuntimeConfig]:
     geom = build_runtime_geometry(cfg)
     status("building spectral grid")
     grid = build_spectral_grid(apply_geometry_grid_defaults(geom, cfg.grid))
     status("building runtime nonlinear parameters")
-    params = build_runtime_linear_params(cfg, Nm=Nm, geom=geom)
+    params = build_runtime_linear_params(cfg, Nm=Nm, geom=geom, nonlinear=True)
     if (zonal := zonal_flow_modes(cfg.physics.zonal_flow, grid)) is not None:
         params = replace(params, zonal_flow=zonal)
     if getattr(params, "mu_vperp_max", None) is not None:
         raise NotImplementedError("[run] mu_vperp_max is linear only")
     terms = build_runtime_term_config(cfg)
+    warn_unsunk_nyquist(params, terms, int(grid.z.size))
     status(end_damping_status(params, grid, grid.boundary))
     ky_index, kx_index = _select_nonlinear_mode_indices(
         grid,
@@ -343,16 +357,25 @@ def _prepare_context(
         f"kx={float(np.asarray(grid.kx[kx_index])):.6g}"
     )
     status("building initial condition")
-    G0 = _build_initial_condition(
-        grid,
-        geom,
-        cfg,
-        ky_index=ky_index,
-        kx_index=kx_index,
-        Nl=Nl,
-        Nm=Nm,
-        nspecies=len(_species_to_linear(cfg.species)),
-    )
+    # On a mesh the state is built in host memory and each process places only
+    # its own shards: no device holds the whole state.
+    with (
+        jax.default_device(_host_device())
+        if mesh is not None
+        else contextlib.nullcontext()
+    ):
+        G0 = _build_initial_condition(
+            grid,
+            geom,
+            cfg,
+            ky_index=ky_index,
+            kx_index=kx_index,
+            Nl=Nl,
+            Nm=Nm,
+            nspecies=len(_species_to_linear(cfg.species)),
+        )
+    if mesh is not None:
+        G0 = shard_nonlinear_state(G0, mesh)
     dt_val = float(cfg.time.dt if dt is None else dt)
     if dt_val <= 0.0:
         raise ValueError("dt must be > 0")
@@ -551,30 +574,37 @@ def _resolve_auto_stepper(
     share = cap_ratio = 0.0
     if margin is not None:
         share, cap_ratio = float(margin[2][:2].sum() / margin[2].sum()), margin[1]
-    lawson = (
-        exact_drift_ok
-        and share >= LAWSON_DRIFT_SHARE
-        and cap_ratio >= LAWSON_CAP_OVER_BOUND
-    )
-    method = "lawson-rk4-pi" if lawson else "rk4-pi"
+    pays = share >= LAWSON_DRIFT_SHARE and cap_ratio >= LAWSON_CAP_OVER_BOUND
+    method = "lawson-rk4-pi" if exact_drift_ok and pays else "rk4-pi"
     status(
         f"stepper auto: {method} (drift is {100 * share:.0f}% of the CFL bound, "
         f"step cap is {cap_ratio:.1f}x the bound step)"
-    )
+        + ("" if exact_drift_ok or not pays else "; lawson-rk4-pi would pay but "
+           "needs the whole Hermite axis on one device and uniform moments, so "
+           "this run's steps differ from a serial auto run")
+    )  # fmt: skip
     return replace(cfg, time=replace(cfg.time, method=method))
 
 
 def _nonlinear_cfl_margin(
-    cfg: RuntimeConfig, ctx: _RunContext, *, Nl: int, Nm: int
+    cfg: RuntimeConfig,
+    ctx: _RunContext,
+    *,
+    Nl: int,
+    Nm: int,
+    skipped: list[str] | None = None,
 ) -> tuple[float, float, np.ndarray] | None:
     """Estimate the no-diamagnetic-drive CFL bound of the explicit terms.
 
-    Every IMEX method steps streaming implicitly; a fixed explicit step adds the end absorber.
+    Every IMEX method steps streaming implicitly; a fixed explicit step adds the end
+    absorber. If its measured frequency fails, the reason goes to ``skipped`` and
+    the analytic bound is kept; without ``skipped`` there is no margin.
     """
 
     from gkx.geometry import ensure_flux_tube_geometry_data
     from gkx.operators.linear.cache_builder import build_linear_cache
     from gkx.operators.nonlinear.policies import measured_streaming_frequency
+    from gkx.parallel.integrators import mesh_streaming_operator
     from gkx.solvers.time_explicit import _linear_frequency_bound
 
     try:
@@ -587,17 +617,23 @@ def _nonlinear_cfl_margin(
         )
         explicit = str(cfg.time.method) not in {"imex", *IMEX_CHAIN_METHODS}
         omega[2] *= explicit
-        if cfg.time.fixed_dt and explicit and float(ctx.terms.end_damping) != 0.0:
+    except Exception:
+        return None
+    if cfg.time.fixed_dt and explicit and float(ctx.terms.end_damping) != 0.0:
+        try:  # without the estimate the analytic bound is still a margin
             cache = build_linear_cache(ctx.grid, geom, ctx.params, Nl=Nl, Nm=Nm)
             omega[2] = max(
                 omega[2],
                 measured_streaming_frequency(
                     ctx.params, cache, nl=Nl, nm=Nm,
                     absorber_vs=float(omega[2]), absorber_only=True,
+                    mesh_operator=mesh_streaming_operator(ctx.G0),
                 ),
             )  # fmt: skip
-    except Exception:
-        return None
+        except Exception as exc:
+            if skipped is None:
+                return None
+            skipped.append(f"{type(exc).__name__}: {str(exc).splitlines()[0][:200]}")
     if str(cfg.time.method) in LAWSON_METHODS:  # the drift is advanced exactly
         omega[:2] = 0.0
     wmax = float(np.sum(omega))
@@ -621,7 +657,8 @@ def _report_nonlinear_cfl_margin(
     Keep unsafe deck choices visible in logs; return the analytic CFL frequency.
     """
 
-    margin = _nonlinear_cfl_margin(cfg, ctx, Nl=Nl, Nm=Nm)
+    skipped: list[str] = []
+    margin = _nonlinear_cfl_margin(cfg, ctx, Nl=Nl, Nm=Nm, skipped=skipped)
     if margin is None:
         return None
     bound, ratio, omega = margin
@@ -629,7 +666,19 @@ def _report_nonlinear_cfl_margin(
     status(
         f"CFL margin: dt={ctx.dt:.4g} bound={bound:.4g} ratio={ratio:.2f}x "
         f"(streaming {100.0 * float(omega[2]) / total:.0f}% of the bound)"
+        + "".join(
+            f"; streaming-frequency estimate not run ({s}), analytic bound"
+            for s in skipped
+        )
     )
+    if skipped and bool(cfg.time.fixed_dt):
+        warnings.warn(
+            f"the measured streaming frequency (end absorber amplified by the field "
+            f"solve) could not be computed ({skipped[0]}); the fixed-step CFL margin "
+            f"uses the analytic bound {bound:.4g}, which can be too large",
+            RuntimeWarning,
+            stacklevel=2,
+        )
     if not bool(cfg.time.fixed_dt) or ratio <= FIXED_DT_CFL_WARN_RATIO:
         return total
     warnings.warn(
@@ -667,6 +716,11 @@ def _run_chunked_diagnostics(
     compile_cache = {} if compile_cache is None else compile_cache
     # Chain IMEX retunes its fixed factor between chunks.
     imex = ctx.adaptive_chunked and (method or cfg.time.method) in IMEX_CHAIN_METHODS
+    if imex and ARS_TABLEAUX[method or cfg.time.method][4] is None:
+        raise ValueError(
+            "imex-ars3 has no embedded error estimate for fixed_dt = false: "
+            "set fixed_dt = true or use imex-ark3"
+        )
     control = {} if controller is None else controller
     control |= {
         "dt": min(ctx.dt, float(cfg.time.dt_max or ctx.dt)),
@@ -718,6 +772,12 @@ def _run_chunked_diagnostics(
     def run_chunk(chunk_show_progress: bool, remaining_time: float):
         nonlocal G_chunk, steps_left
         steps_now = min(chunk_steps, steps_left) if step_capped else chunk_steps
+        dt_cap = control["dt"] if imex else float(cfg.time.dt_max or ctx.dt)
+        # A horizon must never clip a chain step (it advances its factor's dt): a
+        # chunk that would cross t_max takes whole steps to the first at or past it.
+        crossing = imex and remaining_time < steps_now * dt_cap
+        if crossing:
+            steps_now = max(1, int(np.ceil(remaining_time / dt_cap - 1e-9)))
         kwargs = _diagnostic_kwargs(
             cfg,
             ctx,
@@ -729,18 +789,13 @@ def _run_chunked_diagnostics(
             fixed_dt=bool(cfg.time.fixed_dt) or imex,
             show_progress=chunk_show_progress,
         )
-        dt_cap = control["dt"] if imex else float(cfg.time.dt_max or ctx.dt)
-        if imex and "op" in control and remaining_time < steps_now * dt_cap:
-            # Last chunk: a smaller dt keeps the step count (no recompile).
-            control["dt"] = remaining_time / steps_now
-            control["op"] = refactor_chain_implicit_linear(
-                control["op"], control["dt"], free=True
-            )
-            kwargs["time_horizon"] = float("inf")  # the first chunk's scan again
+        if crossing:
+            kwargs["time_horizon"] = float("inf")  # never clips a step
         else:  # fixed steps: horizon inf until the last chunk
             last = not cfg.time.fixed_dt or remaining_time <= steps_now * dt_cap
             kwargs["time_horizon"] = remaining_time if last else float("inf")
         kwargs["compile_cache"] = compile_cache
+        kwargs["land_on_horizon"] = step_capped and not imex
         kwargs["cfl_fac"] *= control["cfl_scale"]
         next_dt = control["next_dt"]
         while True:
@@ -946,16 +1001,11 @@ def _result(
     summarize_fields: bool,
     saturation: dict[str, Any] | None = None,
 ) -> RuntimeNonlinearResult:
-    if policy.return_state and not (
-        getattr(state, "is_fully_addressable", True)
-        or getattr(state, "is_fully_replicated", False)
-    ):
-        state = process_allgather(state, tiled=True)
     return build_runtime_nonlinear_result(
         t=np.asarray(t),
         diagnostics=diagnostics,
         fields=fields,
-        state=np.asarray(state) if policy.return_state else None,
+        state=host_copy(state) if policy.return_state else None,
         state_shape=tuple(state.shape),
         ky_selected=float(np.asarray(ctx.grid.ky[ctx.ky_index])),
         kx_selected=float(np.asarray(ctx.grid.kx[ctx.kx_index])),
@@ -1253,8 +1303,9 @@ def _run_sharded(
         status("parallel strict_identity=false; skipping the serial identity gate")
         return result
     status("verifying sharded nonlinear identity against the serial route")
+    whole = jnp.asarray(host_copy(ctx.G0))
     serial_result, serial_state = _run_once(
-        cfg, ctx, policy, method=method, status=status
+        cfg, replace(ctx, G0=whole), policy, method=method, status=status
     )
     assert_nonlinear_parallel_identity(
         serial_state=serial_state,
@@ -1321,6 +1372,7 @@ def run_runtime_nonlinear(
     if method is not None:
         cfg = replace(cfg, time=replace(cfg.time, method=method))
     cfg, Nl, Nm = _resolve_runtime_hl_dims(cfg, Nl=Nl, Nm=Nm, nonlinear=True)
+    refuse_spectral_laguerre(laguerre_mode or cfg.time.laguerre_nonlinear_mode, Nl)
     if status_callback is not None:
         status_callback("building runtime geometry")
 
@@ -1336,6 +1388,7 @@ def run_runtime_nonlinear(
         if status_callback is not None
         else (ProgressReporter() if show_progress else lambda _message: None)
     )
+    mesh = plan if plan is not None and plan.axis == "species_hermite" else None
     ctx, cfg = _prepare_context(
         cfg,
         ky_target=ky_target,
@@ -1346,6 +1399,7 @@ def run_runtime_nonlinear(
         steps=steps,
         status=status,
         sharded=plan is not None or cfg.time.state_sharding is not None,
+        mesh=mesh,
     )
     if warn_resolution:
         warn_below_minimum_resolution(
@@ -1357,8 +1411,14 @@ def run_runtime_nonlinear(
     if method == "auto":
         method = cfg.time.method
     ctx = replace(ctx, progress=_progress)
-    if initial_state is not None:
-        ctx = replace(ctx, G0=jnp.asarray(initial_state, dtype=ctx.G0.dtype))
+    if initial_state is not None:  # a restart is placed like the initial condition
+        dtype = ctx.G0.dtype
+        G0 = (
+            jnp.asarray(initial_state, dtype=dtype)
+            if mesh is None
+            else shard_nonlinear_state(host_copy(initial_state).astype(dtype), mesh)
+        )
+        ctx = replace(ctx, G0=G0)
     if initial_dt is not None:
         ctx = replace(ctx, dt_restart=initial_dt)
     policy = _diagnostic_policy(

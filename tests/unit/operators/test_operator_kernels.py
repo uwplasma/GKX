@@ -2885,11 +2885,12 @@ def test_operator_names_select_models_exactly() -> None:
         params_for_collision_operator(base, " Improved_Sugama ").collision_model
         == "improved_sugama"
     )
-    for name in ("landau", "lenard_bernstein", "not_a_sugama_variant", None):
+    for name in ("landau", "lenard_bernstein", None):
         assert params_for_collision_operator(base, name) is base
     off = params_for_collision_operator(replace(base, _nu_ei=(0.0, 0.2)), " None ")
     assert float(off.nu) == 0.0 and off._nu_ei is None
-    assert collision_model_for("coulomb") == "landau"
+    with pytest.raises(ValueError, match="collision_operator must be one of"):
+        collision_model_for("coulomb")
 
 
 def _lenard_bernstein_state(ns=2, nl=3, nm=4):
@@ -3346,6 +3347,12 @@ def test_compact_mode_cache_slices_the_open_rhs() -> None:
 
 
 def test_open_refuses_what_needs_a_periodic_or_linked_z() -> None:
+    import dataclasses
+
+    import gkx
+    from gkx.config import open_line_errors
+    from gkx.workflows.runtime.startup import build_runtime_linear_params
+
     with pytest.raises(ValueError, match="unknown"):
         GridConfig(boundary="sheath")
     assert GridConfig(boundary=" Open ").boundary == "open"
@@ -3378,6 +3385,32 @@ def test_open_refuses_what_needs_a_periodic_or_linked_z() -> None:
         RuntimeConfig(
             grid=GridConfig(boundary="open"), time=TimeConfig(method="imex")
         ).validate()
+    # Every route refuses what an open line cannot run, gkx.solve included (it does
+    # not call validate); a Boltzmann species carries no sheath current, so nonlinear
+    # open runs need every species kinetic, while linear work on such a deck runs.
+    examples = Path(__file__).resolve().parents[3] / "examples/18_open_mirror"
+    deck = gkx.load(examples / "absorbing.toml")
+    nonlinear = replace(deck.physics, linear=False, nonlinear=True)
+    for change, match in (
+        (dict(time=replace(deck.time, method="imex")), "explicit and serial"),
+        (dict(physics=replace(deck.physics, electromagnetic=True)), "electrostatic"),
+        (dict(parallel=RuntimeParallelConfig(strategy="shard_map")), "serial"),
+        (dict(physics=nonlinear), "Boltzmann species"),
+        (dict(physics=replace(nonlinear, adiabatic_ions=True)), "Boltzmann species"),
+    ):
+        case = dataclasses.replace(deck, **change)  # .replace() would validate
+        for refuse in (case.validate, lambda: gkx.solve(case, show_progress=False)):
+            with pytest.raises(ValueError, match=match):
+                refuse()
+    case = dataclasses.replace(deck, physics=nonlinear)
+    assert build_runtime_linear_params(case).sheath_lambda is None  # linear work runs
+    kinetic = gkx.load(examples / "sheath.toml")
+    assert not open_line_errors(
+        dataclasses.replace(
+            kinetic, physics=replace(kinetic.physics, linear=False, nonlinear=True)
+        ),
+        nonlinear=True,
+    )
     with pytest.raises(NotImplementedError, match="unsharded in Hermite"):
         open_stream(G0, cache, None, None, None, window=object())
     assert (

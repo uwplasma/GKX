@@ -105,8 +105,8 @@ def _emit_progress(
         f"[gkx:segment] step={idx_i + 1}/{steps_i} "
         f"progress={pct:5.1f}%{sim_text} elapsed={_format_duration(elapsed)} "
         f"eta={_format_duration(eta) if eta != float('inf') else '--:--'} "
-        f"{rate_text} "
-        f"{metric_labels[0]}={wphi_f:.6g} {metric_labels[1]}={wg_f:.6g}",
+        f"{rate_text} {metric_labels[0]}={wphi_f:.6g}"
+        + (f" {metric_labels[1]}={wg_f:.6g}" if metric_labels[1] else ""),
         flush=True,
     )
 

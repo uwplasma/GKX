@@ -192,6 +192,8 @@ def _build_grid_cache_arrays(
     )
     real_dtype = jnp.float64 if _x64_enabled() else jnp.float32
     z_raw = xp.asarray(grid.z)
+    if int(z_raw.shape[0]) < 2:
+        raise ValueError("the linear operator needs Nz >= 2 points on the field line")
     dz = xp.asarray(z_raw[1] - z_raw[0], dtype=real_dtype)
     kz = xp.asarray(
         2.0 * np.pi * _fft_frequencies(xp, int(grid.z.size), dz, real_dtype),

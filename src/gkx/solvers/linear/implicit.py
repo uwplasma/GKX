@@ -351,7 +351,6 @@ def _tridiagonal_line_solver(
     solve is a ``custom_linear_solve`` whose transpose solves the transposed
     bands the same way: jax 0.6.2 cannot transpose the sweep's scan.
     """
-
     factors = tridiagonal_factor(
         *(jnp.moveaxis(b, -1, 0) for b in (lower, diagonal, upper))
     )
@@ -404,7 +403,6 @@ def _streaming_line_solver(
     ``kz`` runs along the second-to-last axis of ``shape``; ``diagonal``
     broadcasts to it.
     """
-
     coeff = (
         state.dt_val
         * data.w_stream
@@ -436,12 +434,22 @@ def _hermite_line_solver(
     z-variation of the diagonal it averages away, and the larger of the two
     that the pick leaves out (heuristics for ``"auto"``, derived here).
     """
+    from gkx.operators.linear.streaming import _real_fft_nyquist_derivative as no_nyq
 
     # Average only real-space coefficients; |kz| belongs to each FFT.
     hyper = state.dt_val * data.hyper_kz
     local = jnp.reciprocal(data.precond_full)
     diagonal = local - hyper * jnp.abs(cache.kz)
     ns, nl, nm, ny, nx, nz = state.shape
+    top = hypercollision_kz_coefficient(cache, params, state.real_dtype, nyquist=True)
+    top = jnp.moveaxis(state.dt_val * state.terms.hypercollisions * top, -4, -1)
+    alt = jnp.broadcast_to(jnp.asarray((-1.0) ** np.arange(nz)), (ny, 1, nz))
+    real = (no_nyq(alt, cache.ny_full)[:, 0, 0] == 0).at[1:].set(False)  # ky = 0
+
+    def kz_rate(kz, rows, rate, top):  # that wave takes the top rate on every moment
+        at = rows & (jnp.arange(kz.shape[0]) == kz.shape[0] // 2)[:, None]
+        return jnp.where(at, top, rate) * jnp.abs(kz)[:, None]
+
     ladder = np.diag(np.sqrt(np.arange(1.0, nm)), 1)
     stream = jnp.abs(
         state.dt_val * data.w_stream * jnp.asarray(params.kpar_scale, state.real_dtype)
@@ -451,7 +459,7 @@ def _hermite_line_solver(
         hyper_m = jnp.moveaxis(hyper, 2, -1)  # (ns, 1, 1, 1, 1, nm)
         solve = _streaming_line_solver(
             cache.kz,
-            mean + hyper_m * jnp.abs(cache.kz)[:, None],
+            mean + kz_rate(cache.kz, real[:, None, None, None], hyper_m, top),
             (ns, nl, ny, nx, nz, nm),
             params=params,
             state=state,
@@ -483,10 +491,10 @@ def _hermite_line_solver(
         idx = idx_map.reshape(-1)
         d = jnp.mean(chains(diagonal_flat, idx, n_chains), axis=-1)
         d = jnp.moveaxis(d, 2, -1)[..., None, :]
-        hyper_m = hyper.reshape(ns, 1, 1, 1, nm) * jnp.abs(kz_link)[:, None]
+        rows = real[np.asarray(idx_map)[:, 0] % ny, None, None] & (n_links == 1)
         solve = _streaming_line_solver(
             kz_link,
-            d + hyper_m,
+            d + kz_rate(kz_link, rows, hyper.reshape(ns, 1, 1, 1, nm), top[:, 0]),
             (ns, nl, n_chains, n_links * nz, nm),
             params=params,
             state=state,
@@ -522,7 +530,6 @@ def _hermite_line_solver(
 
 def _project_kx_coarse(x: jnp.ndarray, cache: LinearCache) -> jnp.ndarray:
     """Project/prolong a coarse kx correction without breaking linked chains."""
-
     if not cache.use_twist_shift or not cache.linked_indices:
         x_mean = jnp.mean(x, axis=4, keepdims=True)
         return jnp.broadcast_to(x_mean, x.shape)
@@ -670,7 +677,6 @@ def _build_shifted_hermite_preconditioner(
     inverse for ``A - sigma I`` while reusing exactly the same physics-aware
     streaming, drift, and damping factors.
     """
-
     sigma_value = jnp.asarray(sigma, dtype=G0.dtype)
     real_dtype = jnp.real(jnp.empty((), dtype=G0.dtype)).dtype
     shift_floor = jnp.sqrt(jnp.finfo(real_dtype).eps)
@@ -699,7 +705,6 @@ def _build_shifted_hermite_preconditioner(
 
 def _pack_field_state(fields: FieldState) -> jnp.ndarray:
     """Pack only active linear field arrays into one low-moment vector."""
-
     arrays = [fields.phi]
     if fields.apar is not None:
         arrays.append(fields.apar)

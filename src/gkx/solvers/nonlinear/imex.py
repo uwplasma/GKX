@@ -739,7 +739,7 @@ class ChainImplicitLinear:
         out = x
         for fac, i, v, u in zip(g.factors, ixs, x0, g.u):
             uy = jnp.einsum("cslmni,ci->cslmn", u, y, precision=_HI)
-            full = jnp.zeros_like(v).at[:, :, :, rows].set(uy)
+            full = jnp.zeros_like(v).at[:, :, :, rows].set(uy, unique_indices=True)
             r = v + self.gamma_dt * _thomas_solve(fac, full)
             out = r if len(ixs) == 1 else out.at[i].set(r)
         return out
@@ -830,7 +830,7 @@ def _gather(ky: np.ndarray, kx: np.ndarray, G: jnp.ndarray) -> jnp.ndarray:
 
 def _scatter(ky, kx, X: jnp.ndarray, out: jnp.ndarray) -> jnp.ndarray:
     x = X.reshape(*X.shape[:4], ky.shape[1], out.shape[-1])
-    return out.at[:, :, :, ky, kx, :].set(jnp.moveaxis(x, 0, 3))
+    return out.at[:, :, :, ky, kx, :].set(jnp.moveaxis(x, 0, 3), unique_indices=True)
 
 
 def _chains(lin: Callable, shape: tuple[int, ...], modes: np.ndarray, dtype) -> list:
@@ -945,6 +945,10 @@ def _thomas_factor(diag, d, a_lo, a_up, e_lo, e_up, gdt) -> tuple[Any, ...]:
 
 
 def _thomas_solve(factors: tuple[Any, ...], x: jnp.ndarray) -> jnp.ndarray:
+    if len(factors) > 6:  # the dense inverse (_densify): one product, no m sweep
+        v = x.reshape(*factors[6].shape[:3], -1)
+        out = jnp.einsum("cslij,cslj->csli", factors[6], v, precision=_HI)
+        return out.reshape(x.shape)
     dinv, d, lo, up, e_lo, e_up = factors
     c, ns, nl, nm, n = x.shape
     shape = (c, ns, dinv.shape[3], -1)
@@ -1232,6 +1236,40 @@ def _factor_chain_group(
 @partial(jax.jit, donate_argnums=0, static_argnums=3)
 def _put(full: jnp.ndarray, part: jnp.ndarray, i: int, axis: int) -> jnp.ndarray:
     return jax.lax.dynamic_update_slice_in_dim(full, part, i, axis)
+
+
+def _dense_bytes(fac: tuple[Any, ...]) -> int:
+    nm, c, ns, lb, kn = fac[0].shape[:5]
+    return c * ns * lb * (nm * kn) ** 2 * fac[0].dtype.itemsize
+
+
+def _densify(fac: tuple[Any, ...]) -> tuple[Any, ...]:
+    """``fac`` plus its dense inverse per ``(chain, s, Laguerre block)``: a solve
+    is then one batched product instead of 2 Nm sequential block steps
+    (launch-bound on a GPU)."""
+    nm, c, ns, lb, kn = fac[0].shape[:5]
+    size = nm * kn
+    shape = (c, ns, lb * (kn // fac[1].shape[-1]), nm, fac[1].shape[-1])
+
+    def column(j):
+        unit = jnp.zeros((c, ns, lb, size), fac[0].dtype).at[..., j].set(1.0)
+        return _thomas_solve(fac, unit.reshape(shape)).reshape(c, ns, lb, size)
+
+    cols = jax.lax.map(column, jnp.arange(size), batch_size=64)
+    return (*fac, jnp.moveaxis(cols, 0, -1))
+
+
+def densify_chain(op: ChainImplicitLinear, budget: float) -> ChainImplicitLinear:
+    """``op`` with every factor's dense inverse if all of them fit in ``budget``
+    bytes, else ``op`` unchanged (the build holds about twice that)."""
+    facs = [f for g in op.groups for f in g.factors]
+    if any(len(f) > 6 for f in facs) or sum(map(_dense_bytes, facs)) > budget:
+        return op
+    groups = tuple(
+        dataclasses.replace(g, factors=tuple(_densify(f) for f in g.factors))
+        for g in op.groups
+    )
+    return dataclasses.replace(op, groups=groups)
 
 
 def _factor_chunked(sel, e, gdt, chunk_bytes: float = 4e8):
@@ -1855,6 +1893,7 @@ __all__ = [
     "ARS_TABLEAUX",
     "ChainImplicitLinear",
     "collisions_bind",
+    "densify_chain",
     "IMEX_CHAIN_METHODS",
     "ImexDtControl",
     "StatsSolveStepFn",

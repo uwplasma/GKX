@@ -481,15 +481,6 @@ def _arnoldi_with_stats(
     return V, H, stats
 
 
-def _validate_shift_solve_method(method: str) -> None:
-    """Accept the historical labels, which all select the one SOLVAX FGMRES."""
-
-    if method not in {"batched", "incremental", "flexible"}:
-        raise ValueError(
-            "shift_solve_method must be 'batched', 'incremental', or 'flexible'"
-        )
-
-
 def _shift_invert_apply_factory(
     v0: jnp.ndarray,
     cache: LinearCache,

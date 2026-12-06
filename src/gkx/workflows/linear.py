@@ -16,7 +16,7 @@ from gkx.diagnostics.modes import (
     ModeSelection,
 )
 from gkx.case_paths import resolution_shortfalls, warn_resolution_shortfalls
-from gkx.config import RuntimeConfig
+from gkx.config import LINEAR_SOLVERS, RuntimeConfig
 from gkx.operators.linear.cache_builder import mask_off_chain_rows
 from gkx.core_grid import build_spectral_grid, select_ky_grid
 from gkx.diagnostics.modes import select_ky_index
@@ -54,8 +54,8 @@ _StatusCallback = Callable[[str], None] | None
 
 def _normalize_linear_solver_name(solver: str) -> str:
     solver_key = solver.strip().lower().replace("-", "_")
-    if solver_key == "explicit_time":
-        return "explicit_time"
+    if solver_key not in LINEAR_SOLVERS:  # a typo must not run another solver
+        raise ValueError(f"solver must be one of {LINEAR_SOLVERS}, got {solver!r}")
     return solver_key
 
 
@@ -317,7 +317,6 @@ def _run_krylov_linear(
         shift_tol=kcfg.shift_tol,
         shift_maxiter=kcfg.shift_maxiter,
         shift_restart=kcfg.shift_restart,
-        shift_solve_method=kcfg.shift_solve_method,
         shift_preconditioner=kcfg.shift_preconditioner,
         shift_precond_alpha=kcfg.shift_precond_alpha,
         shift_precond_block_solve=kcfg.shift_precond_block_solve,
@@ -360,6 +359,14 @@ def _resolve_linear_time_config(
     tcfg = ctx.cfg.time
     if method is not None:
         tcfg = replace(tcfg, method=str(method))
+    if dt is not None and steps is None and tcfg.fixed_dt:
+        if sample_stride in (None, tcfg.sample_stride):
+            # The deck's sample interval dt * sample_stride is a time: a new dt
+            # keeps it, so the auto fit window sees the same samples at any dt.
+            interval = float(tcfg.dt) * int(tcfg.sample_stride)
+            sample_stride = max(1, round(interval / float(dt)))
+            n_samples = max(1, round(tcfg.t_max / (float(dt) * sample_stride)))
+            tcfg = replace(tcfg, t_max=n_samples * sample_stride * float(dt))
     if dt is not None:
         tcfg = replace(tcfg, dt=float(dt))
     if steps is not None:
@@ -709,6 +716,12 @@ def _fit_linear_time_series(
         window_method=fit_policy.window_method,
         implicit_dt=implicit_dt,
     )
+    if not np.any(np.abs(np.asarray(fit_result.signal)) > 0.0):
+        raise RuntimeError(
+            f"the {fit_result.fit_signal_used} signal of the selected mode is "
+            "identically zero, so it has no growth rate: check init_amp and the "
+            "requested k_y"
+        )
     if ctx.fit_key == "auto":
         _status(
             status_callback,
@@ -845,6 +858,14 @@ def _run_linear_runtime_branch(
             time_config = _implicit_auto_time_config(
                 ctx, time_config, fit_policy, dt_cfl, status_callback
             )
+        elif dt_cfl is not None and time_config.method in {"imex-ars3", "imex-ark3"}:
+            # The drift-collision bound, not the deck's dt (often rk4's); its steps
+            # are as long as rk4's samples, so each is kept.
+            n_fit = math.ceil(fit_policy.min_points / fit_policy.window_fraction)
+            n = math.ceil(time_config.t_max / min(dt_cfl, time_config.t_max / n_fit))
+            time_config = replace(
+                time_config, dt=time_config.t_max / n, sample_stride=1
+            )
         elif dt_cfl is not None and dt_cfl < time_config.dt:
             stride = int(time_config.sample_stride)
             n_chunks = math.ceil(time_config.t_max / (dt_cfl * stride))
@@ -875,11 +896,22 @@ def _run_linear_runtime_branch(
         _status(
             status_callback, "time-path result rejected; falling back to Krylov solve"
         )
-        return _run_krylov_linear_runtime(
+        eigen = _run_krylov_linear_runtime(
             ctx,
             krylov_cfg=krylov_cfg,
             status_callback=status_callback,
         )
+        if fit_policy.require_positive and not eigen.gamma > 0.0:
+            # The fallback answers the time fit's question: no growing mode is NaN.
+            warnings.warn(
+                f"no growing mode at ky={eigen.ky:.4g}: the most unstable eigenvalue "
+                f"is damped (gamma={eigen.gamma:.4g}, omega={eigen.omega:.4g}); "
+                "reported as NaN under require_positive (pass require_positive=False "
+                "to keep it)",
+                stacklevel=2,
+            )
+            eigen = replace(eigen, gamma=float("nan"), omega=float("nan"))
+        return eigen
 
     return _finalize_linear_result(
         result,

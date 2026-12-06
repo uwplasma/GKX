@@ -36,13 +36,15 @@ artifacts in the current directory:
 - ``gkx_default_linear.summary.json``
 - ``gkx_default_linear.timeseries.csv``
 - ``gkx_default_linear.eigenfunction.csv``
-- ``gkx_default_linear.png``
+- ``gkx_default_linear.plot.png``: the figure; every run names its figures
+  ``<base>.<figure>.png``
 
 The demo is the Cyclone s-alpha ITG case at ``ky = 0.3`` with
 ``Nl = 16`` Laguerre and ``Nm = 48`` Hermite moments on a two-period field
 line (``Nz = 24``), integrated with ``rk4`` at ``dt = 0.008`` for 12000 steps
 (``t = 96``). It prints ``gamma = 0.0928`` and ``omega = 0.2816`` against the
-reference 0.0930 and 0.2820, and takes about fifteen seconds on a laptop CPU.
+reference 0.0930 and 0.2820, and takes 20 to 40 s on a laptop CPU, most of it
+the 12000 steps; compilation adds a few seconds to the first run.
 The figure has four panels: the log-scale ``|\phi|^2`` history with the fit
 window and fitted ``(\gamma, \omega)``, the normalized eigenfunction along the
 field line, ``|B|`` and the magnetic drift on the same line, and
@@ -54,8 +56,9 @@ also opens it in a window. To rerun the same numerical case explicitly:
 
    gkx gkx_default_linear.toml --plot --progress
 
-A short nonlinear run (50 steps of the Cyclone nonlinear deck) and a re-plot
-of either output:
+The commands below that name ``examples/`` run in a clone of the repository
+(see Install). A short nonlinear run (50 steps of the Cyclone nonlinear deck)
+and a re-plot of either output:
 
 .. code-block:: bash
 
@@ -72,7 +75,9 @@ Full Cyclone benchmark deck
 ``examples/01_linear_tokamak/case_full.toml`` is the literature deck: the
 Krylov eigensolver (``[run] solver = "krylov"``) at ``Nl = 16``, ``Nm = 48``.
 Its ``[time]`` block (``t_max = 150``, ``dt = 0.004663``, 32168 ``rk4`` steps)
-applies only with ``--solver time``. Both commands below run that deck:
+applies only with ``--solver time``. It runs for 15 minutes or more on a laptop
+CPU and 16 minutes on an A4000 GPU shared with another job; the demo above is the
+quick check. Both commands below run that deck:
 
 .. code-block:: bash
 
@@ -218,17 +223,17 @@ Python demo
 
 .. code-block:: python
 
-   from gkx import load_runtime_from_toml, run_runtime_linear
+   import gkx
 
    # gkx_default_linear.toml is written by the no-argument ``gkx`` run above.
-   config, _ = load_runtime_from_toml("gkx_default_linear.toml")
-   result = run_runtime_linear(
-       config, ky_target=0.3, Nl=16, Nm=48, solver="time", fit_signal="phi"
+   case = gkx.load("gkx_default_linear.toml")
+   result = gkx.solve(
+       case, ky_target=0.3, Nl=16, Nm=48, solver="time", fit_signal="phi"
    )
 
    print(result.gamma, result.omega)  # gamma about 0.093
 
-Arguments left out of ``run_runtime_linear`` come from the deck's ``[run]``
+Arguments left out of ``gkx.solve`` come from the deck's ``[run]``
 table; with no ``Nl``/``Nm`` there either it falls back to
 ``(Nl, Nm) = (12, 24)``.
 
@@ -242,7 +247,7 @@ Run from TOML
    gkx examples/01_linear_tokamak/case.toml
    python examples/01_linear_tokamak/run.py   # the same case as a scripted k_y scan
 
-Both take about fifteen seconds per ``k_y`` and reproduce the reference growth rate
+Both take under a minute per ``k_y`` on a laptop CPU and reproduce the reference growth rate
 and frequency to 2%, and the next larger ``Nm`` to 2%, at ``k_y = 0.2``, 0.3 and 0.4
 (:math:`\gamma` 0.0750, 0.0927 and 0.0803; the reference is 0.0750, 0.0930 and
 0.0809). ``case_full.toml`` beside them is the literature-resolution deck.
@@ -251,7 +256,8 @@ Figure generation
 -----------------
 
 The scripts in ``docs/figures/`` draw the README figures; these two redraw
-theirs from the JSON data beside them:
+theirs from the JSON data beside them, over the tracked PNGs in
+``docs/_static/`` (``git checkout docs/_static`` restores them):
 
 .. code-block:: bash
 

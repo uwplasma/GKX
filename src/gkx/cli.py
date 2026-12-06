@@ -18,6 +18,7 @@ from gkx.workflows.runtime.toml import (
     load_toml,
 )
 from gkx._version import __version__
+from gkx.config import LINEAR_SOLVERS
 from gkx.geometry.miller_eik import generate_runtime_miller_eik
 from gkx.geometry.vmec_eik import generate_runtime_vmec_eik
 from gkx.artifacts.io import write_runtime_linear_artifacts
@@ -54,9 +55,9 @@ DEFAULT_DEMO_SETTINGS: dict[str, float | int | str] = {
 
 
 def default_demo_plot_path() -> Path:
-    """Return the figure path produced by the no-input executable."""
+    """Return the figure path: ``<base>.plot.png``, as ``gkx plot`` names it."""
 
-    return Path("gkx_default_linear.png")
+    return Path("gkx_default_linear.plot.png")
 
 
 def default_demo_artifact_base() -> Path:
@@ -184,7 +185,7 @@ def _print_intro(toml_path: Path) -> None:
     print(
         "gkx: no input given, running the built-in Cyclone ITG demo "
         f"(ky={settings['ky']}, Nl={settings['Nl']}, Nm={settings['Nm']}, "
-        f"{settings['method']}, {settings['steps']} steps; about 15 s).",
+        f"{settings['method']}, {settings['steps']} steps; about half a minute).",
         flush=True,
     )
     print(f"gkx: input written to {toml_path}", flush=True)
@@ -270,11 +271,15 @@ def _direct_config_shorthand_args(argv: Sequence[str]) -> list[str] | None:
 def _cmd_run(args: argparse.Namespace) -> int:
     try:
         cfg, data = load_runtime_from_toml(args.config)
-    except Exception as exc:
-        print(f"Error loading {args.config}: {exc}")
-        return 1
+    except (ValueError, OSError) as exc:
+        print(f"gkx: error: cannot load {args.config}: {exc}", file=sys.stderr)
+        return 2
 
     attach_preloaded_runtime_config(args, cfg, data)
+    if (count := getattr(args, "cpu_threads", None)) is not None:  # before JAX starts
+        from gkx.parallel.independent import limit_cpu_threads
+
+        limit_cpu_threads(count)  # gkx run never places itself unasked
     if cfg.physics.nonlinear:
         return run_runtime_nonlinear_command(args)
     return run_runtime_linear_command(args)
@@ -349,7 +354,7 @@ def _add_common_flags(cmd: argparse.ArgumentParser) -> None:
     cmd.add_argument("--Nl", type=int, default=None)
     cmd.add_argument("--Nm", type=int, default=None)
     cmd.add_argument(
-        "--solver", type=str, default=None, help="auto, time, krylov or explicit_time"
+        "--solver", default=None, choices=LINEAR_SOLVERS, help="linear solver"
     )
     cmd.add_argument("--method", type=str, default=None, help="time integrator method")
     cmd.add_argument("--dt", type=float, default=None)
@@ -367,14 +372,15 @@ def _add_scan_worker_flags(cmd: argparse.ArgumentParser) -> None:
     cmd.add_argument(
         "--workers",
         type=int,
-        default=1,
-        help="Independent ky workers for the serial scan path, including quasilinear spectra.",
+        default=None,
+        help="Independent ky workers, including quasilinear spectra. Default on a "
+        "CPU: one process per last-level-cache domain for a cold scan; else 1",
     )
     cmd.add_argument(
         "--parallel-executor",
         choices=("thread", "process"),
-        default="thread",
-        help="Executor for independent ky workers.",
+        default=None,
+        help="Executor for independent ky workers (default: process on a CPU, else thread).",
     )
     cmd.add_argument(
         "--warm-start",
@@ -418,7 +424,10 @@ def _cmd_estimate(args: argparse.Namespace) -> int:
     )
 
     estimate = estimate_resolution(
-        args.equilibrium, torflux=args.torflux, target_error=args.tier
+        args.equilibrium,
+        torflux=args.torflux,
+        target_error=args.tier,
+        deck_path=args.config,
     )
     print(f"equilibrium: {args.equilibrium}")
     print(format_estimate_table(estimate))
@@ -482,6 +491,9 @@ def _add_product_parsers(sub: argparse._SubParsersAction) -> None:
         default="standard",
     )
     estimate.add_argument("--torflux", type=float, default=None)
+    estimate.add_argument(
+        "--config", default=None, help="deck whose settings the estimate starts from"
+    )
     estimate.set_defaults(func=_cmd_estimate)
 
     inspect_p = sub.add_parser(
@@ -521,6 +533,22 @@ def _add_geometry_parser(sub: argparse._SubParsersAction) -> None:
         backend.set_defaults(func=_cmd_generate_geometry)
 
 
+def _cpu_count(text: str) -> int:
+    if (count := int(text)) < 0:
+        raise argparse.ArgumentTypeError(f"must be >= 0, got {count}")
+    return count
+
+
+def _add_cpu_threads_flag(cmd: argparse.ArgumentParser) -> None:
+    cmd.add_argument(
+        "--cpu-threads",
+        type=_cpu_count,
+        default=None,
+        help="Keep the JAX CPU backend on N CPUs of this process's mask, largest "
+        "cache domain first (Linux); 0 keeps every CPU. Default: the mask as given",
+    )
+
+
 def _add_generic_run_parser(sub: argparse._SubParsersAction) -> None:
     generic_run = sub.add_parser(
         "run",
@@ -550,6 +578,7 @@ def _add_generic_run_parser(sub: argparse._SubParsersAction) -> None:
     _add_quasilinear_flags(generic_run)
     _add_progress_flags(generic_run)
     _add_plot_flags(generic_run)
+    _add_cpu_threads_flag(generic_run)
     generic_run.set_defaults(func=_cmd_run)
 
 
@@ -566,6 +595,7 @@ def _add_scan_parser(sub: argparse._SubParsersAction) -> None:
     _add_quasilinear_flags(scan)
     _add_progress_flags(scan)
     _add_plot_flags(scan)
+    _add_cpu_threads_flag(scan)
     scan.set_defaults(func=scan_runtime_linear_command)
 
 
@@ -577,10 +607,10 @@ def build_parser() -> argparse.ArgumentParser:
         prog=Path(sys.argv[0]).name if sys.argv else "gkx",
         description="Run, diagnose, and plot GKX simulations.",
         epilog=(
-            "Run without arguments for the self-contained linear demo. "
+            "Run without arguments for the self-contained linear demo, and a "
+            "deck with: %(prog)s deck.toml [any 'run' option]. "
             "Run a VMEC/VMEX equilibrium with: %(prog)s wout_XXX.nc [deck.toml] "
-            "[--linear]; add --estimate to print the minimum-grid estimate and "
-            "exit without running. "
+            "[--linear]. "
             "Plot a saved result with: %(prog)s plot OUTPUT_FILE [--out FIGURE.png]."
         ),
     )
@@ -610,14 +640,17 @@ _REMOVED_SPELLINGS = {
     "--plot": "gkx plot OUTPUT_FILE",
     "--vmec": "gkx wout_XXX.nc [deck.toml]",
     "--vmex": "gkx wout_XXX.nc [deck.toml]",
+    "--estimate": "gkx estimate wout_XXX.nc [--tier TIER] [--config deck.toml]",
 }
+# Removed flags that may follow a positional (the rest are only checked first).
+_REMOVED_FLAGS = {"--vmec", "--vmex", "--estimate"}
 
 
 def _refuse_removed_or_missing(argv: list[str], commands: Sequence[str]) -> int | None:
     """Exit 2 naming the replacement of a removed spelling or a missing input file."""
 
     names = [arg.split("=", 1)[0] for arg in argv]
-    for name in names[:1] + [n for n in names[1:] if n in {"--vmec", "--vmex"}]:
+    for name in names[:1] + [n for n in names[1:] if n in _REMOVED_FLAGS]:
         if name in _REMOVED_SPELLINGS:
             print(
                 f"gkx: '{name}' was removed; use {_REMOVED_SPELLINGS[name]}",
@@ -652,7 +685,11 @@ def main() -> int:
         return refused
     if argv[0] == "run" and argv[1:2] and argv[1].endswith(".toml"):
         argv = ["run", "--config", *argv[1:]]  # gkx run case.toml
-    shorthand_args = _direct_config_shorthand_args(argv)
+    try:  # the deck is read here; a bad one is an input mistake, not a crash
+        shorthand_args = _direct_config_shorthand_args(argv)
+    except (ValueError, OSError) as exc:
+        print(f"gkx: error: {exc}", file=sys.stderr)
+        return 2
     if shorthand_args is not None:
         args = parser.parse_args(shorthand_args)
         return args.func(args)

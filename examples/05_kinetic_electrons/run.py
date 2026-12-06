@@ -14,10 +14,8 @@ neither exists.
 Research path (``RESEARCH``): the tokamak at uniform counts, whose heat flux
 agrees, and with two pinned steppers, explicit ``rk4-pi`` (step set by electron
 streaming, printed next to the ion drift rate) and fixed-step ``imex-ars3``.
-Both pins set ``damp_ends_rate = 0.1`` so they compare steppers at one operator;
-the deck's own rate is 598, which would cut the ``rk4-pi`` step to 5e-4 because
-rate * dt must stay below about 0.3. That rate is not converged for electrons
-(docs/guidance.rst, End damping), so these runs compare steps, not heat fluxes.
+Both keep the deck's end damping (rate 199): the layer damps g, so it adds its
+rate to the explicit spectrum and no field gain (docs/numerics.rst, end damping).
 
 Prints per-species moment counts, step sizes and final heat fluxes. Writes
 ``summary.json`` and ``kinetic_electrons.png`` to ``outputs/05_kinetic_electrons``.
@@ -52,7 +50,7 @@ RESEARCH = {
     "tokamak, uniform counts": ("case.toml", {}, True),
     "tokamak, explicit rk4-pi": (
         "case.toml",
-        {"method": "rk4-pi", "damp_ends_rate": 0.1},
+        {"method": "rk4-pi"},
         False,
     ),
     "tokamak, imex-ars3": (
@@ -63,7 +61,6 @@ RESEARCH = {
             "fixed_dt": True,
             "dt": 0.05,
             "dt_max": 0.05,
-            "damp_ends_rate": 0.1,
         },
         False,
     ),
@@ -134,7 +131,6 @@ for label, (deck, pin, uniform) in {**FAST, **RESEARCH}.items():
 # ---- Outputs ----
 OUTPUT.mkdir(parents=True, exist_ok=True)
 (OUTPUT / "summary.json").write_text(json.dumps(summary, indent=2) + "\n")
-gkx.set_plot_style()
 fig, (ax_q, ax_dt) = plt.subplots(1, 2, figsize=(10.0, 3.8))
 for label, (t, q, dt) in traces.items():
     ax_q.plot(t, q[:, 0], label=f"{label}, ions")

@@ -66,6 +66,71 @@ scheme (``rk2``, ``rk3``, ``rk4``, ``sspx3``),
 ``rk3`` and 2.7 for ``rk4``, lower at large ``Nl * Nm`` (:doc:`inputs`). Reverse derivatives of the
 IMEX route use the converged-system implicit derivative.
 
+.. _linear-streaming-implicit:
+
+Linear ``imex-ars3`` and ``imex-ark3`` are the nonlinear IMEX step with the
+bracket off: parallel streaming with its dissipation (end layer,
+hypercollisions), the field response and the mirror force of species over 4x
+the slowest thermal speed are implicit, solved directly per twist-shift chain
+(block Thomas in Hermite with a Woodbury field correction; no GMRES); drifts,
+drive, the ion mirror and collisions are explicit, as in stella and the GX IMEX
+scheme. On a GPU the chain inverses are stored dense when together they fit
+in 1 GiB (``CHAIN_DENSE_BYTES``) and a quarter of the device's free memory,
+so a solve is one batched product instead of :math:`2N_m` sequential block
+steps. Without ``dt`` the step is the explicit bound
+:math:`2.5\,\mathrm{cfl}/(\omega_d + \nu_{\max})` of the drifts, drive and
+largest collision rate, not the deck's ``dt`` (often tuned for rk4), capped
+so the fit window keeps its samples, and every step is sampled; a deck
+``dt`` with ``fixed_dt = true`` is taken as it is. The factor
+(:func:`~gkx.solvers.linear.integrators.chain_imex_factor`) is built from
+concrete inputs and held there; each stage solve carries the tangent of the
+traced stiff operator, :math:`\delta y = (I-\gamma\Delta t S)^{-1}(\delta R
++ \gamma\Delta t\,\delta S\,y)`, so ``jvp`` and ``grad`` through a jitted
+run are exact at the parameters the factor was built at (pass it as
+``integrate_linear(factor=...)`` inside a traced function; a factor of another
+``dt`` or method is refused). Away from them the stage solves keep the old
+stiff operator, a local loss of order (relative 4e-5 at a 1% change of the
+k_par scale, dt 0.1): rebuild the factor, host-side, at each new point of an
+optimizer or a ``vmap``. Reverse mode needs
+jax 0.10 or newer (0.6.2 asserts transposing the block-Thomas scan inside the
+time scan); forward mode works on every supported jax.
+
+Measured on one NERSC Perlmutter A100 and its AMD EPYC 7763 host:
+
+- Order three: observed orders 2.7, 2.9 and 3.0 (error ratios 6.5, 7.7, 7.9)
+  below ``dt`` = 0.05 on a linked Cyclone line with the end layer (1.1 and
+  2.0 above it, where the stiff streaming modes are damped rather than
+  resolved). The ion-acoustic Landau
+  root of a slab is recovered to 1% at 9x the rk4 streaming step, where rk4
+  overflows, and growth rates agree with rk4 to 0.1-0.3% at the largest
+  stable step.
+- The stable step is set by the explicit drift, which grows with ``Nm`` (the
+  curvature drift couples :math:`m` to :math:`m\pm 2` with weight
+  :math:`\sim m`) while streaming grows as :math:`\sqrt{N_m}`. With kinetic
+  electrons it is 64x the rk4 step at ``Nm`` = 4 and 16x at 16 and 48 (64x
+  fails); the KBM and collisional decks run at 4x and fail at 16x; with
+  adiabatic ions only (Cyclone, the mirror cell) 4x already fails.
+- A step costs 2 to 31 rk4 steps on the A100 with the dense inverse (2.3 at
+  ``Nm`` 4, 6.2 at 16, 1.6 on the KBM deck; 31 at ``Nm`` 48, whose 1.7 GB inverse
+  is over the budget) and 3 to 90 with the
+  block-Thomas sweeps (30 at ``Nm`` 16, 86 at 48, 71 and 91 on the production
+  kinetic-electron and KBM lines, whose dense inverses exceed 1 GiB). On the
+  EPYC the sweeps cost 10-20 right-hand sides per solve.
+
+Wall time against the faster of ``rk4`` and ``sspx3`` at their CFL step
+(float64, warm, including the fit): on the A100 with the dense inverse,
+1.7x faster at kinetic-electron ``Nm`` 4, 1.3x at ``Nm`` 16 (16x step) and
+1.2x on the KBM and collisional decks (4x step; the diagonal ``imex`` is
+faster still on the latter); without it 0.2-0.6x. From ``Nm`` 48 and on the
+production lines it is slower (0.2-0.3x), and on the adiabatic Cyclone and
+mirror decks the explicit step is already the limit (0.2-1.0x). On the EPYC it is at
+best even with ``sspx3``. So it is opt-in: ``auto`` and runs without a method
+keep ``rk4``. GX reports 3.7-4.7x on linear Cyclone for the same split
+(arXiv:2611.00675, Table 1); its streaming inverse is a z-FFT plus a
+near-tridiagonal Hermite solve per line, applied in a few stationary
+iterations at about the cost of one right-hand side, against the dense-in-z
+chain blocks here.
+
 .. _lawson-steppers:
 
 Integrating-factor steppers
@@ -630,11 +695,12 @@ at each end of every non-zonal chain:
 
 .. math::
 
-   \partial_t h \;\mathrel{+}= -\nu_{end}\, d(z)\, h, \qquad
+   \partial_t g \;\mathrel{+}= -\nu_{end}\, d(z)\, g, \qquad
    d = 1 - \frac{2x^2}{1 + x^4},\quad x = \frac{\text{distance from the chain end}}{L_w},
 
 with :math:`L_w` = ``damp_ends_widthfrac`` (0.125) of the chain. The damped
-quantity is the non-adiabatic :math:`h`, as in GX.
+quantity is the evolved :math:`g`, as in GX v2 (GX pull request 77); the fields
+follow from :math:`g`, so :math:`h` decays with it.
 
 Contract. :math:`\nu_{end}` is a rate in :math:`v_{ti}/a` units and the
 same on every route: time integration (any step, fixed or adaptive), Krylov,
@@ -646,7 +712,11 @@ damp_ends_rate`` sets it. The default is
    \nu_{end} = C\,\frac{\max_s v_{ts}\,|\hat b\cdot\nabla z|}{w\,L_z},\qquad C = 30,
 
 that is, 30 e-folds per thermal transit of the fastest kinetic species across a
-layer of one segment (:math:`L_z` is the stored :math:`z` extent). Each run
+layer of one segment (:math:`L_z` is the stored :math:`z` extent). On a chain of
+:math:`n` links the layer is :math:`n` times longer and holds :math:`30n`
+e-folds per transit; a rate divided by :math:`n` per chain moved the nonlinear
+Cyclone heat flux by less than its seed scatter, and the single-link chains,
+which set the explicit step, are the same either way. Each run
 prints the rate it uses (``end damping: rate ...``). A deck that sets only the
 legacy ``damp_ends_amp`` is refused.
 
@@ -661,11 +731,28 @@ A GX nonlinear run applies :math:`A/\Delta t` at its own step, so matching it
 means setting ``damp_ends_rate`` to :math:`A/\Delta t_{GX}`. Match the same
 absorbing-layer policy before comparing transport.
 
-The absorber damps the non-adiabatic :math:`h`, so the field solve amplifies its
-largest eigenvalue past :math:`\nu_{end}` (about 2x with adiabatic electrons, about
-470x on the kinetic-electron Cyclone deck). The explicit nonlinear steppers
-measure that eigenvalue by Arnoldi, with streaming, and bound the step by it, so
-a large rate buys a proportionally small step rather than a non-finite run.
+Why :math:`g`. Damping :math:`h = (I + PQ)\,g` instead, with :math:`Q` the
+field solve and :math:`P` the :math:`(Z/T)J_l\phi` term, has the eigenvalues
+:math:`-\nu_{end}d\,(1 + QP)` at each damped point (derived here). Electrostatically
+
+.. math::
+
+   1 + QP = \frac{\tau_e + \sum_s Z_s^2 n_s/T_s}
+                  {\tau_e + \sum_s Z_s^2 n_s/T_s\,(1 - \Gamma_{0s})},
+
+at most 2 with adiabatic electrons (:math:`\tau_e = 1`) but about
+:math:`2/b_i` with kinetic ones, where only the ion polarization is left in
+the denominator; the :math:`A_\parallel` direction is instead weakened by
+:math:`k_\perp^2/(k_\perp^2 + \tfrac{\beta}{2}\sum_s Z_s^2 n_s\Gamma_{0s}/m_s)`.
+On the kinetic-electron Cyclone deck of example 05 (uniform :math:`(4, 48)`,
+:math:`\nu_{end} = 199`) an :math:`h` layer has the radius :math:`7.4\times10^4`,
+372 times :math:`\nu_{end}` and 47 times the streaming radius 1589, and
+on a 4x4x8 cut of it the :math:`A_\parallel` direction is damped at only
+0.16 of :math:`\nu_{end}` (0.002 at :math:`\beta = 0.01`). The :math:`g` layer has the eigenvalues
+:math:`-\nu_{end}d` exactly, with no field gain. The explicit nonlinear
+steppers bound the step by the Arnoldi radius of streaming plus the layer when
+twice the rate reaches the analytic streaming bound (1576 on that deck when
+forced); below that a layer slower than streaming only lowers the radius.
 
 Vary the end-damping rate and parallel domain together when checking a linked
 boundary. Report the rate, width and timestep policy in cross-code comparisons.
@@ -727,8 +814,8 @@ longer line, an ion-acoustic pulse with Boltzmann electrons
 :math:`N_z` and :math:`N_m`. Zeroing the incoming :math:`g` instead returns the
 same to 0.01, so this is the wall, not the discretization: a :math:`\delta f`
 Maxwellian at rest with Boltzmann electrons has no presheath flow and no Bohm
-condition, and the wall is not a sheath. The flux-surface average :math:`\langle\phi\rangle` of
-Boltzmann electrons is not applied (an open line has no flux surface).
+condition, and the wall is not a sheath. Boltzmann electrons on an open line
+are described below.
 Refused on ``open``: nonzero shear and non-twisting tubes, :math:`|k_z|`
 hypercollisions and the reflectionless Hermite closure, implicit and IMEX
 streaming and their preconditioners, sharded and parallel routes; a deck is
@@ -819,6 +906,48 @@ modes, no Boltzmann-electron sheath current.
 energy and free-energy flux through each wall (a function of the state, not yet a
 run output).
 
+Boltzmann species on an open line. Parallel force balance fixes a Boltzmann
+density only up to one constant per field line,
+:math:`\delta n_e/n_0 = e(\phi - C)/T_e`. On a closed surface :math:`C` is the
+flux-surface average. On an open line it is set by the electrons of that line.
+Linearised (derived here; the sheath closure of the electron continuity
+equation in [Shi17t]_ eqs. E.29-E.33): the sheath electron flux
+:math:`\Gamma_e\propto n\,e^{-e\phi_{sh}/T_e}` at a grounded wall changes by
+:math:`-\Gamma_0 eC/T_e`, so :math:`\epsilon = \langle\phi\rangle - C`, the
+electron content of the line, obeys
+:math:`d\epsilon/dt = \omega_t(\langle\phi\rangle - \epsilon)` with
+:math:`\omega_t = 2c_s/L`, :math:`L = B_{wall}\int dl/B` and
+:math:`\langle\cdot\rangle` the :math:`dl/B` average along the line. This drops
+the perturbation of the ion flux to the wall (ions too slow to carry current, as
+above [Shi17t]_ eq. E.32) and the :math:`E\times B` advection of the line content
+between modes. It is one more variable per :math:`(k_x, k_y)`, and the algebraic
+field solve has only its two limits, neither of which holds nonlinearly.
+:math:`C = 0` (:math:`\omega\ll\omega_t`, what GKX applies) lets the electrons
+short out the zonal flow, the response with which streamer-like structures "form
+and grow indefinitely" [HBDCS93]_. :math:`C = \langle\phi\rangle`
+(:math:`\omega\gg\omega_t`) keeps the zonal flow but drops the sheath current
+that ties a line to its walls, which damps a flute at
+:math:`(2c_s/L)/(k_y\rho_s)^2` ([AUK12]_ eq. 3), most at the box scale. The same
+holds for Boltzmann ions. Nonlinear runs on an open line therefore refuse a
+Boltzmann species, on every route; kinetic electrons with
+``open_wall = "sheath"`` carry the sheath current themselves.
+Measured on the ITG mirror cell of ``examples/15_mirror/case_nonlinear.toml``
+ended at walls beyond the throats (:math:`z = \pm 1.25\pi`, 32x32x24,
+:math:`(4, 8)`; heat flux in gyro-Bohm units). With Boltzmann electrons and
+:math:`C = 0` the flux reaches 2600-5900 over :math:`t = 240`-400, carried by the
+lowest :math:`k_y`, and 90-480 in a box twice as wide. With
+:math:`C = \langle\phi\rangle` imposed in the field solve it is 86-94 with 95%
+of :math:`\phi` in one :math:`k_\parallel = 0` flute at the lowest :math:`k_y`,
+while another seed stays at 4-10 for 100 time units first. Kinetic electrons
+(:math:`m_i/m_e = 25`) between absorbing walls let that flute grow from
+:math:`t\approx 110`. With sheath walls the flux holds at 1.1-2.5 over
+:math:`t = 120`-216 (two seeds), but the same flute then grows at about 0.024
+:math:`v_{ti}/a` and the flux passes 1000 by :math:`t = 376`; at :math:`N_m = 12`
+the plateau is 0.2-0.5. Here :math:`\omega_t = 0.16` and the sheath damping of
+the :math:`k_y\rho_i = 0.2` flute is 4.0 :math:`v_{ti}/a`: the sheath delays the
+interchange of this simple mirror and does not hold it at this resolution and
+mass ratio, so no nonlinear open-line deck is shipped.
+
 Absorbing walls at low :math:`k_\perp`. With any number of kinetic species and
 the electrostatic field solve, quasineutrality makes
 :math:`dW/dt = \mathrm{Re}\sum_s T_s\int h_s^*\,\partial_t g_s/F_{0s}`, so the
@@ -853,6 +982,8 @@ against 0.962 from the orbits).
 .. [FMR24] B. J. Frei, J. Mencke, P. Ricci, Phys. Plasmas 31, 012301 (2024), doi:10.1063/5.0167997; arXiv:2307.04562.
 .. [Shi17t] E. L. Shi, PhD thesis, Princeton University (2017); arXiv:1708.07283.
 .. [GRCF22] M. Giacomin, P. Ricci, A. Coroado et al., J. Comput. Phys. 463, 111294 (2022); arXiv:2112.03573.
+.. [HBDCS93] G. W. Hammett, M. A. Beer, W. Dorland, S. C. Cowley, S. A. Smith, Plasma Phys. Control. Fusion 35, 973 (1993).
+.. [AUK12] J. R. Angus, M. V. Umansky, S. I. Krasheninnikov, Phys. Rev. Lett. 108, 215002 (2012).
 .. [BRT91] H. L. Berk, D. D. Ryutov, Yu. A. Tsidulko, Phys. Fluids B 3, 1346 (1991).
 .. [ODHU15] J. T. Omotani, B. D. Dudson, E. Havlickova, M. Umansky, J. Nucl. Mater., doi:10.1016/j.jnucmat.2014.10.040 (2015); arXiv:1405.6236.
 
@@ -1002,7 +1133,9 @@ Automatic solver and fit-signal selection
 
 ``solver = "auto"`` (default) runs the time path and falls back to the Krylov
 eigensolve when the fitted ``(gamma, omega)`` is non-finite or violates
-``require_positive``. ``fit_signal = "auto"`` fits both the ``phi`` and density
+``require_positive``. If the eigensolve then finds no growing mode either, the
+point is reported as ``NaN`` with a warning that names the damped eigenvalue
+(``require_positive = false`` keeps it). ``fit_signal = "auto"`` fits both the ``phi`` and density
 traces with the same windowing rules and keeps the higher score. Set
 ``solver = "time"``, ``"explicit_time"`` or ``"krylov"`` and ``fit_signal =
 "phi"`` or ``"density"`` to override.
@@ -1108,11 +1241,11 @@ of the closed species, are untouched; with the key omitted the right-hand side
 is bitwise the one without the closure. The mixed species-Hermite electrostatic
 route refuses it.
 
-*Measured effect.* Dannert-Jenko trapped-electron mode (Miller :math:`q=1.4`,
+*Measured effect.* Dannert-Jenko trapped-electron mode on a Miller surface (the
+paper's runs are s-alpha; :math:`q=1.4`,
 :math:`\hat s=0.8`, :math:`T_e/T_i=3`, :math:`R/L_n=3`, :math:`R/L_{Te}=6`,
 :math:`m_i/m_e=1836`, :math:`\beta_e=10^{-3}`, :math:`A_\parallel`,
-:math:`N_l=8`, ``rk4``, float64). Linear growth rate, hypercollision / closure,
-against GS2:
+:math:`N_l=8`, ``rk4``, float64). Linear growth rate, hypercollision / closure:
 
 .. list-table::
    :header-rows: 1
@@ -1122,34 +1255,28 @@ against GS2:
      - ``Nm`` 32
      - ``Nm`` 48
      - ``Nm`` 96
-     - GS2
    * - 0.2
      - 0.349 / 0.388
      - 0.468 / 0.487
      - 0.531 / 0.537
      - 0.601 / 0.613
-     - 0.675
    * - 0.3
      - 0.624 / 0.661
      - 0.786 / 0.806
      - 0.855 / 0.865
      - 0.938 / 0.949
-     - 1.005
    * - 0.5
      - 0.991 / 1.028
      - 1.203 / 1.229
      - 1.282 / 1.298
      - 1.367 / 1.378
-     - 1.402
 
 The closure raises :math:`\gamma` by 4 to 11 % at ``Nm`` 16 and by 1 to 2 % at
 ``Nm`` :math:`\ge` 48; at :math:`k_y\rho_s = 0.3`, ``Nm`` 192 gives 0.969 /
-0.974. The frequency does not move (-0.922 / -0.923 at ``Nm`` 96), and the
-:math:`\gamma` deficit against GS2 at ``Nm`` 48 is 21/15/9 % with hypercollisions
-and 20/14/7 % with the closure. Electron-temperature-gradient mode (GS2
-:math:`k_y=10`, 3.988 / -6.212, :math:`N_l=24`): ``Nm`` 32 3.988 / -6.227 against
-3.986 / -6.229, ``Nm`` 16 4.022 / -6.200 against 4.028 / -6.202, so no
-degradation where hypercollisions already converge. The explicit step bound is
+0.974. The frequency does not move (-0.922 / -0.923 at ``Nm`` 96).
+Electron-temperature-gradient mode (:math:`k_y=10`, :math:`N_l=24`), the two
+treatments: ``Nm`` 32 3.988 / -6.227 and 3.986 / -6.229, ``Nm`` 16 4.022 / -6.200
+and 4.028 / -6.202, so no degradation where hypercollisions already converge. The explicit step bound is
 unchanged: the Arnoldi radius of streaming, fields and the Hermite damping is
 4887 / 10157 / 15009 (hypercollisions) and 5523 / 10717 / 15708 (closure) at
 ``Nm`` 16 / 48 / 96, equal to streaming alone within 1 %, and the wall time at
@@ -1182,9 +1309,8 @@ with the default at two ``Nm`` before trusting either. Keep the default for
 ions, for any species at ``Nm`` :math:`\ge` 48 (the gain is 1 to 2 %, below
 what a pinned baseline tolerates), and wherever a reference deck sets
 hypercollisions on purpose. It is not on by default for kinetic electrons:
-at ``Nm`` 16 the growth rate is still 27 to 43 % below GS2 with it (29 to
-48 % without), and the remainder, 2 to 9 % at ``Nm`` 96, is resolution of the
-trapped-passing structure (``Nm`` 192 still moves). The closure costs nothing
+at ``Nm`` 16 the growth rate is still 25 to 37 % below its ``Nm`` 96 value with it
+(28 to 42 % without), and ``Nm`` 192 still moves. The closure costs nothing
 extra but cannot be tuned: a deck that needs more damping of the top moments
 has to keep the hypercollision band.
 
