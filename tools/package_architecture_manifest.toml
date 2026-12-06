@@ -389,7 +389,7 @@ recursive = true
 # 72789 -> 72872: real-row Nyquist sink, its warning, the spectral Laguerre refusal and the two-sided projection, measured after merging main.
 # 72994 -> 72995: the collision rate is measured for the stages too; traced params count as collisional (after merging main).
 # 72994 -> 73013: open-line refusals on every route, one test per refusal (after merging main).
-baseline = 73074
+baseline = 73093
 target = 45000
 
 [[line_budget_policy.counts]]
@@ -509,7 +509,7 @@ recursive = true
 # 66816 -> 66920: real-row Nyquist sink, its warning, the spectral Laguerre refusal and the two-sided projection, measured after merging main.
 # 66995 -> 67029: Lenard-Bernstein Hermite decay keeps each explicit stepper's order; adaptive collision cap in the stages and split (after merging main).
 # 66995 -> 67027: open-line refusals on every route, one test per refusal (after merging main).
-baseline = 67225
+baseline = 67257
 target = 35000
 
 [[line_budget_policy.counts]]
