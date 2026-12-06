@@ -81,7 +81,8 @@ name = "tool_python_files"
 path = "tools"
 pattern = "*.py"
 recursive = true
-baseline = 64726
+# 64726 -> 0: tools/ holds no Python; the old value was a copy of a line count.
+baseline = 0
 target = 0
 
 [[topology_policy.counts]]
@@ -107,7 +108,8 @@ name = "flat_tool_python_files"
 path = "tools"
 pattern = "*.py"
 recursive = false
-baseline = 64726
+# 64726 -> 0: tools/ holds no Python; the old value was a copy of a line count.
+baseline = 0
 target = 0
 
 [layer_policy]
@@ -379,8 +381,9 @@ recursive = true
 # 72757 -> 72773: objective omega sign; scan fit quality; zero signal raises (after merging main).
 # 72773 -> 72789: a restarted run appends the uninterrupted run's history, spectra included, also after a second restart (after merging main).
 # 72773 -> 72977: mesh state, Krylov basis and gathers held per process; agreed basis-memory check; CFL report fallback.
-# 72994 -> 72997: the end layer damps g; the Arnoldi gate docstring states its dense-spectrum margin (merge of #625).
-baseline = 72997
+# 72789 -> 72782: field solve rematerialised by jax.checkpoint; removed device_batch/pmap/pjit.
+# 72994 -> 72990: re-measured after merging main (#631) with the end layer on g.
+baseline = 72990
 target = 45000
 
 [[line_budget_policy.counts]]
@@ -495,8 +498,9 @@ recursive = true
 # 66712 -> 66775: objective omega sign; scan fit quality; zero signal raises (after merging main).
 # 66775 -> 66816: a restarted run appends the uninterrupted run's history, spectra included, also after a second restart (after merging main).
 # 66775 -> 66954: the mesh never holds a whole state on one device; two processes place and gather their shards.
-# 66995 -> 67056: merge of main (#625); the end layer damps g, its spectrum against the closed form of the g and h layers.
-baseline = 67056
+# 66816 -> 66907: dt-invariant fit window, halfway k_y tie, jvp = grad through integrate_linear, removed strategy values, OpenBLAS threads per xdist worker.
+# 67086 -> 67147: merge of main (#631); the end layer damps g, its spectrum against the closed form of the g and h layers.
+baseline = 67147
 target = 35000
 
 [[line_budget_policy.counts]]
@@ -504,7 +508,8 @@ name = "tool_python_lines"
 path = "tools"
 pattern = "*.py"
 recursive = true
-baseline = 64726
+# 64726 -> 0: tools/ holds no Python; the old value was a copy of the test count.
+baseline = 0
 target = 0
 
 [[line_budget_policy.counts]]
