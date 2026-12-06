@@ -841,7 +841,7 @@ def test_nonlinear_split_applies_conserving_collisions_once_per_step():
         method="rk3",
         cache=cache,
         terms=terms,
-        collision_split=None,  # the deck default
+        collision_split=True,
     )
 
     expected = G + 0.05 * nonlinear_rhs_cached(G, cache, params, terms)[0]
@@ -871,13 +871,14 @@ def test_collision_rate_bound_finds_the_largest_eigenvalue():
     assert collision_rate_bound(lambda v: 0.0 * v, like) == 0.0
 
 
-def test_collision_split_adaptive_step_stays_inside_forward_euler_limit():
-    """Strong collisions cap the step at 1 / rate; the run stays finite and decays."""
+@pytest.mark.parametrize("split", [False, True])
+def test_adaptive_step_stays_inside_the_collision_limit(split):
+    """Strong collisions cap the step at 1 / rate, in the stages or split."""
 
     grid, geom, params, cache, G, terms = _collision_only_setup(nu=40.0)
     t, _diag, G_final, _ = integrate_nonlinear_explicit_diagnostics_state(
         G, grid, geom, params, dt=0.1, steps=4, method="rk4", cache=cache,
-        terms=terms, fixed_dt=False, collision_split=None,
+        terms=terms, fixed_dt=False, collision_split=split,
     )  # fmt: skip
     rate = collision_rate_bound(
         lambda v: nonlinear_rhs_cached(v, cache, params, terms)[0], G
@@ -890,12 +891,12 @@ def test_collision_split_adaptive_step_stays_inside_forward_euler_limit():
 
 
 def test_rk4_pi_without_dt_max_still_obeys_the_collision_limit():
-    """An unset dt_max does not lift the forward-Euler bound of the collision split."""
+    """An unset dt_max does not lift the collision bound of the step."""
 
     grid, geom, params, cache, G, terms = _collision_only_setup(nu=40.0)
     t, _diag, G_final, _ = integrate_nonlinear_explicit_diagnostics_state(
         G, grid, geom, params, dt=0.1, steps=4, method="rk4-pi", cache=cache,
-        terms=terms, fixed_dt=False, collision_split=None,
+        terms=terms, fixed_dt=False,
     )  # fmt: skip
     rate = collision_rate_bound(
         lambda v: nonlinear_rhs_cached(v, cache, params, terms)[0], G
@@ -905,33 +906,66 @@ def test_rk4_pi_without_dt_max_still_obeys_the_collision_limit():
     assert np.isfinite(np.asarray(G_final)).all()
 
 
-def test_collision_split_fixed_step_over_the_limit_stays_in_the_stages_or_refuses():
-    """Default: the stages carry collisions; ``collision_split = true``: refuse."""
+def test_collision_split_fixed_step_over_the_euler_limit_is_refused():
+    """The stages carry collisions at any fixed step; the opt-in split refuses."""
 
     grid, geom, params, cache, G, terms = _collision_only_setup(nu=40.0)
     kw = dict(dt=0.1, steps=1, method="rk4", cache=cache, terms=terms, fixed_dt=True)
     _t, _d, G_stage, _ = integrate_nonlinear_explicit_diagnostics_state(
-        G, grid, geom, params, collision_split=None, **kw
+        G, grid, geom, params, **kw
     )
-    _t, _d, G_ref, _ = integrate_nonlinear_explicit_diagnostics_state(
-        G, grid, geom, params, collision_split=False, **kw
-    )
-    np.testing.assert_allclose(np.asarray(G_stage), np.asarray(G_ref))
+    assert np.isfinite(np.asarray(G_stage)).all()
     with pytest.raises(ValueError, match="forward Euler"):
         integrate_nonlinear_explicit_diagnostics_state(
             G, grid, geom, params, collision_split=True, **kw
         )
 
 
-def test_collision_split_without_collisions_or_with_mild_ones_is_unchanged():
-    """nu = 0 has no split operator; a small nu*dt takes the split, uncapped."""
+def test_collision_split_without_collisions_is_unchanged():
+    """nu = 0 leaves the state unchanged, split or not."""
 
     grid, geom, params, cache, G, terms = _collision_only_setup(nu=0.0)
     _t, _d, G_out, _ = integrate_nonlinear_explicit_diagnostics_state(
         G, grid, geom, params, dt=0.1, steps=2, method="rk4", cache=cache,
-        terms=terms, fixed_dt=True, collision_split=None,
+        terms=terms, fixed_dt=True, collision_split=True,
     )  # fmt: skip
     np.testing.assert_allclose(np.asarray(G_out), np.asarray(G))
+
+
+@pytest.mark.parametrize(
+    "method,order,split",
+    [("rk3", 3, False), ("sspx3", 3, False), ("rk4", 4, False), ("rk4", 1, True)],
+)
+def test_lenard_bernstein_hermite_decay_keeps_the_stepper_order(method, order, split):
+    """A pure Hermite moment decays at the Lenard-Bernstein rate nu (m + 2 l + b).
+
+    Its moments m <= 2 and l <= 1 vanish, so the conserving corrections are zero
+    and ``g(t) = g(0) exp(-nu (m + 2 l + b) t)`` exactly. In the stages each
+    stepper keeps its order; the opt-in split applies forward Euler once a step.
+    """
+
+    nu, m, T = 0.5, 3, 1.0
+    grid = build_spectral_grid(GridConfig(Nx=2, Ny=2, Nz=4, Lx=6.0, Ly=6.0))
+    geom = SAlphaGeometry.from_config(CycloneBaseCase().geometry)
+    params = LinearParams(nu=nu, collision_model="dougherty")
+    cache = build_linear_cache(grid, geom, params, Nl=2, Nm=4)
+    G = jnp.zeros((2, 4, 2, 2, 4), dtype=jnp.complex128).at[0, m].set(1.0 + 0.5j)
+    off = dict.fromkeys(TermConfig.__dataclass_fields__, 0.0)
+    terms = TermConfig(**{**off, "collisions": 1.0})
+    exact = np.asarray(G) * np.exp(-nu * (m + np.asarray(cache.b)[0]) * T)
+    errs = [
+        np.linalg.norm(
+            np.asarray(
+                integrate_nonlinear_explicit_diagnostics_state(
+                    G, grid, geom, params, dt=T / n, steps=n, method=method,
+                    cache=cache, terms=terms, collision_split=split,
+                )[2]
+            )
+            - exact
+        )
+        for n in (8, 16)
+    ]  # fmt: skip
+    assert abs(np.log2(errs[0] / errs[1]) - order) < 0.2
 
 
 def test_nonlinear_adaptive_default_dt_max_matches_requested_dt():
@@ -5254,3 +5288,25 @@ def test_collision_operator_none_with_electron_ion_is_refused():
     )
     with pytest.raises(ValueError, match="electron_ion"):
         cfg._electron_ion_rates()
+
+
+def test_full_complex_route_projects_a_two_sided_state_onto_the_reality_condition():
+    """Without the projection the anti-Hermitian part of a two-sided state, an
+    imaginary real-space field, evolves unprojected on the full-complex route."""
+    from gkx.operators.nonlinear.projection import _make_nonlinear_state_projector
+
+    grid = build_spectral_grid(GridConfig(Nx=6, Ny=8, Nz=4, ky_layout="full"))
+    project = _make_nonlinear_state_projector(
+        None,
+        ky_vals=np.asarray(grid.ky),
+        nx=grid.kx.size,
+        compressed_real_fft=False,
+        fixed_mode_ky_index=None,
+        fixed_mode_kx_index=None,
+    )
+    rng = np.random.default_rng(3)
+    shape = (1, 1, 2, grid.ky.size, grid.kx.size, grid.z.size)
+    G = project(jnp.asarray(rng.normal(size=shape) + 1j * rng.normal(size=shape)))
+    flip = np.roll(np.flip(np.asarray(G), axis=(-3, -2)), 1, axis=(-3, -2))
+    np.testing.assert_allclose(np.asarray(G), np.conj(flip), atol=1e-6)
+    np.testing.assert_allclose(np.asarray(project(G)), np.asarray(G), atol=1e-6)

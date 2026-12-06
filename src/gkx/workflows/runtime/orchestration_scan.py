@@ -275,14 +275,10 @@ def _combined_ky_scan_requested(
 # so forwarding the strategy sent that inner solve down the sharded linear-RHS
 # path, which implements only ``strategy="velocity"``. That is how the shipped
 # examples/11_parallel_scan deck died in the worker with NotImplementedError under
-# ``strategy="batch"``; ``device_batch``, ``pmap`` and ``pjit`` were measured
-# failing in the same worker with the same error, so they are neutralised the
-# same way. ``combined_ky`` belongs here too and is needed: it
+# ``strategy="batch"``. ``combined_ky`` belongs here too and is needed: it
 # routes away only for ``axis="ky"``, so ``axis="hermite"`` reaches this helper
 # and was measured failing here as well.
-_SCAN_LEVEL_WORKER_STRATEGIES = frozenset(
-    {"batch", "combined_ky", "device_batch", "pjit", "pmap"}
-)
+_SCAN_LEVEL_WORKER_STRATEGIES = frozenset({"batch", "combined_ky"})
 
 # A SOLVER-level strategy says how one solve is decomposed, so it has to reach
 # the inner solve untouched. ``velocity`` is the one route the linear RHS

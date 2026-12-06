@@ -586,6 +586,7 @@ def _shared_linked_streaming_hypercollisions(
         m_pow=cache.m_pow,
         closure=species.closure,
         hermite_window=hermite_window,
+        ny_full=getattr(cache, "ny_full", None),
     )
     if operand.dtype != kz_source.dtype:
         return None
@@ -811,7 +812,6 @@ def _rhs_term_contributions(
 
 def _sum_rhs_terms(contrib: dict[str, jnp.ndarray]) -> jnp.ndarray:
     """Sum RHS terms in the historical fixed order used by diagnostics."""
-
     total = contrib["streaming"]
     for key in _TERM_SUM_ORDER:
         total = total + contrib[key]

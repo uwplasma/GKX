@@ -81,7 +81,8 @@ name = "tool_python_files"
 path = "tools"
 pattern = "*.py"
 recursive = true
-baseline = 64726
+# 64726 -> 0: tools/ holds no Python; the old value was a copy of a line count.
+baseline = 0
 target = 0
 
 [[topology_policy.counts]]
@@ -107,7 +108,8 @@ name = "flat_tool_python_files"
 path = "tools"
 pattern = "*.py"
 recursive = false
-baseline = 64726
+# 64726 -> 0: tools/ holds no Python; the old value was a copy of a line count.
+baseline = 0
 target = 0
 
 [layer_policy]
@@ -276,7 +278,8 @@ path = "workflows/nonlinear.py"
 # 1520 -> 1528: a chain IMEX chunk crossing t_max never has its step clipped; adaptive imex-ars3 refused.
 # 1520 -> 1521: a step-capped chunk asks the scan to land on its budget.
 # 1528 -> 1577: mesh start, restart and returned state placed per process; the fixed-step CFL report falls back to the analytic bound when the streaming estimate cannot run.
-baseline_lines = 1577
+# 1528 -> 1530: real-row Nyquist sink, its warning, the spectral Laguerre refusal and the two-sided projection, measured after merging main.
+baseline_lines = 1580
 target_lines = 1000
 reason = "One nonlinear-runtime dispatcher keeps the solver branches reporting the same result contract; reduce the per-branch duplication rather than splitting the dispatcher."
 
@@ -381,8 +384,12 @@ recursive = true
 # 72757 -> 72773: objective omega sign; scan fit quality; zero signal raises (after merging main).
 # 72773 -> 72789: a restarted run appends the uninterrupted run's history, spectra included, also after a second restart (after merging main).
 # 72773 -> 72977: mesh state, Krylov basis and gathers held per process; agreed basis-memory check; CFL report fallback.
+# 72789 -> 72782: field solve rematerialised by jax.checkpoint; removed device_batch/pmap/pjit.
+# 72789 -> 72792: Boltzmann-ion switch of the ETG deck and its contract test, measured after merging main.
+# 72789 -> 72872: real-row Nyquist sink, its warning, the spectral Laguerre refusal and the two-sided projection, measured after merging main.
+# 72994 -> 72995: the collision rate is measured for the stages too; traced params count as collisional (after merging main).
 # 72994 -> 73013: open-line refusals on every route, one test per refusal (after merging main).
-baseline = 73013
+baseline = 73074
 target = 45000
 
 [[line_budget_policy.counts]]
@@ -497,8 +504,12 @@ recursive = true
 # 66712 -> 66775: objective omega sign; scan fit quality; zero signal raises (after merging main).
 # 66775 -> 66816: a restarted run appends the uninterrupted run's history, spectra included, also after a second restart (after merging main).
 # 66775 -> 66954: the mesh never holds a whole state on one device; two processes place and gather their shards.
+# 66816 -> 66907: dt-invariant fit window, halfway k_y tie, jvp = grad through integrate_linear, removed strategy values, OpenBLAS threads per xdist worker.
+# 66816 -> 66817: Boltzmann-ion switch of the ETG deck and its contract test, measured after merging main.
+# 66816 -> 66920: real-row Nyquist sink, its warning, the spectral Laguerre refusal and the two-sided projection, measured after merging main.
+# 66995 -> 67029: Lenard-Bernstein Hermite decay keeps each explicit stepper's order; adaptive collision cap in the stages and split (after merging main).
 # 66995 -> 67027: open-line refusals on every route, one test per refusal (after merging main).
-baseline = 67027
+baseline = 67225
 target = 35000
 
 [[line_budget_policy.counts]]
@@ -506,7 +517,8 @@ name = "tool_python_lines"
 path = "tools"
 pattern = "*.py"
 recursive = true
-baseline = 64726
+# 64726 -> 0: tools/ holds no Python; the old value was a copy of the test count.
+baseline = 0
 target = 0
 
 [[line_budget_policy.counts]]
