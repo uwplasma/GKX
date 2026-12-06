@@ -4996,8 +4996,13 @@ def _compact_and_full(cfg, nl=2, nm=4, monkeypatch=None):
     return run(False), run(True)
 
 
-def _assert_same_run(full, compact, tol=1e-12):
-    """State, heat flux, free energy and the ky spectra agree to ``tol`` of their scale."""
+def _assert_same_run(full, compact, tol=1e-11):
+    """State, heat flux, free energy and the ky spectra agree to ``tol`` of their scale.
+
+    Adaptive steps differ by about 1e-14 between the paths (the CFL Arnoldi of
+    streaming plus the end layer sums in another order), which 30 steps carry to
+    about 1e-12; at a fixed step the two paths agree exactly (Landau case).
+    """
 
     assert compact.state.shape == full.state.shape
     pairs = [(full.state, compact.state)]
@@ -5109,7 +5114,7 @@ def test_compact_modes_step_is_identical_across_steppers_and_grids(case):
     full, compact = _compact_and_full(cfg, nm=3 if "electrons" in case else 4)
     # Kinetic electrons: a heat flux 1e-10 of its own terms in the linear phase,
     # and for imex the chain factor eliminated in a different order.
-    _assert_same_run(full, compact, tol=1e-10 if "electrons" in case else 1e-12)
+    _assert_same_run(full, compact, tol=1e-10 if "electrons" in case else 1e-11)
 
 
 def test_compact_modes_step_is_identical_electromagnetic():
