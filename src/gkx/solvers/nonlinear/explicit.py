@@ -296,6 +296,13 @@ def _nested_consts(jaxpr: Any) -> Any:
                     yield from _nested_consts(sub)
 
 
+def _ordered_devices(sharding: Any) -> list[Any]:
+    mesh = getattr(sharding, "mesh", None)
+    if mesh is not None:
+        return list(mesh.devices.flat)
+    return sorted(sharding.device_set, key=lambda d: d.id)
+
+
 def cached_jit(fn: Callable[..., Any]) -> Callable[..., Any]:
     """``jax.jit(fn)`` shared by every closure with the same graph and constants.
 
@@ -309,6 +316,8 @@ def cached_jit(fn: Callable[..., Any]) -> Callable[..., Any]:
     values the primal also uses.
     """
 
+    # The memo sees avals, not placement: each wrapper serves one preparation, so
+    # one mesh. The digest below includes the devices for the shared table.
     memo: dict[Any, tuple[str, Callable[..., Any], Any]] = {}
 
     def resolve(args: tuple[Any, ...]) -> tuple[str, Callable[..., Any], Any] | None:
@@ -320,7 +329,13 @@ def cached_jit(fn: Callable[..., Any]) -> Callable[..., Any]:
         closed, out_shape = jax.make_jaxpr(fn, return_shape=True)(*args)
         if any(isinstance(c, jax.core.Tracer) for c in closed.consts):
             return None  # closes over an outer trace: nothing to key
-        digest = hashlib.sha256(str((closed.jaxpr, closed.in_avals)).encode())
+        # A jaxpr names a mesh by shape only: the argument devices tell meshes apart.
+        placed = [
+            [d.id for d in _ordered_devices(x.sharding)]
+            for x in leaves
+            if isinstance(x, jax.Array) and not isinstance(x, jax.core.Tracer)
+        ]
+        digest = hashlib.sha256(str((closed.jaxpr, closed.in_avals, placed)).encode())
         # A cached_jit called inside fn is a jit equation whose constants are
         # not in closed.consts: without them two closures over different
         # parameters shared one executable.
