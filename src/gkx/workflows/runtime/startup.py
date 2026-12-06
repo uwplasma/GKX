@@ -717,6 +717,8 @@ def _load_initial_state_from_file(
     nx: int,
     nz: int,
     ky_layout: KyLayout = FULL,
+    kx: np.ndarray | None = None,
+    ky: np.ndarray | None = None,
 ) -> np.ndarray:
     """Load a restart or seed file onto ``ky_layout``.
 
@@ -741,6 +743,8 @@ def _load_initial_state_from_file(
             nx=nx,
             nz=nz,
             ky_layout=ky_layout,
+            kx=kx,
+            ky=ky,
         )
     nyc = nyc_from_ny(ny)
     expected_nyc = nspecies * Nl * Nm * nyc * nx * nz
@@ -857,6 +861,8 @@ def _scaled_restart_state(
         nx=grid.kx.size,
         nz=grid.z.size,
         ky_layout=source_ky_layout(grid),
+        kx=np.asarray(grid.kx),
+        ky=np.asarray(grid.ky),
     )
     return np.asarray(loaded_state) * float(cfg.init.init_file_scale)
 
