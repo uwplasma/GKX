@@ -263,9 +263,16 @@ def hypercollision_damping(
 
 
 def hypercollision_kz_coefficient(
-    cache: "LinearCache", params: "LinearParams", real_dtype: jnp.dtype
+    cache: "LinearCache",
+    params: "LinearParams",
+    real_dtype: jnp.dtype,
+    nyquist: bool = False,
 ) -> jnp.ndarray:
-    """Coefficient of the Fourier multiplier ``abs(kz)``, not a spatial diagonal."""
+    """Coefficient of the Fourier multiplier ``abs(kz)``, not a spatial diagonal.
+
+    ``nyquist`` gives the rate of the real rows' z-Nyquist wave: the top moment's
+    on every moment (``_hypercollision_kz_source``).
+    """
     vth = jnp.asarray(params.vth, dtype=real_dtype)
     vth_s = vth if vth.ndim == 0 else vth[:, None, None, None, None, None]
     nu_hyp_m = (
@@ -276,7 +283,9 @@ def hypercollision_kz_coefficient(
         * jnp.abs(jnp.asarray(params.kpar_scale, dtype=real_dtype))
     )
     rate = jnp.asarray(params.hypercollisions_kz, dtype=real_dtype) * jnp.where(
-        cache.mask_kz, nu_hyp_m * cache.m_pow.astype(real_dtype), 0.0
+        cache.mask_kz | nyquist,
+        nu_hyp_m * (1.0 if nyquist else cache.m_pow.astype(real_dtype)),
+        0.0,
     )
     if vth.ndim == 0:
         return rate
