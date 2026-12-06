@@ -989,7 +989,8 @@ def test_prepare_runtime_nonlinear_reuses_existing_execution_contract(
     )
     for _ in range(2):
         t, diagnostics, state, _fields = simulation.run()
-        assert len(t) > 1 and float(t[-1]) == pytest.approx(0.1)
+        # the run ends on the first step at or past t_max, not on a shortened one
+        assert len(t) > 1 and 0.1 <= float(t[-1]) < 0.1 + float(diagnostics.dt_t[-1])
         np.testing.assert_allclose(t, direct.t)
         np.testing.assert_allclose(state, direct.state)
         np.testing.assert_allclose(
@@ -3895,7 +3896,7 @@ def test_implicit_cyclone_rate_is_the_inverted_fit_in_runs_scans_and_files(
     assert header == "ky,gamma,omega,gamma_uncorrected,omega_uncorrected"
 
 
-def test_runtime_imex_chunks_share_one_scan_and_end_on_a_short_final_chunk() -> None:
+def test_runtime_imex_chunks_share_one_scan_and_end_past_t_max() -> None:
     # A chunk after the first reused no scan, rebuilt its own factor and then
     # failed on the retuned one (UnexpectedTracerError) from the third chunk on.
     cfg, _ = load_runtime_from_toml(
@@ -3917,12 +3918,14 @@ def test_runtime_imex_chunks_share_one_scan_and_end_on_a_short_final_chunk() -> 
     # Equal to rounding (2e-12 of the peak in float64; the factor is ill-conditioned).
     peak = float(np.abs(one.state).max())
     np.testing.assert_allclose(two.state, one.state, rtol=0, atol=1e-3 * peak)
-    # The step grows 0.1 -> 0.14 -> 0.22 between chunks; the fourth is short.
+    # The step grows 0.1 -> 0.14 -> 0.22 between chunks; the last chunk ends on
+    # its first whole step at or past t_max, as every adaptive run does.
     adaptive = replace(cfg.time, t_max=2.0, chunk_steps=4)
     short = run_runtime_nonlinear(
         replace(cfg, time=adaptive), Nl=2, Nm=4, return_state=True
     )
-    assert short.t[-1] == pytest.approx(2.0)
+    last = float(short.t[-1])
+    assert last >= 2.0 - 1e-12 > last - float(short.diagnostics.dt_t[-1])
     assert np.isfinite(short.state).all()
     # The factor's build residual and the rejected count reach the chunked summary.
     assert short.summary()["status"] == "ok"
@@ -3944,7 +3947,8 @@ def test_chunked_nonlinear_run_ends_at_its_step_cap_or_at_t_max(monkeypatch) -> 
     cfg = replace(cfg, grid=replace(cfg.grid, Nx=8, Ny=8, Nz=8, ntheta=8), time=time)
     capped = run_runtime_nonlinear(cfg, Nl=2, Nm=4, steps=6, dt=1.0)
     assert 0.0 < capped.t[-1] < 1.0  # six CFL steps, far short of 6 * dt
-    assert run_runtime_nonlinear(cfg, Nl=2, Nm=4).t[-1] == pytest.approx(1.0)
+    full = run_runtime_nonlinear(cfg, Nl=2, Nm=4)  # ends on the step reaching t_max
+    assert 1.0 <= full.t[-1] < 1.0 + full.diagnostics.dt_t[-1]
     # Steps longer than dt (rk4-pi without dt_max): the run ends at steps * dt.
     short = run_runtime_nonlinear(cfg, Nl=2, Nm=4, steps=6, dt=1.0e-3)
     assert short.t[-1] == pytest.approx(6.0e-3)
