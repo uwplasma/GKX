@@ -1,10 +1,10 @@
 schema_version = 1
 
 # Linear ITG in the Landreman-Paul (2021) precise quasi-axisymmetric stellarator
-# (nfp = 2), read from a DESC equilibrium. GKX converts the DESC output to a
-# VMEC-style wout once (cached) and cuts the flux tube from it; the converted
-# path is not differentiable. case_gvec.toml is the same equilibrium from GVEC;
-# run.py compares both with the VMEC wout. Adiabatic electrons.
+# (nfp = 2), read from a DESC equilibrium. GKX reads the DESC output itself (DESC
+# need not be installed), writes a VMEC-style wout once (cached) and cuts the flux
+# tube from it; that path is not differentiable. case_gvec.toml is the same
+# equilibrium from GVEC; run.py compares both with the VMEC wout. Adiabatic electrons.
 [[species]]
 name = "ion"
 charge = 1.0
@@ -44,6 +44,7 @@ adiabatic_electrons = true
 tau_e = 1.0  # T_i/T_e
 
 [run]
+ky = 0.4  # k_y rho_i, a grid row; the 0.3 default lies halfway between rows 0.2 and 0.4
 Nl = 2  # Laguerre moments; default 12; tutorial size, the comparison is between geometries
 Nm = 4  # Hermite moments; default 24; tutorial size
 solver = "krylov"  # certified eigenpair, no fit window

@@ -84,6 +84,14 @@ When ``[output].path`` or ``--out`` is a plain prefix such as
 A target that already ends in ``.json`` or ``.csv`` is used as that file's
 exact name, and the other sidecars take its stem.
 
+A ``method = "implicit"`` run reports in ``gamma`` and ``omega`` the
+eigenvalue recovered from its backward-Euler trace (:doc:`numerics`). The fit
+before that map is kept as ``gamma_uncorrected`` and ``omega_uncorrected``,
+with the step as ``implicit_dt``: in ``*.summary.json`` and
+``RuntimeLinearResult``, and for a scan as two more ``*.scan.csv`` columns and
+the ``RuntimeLinearScanResult`` arrays. They are ``null`` (absent from the CSV)
+for every other method.
+
 On an open line (``grid.boundary = "open"``) the linear diagnostics record, every
 sample, the particle, energy and free-energy flux out through each wall
 (``RuntimeLinearResult.wall_flux``, shape ``(t, quantity, wall, s, ky, kx)``, wall 0
@@ -391,8 +399,13 @@ Behavior of the main restart controls:
 - ``restart_with_perturb``: add a new analytic perturbation on top of the
   loaded state instead of replacing it
 - ``append_on_restart``: keep prior ``*.out.nc`` history and append new samples;
-  without that history (the file is gone, or the key is ``false``) the clock
-  continues from the ``time`` stored in the restart file
+  without that history (the file is gone, the key is ``false``, or
+  ``restart_from_file`` names another run's file) the clock continues from the
+  ``time`` stored in the restart file. Either way ``t_max`` is the end time on
+  that clock, as in GX, not a duration: a restart already at or past it runs
+  nothing; pass ``steps`` to run a given number of steps more. A sheared run
+  (``exb_shear != 0``) is the exception: it restarts its clock and shearing
+  origin at t = 0, so its ``t_max`` counts from the restart
 - ``save_for_restart``: emit the checkpoint file during nonlinear runs
 - ``time.nstep_restart`` or ``output.nsave``: choose checkpoint cadence in steps
 
@@ -473,7 +486,6 @@ command:
    gkx plot tools_out/cyclone_release.out.nc
    gkx plot gx_run.out.nc --out gx_run_panel.png
 
-``gkx --plot FILE`` is the legacy spelling of the same command.
 ``gkx plot`` recognizes GX output as well as GKX's own and draws whatever the
 file carries -- ``Phi^2(t)``, the fluxes, and the ``ky`` spectrum when present
 -- with a title that names GX, so a panel lifted into a slide cannot be

@@ -756,7 +756,10 @@ def run_runtime_nonlinear_with_artifacts(
 
         try:
             with Dataset(Path(resumed)) as root:
-                t_start = float(root["time"][...]) if "time" in root.variables else 0.0
+                stored = np.asarray(
+                    root["time"][...] if "time" in root.variables else []
+                )
+            t_start = float(stored.reshape(-1)[-1]) if stored.size else 0.0
         except OSError:  # not a NetCDF restart file: the state reader reports it
             pass
     if steps is None and t_start > 0.0:
@@ -766,9 +769,9 @@ def run_runtime_nonlinear_with_artifacts(
         t_left = float(cfg.time.t_max) - t_start
         if t_left < 0.5 * dt_run:
             (status_callback or print)(
-                f"t = {t_start:.6g} already reaches "
-                f"t_max = {float(cfg.time.t_max):.6g}; nothing to run "
-                "(raise t_max or pass steps to continue)"
+                f"the run resumes at t = {t_start:.6g}, which already reaches "
+                f"t_max = {float(cfg.time.t_max):.6g} (an end time, not a duration); "
+                "nothing to run: raise t_max, or pass steps to run that many more"
             )
             return RuntimeNonlinearResult(t=t_history, diagnostics=None), {}
         if bool(cfg.time.fixed_dt):

@@ -3918,8 +3918,26 @@ def _ke_dense(op, shape, dtype):
     return np.asarray(jax.lax.map(op, eye)).reshape(n, n).T
 
 
-def test_measured_streaming_frequency_is_the_operator_spectral_radius():
+@pytest.mark.parametrize("on_host", [True, False])
+def test_measured_streaming_frequency_is_the_operator_spectral_radius(
+    monkeypatch, on_host
+):
+    """The radius matches a dense eigensolve with the Krylov basis in host memory
+    (a CPU backend reports no free memory) or on the device. In host memory each
+    operator call sees no more state-sized device arrays than the first one."""
+    import gkx.operators.nonlinear.policies as policies
+
+    assert policies._krylov_basis_module(1) is np
     _, params, cache, shape = _tiny_kinetic_electron_box()
+    held, apply = [], policies._streaming_operator
+
+    def counting(G, **kw):
+        held.append(sum(a.shape == G.shape for a in jax.live_arrays()))
+        return apply(G, **kw)
+
+    xp = np if on_host else jnp
+    monkeypatch.setattr(policies, "_krylov_basis_module", lambda _nbytes: xp)
+    monkeypatch.setattr(policies, "_streaming_operator", counting)
     terms = TermConfig(
         **dict.fromkeys(
             "mirror curvature gradb diamagnetic collisions hypercollisions".split(), 0.0
@@ -3935,6 +3953,7 @@ def test_measured_streaming_frequency_is_the_operator_spectral_radius():
     measured = measured_streaming_frequency(params, cache, nl=KE_NL, nm=KE_NM)
     assert measured > 0.0
     np.testing.assert_allclose(measured, radius, rtol=1e-3)
+    assert len(held) == 30 and (max(held) == held[0]) == on_host
 
 
 def test_measured_streaming_frequency_skips_adiabatic_like_decks():
@@ -4313,12 +4332,13 @@ def test_adaptive_chain_imex_grows_dt_between_chunks(
         assert dt[-1] > 1.2 * dt[0]  # the linear phase allows far more than 0.05
 
 
-def test_adaptive_chain_imex_first_chunk_ends_at_t_max_with_its_state():
-    """A first chunk that would cross t_max takes the fewest equal steps that reach it.
+def test_adaptive_chain_imex_ends_on_the_first_step_past_t_max_with_its_state():
+    """An adaptive chain IMEX run ends on its first whole step at or past t_max.
 
     The chain step advances its factor's dt whatever the clock says: a horizon
-    that clipped the last step left the clock at t_max and the state one full
-    step later (0.054 against 0.06 here). ``imex-ars3`` has no embedded pair to
+    that clipped the last step left the clock at t_max = 0.054 and the state
+    one full step later, at 0.06. Now the clock and the state both read 0.06,
+    as for the other adaptive methods. ``imex-ars3`` has no embedded pair to
     choose dt with, and is refused for ``fixed_dt = false``.
     """
     import gkx
@@ -4340,14 +4360,14 @@ def test_adaptive_chain_imex_first_chunk_ends_at_t_max_with_its_state():
         )
 
     adaptive = run(fixed_dt=False)
-    fixed = run(6, fixed_dt=True, dt=0.009)
+    fixed = run(6, fixed_dt=True)
     tol = 1e-12 if jax.config.jax_enable_x64 else 1e-5
     np.testing.assert_allclose(adaptive.t, fixed.t, rtol=tol)
-    assert float(adaptive.t[-1]) == pytest.approx(0.054, rel=tol)
+    assert float(adaptive.t[-1]) == pytest.approx(0.06, rel=tol)
     np.testing.assert_allclose(
         adaptive.state, fixed.state, rtol=0, atol=tol * np.abs(fixed.state).max()
     )
-    with pytest.raises(ValueError, match="no embedded error estimate"):
+    with pytest.raises(ValueError, match="set fixed_dt = true or use imex-ark3"):
         run(fixed_dt=False, method="imex-ars3")
 
 

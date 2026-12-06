@@ -1071,7 +1071,7 @@ COMPARISON_CODE_PATTERN = re.compile(
     r"\bGX\b|\bgx\b|gx_|_gx|GX-reference|comparison-code"
 )
 # The gate keeps the comparison code out of the physics, not out of the two
-# files that exist to read its output. ``gkx --plot`` accepts a bundle written
+# files that exist to read its output. ``gkx plot`` accepts a bundle written
 # by another code so a cross-code comparison is one command rather than a
 # bespoke script, and a reader cannot describe what it parses without naming
 # it. Confining that to a reader plus the registry that selects it is the
@@ -2561,7 +2561,7 @@ def test_run_to_audit_discovery_sees_a_deck_that_only_the_flags_reveal() -> None
 # ---- every shipped deck loads through the public API ----------------------
 #
 # The CLI never calls ``RuntimeConfig.validate``; the Python facade does. So a
-# deck could run fine under ``gkx run-runtime-nonlinear`` and raise under
+# deck could run fine under ``gkx run`` and raise under
 # ``gkx.load``, and five shipped decks did -- including
 # ``runtime_cyclone_nonlinear.toml``, which the README advertises as the
 # nonlinear example. They set ``nonlinear = true`` and left ``linear`` at its
@@ -2618,6 +2618,64 @@ def test_every_shipped_deck_loads_and_validates_through_the_public_api() -> None
         "invited to run. If it cannot be loaded as a case, either fix it or add "
         "it to _DECKS_NOT_LOADABLE_AS_CASES with the reason."
     )
+
+
+def _ky_request_problem(rows, target: float) -> str | None:
+    """Why a nonzero ``|k_y|`` request on these ``|k_y|`` rows (zonal row included)
+    does not name one row: beyond the last, or equidistant from two."""
+    import numpy as np
+
+    rows = np.unique(np.abs(np.asarray(rows, float)))
+    if target > rows.max() * (1 + 1e-6):
+        return f"k_y {target} is beyond the grid (last row {rows.max():.6g})"
+    first, second = np.sort(np.abs(rows - target))[:2]
+    return (
+        f"k_y {target} is equidistant from two rows"
+        if second - first <= 1e-6 * rows.max()
+        else None
+    )
+
+
+def test_ky_request_problems_include_the_zonal_row_and_the_grid_end() -> None:
+    import numpy as np
+
+    rows = np.arange(5) * 0.2
+    assert "equidistant" in _ky_request_problem(rows, 0.1)  # zonal row vs 0.2
+    assert "equidistant" in _ky_request_problem(rows, 0.3)
+    assert "beyond" in _ky_request_problem(rows, 0.9)
+    assert (
+        _ky_request_problem(rows, 0.4) is None
+        and _ky_request_problem(rows, 0.25) is None
+    )
+
+
+def test_no_shipped_deck_asks_for_a_ky_halfway_between_two_grid_rows() -> None:
+    """A tie in the nearest-row pick is broken by round-off, so the precision chose
+    the mode: example 02 (default k_y 0.3, rows 0.2 apart) ran k_y 0.4 in float64
+    and 0.2 in float32. ``select_ky_index`` ranks the magnitude error first, so the
+    zonal row takes part in the tie. A linear request beyond the grid is refused at
+    run time; a nonlinear one silently took the last dealiased row, so nonlinear
+    decks are held to the dealiased rows, ``(Ny - 1) // 3`` and below."""
+    import gkx
+    import numpy as np
+    from gkx.core_grid import build_spectral_grid
+
+    bad: list[str] = []
+    for relative in _shipped_decks():
+        if relative in _DECKS_NOT_LOADABLE_AS_CASES:
+            continue
+        case = gkx.load(RUN_TO_REPO_ROOT / relative)
+        target = (
+            0.3 if case.run.ky is None else abs(float(case.run.ky))
+        )  # runtime default
+        if target == 0.0:  # the zonal row, picked exactly
+            continue
+        rows = np.abs(np.asarray(build_spectral_grid(case.grid).ky, float))
+        if case.physics.nonlinear:
+            rows = rows[: (int(case.grid.Ny) - 1) // 3 + 1]
+        if rows.size > 1 and (why := _ky_request_problem(rows, target)):
+            bad.append(f"{relative}: {why}")
+    assert not bad, "set [run] ky to a grid row:\n" + "\n".join(bad)
 
 
 # Loading a deck is not the same as being able to prepare one. ``gkx.prepare``
