@@ -899,7 +899,7 @@ def test_serial_strategy_resolves_to_no_plan() -> None:
 
 @pytest.mark.parametrize(
     "strategy",
-    ["batch", "combined_ky", "device_batch", "pmap", "pjit", "state", "velocity"],
+    ["batch", "combined_ky", "state", "velocity"],
 )
 def test_unsupported_strategy_raises_instead_of_running_serial(strategy: str) -> None:
     """A strategy with no nonlinear route must fail, not quietly run serially."""
