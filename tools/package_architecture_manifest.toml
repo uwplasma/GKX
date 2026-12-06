@@ -184,7 +184,8 @@ reason = "The cache builder resolves the parallel boundary once, so the open-lin
 path = "workflows/runtime/startup.py"
 # 1200 -> 1203: collision_operator = "none" zeroes the species rates and the collision term.
 # 1203 -> 1205: the sheath drop of grid.open_wall = "sheath" passed to LinearParams.
-baseline_lines = 1205
+# 1205 -> 1211: the init-file loader passes the grid's kx and ky to the restart reader.
+baseline_lines = 1211
 target_lines = 1200
 reason = "The runtime builds LinearParams and LinearTerms from the deck in one place, so every solver path sees the same collision switch."
 
@@ -239,7 +240,8 @@ path = "artifacts/io.py"
 # 1151 -> 1155: open-line wall-flux sidecar.
 # 1155 -> 1160: implicit runs save the fit before the backward-Euler inversion.
 # 1160 -> 1164: restart files in GX's kx order refuse the earlier GKX order.
-baseline_lines = 1164
+# 1164 -> 1181: a restart's stored kx and ky are checked against the run grid.
+baseline_lines = 1181
 target_lines = 1000
 reason = "One runtime I/O owner keeps summaries, tables, restart packing, and diagnostic reload consistent; reduce repeated serializers without restoring format-specific modules."
 
@@ -366,7 +368,8 @@ recursive = true
 # 72706 -> 72891: merge of feat/desc-native-reader (main #604) with the GVEC state reader.
 # 72953 -> 73138: merge of feat/desc-native-reader (main #618) with the GVEC reader.
 # 73267 -> 73284: restart files in GX's kx order, with their kx and ky wavenumbers.
-baseline = 73284
+# 73284 -> 73308: a restart's stored kx and ky are checked against the run grid.
+baseline = 73308
 target = 45000
 
 [[line_budget_policy.counts]]
@@ -476,7 +479,8 @@ recursive = true
 # 66246 -> 66279: merge of main (#618) with the k_y tie gate.
 # 66279 -> 66304: the k_y gate's helper is tested on the zonal-row tie and the grid end; nonlinear decks held to their dealiased rows.
 # 66797 -> 66866: GX restart layout (every mode at its wavenumber, Nx odd/even/1), bitwise round trip.
-baseline = 66866
+# 66866 -> 66870: a restart from another Lx or Ly is refused.
+baseline = 66870
 target = 35000
 
 [[line_budget_policy.counts]]

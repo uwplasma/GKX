@@ -126,8 +126,10 @@ post-processing.
 Each file carries the root attribute ``schema_version = 1``. Readers accept
 files without the attribute (as written by GKX 1.8.2) as legacy schema 0 and
 refuse any other version with an upgrade/migration error. Schema 0 and 1 share
-the same groups, variables, dimensions, dtypes, complex ``ri`` convention,
-dealiased axes, and restart transpose.
+the same groups, variables, dimensions, dtypes, complex ``ri`` convention and
+dealiased axes. The restart file's ``kx`` order is described under
+``*.restart.nc`` below: a restart file without ``schema_version`` is read as a
+GX file, so a GKX 1.x restart file must be regenerated.
 
 The equilibrium shorthand ``gkx wout_XXX.nc`` writes this bundle by default:
 a nonlinear run groups its artifacts under ``./<wout-stem>/`` with
@@ -376,7 +378,9 @@ The file has GX's restart layout: ``G`` has dimensions
 ``(Nspecies, Nm, Nl, Nz, Nkx, Nky, ri)`` on the dealiased block, ``ky >= 0``
 only, with ``kx`` in FFT order (zero, the positive rows, then the negative
 rows) and the real and imaginary parts on ``ri``; ``time`` is the final time.
-GKX also writes the wavenumbers of the two axes as ``kx`` and ``ky``. This is
+GKX also writes the wavenumbers of the two axes as ``kx`` and ``ky`` and
+refuses a file whose wavenumbers differ from the run's (another ``Lx`` or
+``Ly``). This is
 the layout of ``restart_write`` and ``restart_read`` in GX's ``moments.cu``
 (checked at GX commit ``3865a537``): a GX restart file starts a GKX run, and GX
 reads a GKX file written in float32 (GX reads ``G`` in the file's own type, so

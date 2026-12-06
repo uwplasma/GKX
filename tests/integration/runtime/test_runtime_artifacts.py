@@ -2627,21 +2627,25 @@ def test_restart_file_round_trip_is_bitwise(tmp_path: Path, dtype) -> None:
     shape = state[:, :, :, :2, kept].shape
     state[:, :, :, :2, kept] = rng.normal(size=shape) + 1j * rng.normal(size=shape)
 
+    kx, ky = 0.5 * np.fft.fftfreq(nx, 1.0 / nx), 0.1 * np.arange(1 + ny // 2)
     path = _write_restart_netcdf(
         Dataset,
         tmp_path / "run.restart.nc",
         state,
         np.array([0.0, 2.5]),
-        kx=np.arange(5.0),
-        ky=np.arange(2.0),
+        kx=kx[[0, 1, 2, 6, 7]],
+        ky=ky[:2],
         ny_full=ny,
     )
-    back = load_netcdf_restart_state(
-        path, nspecies=2, Nl=2, Nm=3, ny=ny, nx=nx, nz=4, ky_layout=HALF
-    )
+    sizes = dict(nspecies=2, Nl=2, Nm=3, ny=ny, nx=nx, nz=4, ky_layout=HALF)
+    back = load_netcdf_restart_state(path, kx=kx, ky=ky, **sizes)
 
     assert back.dtype == dtype
     np.testing.assert_array_equal(back, state)
+    # Another Lx (or Ly) gives other wavenumbers on the same mode numbers.
+    for other in (dict(kx=2 * kx, ky=ky), dict(kx=kx, ky=2 * ky)):
+        with pytest.raises(ValueError, match="other k[xy] wavenumbers than the run"):
+            load_netcdf_restart_state(path, **other, **sizes)
 
 
 def test_raw_restart_writer_and_positive_ky_expansion(tmp_path: Path) -> None:

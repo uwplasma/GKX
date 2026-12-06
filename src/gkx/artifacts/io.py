@@ -21,6 +21,7 @@ from gkx.artifacts.spectral_layout import (
     _condense_kykx,
     _dealiased_kx_count,
     _dealiased_ky_count,
+    _dealiased_ky_values,
     _require_netcdf4,
     _restart_kx_indices,
     _validate_netcdf_schema_version,
@@ -951,6 +952,8 @@ def load_netcdf_restart_state(
     nx: int,
     nz: int,
     ky_layout: KyLayout = FULL,
+    kx: ArrayLike | None = None,
+    ky: ArrayLike | None = None,
 ) -> np.ndarray:
     """Load a NetCDF restart file onto ``ky_layout``.
 
@@ -959,6 +962,8 @@ def load_netcdf_restart_state(
     ``Nyc = 1 + Ny // 2``.  The file is the dealiased ``ky >= 0`` block, ``kx``
     in FFT order, whichever axis or code wrote it.  A GKX file without the
     ``kx`` variable stores ``kx`` as ``[negative, positive]`` and is refused.
+    ``kx`` and ``ky`` are the run grid's axes; a file whose stored wavenumbers
+    differ (another ``Lx``, ``Ly`` or twist-shift ``x0``) is refused.
     """
 
     try:
@@ -968,12 +973,25 @@ def load_netcdf_restart_state(
 
     with Dataset(Path(path), "r") as root:
         _validate_netcdf_schema_version(root)
+        if "G" not in root.variables:
+            raise ValueError(f"restart file {path} does not contain variable 'G'")
+        # Only GKX 2.x restarts carry schema_version without kx: keep this check
+        # when the schema validator goes, or those files load shifted in kx.
         if "kx" not in root.variables and "schema_version" in root.ncattrs():
             raise ValueError(
                 f"{path} predates the FFT-ordered kx restart layout; regenerate it"
             )
-        if "G" not in root.variables:
-            raise ValueError(f"restart file {path} does not contain variable 'G'")
+        if kx is not None and ky is not None and "kx" in root.variables:
+            want = (
+                np.asarray(kx)[_restart_kx_indices(int(nx))],
+                _dealiased_ky_values(np.asarray(ky), ny_full=int(ny)),
+            )
+            for name, axis in zip(("kx", "ky"), want, strict=True):
+                got = np.asarray(root.variables[name][:])
+                if got.shape == axis.shape and not np.allclose(got, axis, rtol=1e-5):
+                    raise ValueError(
+                        f"{path} stores other {name} wavenumbers than the run grid"
+                    )
         g_var = root.variables["G"]
         cdtype = np.complex128 if g_var.dtype == np.float64 else np.complex64
         raw = np.asarray(g_var[:], dtype=float)
