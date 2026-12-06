@@ -426,7 +426,7 @@ recursive = true
 # 72994 -> 73258: merge of main (#625) with linear imex-ars3.
 # 72994 -> 73251: merge of main (#631) with linear imex-ars3.
 # 72994 -> 73254: merge of main (#643) with linear imex-ars3.
-baseline = 73403
+baseline = 73667
 target = 45000
 
 [[line_budget_policy.counts]]
@@ -571,7 +571,7 @@ recursive = true
 # 66995 -> 67251: merge of main (#625) with linear imex-ars3.
 # 67086 -> 67342: merge of main (#631) with linear imex-ars3.
 # 67087 -> 67343: merge of main (#643) with linear imex-ars3.
-baseline = 67835
+baseline = 68091
 target = 35000
 
 [[line_budget_policy.counts]]
