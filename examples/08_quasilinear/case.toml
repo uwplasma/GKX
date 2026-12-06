@@ -1,5 +1,3 @@
-schema_version = 1
-
 # Cyclone ITG with the mixing-length quasilinear diagnostic, tutorial
 # resolution (Krylov eigensolver, Nz = 16, (Nl, Nm) = (2, 4)). The saturated
 # flux is uncalibrated: it ranks spectra, it does not predict absolute flux.

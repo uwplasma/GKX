@@ -1,25 +1,57 @@
 API Reference
 =============
 
-Public API Registry
--------------------
+Public API
+----------
 
-``gkx.__all__`` holds 16 names: ``__version__`` and the 15 names of
-``gkx.api.__all__``.
+``import gkx`` exposes eleven names, and only these:
 
-- Workflow: ``load``, ``solve``, ``scan``, ``plot``, ``prepare``.
-- Contracts: ``PreparedSimulation``, ``Case``, ``LinearResult``,
-  ``NonlinearResult``, ``ScanResult``.
-- VMEX turbulence coupling: ``flux_tube_geometry_from_mapping``,
-  ``solver_objective_vector_from_geometry``,
-  ``solver_linear_operator_matrix_from_geometry``,
-  ``solver_scalar_objective_from_vector``, ``VMEXTransportObjectiveConfig``.
+- the verbs that act on a whole case: ``load`` a deck, ``solve`` it, ``scan`` it
+  in :math:`k_y`, ``prepare`` it for repeated solves, ``plot`` a result;
+- the types they take or return: ``Case``, ``LinearResult``,
+  ``NonlinearResult``, ``ScanResult``, ``PreparedSimulation``;
+- ``__version__``.
 
-Every name resolves lazily from ``gkx.api._EXPORT_TARGETS``, so ``import gkx``
-does not import the solver stack. The same table keeps the GKX 1.x root names:
-they still import by name (``from gkx import KrylovConfig``) but are not in
-``gkx.__all__``, ``dir(gkx)``, or wildcard imports. They may be removed no
-earlier than GKX 3.0; import them from the owning module listed on this page.
+Everything else is public in the submodule that owns it and is imported from
+there:
+
+.. list-table::
+   :header-rows: 1
+   :widths: 45 55
+
+   * - Use
+     - Import from
+   * - deck dataclasses, preset cases (``CycloneBaseCase``, ``GridConfig``)
+     - ``gkx.config``
+   * - grids (``build_spectral_grid``)
+     - ``gkx.core_grid``
+   * - geometry (``SAlphaGeometry``, ``from_vmex``, ``from_vmex_mirror``,
+       ``flux_tube_geometry_from_mapping``)
+     - ``gkx.geometry``
+   * - linear operator (``LinearParams``, ``Species``, cache, RHS)
+     - ``gkx.operators.linear.params``, ``.cache_builder``, ``.rhs``
+   * - integrators and eigensolver (``integrate_linear``, ``KrylovConfig``)
+     - ``gkx.solvers.linear.integrators``, ``gkx.solvers.linear.krylov``
+   * - differentiable objectives (``solver_objective_vector_from_geometry``,
+       ``solver_growth_rate_from_geometry``, ``VMEXTransportObjectiveConfig``)
+     - ``gkx.objectives``
+   * - derivative checks (``covariance_diagnostics``, sensitivity reports)
+     - ``gkx.objectives.autodiff_validation``
+   * - diagnostics and quasilinear weights
+     - ``gkx.diagnostics``, ``gkx.diagnostics.quasilinear_transport``
+   * - parallel maps and sharding plans (``batch_map``, ``independent_map``)
+     - ``gkx.parallel``
+   * - publication figures
+     - ``gkx.artifacts.plotting``
+   * - lower-level runtime (``run_runtime_linear``, backend ``prepare``)
+     - ``gkx.runtime``
+
+The eleven names resolve on first use, so ``import gkx`` (and every ``gkx``
+command) does not import JAX.
+
+GKX's figures (``gkx.plot``, ``gkx plot``, the figures a run writes) carry the
+GKX style without any call: it is applied only while GKX draws, so ``import
+gkx`` never changes matplotlib's defaults and your own figures are unaffected.
 
 Contract types
 --------------
@@ -27,7 +59,7 @@ Contract types
 ``Case``, ``LinearResult``, ``NonlinearResult``, and ``ScanResult`` are aliases,
 not wrappers, of ``RuntimeConfig``, ``RuntimeLinearResult``,
 ``RuntimeNonlinearResult``, and ``RuntimeLinearScanResult``. Result arrays are
-never copied, and the ``Runtime*`` names remain valid imports.
+never copied.
 
 Workflow
 --------
@@ -53,7 +85,7 @@ Workflow
    ``gkx.workflows.runtime.results.plot``: returns ``(Figure, axes)`` for a linear,
    scan, or nonlinear result, and neither saves nor shows the figure.
 ``prepare``
-   ``gkx.api.prepared.prepare_simulation``: validates the case and returns a
+   ``gkx.api.prepare_simulation``: validates the case and returns a
    frozen ``PreparedSimulation``.
 
 When the deck has no ``[run]`` table and no ``Nl``/``Nm`` argument is given,
@@ -184,7 +216,6 @@ and ``integrate_nonlinear_cached``, project a supplied state the same way.
 
 .. automodule:: gkx.api
    :members:
-   :exclude-members: KrylovConfig
    :no-index:
 
 Collision Operator Interface

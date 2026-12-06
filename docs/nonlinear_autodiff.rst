@@ -109,13 +109,16 @@ Run to saturation once, then differentiate the physical window:
 
 .. code-block:: python
 
-   saturated = gkx.integrate_nonlinear(
+   from gkx.solvers.nonlinear.diagnostics import integrate_nonlinear
+   from gkx.solvers.nonlinear.transport_window import nonlinear_heat_flux_window
+
+   saturated = integrate_nonlinear(
        initial, grid, geometry(theta0), params, dt, saturation_steps,
        method="rk3", terms=terms, return_fields=False,
    )
 
    def loss(theta):
-       return gkx.nonlinear_heat_flux_window(
+       return nonlinear_heat_flux_window(
            saturated, grid, geometry(theta), params, dt, window_steps,
            method="rk3", terms=terms,
        )
@@ -154,7 +157,7 @@ Choosing the window
 -------------------
 
 Windows longer than the measured divergence knee emit a ``RuntimeWarning``. The
-default knee is ``gkx.DIVERGENCE_KNEE_STEPS`` (1024), the last rung of the
+default knee is ``DIVERGENCE_KNEE_STEPS`` (1024, in ``gkx.solvers.nonlinear.diagnostics``), the last rung of the
 ladder below whose adjoint still tracks a centered difference on the shipped
 Cyclone case. It is a property of that trajectory's Lyapunov time, not a solver
 tolerance, so remeasure it for a new case and then pass

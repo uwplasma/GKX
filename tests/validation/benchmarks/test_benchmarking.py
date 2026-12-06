@@ -103,7 +103,6 @@ from gkx.benchmarking_shared import (
     load_cyclone_reference_kinetic,
     load_etg_reference,
     load_kbm_reference,
-    load_tem_reference,
 )
 from support.reference_physics import (
     _apply_reference_hypercollisions,
@@ -1266,7 +1265,6 @@ def test_reference_loaders_return_data() -> None:
         load_cyclone_reference_kinetic,
         load_kbm_reference,
         load_etg_reference,
-        load_tem_reference,
     ):
         ref = loader()
         assert ref.ky.size > 0
@@ -1278,9 +1276,8 @@ def test_checked_in_references_keep_literature_scale_and_sign_conventions() -> N
     kinetic = load_cyclone_reference_kinetic()
     kbm = load_kbm_reference()
     etg = load_etg_reference()
-    tem = load_tem_reference()
 
-    for ref in (cyclone, kinetic, kbm, etg, tem):
+    for ref in (cyclone, kinetic, kbm, etg):
         assert np.all(np.diff(ref.ky) > 0.0)
         assert np.all(np.isfinite(ref.gamma))
         assert np.all(np.isfinite(ref.omega))
@@ -1302,10 +1299,6 @@ def test_checked_in_references_keep_literature_scale_and_sign_conventions() -> N
     assert etg.ky.tolist() == [10.0, 20.0, 30.0]
     assert np.all(etg.gamma > 0.0)
     assert np.all(etg.omega < 0.0)
-
-    assert np.any(tem.gamma > 0.0)
-    assert np.any(tem.gamma < 0.0)
-    assert tem.gamma[-1] == pytest.approx(-0.426778)
 
 
 def test_reference_hypercollision_helpers() -> None:

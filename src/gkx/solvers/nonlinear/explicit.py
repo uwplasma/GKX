@@ -15,7 +15,7 @@ from typing import Any, Callable
 import jax
 import jax.numpy as jnp
 
-from gkx.config import LAWSON_METHODS, method_error
+from gkx.config import LAWSON_METHODS, NONLINEAR_METHODS, method_error
 import numpy as np
 from solvax.ode import RK4_2, PIController, erk_step, step_factor
 
@@ -53,9 +53,7 @@ _PI_CAP = 2.0
 _PI_REDO = 3.0
 _PI_CONTROL = PIController(k_i=1.0, k_p=0.0, safety=0.9, fac_min=0.5, fac_max=1.3)
 
-_NONLINEAR_METHODS = frozenset(
-    {"rk2", "rk3", "rk4", "rk4-pi", "sspx3", "imex-ars3", "imex-ark3"} | LAWSON_METHODS
-)
+_NONLINEAR_METHODS = NONLINEAR_METHODS - {"auto", "imex"}
 
 
 def _rhs_value(rhs_fn: RhsFn, state: jnp.ndarray) -> jnp.ndarray:
@@ -286,6 +284,13 @@ def block_checkpoint_plan(
 _COMPILED: dict[Any, Callable[..., Any]] = {}
 
 
+def _ordered_devices(sharding: Any) -> list[Any]:
+    mesh = getattr(sharding, "mesh", None)
+    if mesh is not None:
+        return list(mesh.devices.flat)
+    return sorted(sharding.device_set, key=lambda d: d.id)
+
+
 def cached_jit(fn: Callable[..., Any]) -> Callable[..., Any]:
     """``jax.jit(fn)`` shared by every closure with the same graph and constants.
 
@@ -297,6 +302,8 @@ def cached_jit(fn: Callable[..., Any]) -> Callable[..., Any]:
     digest, or ``None`` when ``fn`` closes over an outer trace.
     """
 
+    # The memo sees avals, not placement: each wrapper serves one preparation, so
+    # one mesh. The digest below includes the devices for the shared table.
     memo: dict[Any, tuple[str, Callable[..., Any], Any]] = {}
 
     def resolve(args: tuple[Any, ...]) -> tuple[str, Callable[..., Any], Any] | None:
@@ -308,7 +315,13 @@ def cached_jit(fn: Callable[..., Any]) -> Callable[..., Any]:
         closed, out_shape = jax.make_jaxpr(fn, return_shape=True)(*args)
         if any(isinstance(c, jax.core.Tracer) for c in closed.consts):
             return None  # closes over an outer trace: nothing to key
-        digest = hashlib.sha256(str((closed.jaxpr, closed.in_avals)).encode())
+        # A jaxpr names a mesh by shape only: the argument devices tell meshes apart.
+        placed = [
+            [d.id for d in _ordered_devices(x.sharding)]
+            for x in leaves
+            if isinstance(x, jax.Array) and not isinstance(x, jax.core.Tracer)
+        ]
+        digest = hashlib.sha256(str((closed.jaxpr, closed.in_avals, placed)).encode())
         for c in closed.consts:
             digest.update(str(jax.typeof(c)).encode() + np.asarray(c).tobytes())
         key = digest.hexdigest()
@@ -685,6 +698,7 @@ def make_explicit_diagnostic_step(
     collision_interval: int = 1,
     collision_dt_cap: float | None = None,
     step_limit: Any = None,
+    land_on_horizon: bool = False,
 ) -> DiagnosticStepFn:
     """Build one explicit diagnostic scan step with injected runtime seams.
 
@@ -753,6 +767,9 @@ def make_explicit_diagnostic_step(
 
         if time_horizon is None:
             return advance(None)
+        # Unless the horizon is a step budget (``land_on_horizon``), the last step
+        # is not shortened onto it: a leg ended by t_max then ends on a step of
+        # the uninterrupted run, so a restart continues that run bit for bit.
         remaining = jnp.maximum(
             jnp.asarray(time_horizon, dtype=t_prev.dtype) - t_prev, 0.0
         )
@@ -761,8 +778,8 @@ def make_explicit_diagnostic_step(
             active = active & (idx < step_limit)
         return jax.lax.cond(
             active,
-            advance,
-            lambda _remaining: (carry, (diag_prev, t_prev, jnp.zeros_like(dt_prev))),
+            lambda r: advance(r if land_on_horizon else None),
+            lambda _r: (carry, (diag_prev, t_prev, jnp.zeros_like(dt_prev))),
             remaining,
         )
 
