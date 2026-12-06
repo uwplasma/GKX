@@ -68,6 +68,12 @@ References
    "Electron temperature gradient turbulence," Physical Review Letters 85,
    5579 (2000). `DOI <https://doi.org/10.1103/PhysRevLett.85.5579>`__.
 
+.. [Nevins06] W. M. Nevins, J. Candy, S. Cowley, T. Dannert, A. Dimits, W. Dorland,
+   C. Estrada-Mila, G. W. Hammett, F. Jenko, M. J. Pueschel, and D. E. Shumaker,
+   "Characterizing electron temperature gradient turbulence via numerical
+   simulation," Physics of Plasmas 13, 122306 (2006).
+   `DOI <https://doi.org/10.1063/1.2402510>`__.
+
 .. [Jenko00] F. Jenko, W. Dorland, M. Kotschenreuther, and B. N. Rogers,
    "Electron temperature gradient driven turbulence," Physics of Plasmas 7,
    1904 (2000). `DOI <https://doi.org/10.1063/1.874014>`__.
