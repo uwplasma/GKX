@@ -537,7 +537,7 @@ def _reference_wout_from_context(ctx: Any) -> Any:
     cfg = getattr(getattr(ctx, "static", None), "cfg", None)
     nfp = int(getattr(cfg, "nfp", 1))
     return SimpleNamespace(
-        signgs=int(getattr(ctx, "signgs", 1)),
+        signgs=int(getattr(ctx, "signgs", -1)),
         nfp=nfp,
         Aminor_p=1.0,
         phi=np.asarray([0.0, -np.pi], dtype=float),

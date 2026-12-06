@@ -1498,7 +1498,7 @@ def test_vmex_transport_objective_reduces_fake_solver_rows(monkeypatch) -> None:
         object(),
         object(),
         object(),
-        SimpleNamespace(signgs=1, nfp=2, Aminor_p=1.0, phi=np.asarray([0.0, -np.pi])),
+        SimpleNamespace(signgs=-1, nfp=2, Aminor_p=1.0, phi=np.asarray([0.0, -np.pi])),
         cfg,
     )
 
@@ -1548,7 +1548,7 @@ def test_vmex_transport_surface_chunking_matches_unchunked_weighted_mean(
             object(),
             object(),
             SimpleNamespace(
-                signgs=1, nfp=2, Aminor_p=1.0, phi=np.asarray([0.0, -np.pi])
+                signgs=-1, nfp=2, Aminor_p=1.0, phi=np.asarray([0.0, -np.pi])
             ),
             cfg,
         )

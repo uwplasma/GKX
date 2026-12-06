@@ -385,7 +385,8 @@ recursive = true
 # 72789 -> 72782: field solve rematerialised by jax.checkpoint; removed device_batch/pmap/pjit.
 # 72789 -> 72792: Boltzmann-ion switch of the ETG deck and its contract test, measured after merging main.
 # 72789 -> 72872: real-row Nyquist sink, its warning, the spectral Laguerre refusal and the two-sided projection, measured after merging main.
-baseline = 73073
+# 73073 -> 73078: the wout reader and the vmex in-memory route read signgs (merge of main #650).
+baseline = 73078
 target = 45000
 
 [[line_budget_policy.counts]]
@@ -503,7 +504,8 @@ recursive = true
 # 66816 -> 66907: dt-invariant fit window, halfway k_y tie, jvp = grad through integrate_linear, removed strategy values, OpenBLAS threads per xdist worker.
 # 66816 -> 66817: Boltzmann-ion switch of the ETG deck and its contract test, measured after merging main.
 # 66816 -> 66920: real-row Nyquist sink, its warning, the spectral Laguerre refusal and the two-sided projection, measured after merging main.
-baseline = 67191
+# 67191 -> 67847: bug-class tests from other codes (B_par kernel, EM shear remap, wout signs and the vmex route, tableaux, GX Miller geometry) in existing files; dead Dimits helpers removed (merge of main #650).
+baseline = 67847
 target = 35000
 
 [[line_budget_policy.counts]]

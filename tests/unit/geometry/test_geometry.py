@@ -3351,3 +3351,281 @@ def test_runtime_routes_desc_and_gvec_through_vmec(
 def test_missing_path_is_an_error(tmp_path: Path) -> None:
     with pytest.raises(ValueError, match="requires an equilibrium file"):
         convert_equilibrium("desc", None, tmp_path)
+
+
+# ---- Wout signs: B -> -B, left-handed angles, NFP relabelling ----
+# stella 85face1/acde68e (PR #266, tests 2g/2h). The gradpar < 0 case (GX PR #35) is
+# test_negative_gradpar_is_the_parallel_velocity_reversal in test_terms_fields.py.
+
+_PROFILES = ("bmag", "gradpar", "gds2", "gds22", "gbdrift", "cvdrift", "jacob", "grho")
+_ODD = ("gds21", "gbdrift0", "cvdrift0")  # odd in the radial (x) direction
+_DECK = """[[species]]
+name = "ion"
+charge = 1.0
+mass = 1.0
+density = 1.0
+temperature = 1.0
+tprim = 3.0
+fprim = 1.0
+nu = 0.0
+kinetic = true
+[grid]
+Nx = 1
+Ny = 4
+Nz = 32
+Lx = 62.8
+Ly = 62.8
+boundary = "linked"
+y0 = 5.0
+ntheta = 32
+[geometry]
+model = "vmec"
+vmec_file = "{path}"
+torflux = 0.5
+npol = 1.0
+alpha = {alpha}
+[physics]
+adiabatic_electrons = true
+"""
+
+
+def _read_wout(path):
+    import netCDF4 as nc
+
+    with nc.Dataset(path) as d:
+        dims = {k: len(v) for k, v in d.dimensions.items()}
+        arrays = {
+            k: (v.dimensions, np.array(v[:]))
+            for k, v in d.variables.items()
+            if v.dtype.kind != "S"
+        }
+    arrays.setdefault("signgs", ((), np.array(-1, dtype=np.int32)))
+    return dims, arrays
+
+
+def _write_wout(wout, path):
+    import netCDF4 as nc
+
+    dims, arrays = wout
+    with nc.Dataset(path, "w") as d:
+        for k, n in dims.items():
+            d.createDimension(k, n)
+        for k, (shape, value) in arrays.items():
+            d.createVariable(k, value.dtype, shape)[:] = value
+    return path
+
+
+def _transform_wout(wout, kind):
+    """Rewrite a stellarator-symmetric wout; every case is the same device.
+
+    VMEC basis ``cos/sin(m theta - n zeta)``, ``xn = n nfp``; checked on vmex wouts:
+    ``phips = signgs phipf / 2 pi`` and ``sqrt(g) B^zeta = phips (1 + lambda_theta)``.
+    ``reverse_b``: every B and flux component negated (|B|, sqrt(g), iota kept).
+    ``flip_zeta`` (theta, zeta -> theta, -zeta) and ``flip_theta`` (-> -theta, zeta):
+    mode (m, n) -> (m, -n); the angle's covariant and contravariant components,
+    sqrt(g), signgs and iota change sign; phi with zeta, chi with theta.
+    ``nfp_to_one``: the same xn written with nfp = 1.
+    """
+
+    dims, arrays = dict(wout[0]), {k: (s, v.copy()) for k, (s, v) in wout[1].items()}
+
+    def negate(*keys):
+        for k in keys:
+            if k in arrays:
+                arrays[k] = (arrays[k][0], -arrays[k][1])
+
+    def remap(build, only=None):
+        for nyq in only or ("", "_nyq"):
+            xm, xn = arrays["xm" + nyq][1], arrays["xn" + nyq][1]
+            for k, (shape, value) in list(arrays.items()):
+                if shape[-1:] == ("mn_mode" + nyq,) and len(shape) == 2:
+                    arrays[k] = (shape, build(k, value, xm, xn, nyq))
+
+    def mirror_n(sin_m, sin_m0, lam=1.0):
+        def build(k, c, xm, xn, _):
+            index = {(a, b): i for i, (a, b) in enumerate(zip(xm, xn))}
+            perm = [
+                index[(a, -b)] if a > 0 else i for i, (a, b) in enumerate(zip(xm, xn))
+            ]
+            sign = np.where(xm == 0, sin_m0, sin_m) if k.endswith("s") else 1.0
+            return c[:, perm] * sign * (lam if k == "lmns" else 1.0)
+
+        remap(build)
+
+    if kind == "reverse_b":
+        negate("bsubumnc", "bsubvmnc", "bsubsmns", "bsupumnc", "bsupvmnc", "currumnc")
+        negate("currvmnc", "phi", "phipf", "phips", "chi", "chipf", "buco", "bvco")
+    elif kind == "flip_zeta":
+        mirror_n(1.0, -1.0)
+        negate("gmnc", "bsubvmnc", "bsupvmnc", "currvmnc", "bvco", "signgs", "iotas")
+        negate("iotaf")
+        negate("phi", "phipf")
+    elif kind == "flip_theta":
+        mirror_n(-1.0, 1.0, lam=-1.0)
+        negate("gmnc", "bsubumnc", "bsupumnc", "currumnc", "buco", "signgs", "iotas")
+        negate("iotaf")
+        negate("phips", "chi", "chipf")
+    elif kind == "nfp_to_one":
+        nfp = int(arrays["nfp"][1])
+        for nyq, dim, ntor in (("", "mn_mode", "ntor"), ("_nyq", "mn_mode_nyq", None)):
+            xm, xn = arrays["xm" + nyq][1], arrays["xn" + nyq][1]
+            nmax = int(np.abs(xn).max())
+            modes = [(0, n) for n in range(nmax + 1)] + [
+                (m, n)
+                for m in range(1, int(xm.max()) + 1)
+                for n in range(-nmax, nmax + 1)
+            ]
+            old = {(a, b): i for i, (a, b) in enumerate(zip(xm, xn))}
+            dims[dim] = len(modes)
+
+            def build(k, c, _xm, _xn, _nyq, modes=modes, old=old):
+                out = np.zeros((c.shape[0], len(modes)))
+                for j, mn in enumerate(modes):
+                    if mn in old:
+                        out[:, j] = c[:, old[mn]]
+                return out
+
+            remap(build, only=(nyq,))
+            arrays["xm" + nyq] = ((dim,), np.array([m for m, _ in modes], float))
+            arrays["xn" + nyq] = ((dim,), np.array([n for _, n in modes], float))
+            if ntor:
+                arrays["ntor"] = ((), np.array(nmax * 1, dtype=np.int32))
+                arrays["mnmax"] = ((), np.array(len(modes), dtype=np.int32))
+            else:
+                arrays["mnmax_nyq"] = ((), np.array(len(modes), dtype=np.int32))
+        assert nfp > 1
+        arrays["nfp"] = ((), np.array(1, dtype=np.int32))
+    return dims, arrays
+
+
+def _synthetic_wout(path):
+    """Helically shaped large-aspect torus (nfp = 3, sheared iota) via write_wout."""
+
+    from gkx.geometry.vmec_eik import write_wout
+
+    r0, nfp, delta = 6.0, 3, 0.08
+
+    def sample(fields, s, th, ze):
+        r = np.sqrt(s)[:, None, None] * np.ones((1, len(th), len(ze)))
+        T, Zt = th[None, :, None], ze[None, None, :]
+        helix = T - nfp * Zt
+        R = r0 + r * np.cos(T) + delta * r * np.cos(helix)
+        full = dict(
+            R=R,
+            Z=r * np.sin(T) - delta * r * np.sin(helix),
+            lam=0.05 * r * np.sin(helix),
+            B=r0 / R,
+            Bu=r**2 * (0.42 + 0.25 * s[:, None, None]) / r0 + 0 * R,
+            Bv=r0 + 0 * R,
+        )
+        return {k: full[k] for k in fields}
+
+    return write_wout(
+        path,
+        nfp=nfp,
+        mpol=3,
+        ntor=2,
+        ns=12,
+        sample=sample,
+        iota=lambda s: 0.42 + 0.25 * s,
+        pres=lambda s: 0 * s,
+        phiedge=np.pi,
+        aminor=1.0,
+        raxis=r0,
+    )
+
+
+@pytest.fixture(scope="module", params=["synthetic", "vmex_qhs"])
+def wout_route(request, tmp_path_factory):
+    """A wout from GKX's writer and one from vmex. DESC and GVEC files reach the same
+    reader through a wout; their B -> -B and NFP -> 1 cases are in
+    ``test_equilibrium_files.py`` and ``test_geometry.py``."""
+
+    from support.paths import REPO_ROOT
+
+    if request.param == "synthetic":
+        tmp = tmp_path_factory.mktemp(request.param)
+        return _read_wout(_synthetic_wout(tmp / "wout_synthetic.nc"))
+    path = REPO_ROOT / "examples" / "vmec" / "wout_NuhrenbergZille_1988_QHS.nc"
+    if not path.is_file():
+        pytest.skip("solve examples/vmec/input.NuhrenbergZille_1988_QHS with vmex")
+    return _read_wout(path)
+
+
+def _flux_tube(wout, alpha, tmp_path, name):
+    import netCDF4 as nc
+
+    from gkx.geometry.vmec_eik import generate_runtime_vmec_eik
+    from gkx.workflows.runtime.toml import load_runtime_from_toml
+
+    path = _write_wout(wout, tmp_path / f"wout_{name}.nc")
+    deck = tmp_path / f"{name}.toml"
+    deck.write_text(_DECK.format(path=path, alpha=alpha))
+    cfg, _ = load_runtime_from_toml(deck)
+    out = generate_runtime_vmec_eik(
+        cfg, output_path=tmp_path / f"{name}.eik.nc", force=True
+    )
+    with nc.Dataset(out) as d:
+        tube = {k: np.ravel(np.asarray(d[k][:])) for k in _PROFILES + _ODD + ("theta",)}
+        tube |= {k: float(d[k][:]) for k in ("q", "shat")}
+    return tube
+
+
+@pytest.mark.parametrize("kind", ["reverse_b", "flip_zeta", "flip_theta", "nfp_to_one"])
+def test_wout_field_reversal_and_handedness_keep_the_flux_tube(
+    wout_route, kind, tmp_path
+):
+    """The same device in four disguises gives the same flux tube.
+
+    Field line alpha = 0.4 (no stellarator symmetry about its centre), s = 0.5.
+    ``flip_zeta``/``nfp_to_one``: identical arrays (same field line and angle theta).
+    ``flip_theta`` read at -alpha (alpha = theta - iota zeta changes sign): the
+    same line traversed backwards, every array reversed in z, gradpar > 0.
+    ``reverse_b`` (Phi, chi, all B and J components negated): even arrays equal,
+    gds21, gbdrift0, cvdrift0 negated, the x -> -x mirror that GKX uses for a
+    reversed field (#332). Before the reader took psi_t = signgs * phi, a
+    left-handed wout (signgs = +1) was read as a reversed field (odd arrays negated).
+    """
+
+    if kind == "nfp_to_one" and int(wout_route[1]["nfp"][1]) == 1:
+        pytest.skip("already nfp = 1")
+    base = _flux_tube(wout_route, 0.4, tmp_path, "base")
+    alpha = -0.4 if kind == "flip_theta" else 0.4
+    got = _flux_tube(_transform_wout(wout_route, kind), alpha, tmp_path, kind)
+    np.testing.assert_allclose(
+        [got["q"], got["shat"]], [base["q"], base["shat"]], rtol=1e-10
+    )
+    assert np.all(got["gradpar"] > 0.0)
+    if kind == "flip_theta":
+        np.testing.assert_allclose(got["theta"], -base["theta"][::-1], atol=1e-14)
+    for name in _PROFILES + _ODD:
+        want = base[name][::-1] if kind == "flip_theta" else base[name]
+        if kind == "reverse_b" and name in _ODD:
+            want = -want
+        scale = np.abs(want).max()
+        assert np.abs(got[name] - want).max() < 1e-9 * scale, name
+    if kind != "flip_theta":  # the field line is not up-down symmetric
+        assert (
+            np.abs(base["gds21"] + base["gds21"][::-1]).max()
+            > 1e-3 * np.abs(base["gds21"]).max()
+        )
+
+
+def test_vmex_in_memory_route_reads_signgs_as_the_wout_reader_does():
+    """The in-memory vmex route takes the same edge flux, signgs * phi / 2 pi, with
+    no signgs read as -1, so a left-handed vmex state is not a reversed field."""
+
+    from types import SimpleNamespace
+
+    from gkx.geometry.vmec_boozer_core import _resolve_reference_scales
+
+    def edge(**wout):
+        scales = _resolve_reference_scales(
+            SimpleNamespace(phi=np.array([0.0, 2.0 * np.pi]), **wout),
+            reference_length=None,
+            reference_b=None,
+        )
+        return scales.edge_toroidal_flux_over_2pi, scales.magnetic_field
+
+    assert edge(signgs=-1) == edge() == (-1.0, 2.0)
+    assert edge(signgs=1) == (1.0, 2.0)

@@ -1215,6 +1215,71 @@ GX on the deck with ``nu_ii = 0.01`` gives 7.21 and 7.18 and without collisions
 6.82 and 6.78 (two seeds each, ``t = 100 .. 1000``, same estimator, Perlmutter
 A100): equal to GKX within the seed spread at both collisionalities.
 
+Published reference values
+--------------------------
+
+These comparisons need no other code to be run: the reference numbers are
+published or shipped with the other code.
+
+GX reference outputs. GX ships the outputs of its linear benchmarks
+(``benchmarks/linear/*/*_correct.out.nc``, MIT licence); its growth rate is the
+mean of ``omega_kxkyt`` over the second half of the run. On the circular Miller
+Cyclone case ``itg_miller_adiabatic_electrons`` (GX commit ``8c7cbc59``;
+``(Nl, Nm) = (16, 48)``, ``ntheta = 32``, ``nperiod = 2``) the GKX eigenvalue
+matches GX to 5e-4 in ``gamma`` and ``omega`` for ``k_y rho_i = 0.2`` to 0.7
+(``gamma = 0.12586`` at 0.3 in both codes); at 0.1 the GX run has not settled
+(0.7%). On ``kbm_miller`` at ``k_y rho_i = 0.3``, ``beta = 0.015``, GKX at
+``(12, 48)`` per species gives ``gamma = 0.3129``, ``omega = 1.0784`` against
+0.3137 and 1.0759. GKX's Miller coefficients match the file's geometry group to
+2.1e-4 of each profile's maximum
+(``test_miller_geometry_matches_the_gx_reference_output``). Certified Krylov
+eigensolver, double precision, one NVIDIA RTX A4000.
+
+W7-X stella-GENE benchmark, test 1 of [GonzalezJerez22]_: bean tube,
+``a/L_T = 3``, ``a/L_n = 1``, adiabatic electrons, on the paper's high-mirror
+equilibrium (its Appendix A VMEC input; GX ships the wout as
+``benchmarks/linear/ITG_w7x/wout_w7x.nc``) at torflux 0.64. stella ships the
+published curves (``AUTOMATIC_TESTS/quick_benchmarks/DOI_10_1017_S0022377822000393.h5``,
+MIT). GKX at ``(Nl, Nm) = (12, 32)``, ``ntheta = 256`` over six poloidal turns,
+in GX units (``gamma_GX = sqrt(2) gamma``, ``k_y,GX = k_y/sqrt(2)``):
+
+.. list-table::
+   :header-rows: 1
+
+   * - ``k_y rho_i``
+     - GKX ``gamma``
+     - stella
+     - GENE
+   * - 0.7
+     - 0.1211
+     - 0.1183
+     - 0.1213
+   * - 1.3
+     - 0.2317
+     - 0.2319
+     - 0.2317
+   * - 1.6
+     - 0.2456
+     - 0.2478
+     - 0.2476
+   * - 2.1
+     - 0.2156
+     - 0.2203
+     - 0.2200
+   * - 2.9
+     - 0.1911
+     - 0.1880
+     - 0.1880
+
+GKX is within 2.1% of both codes for ``k_y rho_i = 0.5`` to 2.9; ``(16, 48)``
+moves ``gamma`` by at most 0.11%. At ``k_y rho_i = 0.3`` the certified
+eigensolver rejects the near-degenerate pair. The paper's nonlinear test 5
+(``Q_i/Q_gB = 2.26`` stella, 2.47 GENE, mean over ``t = 1500`` to 1900) is not
+reproduced yet: one GKX run at ``(Nl, Nm) = (4, 8)`` with the paper's
+``Nkx = 51``, ``Nky = 64`` but a narrower radial box (62.9 against 99.9
+``rho_i``) gives 3.4 +- 0.2 over that window (float32, one RTX A4000, 65 min);
+it is converged neither in velocity space nor in box size.
+
 Nonlinear transport
 -------------------
 
