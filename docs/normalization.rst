@@ -238,7 +238,7 @@ Benchmark runners expose ``diagnostic_norm`` and route it through
 
 This affects reporting only; it does not alter the RHS/operator.
 
-The unified runtime schema defaults to ``diagnostic_norm = "rho_star"`` so that
+The runtime deck defaults to ``diagnostic_norm = "rho_star"`` so that
 out-of-the-box reports match the tracked benchmark normalization. Set
 ``diagnostic_norm = "none"`` in the TOML or runtime config to recover raw
 solver outputs.
@@ -248,7 +248,7 @@ Diagnostic scaling
 
 The reference diagnostics apply fixed factors in a few places that depend on
 the storage convention (for example real-FFT Nyquist handling or per-unit-time
-damping). The runtime schema exposes two diagnostic scale factors:
+damping). The runtime deck exposes two diagnostic scale factors:
 
 - ``flux_scale``: multiplicative factor applied to the reported heat/particle
   fluxes (default ``1.0`` for the tracked comparison convention).

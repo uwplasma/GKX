@@ -60,7 +60,8 @@ recursive = true
 # 131 -> 132: operators/linear/open_boundary.py, characteristic streaming between open-line walls.
 # 132 -> 133: gkx/doctor.py, the environment report behind gkx doctor.
 # 132 -> 133: geometry/gvec_state.py, GVEC state files read without GVEC.
-baseline = 134
+# 134 -> 133: the gkx/api package (188-name root table) becomes the module gkx/api.py.
+baseline = 133
 target = 45
 
 [[topology_policy.counts]]
@@ -152,7 +153,6 @@ description = "Catch runaway modules. This is a tripwire, not a design target: c
 default_max_lines = 1200
 public_facade_max_lines = 500
 public_facades = [
-  "api/__init__.py",
   "benchmarks.py",
   "linear.py",
   "nonlinear.py",
@@ -168,7 +168,10 @@ path = "config.py"
 # 1225 -> 1229: geometry.mirror_ratio and its load-time check.
 # 1229 -> 1241: grid.boundary validated; boundary = "open" refusals at load.
 # 1241 -> 1247: grid.open_wall and grid.sheath_lambda (linearised conducting sheath).
-baseline_lines = 1259
+# 1259 -> 1276: DECK_CHOICES, every enumerated deck option checked at load from one table; EndDampingReference removed.
+# 1276 -> 1282: the deck's [fit] table kept on the case (Case.fit, FIT_KEYS), read by gkx.solve and gkx run; no version constant.
+# 1282 -> 1286: LINEAR_METHODS and NONLINEAR_METHODS, the steppers each route runs, checked at load.
+baseline_lines = 1286
 target_lines = 1200
 reason = "Each deck dataclass checks its own values at construction, so the load-time checks sit beside the fields they check."
 
@@ -176,7 +179,8 @@ reason = "Each deck dataclass checks its own values at construction, so the load
 path = "operators/linear/cache_builder.py"
 # 1200 -> 1201: the open-line cache mark and its refusals (open_boundary.open_cache).
 # 1201 -> 1202: the mirror coefficient comes from the streaming derivative (skew_mirror_bgrad).
-baseline_lines = 1202
+# 1202 -> 1204: a one-point field line is refused instead of failing on z[1].
+baseline_lines = 1204
 target_lines = 1200
 reason = "The cache builder resolves the parallel boundary once, so the open-line mark sits beside the twist-shift policy."
 
@@ -211,7 +215,8 @@ path = "solvers/nonlinear/diagnostics.py"
 # 2933 -> 2937: rejected steps and chain residual.
 # 2937 -> 2951: a short last chunk runs the cached full-length scan with a step limit.
 # 2937 -> 2945: the final-state IMEX route passes the implicit preconditioner and restart length.
-baseline_lines = 2951
+# 2951 -> 2961: the static land_on_horizon option of a step-capped run, threaded through four entry points (merge of #604).
+baseline_lines = 2961
 target_lines = 1200
 reason = "The explicit and IMEX diagnostic drivers, the state integrators and the cached RHS share one set of kernels and options; the split modules only forwarded names to each other."
 
@@ -264,8 +269,10 @@ path = "workflows/nonlinear.py"
 # 1507 -> 1516: checkpoints in memory.
 # 1516 -> 1519: state_sharding with diagnostics is refused.
 # 1519 -> 1520: an explicit steps < 1 names the value given.
-# 1520 -> 1524: nonlinear runs refuse the spectral Laguerre bracket at Nl > 1 and warn when the real-row Nyquist wave has no sink.
-baseline_lines = 1524
+# 1520 -> 1528: a chain IMEX chunk crossing t_max never has its step clipped; adaptive imex-ars3 refused.
+# 1520 -> 1521: a step-capped chunk asks the scan to land on its budget.
+# 1528 -> 1530: real-row Nyquist sink, its warning, the spectral Laguerre refusal and the two-sided projection, measured after merging main.
+baseline_lines = 1530
 target_lines = 1000
 reason = "One nonlinear-runtime dispatcher keeps the solver branches reporting the same result contract; reduce the per-branch duplication rather than splitting the dispatcher."
 
@@ -364,9 +371,11 @@ recursive = true
 # 72695 -> 72880: geometry/gvec_state.py reads GVEC states; the gvec-package converter and the last reader-import branch are removed.
 # 72706 -> 72891: merge of feat/desc-native-reader (main #604) with the GVEC state reader.
 # 72953 -> 73138: merge of feat/desc-native-reader (main #618) with the GVEC reader.
-# 73267 -> 73312: real-row z-Nyquist sink in every |kz| route; spectral Laguerre refusal.
-# 73312 -> 73345: the missing-sink warning and the two-sided Hermitian projection.
-baseline = 73345
+# 73267 -> 72715: GKX 1.x root names and their table, run_*_case helpers, end-damping migration, deck/file version marker, set_plot_style, shift_solve_method, vmex boundary report, --estimate; deck choices table, per-route method sets and Case.fit added.
+# 73267 -> 73293: chain IMEX end-of-run rule and ars3 refusal, restart clock from the restart file, Nz = 1 refusal (merge of main).
+# 72704 -> 72721: an adaptive leg ends on the step reaching t_max; a step-capped run still lands on steps * dt.
+# 72757 -> 72839: real-row Nyquist sink, its warning, the spectral Laguerre refusal and the two-sided projection, measured after merging main.
+baseline = 72839
 target = 45000
 
 [[line_budget_policy.counts]]
@@ -475,9 +484,11 @@ recursive = true
 # 66151 -> 66184: merge of main (#604) with the k_y tie gate.
 # 66246 -> 66279: merge of main (#618) with the k_y tie gate.
 # 66279 -> 66304: the k_y gate's helper is tested on the zonal-row tie and the grid end; nonlinear decks held to their dealiased rows.
-# 66797 -> 66840: real-row z-Nyquist decay test; spectral Laguerre refusal; measured after merging main.
-# 66840 -> 66901: ky > 0 rows unchanged by the sink, the missing-sink warning, the two-sided projection.
-baseline = 66901
+# 66797 -> 66443: tests of those removals; deck-choices, route-method, fit-table and shipped-deck round-trip gates added.
+# 66797 -> 66995: chain IMEX first chunk ends at the first step at or past t_max, refactored factor against a fresh one, the twist-and-shift chain against the ballooning line, a public lowering count for the species-Hermite RHS, resume without the output file (merge of main).
+# 66246 -> 66315: restart legs ended by t_max; Cyclone deck nu against GX's Dougherty vnewk (merge of #618).
+# 66712 -> 66816: real-row Nyquist sink, its warning, the spectral Laguerre refusal and the two-sided projection, measured after merging main.
+baseline = 66816
 target = 35000
 
 [[line_budget_policy.counts]]
