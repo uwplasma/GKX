@@ -585,6 +585,30 @@ def test_a_scan_keeps_each_points_fit_quality_and_refuses_a_zero_signal() -> Non
         run_runtime_linear(dead, ky_target=ky_vals[0], fit_signal="phi", **kw)
 
 
+@pytest.mark.parametrize("solver", ["time", "auto"])
+def test_a_batch_scan_fits_each_ky_as_the_serial_scan_does(solver) -> None:
+    """The combined-k_y scan reports every point as the serial scan does: the
+    single-run fit (window, signal choice, beat check, fit quality) and, for
+    ``auto``, the Krylov fallback of a rejected fit. Example 01 at (Nl, Nm) =
+    (4, 16) and 1500 steps (t = 12): at k_y 0.1 the trace is a beat of damped
+    modes; the time fit reports the late-half rate -0.0182, not settled, and
+    "auto" falls back to the eigenvalue 0.0306 (the batch fit was 0.0119)."""
+
+    cfg, _ = load_runtime_from_toml(REPO_ROOT / "examples/01_linear_tokamak/case.toml")
+    kw = dict(ky_values=[0.1, 0.3], Nl=4, Nm=16, steps=1500, solver=solver)
+    serial = run_runtime_scan(cfg, **kw)
+    batch = run_runtime_scan(cfg, batch_ky=True, **kw)
+    np.testing.assert_allclose(batch.gamma, serial.gamma, rtol=1e-6, atol=1e-9)
+    np.testing.assert_allclose(batch.omega, serial.omega, rtol=1e-6, atol=1e-9)
+    assert batch.fit_settled == serial.fit_settled
+    np.testing.assert_allclose(batch.fit_r2, serial.fit_r2, rtol=1e-6)
+    if solver == "time":
+        assert batch.gamma[0] == pytest.approx(-0.0182, abs=5e-4)
+        assert batch.fit_settled[0] is False
+    else:
+        assert batch.gamma[0] == pytest.approx(0.0306, abs=5e-4)
+
+
 def test_runtime_linear_time_solver_can_return_state() -> None:
     cfg = _ion_cfg("none")
     res = run_runtime_linear(
@@ -3879,6 +3903,7 @@ def test_implicit_cyclone_rate_is_the_inverted_fit_in_runs_scans_and_files(
     paths = write_runtime_linear_scan_artifacts(tmp_path / "scan", scan)
     header = Path(paths["scan"]).read_text().splitlines()[0]
     assert header == "ky,gamma,omega,gamma_uncorrected,omega_uncorrected,fit_settled"
+    assert scan.to_dataset()["data_vars"]["fit_settled"][0] == "ky"
     # One GMRES over both ky against one per ky: equal to the solve tolerance.
     per = run_runtime_scan(replace(cfg, time=big), [0.2, 0.3], **kw)
     both = run_runtime_scan(replace(cfg, time=big), [0.2, 0.3], batch_ky=True, **kw)

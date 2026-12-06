@@ -377,8 +377,8 @@ recursive = true
 # 72704 -> 72721: an adaptive leg ends on the step reaching t_max; a step-capped run still lands on steps * dt.
 # 72757 -> 72773: objective omega sign; scan fit quality; zero signal raises (after merging main).
 # 72773 -> 72789: a restarted run appends the uninterrupted run's history, spectra included, also after a second restart (after merging main).
-# 72789 -> 72724: auto falls back to Krylov on unconverged GMRES; the combined-ky scan checks GMRES and the CFL step, takes the deck's implicit options, fits with the single-run fit and records fit_settled (after merging main).
-baseline = 72724
+# 72789 -> 72750: auto falls back to Krylov on unconverged GMRES; the combined-ky scan checks GMRES and the CFL step, takes the deck's implicit options, fits with the single-run fit, falls back to Krylov per rejected ky under auto and records fit_settled (after merging main).
+baseline = 72750
 target = 45000
 
 [[line_budget_policy.counts]]
@@ -492,8 +492,8 @@ recursive = true
 # 66246 -> 66315: restart legs ended by t_max; Cyclone deck nu against GX's Dougherty vnewk (merge of #618).
 # 66712 -> 66775: objective omega sign; scan fit quality; zero signal raises (after merging main).
 # 66775 -> 66816: a restarted run appends the uninterrupted run's history, spectra included, also after a second restart (after merging main).
-# 66816 -> 66932: implicit map on both fit paths, combined-ky equals per-ky, Krylov fallback under auto, combined-ky options and CFL refusal, probe and run share the collision operator (after merging main).
-baseline = 66932
+# 66816 -> 66957: implicit map on both fit paths, combined-ky equals per-ky, Krylov fallback under auto, combined-ky options, CFL refusal and per-ky equality with the serial scan, probe and run share the collision operator (after merging main).
+baseline = 66957
 target = 35000
 
 [[line_budget_policy.counts]]

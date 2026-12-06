@@ -26,6 +26,7 @@ from gkx.solvers.linear.krylov import KrylovConfig
 from gkx.workflows.linear import (
     _implicit_sampling,
     _normalize_linear_solver_name,
+    _valid_growth,
     implicit_scan_time_step,
     run_runtime_linear,
 )
@@ -739,7 +740,7 @@ def run_runtime_scan(
         if status_callback is not None:
             status_callback(f"{ky_arr.size} ky values in one batched integration")
         try:
-            return _run_combined_ky_scan(
+            scan = _run_combined_ky_scan(
                 cfg, ky_arr, Nl=Nl_use, Nm=Nm_use, options=options
             )
         except ImplicitSolveError as exc:  # "auto": each ky alone, Krylov if needed
@@ -747,6 +748,29 @@ def run_runtime_scan(
                 raise
             if status_callback is not None:
                 status_callback(f"{exc}; scanning each ky separately")
+        else:
+            if solver_key != "auto":
+                return scan
+            # As a single "auto" run does: a rejected time fit falls back to Krylov.
+            redo = [
+                i
+                for i, (g, o) in enumerate(zip(scan.gamma, scan.omega))
+                if not _valid_growth(g, o, require_positive=require_positive)
+            ]
+            fitted = (scan.fit_r2, scan.gamma_uncorrected, scan.omega_uncorrected)
+            for i in redo:
+                point = run_runtime_linear(
+                    cfg, ky_target=float(ky_arr[i]), Nl=Nl_use, Nm=Nm_use,
+                    solver="krylov", krylov_cfg=krylov_cfg,
+                )  # fmt: skip
+                scan.gamma[i], scan.omega[i] = point.gamma, point.omega
+                for arr in fitted:
+                    if arr is not None:
+                        arr[i] = np.nan
+            settled = scan.fit_settled or ()
+            return replace(
+                scan, fit_settled=tuple(None if i in redo else v for i, v in enumerate(settled))
+            )  # fmt: skip
 
     if (
         (options.method or cfg.time.method) == "implicit"
