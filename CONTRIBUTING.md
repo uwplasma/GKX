@@ -39,11 +39,12 @@ Two consequences that have each cost real time:
 
 - **`--maxfail=1` stops at the first failure.** A run that reports one failure
   has not measured the others. Pass `--maxfail=0` when you want a blast radius.
-- **`slow` tests never run in CI.** No job executes them: the coverage matrix
-  clears `addopts` and re-adds `-m "not slow"`, and the nightly full suite
-  inherits the same filter. Marking a new gate `slow` makes it dead. If a gate
-  is worth having, make it fast enough to run, or say in review why it should
-  exist unrun.
+- **`slow` tests run only nightly.** Every pull-request lane passes
+  `-m "not slow"`; the `slow-tests` job in `ci.yml` runs `-m slow` on the
+  nightly schedule (or a dispatch with `run_nightly`). A gate marked `slow`
+  cannot block a merge, so a regression it catches lands first and is found the
+  next morning. If a gate should block, make it fast enough to run on every
+  pull request.
 
 ## What a change needs
 

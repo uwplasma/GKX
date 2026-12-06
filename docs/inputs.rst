@@ -198,7 +198,10 @@ Keys in ``[time]`` besides ``t_max``, ``dt`` and ``method``:
   runs.
 - ``sample_stride`` and ``diagnostics_stride``: step-based sampling controls.
   Nonlinear explicit diagnostics use the larger stride for fresh retained
-  rows. ``diagnostics = false`` (or ``--no-diagnostics``) disables diagnostics.
+  rows. A linear run given a new ``dt`` (``gkx.solve(..., dt=...)``, ``--dt``)
+  without ``steps`` or ``sample_stride`` keeps the deck's sample interval
+  ``dt * sample_stride`` in time, so the automatic fit window does not move
+  with the step. ``diagnostics = false`` (or ``--no-diagnostics``) disables diagnostics.
 - ``chunk_steps``: optional positive integer controlling the nonlinear runtime
   chunk length. When omitted, explicit chunks use 128 steps and adaptive
   chain-IMEX chunks use 32. A chunk boundary is a monitoring and host-handoff
@@ -398,7 +401,8 @@ Solver and fit-signal keys
 
 The ``[run]`` and ``[scan]`` sections accept ``solver`` and ``fit_signal`` keys:
 
-* ``solver = "auto"`` (default): choose time vs Krylov and fall back if needed
+* ``solver = "auto"`` (default): the time route; the eigensolver runs only when
+  the fitted rate is not a valid growth rate
 * ``solver = "time"``: always use time integration
 * ``solver = "explicit_time"``: force the explicit single-mode time integrator
   used by controlled explicit-time comparisons
@@ -791,7 +795,7 @@ rates and departures from the stepper carry a comment (:ref:`common-deck`).
    :header: "Key", "Type", "Default", "Meaning"
    :widths: 18, 9, 14, 59
 
-   "``strategy``","str","``""serial""``","``serial``, ``batch``, ``combined_ky``, ``device_batch``, ``pmap``, ``pjit``, ``shard_map``, ``state`` or ``velocity``."
+   "``strategy``","str","``""serial""``","``serial``, ``batch``, ``combined_ky``, ``shard_map``, ``state`` or ``velocity``."
    "``axis``","str","``""ky""``","Decomposed axis: ``ky`` or ``species_hermite``."
    "``batch_size``","int","unset","Points per batch."
    "``num_devices``","int","unset","Workers or devices to use."
@@ -1128,8 +1132,7 @@ serial by default:
    strict_identity = true
    backend = "auto"
 
-Accepted strategies are ``"serial"``, ``"batch"``,
-``"combined_ky"``, ``"device_batch"``, ``"pmap"``, ``"pjit"``,
+Accepted strategies are ``"serial"``, ``"batch"``, ``"combined_ky"``,
 ``"shard_map"``, ``"state"``, and ``"velocity"``. ``"batch-ky"`` is an alias
 for ``"combined_ky"`` (the combined-``k_y`` time-integration scan path), and
 ``"none"``/``"off"`` are aliases for ``"serial"``. Quasilinear scan artifacts
@@ -1146,9 +1149,8 @@ arguments, together with the requested/effective worker counts and the
 ordering-preservation identity contract.
 
 A ``k_y`` scan reads ``strategy`` at two levels, and each strategy belongs to
-exactly one of them. ``"batch"``, ``"combined_ky"``, ``"device_batch"``,
-``"pmap"`` and ``"pjit"`` are *scan-level*: they say how the ``k_y`` points are
-dispatched, the scan honours them itself, and each worker then runs an ordinary
+exactly one of them. ``"batch"`` and ``"combined_ky"`` are *scan-level*: they
+say how the ``k_y`` points are dispatched, the scan honours them itself, and each worker then runs an ordinary
 single-``k_y`` solve with ``strategy = "serial"``. Their reported growth rates
 are bit-identical to a serial scan. ``"velocity"``, ``"state"`` and
 ``"shard_map"`` are *solver-level*: they say how one solve is decomposed, so
