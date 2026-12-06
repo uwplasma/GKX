@@ -276,6 +276,10 @@ def _cmd_run(args: argparse.Namespace) -> int:
         return 2
 
     attach_preloaded_runtime_config(args, cfg, data)
+    if (count := getattr(args, "cpu_threads", None)) is not None:  # before JAX starts
+        from gkx.parallel.independent import limit_cpu_threads
+
+        limit_cpu_threads(count)  # gkx run never places itself unasked
     if cfg.physics.nonlinear:
         return run_runtime_nonlinear_command(args)
     return run_runtime_linear_command(args)
@@ -368,14 +372,15 @@ def _add_scan_worker_flags(cmd: argparse.ArgumentParser) -> None:
     cmd.add_argument(
         "--workers",
         type=int,
-        default=1,
-        help="Independent ky workers for the serial scan path, including quasilinear spectra.",
+        default=None,
+        help="Independent ky workers, including quasilinear spectra. Default on a "
+        "CPU: one process per last-level-cache domain for a cold scan; else 1",
     )
     cmd.add_argument(
         "--parallel-executor",
         choices=("thread", "process"),
-        default="thread",
-        help="Executor for independent ky workers.",
+        default=None,
+        help="Executor for independent ky workers (default: process on a CPU, else thread).",
     )
     cmd.add_argument(
         "--warm-start",
@@ -528,6 +533,22 @@ def _add_geometry_parser(sub: argparse._SubParsersAction) -> None:
         backend.set_defaults(func=_cmd_generate_geometry)
 
 
+def _cpu_count(text: str) -> int:
+    if (count := int(text)) < 0:
+        raise argparse.ArgumentTypeError(f"must be >= 0, got {count}")
+    return count
+
+
+def _add_cpu_threads_flag(cmd: argparse.ArgumentParser) -> None:
+    cmd.add_argument(
+        "--cpu-threads",
+        type=_cpu_count,
+        default=None,
+        help="Keep the JAX CPU backend on N CPUs of this process's mask, largest "
+        "cache domain first (Linux); 0 keeps every CPU. Default: the mask as given",
+    )
+
+
 def _add_generic_run_parser(sub: argparse._SubParsersAction) -> None:
     generic_run = sub.add_parser(
         "run",
@@ -557,6 +578,7 @@ def _add_generic_run_parser(sub: argparse._SubParsersAction) -> None:
     _add_quasilinear_flags(generic_run)
     _add_progress_flags(generic_run)
     _add_plot_flags(generic_run)
+    _add_cpu_threads_flag(generic_run)
     generic_run.set_defaults(func=_cmd_run)
 
 
@@ -573,6 +595,7 @@ def _add_scan_parser(sub: argparse._SubParsersAction) -> None:
     _add_quasilinear_flags(scan)
     _add_progress_flags(scan)
     _add_plot_flags(scan)
+    _add_cpu_threads_flag(scan)
     scan.set_defaults(func=scan_runtime_linear_command)
 
 

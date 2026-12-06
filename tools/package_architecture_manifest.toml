@@ -396,7 +396,16 @@ recursive = true
 # 72994 -> 73031: restart files in GX's kx order, with their kx and ky wavenumbers checked against the run grid (merge of main).
 # 72994 -> 72993: re-measured after merging main (#643) with the end layer on g.
 # 72994 -> 73009: help(gkx) example; deck-load errors and the shorthand deck read end in one line; widest-float refinement; ky-cutoff advice gated on a measured window.
-baseline = 73213
+# 72607 -> 72639: CPU placement: one L3 domain per linear run and per pinned scan process.
+# 72639 -> 72673: merge of main (#604).
+# 72673 -> 72676: placement keeps a Slurm-bound mask and says how to opt in, once.
+# 72704 -> 72923: merge of main (#618) with the CPU placement tests.
+# 72923 -> 72896: lock files removed; gkx run placed only by --cpu-threads; scan workers split the mask.
+# 72789 -> 72979: merge of main (#620, #627, #632, #639, #641, #644, #645) with the CPU placement fixes (worker shares beyond the CPU count, refused affinity calls, cgroup v1 and parent quotas, rank and allocation checks).
+# 72994 -> 73184: merge of main (#625) with the CPU placement tests.
+# 72994 -> 73177: merge of main (#631) with the CPU placement tests.
+# 72994 -> 73180: merge of main (#643) with the CPU placement tests.
+baseline = 73403
 target = 45000
 
 [[line_budget_policy.counts]]
@@ -520,7 +529,20 @@ recursive = true
 # 67087 -> 67160: GX restart layout (every mode at its wavenumber, Nx odd/even/1), bitwise round trip, another Lx or Ly refused (merge of main).
 # 67087 -> 67148: merge of main (#643); the end layer damps g, its spectrum against the closed form of the g and h layers.
 # 67086 -> 67159: one solver list for the deck, --solver and gkx.solve; load errors on stderr; x64-off banded refinement dtype test; ky-cutoff advice only for a saturated window.
-baseline = 67581
+# 65576 -> 65669: CPU shares, pinning before the backend starts (gkx.cli starts none), and the scan/run placement defaults.
+# 65807 -> 65905: merge of main (#601-#605) with the CPU placement tests.
+# 65905 -> 65956: placement only on a whole-host mask, one lock per cache domain, no-sysfs cores, test processes never pinned, --cpu-threads 0.
+# 65883 -> 66032: merge of main (#610) with the CPU placement tests.
+# 65923 -> 66072: merge of main (#612) with the CPU placement tests.
+# 66151 -> 66300: merge of main (#604) with the CPU placement tests.
+# 66300 -> 66383: placement with real affinity calls and locks in fresh processes (Linux), a Slurm binding kept, scan executors where pinning exists.
+# 66246 -> 66478: merge of main (#618) with the CPU placement tests.
+# 66478 -> 66439: placement tests without lock files; cgroup quota and rank checks on real files.
+# 66816 -> 67069: merge of main (#620, #627, #632, #639, #641, #644, #645) with the CPU placement fixes (worker shares beyond the CPU count, refused affinity calls, cgroup v1 and parent quotas, rank and allocation checks).
+# 66995 -> 67249: merge of main (#625) with the CPU placement tests; worker-share test independent of the host topology.
+# 67086 -> 67340: merge of main (#631) with the CPU placement tests.
+# 67087 -> 67341: merge of main (#643) with the CPU placement tests.
+baseline = 67835
 target = 35000
 
 [[line_budget_policy.counts]]

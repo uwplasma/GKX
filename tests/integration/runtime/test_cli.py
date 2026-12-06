@@ -80,6 +80,7 @@ from pathlib import Path
 from support.paths import REPO_ROOT
 from types import SimpleNamespace
 import argparse
+import subprocess
 import gkx.workflows.runtime.commands as runtime_commands
 import gkx.workflows.runtime.artifacts as runtime_artifacts
 import gkx.workflows.runtime.orchestration_scan as runtime_policies
@@ -572,6 +573,52 @@ def test_scan_command_writes_quasilinear_spectrum(monkeypatch, capsys) -> None:
     assert captured["kwargs"]["workers"] == 3
     assert captured["kwargs"]["parallel_executor"] == "thread"
     assert "saved scan.ql.csv" in capsys.readouterr().out
+
+
+def test_cpu_scan_defaults_to_one_pinned_process_per_cache_domain(
+    monkeypatch, capsys
+) -> None:
+    import gkx.cli as cli
+    import gkx.parallel.independent as parallel
+
+    pinned: list[object] = []
+    owner = [True]
+    monkeypatch.setattr(parallel, "jax_runs_on_cpu", lambda: True)
+    monkeypatch.setattr(parallel, "_affinity", lambda: list(range(16)))
+    monkeypatch.setattr(parallel, "_cpu_sort_key", lambda c: (c // 2, c, c))
+    monkeypatch.setattr(parallel, "_owns_host", lambda cpus: owner[-1])
+    monkeypatch.setattr(parallel, "limit_cpu_threads", pinned.append)
+
+    def workers(warm=None, **flags):
+        args = argparse.Namespace(**{"workers": None, "cpu_threads": None, **flags})
+        return tuple(parallel.scan_workers(args, split=not warm).values())
+
+    assert workers() == (8, "process") and pinned == []
+    assert workers(warm=True) == workers(batch_ky=True) == (1, "process")
+    assert workers(workers=3, parallel_executor="thread") == (3, "thread")
+    assert workers(cpu_threads=4)[0] == 1 and pinned == [4]
+    assert capsys.readouterr().err == ""
+    owner.append(False)  # placed by someone else: one process, and how to opt in
+    assert workers() == (1, "process") and pinned == [4]
+    assert "opt in: --workers 8" in capsys.readouterr().err
+    assert workers(no_progress=True) == (1, "process") and not capsys.readouterr().err
+    monkeypatch.setattr(parallel, "_affinity", lambda: None)  # macOS: never processes
+    assert workers() == (1, "thread") and workers(workers=4) == (4, "thread")
+    # gkx run never places itself; --cpu-threads N does, 0 keeps every CPU.
+    cfg = type("Cfg", (), {"physics": type("Phys", (), {"nonlinear": False})()})()
+    patch_runtime(monkeypatch, "load_runtime_from_toml", lambda _path: (cfg, {}))
+    patch_runtime(monkeypatch, "run_runtime_linear_command", lambda _args: 0)
+    for threads in (None, 16, 0):
+        cli._cmd_run(argparse.Namespace(config="c.toml", cpu_threads=threads))
+    assert pinned == [4, 16, 0]
+    with pytest.raises(SystemExit):
+        cli.build_parser().parse_args(
+            ["run", "--config", "c.toml", "--cpu-threads", "-1"]
+        )
+    # Pinning must precede the backend: importing the CLI starts no JAX backend.
+    probe = "import gkx.cli; from jax._src import xla_bridge as x; print(x.backends_are_initialized())"
+    out = subprocess.run([sys.executable, "-c", probe], capture_output=True, text=True)
+    assert out.stdout.strip() == "False", out.stderr[-2000:]
 
 
 def test_nonlinear_run_command_branches(monkeypatch, capsys, tmp_path: Path) -> None:
