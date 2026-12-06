@@ -390,7 +390,7 @@ recursive = true
 # 72994 -> 72995: the collision rate is measured for the stages too; traced params count as collisional (after merging main).
 # 72994 -> 73013: open-line refusals on every route, one test per refusal (after merging main).
 # 73074 -> 73128: Cayley dominance check (defective pairs, non-finite state), zero drift frequency, rounding-floor residual gate, NaN for a damped auto fallback.
-baseline = 73093
+baseline = 73147
 target = 45000
 
 [[line_budget_policy.counts]]
@@ -511,7 +511,7 @@ recursive = true
 # 66995 -> 67029: Lenard-Bernstein Hermite decay keeps each explicit stepper's order; adaptive collision cap in the stages and split (after merging main).
 # 66995 -> 67027: open-line refusals on every route, one test per refusal (after merging main).
 # 67225 -> 67342: Krylov auto dominance regression on the TEM spectrum, a defective rightmost pair, zero drift frequency, float32 gate and scan fallback; em_run pins s-alpha now example 06 is Miller.
-baseline = 67257
+baseline = 67374
 target = 35000
 
 [[line_budget_policy.counts]]
