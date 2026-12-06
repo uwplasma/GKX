@@ -171,6 +171,7 @@ def _species_hermite_rhs(arr, *operands, mesh, specs):
     from jax.sharding import PartitionSpec
 
     from gkx.core_velocity import laguerre_gyroaverage_neighbors
+    from gkx.operators.linear.dissipation import _hypercollision_kz_source
     from gkx.terms.fields import _boltzmann_electrons
     from gkx.operators.linear.streaming import (
         abs_z_linked_fft,
@@ -407,20 +408,17 @@ def _species_hermite_rhs(arr, *operands, mesh, specs):
             * hyper_ratio
             * local_state
         )
-        kz_source = (
-            -jnp.asarray(term_cfg.hypercollisions, dtype=real_dtype)
-            * jnp.asarray(params.hypercollisions_kz, dtype=real_dtype)
-            * jnp.asarray(params.nu_hyper_m, dtype=real_dtype)
-            * cache.m_norm_kz_factor
-            * 2.3
-            * vth6
-            * jnp.abs(jnp.asarray(params.kpar_scale, dtype=real_dtype))
-            * jnp.where(
-                m_slice(cache.mask_kz)[None, ...],
-                m_slice(cache.m_pow)[None, ...],
-                0.0,
-            )
-            * local_state
+        kz_source = _hypercollision_kz_source(
+            local_state,
+            weight=jnp.asarray(term_cfg.hypercollisions, dtype=real_dtype),
+            hypercollisions_kz=jnp.asarray(params.hypercollisions_kz, dtype=real_dtype),
+            nu_hyper_m=jnp.asarray(params.nu_hyper_m, dtype=real_dtype),
+            m_norm_kz_factor=cache.m_norm_kz_factor,
+            vth=vth_s,
+            kpar_scale=jnp.asarray(params.kpar_scale, dtype=real_dtype),
+            mask_kz=m_slice(cache.mask_kz)[None, ...],
+            m_pow=m_slice(cache.m_pow)[None, ...],
+            ny_full=getattr(cache, "ny_full", None),
         )
         if cache.use_twist_shift:
             parallel_hypercollision = abs_z_linked_fft(
@@ -472,7 +470,7 @@ def _species_hermite_rhs(arr, *operands, mesh, specs):
             -jnp.asarray(term_cfg.end_damping, dtype=real_dtype)
             * damp_amp
             * damping_profile
-            * hamiltonian
+            * local_state
         )
         lb_local = jax.lax.dynamic_slice_in_dim(cache.lb_lam, m_start, local_m, axis=1)
         collision_rate = nu_s[:, None, None, None, None, None] * (

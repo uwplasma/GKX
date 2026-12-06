@@ -752,9 +752,11 @@ def test_runtime_linear_auto_fit_prefers_density_signal(
     assert diagnostic_kwargs["implicit_preconditioner"] == "hermite-line"
 
 
+@pytest.mark.parametrize("eig", [0.3 + 0.4j, -0.05 + 0.1j])
 def test_runtime_linear_auto_solver_falls_back_to_krylov(
-    monkeypatch: pytest.MonkeyPatch,
+    monkeypatch: pytest.MonkeyPatch, eig: complex
 ) -> None:
+    """A damped fallback eigenvalue answers require_positive with NaN, not a rate."""
     cfg = _ion_cfg("none")
     grid = build_spectral_grid(cfg.grid)
     geom = SAlphaGeometry.from_config(cfg.geometry)
@@ -786,7 +788,7 @@ def test_runtime_linear_auto_solver_falls_back_to_krylov(
         monkeypatch,
         "dominant_eigenpair",
         lambda *args, **kwargs: (
-            np.asarray(0.3 + 0.4j, dtype=np.complex64),
+            np.asarray(eig, dtype=np.complex64),
             np.zeros((1, 3, 4, 1, 1, grid.z.size), dtype=np.complex64),
             EigenSolveStatus("adaptive", "adaptive", 1.0e-12, 1.0e-9, True),
         ),
@@ -797,20 +799,25 @@ def test_runtime_linear_auto_solver_falls_back_to_krylov(
         lambda gamma, omega, **kwargs: (gamma, omega),
     )
 
-    res = run_runtime_linear(
-        cfg,
-        ky_target=0.1,
-        Nl=3,
-        Nm=4,
-        solver="auto",
-        fit_signal="phi",
-        dt=0.01,
-        steps=3,
-        status_callback=status.append,
-    )
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        res = run_runtime_linear(
+            cfg,
+            ky_target=0.1,
+            Nl=3,
+            Nm=4,
+            solver="auto",
+            fit_signal="phi",
+            dt=0.01,
+            steps=3,
+            status_callback=status.append,
+        )
 
-    assert res.gamma == pytest.approx(0.3)
-    assert res.omega == pytest.approx(-0.4)
+    damped = [w for w in caught if "no growing mode" in str(w.message)]
+    if eig.real > 0:
+        assert (res.gamma, res.omega) == pytest.approx((0.3, -0.4)) and not damped
+    else:
+        assert np.isnan(res.gamma) and np.isnan(res.omega) and len(damped) == 1
     assert any("falling back to Krylov solve" in msg for msg in status)
     assert res.eigen_status is not None and res.eigen_status.route == "adaptive"
     assert res.summary()["eigen_certified"] is True
@@ -935,10 +942,11 @@ def test_runtime_nonlinear_imex_final_state_fails_closed_on_unconverged_solves(
     assert captured["return_solve_stats"] is True
 
     stats.append(_runtime_implicit_stats(0))
-    out = run_runtime_nonlinear(
-        cfg, ky_target=0.2, Nl=3, Nm=4, diagnostics=False, laguerre_mode="spectral"
-    )
-    assert captured["time_config"].laguerre_nonlinear_mode == "spectral"
+    with pytest.raises(ValueError, match="needs Nl = 1"):
+        run_runtime_nonlinear(
+            cfg, ky_target=0.2, Nl=3, Nm=4, diagnostics=False, laguerre_mode="spectral"
+        )
+    out = run_runtime_nonlinear(cfg, ky_target=0.2, Nl=3, Nm=4, diagnostics=False)
     assert out.implicit_solve is not None and out.implicit_solve.converged
     assert out.summary()["implicit_max_relative_residual"] == pytest.approx(3.0e-7)
 
@@ -3997,7 +4005,8 @@ def test_chunked_nonlinear_run_ends_at_its_step_cap_or_at_t_max(monkeypatch) -> 
         )
         out = run_runtime_nonlinear(sat_cfg, Nl=2, Nm=4, steps=12, dt=1.0)
         assert bool(out.saturation["saturated"]) is saturated
-        assert bool(out.t[-1] < 0.1) is saturated  # the 12-step budget reaches t ~ 0.8
+        # the 12-step budget reaches t ~ 0.8; a stop ends the 4-step chunk past t_sat
+        assert bool(out.t[-1] < 0.4) is saturated
     # Progress lines show the detector, but a t_max run never reports its verdict.
     monkeypatch.undo()
     monkeypatch.setattr(nonlinear, "_saturation_check", lambda *a: detector(0.0))

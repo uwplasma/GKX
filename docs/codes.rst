@@ -57,13 +57,15 @@ particular is what motivates several GKX design choices.
      - GX [GX]_
      - GENE [GENE]_
    * - Velocity representation
-     - Hermite-Laguerre gyro-moments
-     - Hermite-Laguerre gyro-moments
+     - Hermite-Laguerre gyro-moments, or Hermite with a nodal :math:`\mu` grid
+     - Hermite-Laguerre gyro-moments; v2: Hermite with a nodal :math:`\mu`
+       grid (its default)
      - grid in :math:`(v_\parallel, \mu)`
    * - Collision models
      - Lenard-Bernstein/Dougherty, Sugama, improved Sugama, drift-kinetic
        Coulomb, gyrokinetic Coulomb
-     - Dougherty plus hypercollisions
+     - Dougherty plus hypercollisions; v2 adds original and improved
+       multi-species Sugama on the :math:`\mu` grid
      - Landau and model operators
    * - Perpendicular treatment
      - Fourier, with finite-Larmor Coulomb tables in :math:`k_\perp`
@@ -81,6 +83,10 @@ particular is what motivates several GKX design choices.
      - CPU and GPU through JAX
      - GPU-native
      - CPU and GPU
+
+The GX v2 entries are read from its development branches (``feature/gx-v2``
+and ``gx-v2-damp-g``, November 2026); the release branch ``gx`` has the
+Laguerre basis and Dougherty collisions.
 
 Two entries deserve qualification. The collision row counts *selectable models*,
 not fidelity: a Dougherty operator that is well converged can be a better

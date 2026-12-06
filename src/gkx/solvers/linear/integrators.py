@@ -313,7 +313,7 @@ def _maybe_emit_linear_progress(
             0.0,
             sim_time,
             sim_total,
-            metric_labels=("|phi|_max", "|n|_max"),
+            metric_labels=("|phi|_max", ""),  # this path does not form the density
         ),
         lambda state: state,
         G,
