@@ -3609,3 +3609,23 @@ def test_wout_field_reversal_and_handedness_keep_the_flux_tube(
             np.abs(base["gds21"] + base["gds21"][::-1]).max()
             > 1e-3 * np.abs(base["gds21"]).max()
         )
+
+
+def test_vmex_in_memory_route_reads_signgs_as_the_wout_reader_does():
+    """The in-memory vmex route takes the same edge flux, signgs * phi / 2 pi, with
+    no signgs read as -1, so a left-handed vmex state is not a reversed field."""
+
+    from types import SimpleNamespace
+
+    from gkx.geometry.vmec_boozer_core import _resolve_reference_scales
+
+    def edge(**wout):
+        scales = _resolve_reference_scales(
+            SimpleNamespace(phi=np.array([0.0, 2.0 * np.pi]), **wout),
+            reference_length=None,
+            reference_b=None,
+        )
+        return scales.edge_toroidal_flux_over_2pi, scales.magnetic_field
+
+    assert edge(signgs=-1) == edge() == (-1.0, 2.0)
+    assert edge(signgs=1) == (1.0, 2.0)

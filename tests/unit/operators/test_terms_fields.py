@@ -2881,18 +2881,6 @@ def _bpar_kernel(alpha2: np.ndarray, energy: np.ndarray) -> np.ndarray:
     return energy * np.where(a > 0.0, 2.0 * j1(safe) / safe, 1.0)
 
 
-def _laguerre_bpar_coefficients(b: np.ndarray, nl: int) -> np.ndarray:
-    """Laguerre coefficients of ``x 2J1(a)/a``, ``a^2 = 2 b x``, by quadrature."""
-
-    x, w = np.polynomial.laguerre.laggauss(120)
-    kernel = _bpar_kernel(2.0 * x[:, None] * b.ravel()[None, :], x[:, None])
-    rows = [
-        np.sum(w[:, None] * (-1) ** ell * eval_laguerre(ell, x)[:, None] * kernel, 0)
-        for ell in range(nl)
-    ]
-    return np.stack(rows).reshape((nl,) + b.shape)
-
-
 @pytest.mark.parametrize("mu_vperp_max", [None, np.inf])
 def test_bpar_enters_every_term_through_the_j1_kernel(mu_vperp_max):
     """B_par enters every term as phi does, with ``Z J0(a)/T -> x 2J1(a)/a``.
@@ -2929,7 +2917,10 @@ def test_bpar_enters_every_term_through_the_j1_kernel(mu_vperp_max):
     assert b.min() == 0.0 and b.max() > 10.0
     assert np.ptp(np.asarray(cache.cv_d), axis=1).max() > 0.1  # kx enters the drift
     if mu_vperp_max is None:
-        kernel = _laguerre_bpar_coefficients(b[0], nl)[None]
+        # b = 0 on the zonal row: 2 J1(a)/a -> 1 there, reached at b = 1e-300.
+        kernel = _direct_bpar_laguerre_coefficients(
+            np.maximum(np.asarray(b[0], float), 1e-300), nl
+        )[None]
         keep = nl - 1
     else:
         from gkx.core_velocity import mu_grid_nodes

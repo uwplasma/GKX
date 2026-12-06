@@ -268,6 +268,13 @@ The shipped runtime decks point to relative ``wout_*.nc`` paths under
 ``examples/vmec/generate_wouts.sh`` or a single ``vmex input.<case>`` command;
 ``--vmec-file`` overrides the path for a machine-specific equilibrium.
 
+The wout's ``signgs`` gives the handedness of its angles: the edge toroidal flux
+is ``signgs * phi / (2 pi)``, as in GX and stella, and a wout without
+``signgs`` is read as VMEC's ``-1``. Only a left-handed file (``signgs = +1``)
+reads differently from a reader that ignores ``signgs``: its ``gds21``,
+``gbdrift0`` and ``cvdrift0`` and the sign of ``theta0`` (``k_x``) flip, while
+``gamma`` and ``omega`` at ``k_x = 0`` do not change.
+
 DESC and GVEC equilibria
 ~~~~~~~~~~~~~~~~~~~~~~~~
 
