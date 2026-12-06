@@ -557,10 +557,7 @@ def fit_runtime_linear_diagnostics(
 
     ``implicit_dt`` is the step of a backward-Euler trajectory: the reported
     rate is then :func:`~gkx.diagnostics.growth_rates.invert_backward_euler`
-    of the fit, and every check on the trace uses the fitted rate. The map is
-    exact for one eigenmode only: a fit window whose halves disagree, that grows
-    under two e-folds or that beats is reported unmapped
-    (``gamma == gamma_uncorrected``).
+    of the fit, and every check on the trace uses the fitted rate.
     """
 
     inputs = _prepare_runtime_linear_fit_inputs(
@@ -622,24 +619,15 @@ def fit_runtime_linear_diagnostics(
         tmin=fit.fit_window_tmin,
         tmax=fit.fit_window_tmax,
     )
-    one_mode = fit_settled is not False and not beat  # what the implicit map needs
     if fit_settled and fit.gamma > 0.0:  # conservative: >= 2 fitted and seen e-folds
         t_w, lo, hi = inputs.t, fit.fit_window_tmin, fit.fit_window_tmax
         log_amp = np.log(np.abs(np.asarray(fit.signal)) + 1e-300)
         ends = (t_w[0] if lo is None else lo, t_w[-1] if hi is None else hi)
         grown = np.diff(np.interp(ends, t_w, log_amp))[0]
-        one_mode = one_mode and bool(grown >= 2.0)
-        fit_settled = unresolved is None and one_mode
+        fit_settled = unresolved is None and bool(grown >= 2.0)
     fit_settled = False if beat else fit_settled
     gamma, omega = fit.gamma, fit.omega
-    if implicit_dt is not None and not one_mode:
-        warnings.warn(
-            "implicit fit not settled to one mode (window halves differ by > 5%, "
-            "under 2 e-folds, or a beat): backward-Euler map not applied, raw "
-            "fit reported",
-            RuntimeWarning,
-        )
-    elif implicit_dt is not None:
+    if implicit_dt is not None:
         sample_dt = float(np.median(np.diff(inputs.t)))
         gamma, omega, w = invert_backward_euler(gamma, omega, implicit_dt, sample_dt)
         if gamma_stderr is not None and omega_stderr is not None:

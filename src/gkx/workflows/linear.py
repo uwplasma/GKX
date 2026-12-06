@@ -703,8 +703,6 @@ def _fit_linear_time_series(
             diagnostic_norm=ctx.cfg.normalization.diagnostic_norm,
         )
     note = " (fit not settled)" if fit_result.fit_settled is False else ""
-    if implicit_dt is not None and fit_result.gamma == fit_result.gamma_uncorrected:
-        note += " (raw fit: the backward-Euler map needs one eigenmode)"
     _status(status_callback, f"fit complete: gamma={gamma:.6f} omega={omega:.6f}{note}")
     return RuntimeLinearResult(
         ky=float(ctx.grid.ky[ctx.selection.ky_index]),

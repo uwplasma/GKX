@@ -2,26 +2,17 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, fields, replace
 from dataclasses import asdict
 from typing import Any, Callable, Mapping, Sequence
-import warnings
 
 import numpy as np
 
 from gkx.benchmarking_shared import _midplane_index
 from gkx.config import RuntimeConfig
 from gkx.core_grid import build_spectral_grid, select_ky_grid
-from gkx.diagnostics.growth_rates import (
-    invert_backward_euler,
-    fit_growth_rate,
-    fit_growth_rate_auto,
-    fit_growth_rate_auto_with_stats,
-    fit_growth_rate_with_stats,
-)
 from gkx.diagnostics.modes import (
     ModeSelection,
-    extract_mode_time_series,
     select_ky_index,
 )
 from gkx.case_paths import warn_below_minimum_resolution
@@ -42,7 +33,7 @@ from gkx.workflows.runtime.diagnostics import (
     _RuntimeLinearFitOptions,
     _fit_signal_key,
     ensure_finite_linear_history,
-    half_horizon_settled_probe,
+    fit_runtime_linear_diagnostics,
 )
 from gkx.workflows.runtime.results import (
     RuntimeLinearResult,
@@ -392,6 +383,7 @@ def _scan_result_from_worker_results(
         implicit_dt=getattr(results[0], "implicit_dt", None) if results else None,
         gamma_uncorrected=None if np.isnan(raw).all() else raw[0],
         omega_uncorrected=None if np.isnan(raw).all() else raw[1],
+        fit_settled=tuple(getattr(res, "fit_settled", None) for res in results),
     )
 
 
@@ -629,98 +621,6 @@ def _run_batch_diagnostics(
     return _BatchDiagnostics(phi_t_np, dens_t_np, t_arr, implicit_dt)
 
 
-def _auto_fit_scan_candidate(
-    signal: Any,
-    time: np.ndarray,
-    *,
-    options: _RuntimeScanOptions,
-) -> tuple[float, float, float]:
-    """Fit and score one channel of a combined-ky scan point.
-
-    ``auto`` selects the diagnostic channel, never the fit window: with
-    ``auto_window`` off, both channels are fitted over the requested window so
-    the winner reports what an explicit ``fit_signal`` request would.
-    """
-
-    if options.auto_window:
-        gamma, omega, _tmin, _tmax, r2, r2_phase = fit_growth_rate_auto_with_stats(
-            time,
-            signal,
-            window_fraction=options.window_fraction,
-            min_points=options.min_points,
-            start_fraction=options.start_fraction,
-            growth_weight=options.growth_weight,
-            require_positive=options.require_positive,
-            min_amp_fraction=options.min_amp_fraction,
-            window_method=options.window_method,
-        )
-    else:
-        gamma, omega, r2, r2_phase = fit_growth_rate_with_stats(
-            time,
-            signal,
-            tmin=options.tmin,
-            tmax=options.tmax,
-        )
-    return gamma, omega, r2 + 0.2 * r2_phase + options.growth_weight * gamma
-
-
-def _auto_fit_scan_point(
-    diagnostics: _BatchDiagnostics,
-    sel: ModeSelection,
-    *,
-    options: _RuntimeScanOptions,
-) -> tuple[float, float]:
-    gamma_phi, omega_phi, score_phi = _auto_fit_scan_candidate(
-        extract_mode_time_series(diagnostics.phi_t, sel, method=options.mode_method),
-        diagnostics.time,
-        options=options,
-    )
-    gamma_den, omega_den, score_den = _auto_fit_scan_candidate(
-        extract_mode_time_series(
-            diagnostics.density_t, sel, method=options.mode_method
-        ),
-        diagnostics.time,
-        options=options,
-    )
-    return (gamma_phi, omega_phi) if score_phi >= score_den else (gamma_den, omega_den)
-
-
-def _fit_batch_scan_point(
-    diagnostics: _BatchDiagnostics,
-    sel: ModeSelection,
-    *,
-    fit_key: str,
-    options: _RuntimeScanOptions,
-) -> tuple[float, float]:
-    if fit_key == "auto":
-        return _auto_fit_scan_point(
-            diagnostics,
-            sel,
-            options=options,
-        )
-    signal = extract_mode_time_series(
-        diagnostics.density_t if fit_key == "density" else diagnostics.phi_t,
-        sel,
-        method=options.mode_method,
-    )
-    if options.auto_window:
-        g_val, o_val, _tmin, _tmax = fit_growth_rate_auto(
-            diagnostics.time,
-            signal,
-            window_fraction=options.window_fraction,
-            min_points=options.min_points,
-            start_fraction=options.start_fraction,
-            growth_weight=options.growth_weight,
-            require_positive=options.require_positive,
-            min_amp_fraction=options.min_amp_fraction,
-            window_method=options.window_method,
-        )
-        return g_val, o_val
-    return fit_growth_rate(
-        diagnostics.time, signal, tmin=options.tmin, tmax=options.tmax
-    )
-
-
 def _fit_batch_scan_result(
     cfg: RuntimeConfig,
     ky_arr: np.ndarray,
@@ -729,52 +629,39 @@ def _fit_batch_scan_result(
     *,
     options: _RuntimeScanOptions,
 ) -> RuntimeLinearScanResult:
-    """Fit each requested ky from one combined-ky diagnostic time history."""
+    """Fit each requested ky from one combined-ky diagnostic time history with
+    the single-run fit, so both paths report the same rate and settled flag."""
 
-    gamma = np.zeros_like(ky_arr, dtype=float)
-    omega = np.zeros_like(ky_arr, dtype=float)
-    raw = np.zeros((2, ky_arr.size))
-    fit_key = _fit_signal_key(options.fit_signal)
+    rates = np.zeros((4, ky_arr.size))
+    settled: list[bool | None] = []
+    policy = {f.name: getattr(options, f.name) for f in fields(_RuntimeLinearFitOptions)}  # fmt: skip
+    norm: dict[str, Any] = dict(
+        rho_star=float(np.asarray(setup.params.rho_star)),
+        diagnostic_norm=cfg.normalization.diagnostic_norm,
+    )
     for i, ky_idx in enumerate(setup.ky_indices):
-        sel = ModeSelection(
-            ky_index=int(ky_idx), kx_index=0, z_index=_midplane_index(setup.grid)
-        )
-        g_val, o_val = _fit_batch_scan_point(
-            diagnostics,
-            sel,
-            fit_key=fit_key,
-            options=options,
-        )
-        rho_star = float(np.asarray(setup.params.rho_star))
-        norm = cfg.normalization.diagnostic_norm
-        raw[:, i] = apply_diagnostic_normalization(
-            g_val, o_val, rho_star=rho_star, diagnostic_norm=norm
-        )
-        # The map is exact for one eigenmode: a run whose late half is off the
-        # fit by > 5% or that grows under 2 e-folds is reported unmapped.
-        t, dt = diagnostics.time, diagnostics.implicit_dt
-        if dt is not None and (
-            0.0 < g_val * (t[-1] - t[0]) < 2.0
-            or half_horizon_settled_probe(
-                t, extract_mode_time_series(diagnostics.phi_t, sel, options.mode_method),
-                gamma=g_val, tmin=None, tmax=None,
-            )[1] is False
-        ):  # fmt: skip
-            warnings.warn(
-                f"ky {ky_arr[i]:.4g}: implicit fit not settled to one mode; "
-                "backward-Euler map not applied, raw fit reported",
-                RuntimeWarning,
-            )
-        elif dt is not None:
-            g_val, o_val, _ = invert_backward_euler(g_val, o_val, dt, t[1] - t[0])
-        gamma[i], omega[i] = apply_diagnostic_normalization(
-            g_val, o_val, rho_star=rho_star, diagnostic_norm=norm
-        )
+        fit = fit_runtime_linear_diagnostics(
+            t=diagnostics.time, phi_t=diagnostics.phi_t,
+            density_t=diagnostics.density_t,
+            selection=ModeSelection(
+                ky_index=int(ky_idx), kx_index=0, z_index=_midplane_index(setup.grid)
+            ),
+            z=np.asarray(setup.grid.z, dtype=float),
+            fit_signal=_fit_signal_key(options.fit_signal),
+            implicit_dt=diagnostics.implicit_dt, **policy,
+        )  # fmt: skip
+        raw = (fit.gamma, fit.omega)
+        if fit.gamma_uncorrected is not None:
+            raw = (fit.gamma_uncorrected, float(fit.omega_uncorrected or 0.0))
+        rates[:2, i] = apply_diagnostic_normalization(fit.gamma, fit.omega, **norm)
+        rates[2:, i] = apply_diagnostic_normalization(*raw, **norm)
+        settled.append(fit.fit_settled)
     implicit = diagnostics.implicit_dt is not None
     return RuntimeLinearScanResult(
-        ky=ky_arr, gamma=gamma, omega=omega, implicit_dt=diagnostics.implicit_dt,
-        gamma_uncorrected=raw[0] if implicit else None,
-        omega_uncorrected=raw[1] if implicit else None,
+        ky=ky_arr, gamma=rates[0], omega=rates[1], implicit_dt=diagnostics.implicit_dt,
+        gamma_uncorrected=rates[2] if implicit else None,
+        omega_uncorrected=rates[3] if implicit else None,
+        fit_settled=tuple(settled),
     )  # fmt: skip
 
 

@@ -219,6 +219,8 @@ class RuntimeLinearScanResult(_ResultArtifacts):
     implicit_dt: float | None = None
     gamma_uncorrected: np.ndarray | None = None
     omega_uncorrected: np.ndarray | None = None
+    # Per ky: whether the time fit settled (None: eigensolver, or not checkable).
+    fit_settled: tuple[bool | None, ...] | None = None
     # Provenance for a state-carrying scan: visit order and how many points
     # were seeded from a neighbour. None when every point started cold.
     warm_start: dict[str, Any] | None = None

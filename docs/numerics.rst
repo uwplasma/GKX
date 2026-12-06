@@ -314,12 +314,13 @@ reports
 
    \lambda = \frac{1 - e^{-\Delta t\,\lambda_\mathrm{fit}}}{\Delta t},
 
-exact for each eigenmode (derived here), and only for one: on a fit that has
-not settled to one mode the map can move the rate further from the eigenvalue
-than the raw fit (Cyclone at :math:`k_y = 0.05`, 1.2 e-folds over the run:
-+3.6% against +0.1%). A fit window whose halves differ by more than 5%, that
-grows under two e-folds or that beats is therefore reported unmapped, with a
-status note and a warning. Its derivative
+exact for each eigenmode (derived here). On a trace that has not settled to
+one mode the map is applied all the same and the run is flagged
+``fit_settled = false``: measured against the Krylov eigenvalue (Cyclone,
+``ntheta`` 8, :math:`(N_l, N_m) = (4, 8)`, :math:`t_\mathrm{max} = 48`,
+:math:`\Delta t = 1/3`), the mapped rate is the closer one at
+:math:`k_y = 0.1` (-1.7% against -5.5% raw) and :math:`k_y = 0.2` (-3.0%
+against -8.3%). Its derivative
 :math:`e^{-\Delta t\,\lambda_\mathrm{fit}}` carries the fit's standard errors
 over to first order (the fit regresses log amplitude and phase separately, so
 their errors are uncorrelated), and the fit itself stays in the outputs

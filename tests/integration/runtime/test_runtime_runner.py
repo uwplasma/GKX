@@ -3974,8 +3974,8 @@ def test_implicit_cyclone_rate_is_the_inverted_fit_in_runs_scans_and_files(
     """Cyclone ITG at 40x its explicit step: backward Euler shifts the fit by
     1/(1 - dt lambda) (gamma -12%, numerics.rst); the reported rate is the
     inverted fit, within 0.3% of rk4, and the raw fit stays in the outputs. A
-    scan without dt probes one step and inverts each point whose window grows
-    two e-folds; ky 0.2 grows 1.8 there and keeps the raw fit."""
+    scan without dt probes one step and inverts each point; at a fixed dt the
+    combined-ky scan reports what the per-ky scan does."""
 
     from gkx.artifacts.io import write_runtime_linear_scan_artifacts
     from gkx.workflows.runtime.orchestration_scan import run_runtime_scan
@@ -3995,11 +3995,16 @@ def test_implicit_cyclone_rate_is_the_inverted_fit_in_runs_scans_and_files(
     scan = run_runtime_scan(auto, [0.2, 0.3], **kw)
     assert scan.implicit_dt > 0.05
     assert scan.gamma[1] == pytest.approx(ref.gamma, rel=3e-3)
-    assert scan.gamma[0] == scan.gamma_uncorrected[0]
-    assert scan.gamma_uncorrected[1] < scan.gamma[1]
+    assert np.all(scan.gamma_uncorrected < scan.gamma)
     paths = write_runtime_linear_scan_artifacts(tmp_path / "scan", scan)
     header = Path(paths["scan"]).read_text().splitlines()[0]
-    assert header == "ky,gamma,omega,gamma_uncorrected,omega_uncorrected"
+    assert header == "ky,gamma,omega,gamma_uncorrected,omega_uncorrected,fit_settled"
+    # One GMRES over both ky against one per ky: equal to the solve tolerance.
+    per = run_runtime_scan(replace(cfg, time=big), [0.2, 0.3], **kw)
+    both = run_runtime_scan(replace(cfg, time=big), [0.2, 0.3], batch_ky=True, **kw)
+    for name in ("gamma", "omega", "gamma_uncorrected", "omega_uncorrected"):
+        np.testing.assert_allclose(getattr(both, name), getattr(per, name), rtol=1e-6)
+    assert both.fit_settled == per.fit_settled
 
 
 def test_implicit_auto_falls_back_to_krylov_and_probes_the_run_operator() -> None:

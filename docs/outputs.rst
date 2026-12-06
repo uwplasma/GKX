@@ -85,12 +85,15 @@ A target that already ends in ``.json`` or ``.csv`` is used as that file's
 exact name, and the other sidecars take its stem.
 
 A ``method = "implicit"`` run reports in ``gamma`` and ``omega`` the
-eigenvalue recovered from its backward-Euler trace (:doc:`numerics`), or the
-raw fit where the trace is not one eigenmode. The fit before that map is kept as ``gamma_uncorrected`` and ``omega_uncorrected``,
+eigenvalue recovered from its backward-Euler trace (:doc:`numerics`). The fit
+before that map is kept as ``gamma_uncorrected`` and ``omega_uncorrected``,
 with the step as ``implicit_dt``: in ``*.summary.json`` and
 ``RuntimeLinearResult``, and for a scan as two more ``*.scan.csv`` columns and
 the ``RuntimeLinearScanResult`` arrays. They are ``null`` (absent from the CSV)
-for every other method.
+for every other method. A time-fit scan records per ky whether its fit settled,
+as a single run's ``fit_settled`` does: the ``fit_settled`` tuple, the summary
+list and a ``*.scan.csv`` column (1, 0, or ``nan`` where the fit could not be
+checked).
 
 On an open line (``grid.boundary = "open"``) the linear diagnostics record, every
 sample, the particle, energy and free-energy flux out through each wall
@@ -479,7 +482,6 @@ command:
    gkx plot tools_out/cyclone_release.out.nc
    gkx plot gx_run.out.nc --out gx_run_panel.png
 
-``gkx --plot FILE`` is the legacy spelling of the same command.
 ``gkx plot`` recognizes GX output as well as GKX's own and draws whatever the
 file carries -- ``Phi^2(t)``, the fluxes, and the ``ky`` spectrum when present
 -- with a title that names GX, so a panel lifted into a slide cannot be
