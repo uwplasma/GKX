@@ -395,7 +395,7 @@ recursive = true
 # 73074 -> 73128: Cayley dominance check (defective pairs, non-finite state), zero drift frequency, rounding-floor residual gate, NaN for a damped auto fallback.
 # 72994 -> 73031: restart files in GX's kx order, with their kx and ky wavenumbers checked against the run grid (merge of main).
 # 72994 -> 72993: re-measured after merging main (#643) with the end layer on g.
-baseline = 73188
+baseline = 73191
 target = 45000
 
 [[line_budget_policy.counts]]
@@ -518,7 +518,7 @@ recursive = true
 # 67225 -> 67342: Krylov auto dominance regression on the TEM spectrum, a defective rightmost pair, zero drift frequency, float32 gate and scan fallback; em_run pins s-alpha now example 06 is Miller.
 # 67087 -> 67160: GX restart layout (every mode at its wavenumber, Nx odd/even/1), bitwise round trip, another Lx or Ly refused (merge of main).
 # 67087 -> 67148: merge of main (#643); the end layer damps g, its spectrum against the closed form of the g and h layers.
-baseline = 67447
+baseline = 67508
 target = 35000
 
 [[line_budget_policy.counts]]
