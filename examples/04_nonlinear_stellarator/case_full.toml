@@ -1,5 +1,3 @@
-schema_version = 1
-
 
 # Starts from examples/common_input.toml: the species, geometry, grid, resolution and horizon
 # below are the case; a departure from its stepper or end-damping choice has its own comment.

@@ -15,7 +15,7 @@ from typing import Any, Callable
 import jax
 import jax.numpy as jnp
 
-from gkx.config import LAWSON_METHODS, method_error
+from gkx.config import LAWSON_METHODS, NONLINEAR_METHODS, method_error
 import numpy as np
 from solvax.ode import RK4_2, PIController, erk_step, step_factor
 
@@ -53,9 +53,7 @@ _PI_CAP = 2.0
 _PI_REDO = 3.0
 _PI_CONTROL = PIController(k_i=1.0, k_p=0.0, safety=0.9, fac_min=0.5, fac_max=1.3)
 
-_NONLINEAR_METHODS = frozenset(
-    {"rk2", "rk3", "rk4", "rk4-pi", "sspx3", "imex-ars3", "imex-ark3"} | LAWSON_METHODS
-)
+_NONLINEAR_METHODS = NONLINEAR_METHODS - {"auto", "imex"}
 
 
 def _rhs_value(rhs_fn: RhsFn, state: jnp.ndarray) -> jnp.ndarray:

@@ -400,7 +400,7 @@ Resolution
   ``Nl`` and ``Nm`` unset, or give the electrons their own ``[[species]]
   Nl``/``Nm``.
 - Perpendicular. Nonlinear production runs use 64-96 points in
-  :math:`x` and :math:`y`; ``gkx --estimate`` prints the grid the geometry
+  :math:`x` and :math:`y`; ``gkx estimate wout.nc`` prints the grid the geometry
   asks for, with the reason.
 - Parallel. Analytic geometry: ``ntheta`` = 24-64 per :math:`2\pi` segment, and
   ``nperiod >= 2`` for any linear run with linked boundaries. VMEC: ``ntheta``
