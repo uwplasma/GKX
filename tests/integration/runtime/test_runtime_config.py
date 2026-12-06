@@ -151,7 +151,7 @@ def test_a_deck_needs_no_version_line_and_an_old_one_is_ignored(tmp_path: Path) 
     assert "schema_version" not in load_runtime_from_toml(path)[1]  # dropped
     for other in ('"1"', "true", "2"):
         path.write_text(f"schema_version = {other}\n", encoding="utf-8")
-        with pytest.raises(ValueError, match="written for a different GKX version"):
+        with pytest.raises(ValueError, match="different input format"):
             load_runtime_from_toml(path)
 
 

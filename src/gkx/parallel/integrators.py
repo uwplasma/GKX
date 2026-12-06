@@ -1044,11 +1044,9 @@ def _prepare_nonlinear_species_hermite(
         axis_names={"s", "m"},
         check_vma=_CHECK_VMA,
     )
-    from jax.sharding import NamedSharding
-
     compiled = jax.jit(mapped)
     keyed = cached_jit(mapped)
-    sharding = NamedSharding(mesh, state_spec)
+    sharding = jax.sharding.NamedSharding(mesh, state_spec)
 
     def execute(model_operands, value):
         args = (
@@ -1060,14 +1058,16 @@ def _prepare_nonlinear_species_hermite(
             # there is no executable of its own to check.
             final, stacked = compiled(*args)
         else:
-            # One executable per graph, constants and devices, kept across calls
-            # (each call builds a new closure); the check costs no second compile.
+            # One executable per graph, constants and devices, kept across calls.
             key = keyed.key(*args)
-            executable = _EXECUTABLES.get(key) or compiled.lower(*args).compile()
-            if key is not None and key not in _EXECUTABLES:
-                if len(_EXECUTABLES) >= 16:
-                    _EXECUTABLES.pop(next(iter(_EXECUTABLES)))
-                _EXECUTABLES[key] = executable
+            if (executable := _EXECUTABLES.get(key)) is None:
+                print("GKX: compiling the sharded step ...", flush=True)
+                executable = compiled.lower(*args).compile()
+                print("GKX: compile done", flush=True)
+                if key is not None:
+                    if len(_EXECUTABLES) >= 16:
+                        _EXECUTABLES.pop(next(iter(_EXECUTABLES)))
+                    _EXECUTABLES[key] = executable
             # Free memory changes between calls, so every call is checked.
             check_device_memory(executable, mesh.devices, device_budget_bytes)
             final, stacked = executable(*args)

@@ -53,7 +53,7 @@ should say:
 
 - scope and non-goals;
 - the equation or API contract that changed;
-- the tests, and **what failure they were verified against** — a test that has
+- the tests, and **what failure they were verified against** - a test that has
   never failed has not been shown to test anything. Break the thing on purpose,
   record that the test catches it and that nothing else does;
 - measured accuracy, runtime, memory and size deltas;
@@ -79,7 +79,7 @@ the neighbouring comments for the standard.
 ### Claim wording is pinned
 
 Some sentences in `README.md` and the docs are asserted verbatim by
-`tests/release/test_release_gates.py` — the quasilinear scope, the deferred
+`tests/release/test_release_gates.py` - the quasilinear scope, the deferred
 lanes, the promotion criteria. Do not paraphrase them to read better. If a claim
 should change, change the evidence first, then the sentence, then the gate.
 

@@ -81,6 +81,15 @@ PRIVATE_REFERENCE_PATTERNS: dict[str, re.Pattern[str]] = {
     ),
     # AI-assistant mentions and co-author trailers. Plain words such as
     # "agent" or "cursor" are legitimate technical vocabulary and are not matched.
+    # Stock AI phrasing, prose em-dashes and emojis.
+    "stock prose": re.compile(
+        r"\b(?:robust|not just|moreover|furthermore|additionally|leverag(?:e|es|ed|ing)"
+        r"|seamless(?:ly)?|delve|crucial|pivotal|holistic|streamline[sd]?"
+        r"|(?<!-)ecosystem|landscape|utili[sz]e[sd]?|flagship|comprehensive"
+        r"|cutting-edge|first-class|it is worth noting)\b"
+        r"|\u2014|[\U0001F300-\U0001FAFF\u2705\u274C\u2728]",
+        re.IGNORECASE,
+    ),
     "tool attribution": re.compile(
         r"\b(?:claude|anthropic|chatgpt|gpt|openai|gemini|codex|copilot)\b"
         r"|co-authored-by|generated with \[|\U0001F916"
