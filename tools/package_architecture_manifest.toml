@@ -242,7 +242,8 @@ reason = "One NetCDF schema owner keeps dimensions, geometry, diagnostics, resta
 path = "artifacts/io.py"
 # 1151 -> 1155: open-line wall-flux sidecar.
 # 1155 -> 1160: implicit runs save the fit before the backward-Euler inversion.
-baseline_lines = 1160
+# 1160 -> 1174: a restarted run appends the uninterrupted run's history, spectra included, also after a second restart (after merging main).
+baseline_lines = 1174
 target_lines = 1000
 reason = "One runtime I/O owner keeps summaries, tables, restart packing, and diagnostic reload consistent; reduce repeated serializers without restoring format-specific modules."
 
@@ -374,8 +375,9 @@ recursive = true
 # 73267 -> 73293: chain IMEX end-of-run rule and ars3 refusal, restart clock from the restart file, Nz = 1 refusal (merge of main).
 # 72704 -> 72721: an adaptive leg ends on the step reaching t_max; a step-capped run still lands on steps * dt.
 # 72757 -> 72773: objective omega sign; scan fit quality; zero signal raises (after merging main).
-# 72773 -> 72775: the end layer damps g; the Arnoldi gate docstring states its dense-spectrum margin (merge of #644).
-baseline = 72775
+# 72773 -> 72789: a restarted run appends the uninterrupted run's history, spectra included, also after a second restart (after merging main).
+# 72789 -> 72792: the end layer damps g; the Arnoldi gate docstring states its dense-spectrum margin (merge of #645).
+baseline = 72792
 target = 45000
 
 [[line_budget_policy.counts]]
@@ -488,8 +490,9 @@ recursive = true
 # 66797 -> 66995: chain IMEX first chunk ends at the first step at or past t_max, refactored factor against a fresh one, the twist-and-shift chain against the ballooning line, a public lowering count for the species-Hermite RHS, resume without the output file (merge of main).
 # 66246 -> 66315: restart legs ended by t_max; Cyclone deck nu against GX's Dougherty vnewk (merge of #618).
 # 66712 -> 66775: objective omega sign; scan fit quality; zero signal raises (after merging main).
-# 66775 -> 66829: merge of main (#641, #644); the end layer damps g, its spectrum against the closed form of the g and h layers.
-baseline = 66829
+# 66775 -> 66816: a restarted run appends the uninterrupted run's history, spectra included, also after a second restart (after merging main).
+# 66816 -> 66877: merge of main (#645); the end layer damps g, its spectrum against the closed form of the g and h layers.
+baseline = 66877
 target = 35000
 
 [[line_budget_policy.counts]]
