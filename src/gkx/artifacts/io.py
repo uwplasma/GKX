@@ -22,8 +22,8 @@ from gkx.artifacts.spectral_layout import (
     _dealiased_kx_count,
     _dealiased_kx_indices,
     _dealiased_ky_count,
+    _half_ky_publish_factor,
     _require_netcdf4,
-    _validate_netcdf_schema_version,
 )
 from gkx._version import __version__
 from gkx.core_ky_layout import (
@@ -368,6 +368,7 @@ def _runtime_linear_scan_summary(
     warm_start = getattr(result, "warm_start", None)
     if isinstance(warm_start, dict):
         summary["warm_start"] = warm_start
+    summary["implicit_dt"] = getattr(result, "implicit_dt", None)
     return summary
 
 
@@ -519,6 +520,10 @@ def _runtime_linear_summary(result: Any) -> dict[str, Any]:
         "omega_stderr": _optional_float(getattr(result, "omega_stderr", None)),
         "fit_r2": _optional_float(getattr(result, "fit_r2", None)),
         "fit_settled": getattr(result, "fit_settled", None),
+        **{
+            key: _optional_float(getattr(result, key, None))
+            for key in ("implicit_dt", "gamma_uncorrected", "omega_uncorrected")
+        },
         "selection": {
             "ky_index": int(result.selection.ky_index),
             "kx_index": int(result.selection.kx_index),
@@ -652,11 +657,11 @@ def write_runtime_linear_scan_artifacts(out: str | Path, result: Any) -> dict[st
             ql_payloads=ql_payloads,
         ),
     )
-    _write_csv(
-        targets.scan_path,
-        ["ky", "gamma", "omega"],
-        [arrays.ky, arrays.gamma, arrays.omega],
-    )
+    names = ["ky", "gamma", "omega", "gamma_uncorrected", "omega_uncorrected"]
+    raw = [getattr(result, name, None) for name in names[3:]]
+    cols = [arrays.ky, arrays.gamma, arrays.omega]
+    cols += [] if raw[0] is None else [np.asarray(r, dtype=float) for r in raw]
+    _write_csv(targets.scan_path, names[: len(cols)], cols)
     paths = {"summary": str(targets.summary_path), "scan": str(targets.scan_path)}
     ql_spectrum = _write_quasilinear_scan_spectrum(
         base=targets.base,
@@ -963,7 +968,6 @@ def load_netcdf_restart_state(
         raise ImportError("netCDF4 is required to load NetCDF restart files") from exc
 
     with Dataset(Path(path), "r") as root:
-        _validate_netcdf_schema_version(root)
         if "G" not in root.variables:
             raise ValueError(f"restart file {path} does not contain variable 'G'")
         g_var = root.variables["G"]
@@ -1043,10 +1047,26 @@ def _condense_resolved_for_output(
             payload[field.name] = None
         elif field.name.endswith(("_kxt", "_kxst")):
             payload[field.name] = _condense_kx(np.asarray(value))
-        elif field.name.endswith(("_kyt", "_kyst")):
-            payload[field.name] = _condense_ky(np.asarray(value), ny_full=ny_full)
-        elif field.name.endswith(("_kxkyt", "_kxkyst")):
-            payload[field.name] = _condense_kykx(np.asarray(value), ny_full=ny_full)
+        elif field.name.endswith(("_kyt", "_kyst", "_kxkyt", "_kxkyst")):
+            kykx = field.name.endswith(("_kxkyt", "_kxkyst"))
+            arr = np.asarray(value)
+            out = (_condense_kykx if kykx else _condense_ky)(arr, ny_full=ny_full)
+            if ny_full is not None and arr.shape[-2 if kykx else -1] == nyc_from_ny(
+                int(ny_full)
+            ):
+                # A half-spectrum row holds its conjugate partner's share too:
+                # publish the per-row value, as the writer does for a fresh run.
+                from gkx.artifacts.nonlinear_netcdf import _ky_weighting_for
+
+                factor = _half_ky_publish_factor(
+                    int(ny_full),
+                    ky_weighting=_ky_weighting_for(field.name.rsplit("_", 1)[0]),
+                    what=field.name,
+                )
+                if factor is not None:
+                    factor = factor.astype(out.dtype, copy=False)
+                    out = out * (factor[:, None] if kykx else factor)
+            payload[field.name] = out
         else:
             payload[field.name] = np.asarray(value)
     return ResolvedDiagnostics(**payload)
@@ -1057,7 +1077,7 @@ def _condense_diagnostics_for_netcdf_output(
 ) -> SimulationDiagnostics:
     # Nonlinear NetCDF output artifacts do not persist the monitored complex mode trace.
     # Drop it when appending from an existing artifact so restart concatenation
-    # preserves the exact on-disk schema instead of mixing persisted and transient
+    # preserves the exact on-disk layout instead of mixing persisted and transient
     # diagnostics.
     return replace(
         diag,
@@ -1069,7 +1089,6 @@ def _condense_diagnostics_for_netcdf_output(
 def load_nonlinear_netcdf_diagnostics(path: str | Path) -> SimulationDiagnostics:
     Dataset = _require_netcdf4()
     with Dataset(Path(path), "r") as root:
-        _validate_netcdf_schema_version(root)
         grids = root.groups["Grids"]
         diag_group = root.groups["Diagnostics"]
         time_vals = np.asarray(grids.variables["time"][:], dtype=np.float64)

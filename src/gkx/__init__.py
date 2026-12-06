@@ -16,7 +16,7 @@ from __future__ import annotations
 
 import os
 from importlib import import_module
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from gkx._version import __version__
 from gkx.compilation_cache import enable_persistent_compilation_cache
@@ -53,21 +53,56 @@ def _cpu_thread_defaults() -> None:
 _cpu_thread_defaults()
 enable_persistent_compilation_cache()
 
-_api = import_module("gkx.api")
-__all__ = list(_api.__all__)
-_EXPORT_TARGETS: dict[str, tuple[str, str]] = dict(_api._EXPORT_TARGETS)
-__all__ = ["__version__", *__all__]
+# The whole public surface: workflow verbs on a case and the types they take or
+# return. Everything else is imported from the submodule that owns it. The names
+# resolve on first use so that `import gkx` (and so every `gkx --help`) does not
+# import JAX and the solver stack.
+_PUBLIC: dict[str, tuple[str, str]] = {
+    "load": ("gkx.workflows.runtime.toml", "load"),
+    "solve": ("gkx.runtime", "solve"),
+    "scan": ("gkx.runtime", "run_runtime_scan"),
+    "prepare": ("gkx.api", "prepare_simulation"),
+    "plot": ("gkx.workflows.runtime.results", "plot"),
+    "Case": ("gkx.config", "Case"),
+    "LinearResult": ("gkx.workflows.runtime.results", "LinearResult"),
+    "NonlinearResult": ("gkx.workflows.runtime.results", "NonlinearResult"),
+    "ScanResult": ("gkx.workflows.runtime.results", "ScanResult"),
+    "PreparedSimulation": ("gkx.api", "PreparedSimulation"),
+}
+__all__ = [
+    "__version__",
+    "load",
+    "solve",
+    "scan",
+    "prepare",
+    "plot",
+    "Case",
+    "LinearResult",
+    "NonlinearResult",
+    "ScanResult",
+    "PreparedSimulation",
+]
+
+if TYPE_CHECKING:
+    from gkx.api import PreparedSimulation
+    from gkx.api import prepare_simulation as prepare
+    from gkx.config import Case
+    from gkx.runtime import run_runtime_scan as scan
+    from gkx.runtime import solve
+    from gkx.workflows.runtime.results import (
+        LinearResult,
+        NonlinearResult,
+        ScanResult,
+        plot,
+    )
+    from gkx.workflows.runtime.toml import load
 
 
 def __getattr__(name: str) -> Any:
-    """Lazily resolve public API exports without importing the full solver stack."""
-
-    if name == "__version__":
-        return __version__
     try:
-        module_name, attr_name = _EXPORT_TARGETS[name]
+        module_name, attr_name = _PUBLIC[name]
     except KeyError:
-        raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+        raise AttributeError(f"module {__name__!r} has no attribute {name!r}") from None
     value = getattr(import_module(module_name), attr_name)
     globals()[name] = value
     return value

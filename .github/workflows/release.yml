@@ -62,7 +62,7 @@ jobs:
           from importlib.util import find_spec
           from gkx.cli import build_parser
 
-          assert "--plot" in build_parser().format_help()
+          assert "plot OUTPUT_FILE" in " ".join(build_parser().format_help().split())
           assert "batch_map" in gkx.parallel.__all__
           assert gkx.parallel.batch_map.__module__ == "gkx.parallel.independent"
           assert find_spec("gkx.objectives.qa_low_turbulence_contracts") is None
@@ -100,7 +100,7 @@ jobs:
             }
           done
           cd "$GITHUB_WORKSPACE"
-          /tmp/gkx-wheel-smoke/bin/gkx run-runtime-nonlinear \
+          /tmp/gkx-wheel-smoke/bin/gkx run \
             --config examples/03_nonlinear_tokamak/case_full.toml \
             --steps 50 \
             --out /tmp/gkx-release-first-run/cyclone_nonlinear.out.nc
