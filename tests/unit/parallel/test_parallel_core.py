@@ -1948,7 +1948,7 @@ def test_auto_placement_picks_the_fastest_route_that_fits(monkeypatch) -> None:
 
     from gkx.workflows.runtime.parallel_nonlinear import choose_auto_placement
 
-    def route(devices, shape, **plan):
+    def route(devices, shape, itemsize=16, **plan):
         monkeypatch.setattr(jax, "local_devices", lambda *a, **k: devices)
         found, why = choose_auto_placement(
             NonlinearParallelPlan(
@@ -1959,6 +1959,7 @@ def test_auto_placement_picks_the_fastest_route_that_fits(monkeypatch) -> None:
                 **plan,
             ),
             shape,
+            itemsize,
         )
         return (None if found is None else len(found.devices)), why
 
@@ -1973,6 +1974,10 @@ def test_auto_placement_picks_the_fastest_route_that_fits(monkeypatch) -> None:
         route(_fake_gpus(4), small, forced=True)[0] == 4
     )  # num_devices is the override
     assert route(_fake_gpus(1), small, forced=True)[0] is None
+    # complex64 state (8 B) fits where complex128 (16 B) needs a mesh
+    gpus = _fake_gpus(4, limit_gib=2)
+    assert route(gpus, large, itemsize=16)[0] == 4
+    assert route(gpus, large, itemsize=8)[0] is None
 
 
 def test_auto_placement_announces_its_route_and_falls_back_to_serial(capsys) -> None:
@@ -1988,3 +1993,12 @@ def test_auto_placement_announces_its_route_and_falls_back_to_serial(capsys) -> 
     assert np.isfinite(float(gkx.solve(case).diagnostics.Wg_t[-1]))
     out = capsys.readouterr().out
     assert "gkx placement: serial on " in out and "num_devices" in out
+
+
+def test_linear_route_is_printed_serial(capsys) -> None:
+    """Linear runs print their route: serial on the default device."""
+
+    from gkx.workflows.runtime.parallel_nonlinear import print_linear_route
+
+    print_linear_route()
+    assert "gkx placement: serial on " in capsys.readouterr().out

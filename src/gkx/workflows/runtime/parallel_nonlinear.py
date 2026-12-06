@@ -305,10 +305,22 @@ def choose_auto_placement(
     )
 
 
+def print_linear_route() -> None:
+    """Print the route of a linear run: serial on the default device."""
+
+    print(
+        f"gkx placement: serial on {_device_name(jax.devices()[0])}: linear runs use "
+        "one device. Pick the platform with JAX_PLATFORMS (cpu, cuda).",
+        flush=True,
+    )
+
+
 def place_auto(plan: NonlinearParallelPlan, shape: tuple[int, ...]) -> Any:
     """Apply :func:`choose_auto_placement` and print the route before compiling."""
 
-    chosen, why = choose_auto_placement(plan, shape)
+    # The state is complex: 8 bytes per element in single precision, 16 in double.
+    itemsize = np.dtype(jax.dtypes.canonicalize_dtype(np.complex128)).itemsize
+    chosen, why = choose_auto_placement(plan, shape, itemsize)
     print(
         f"gkx placement: {why}. Override with [parallel] num_devices "
         "(1 is serial, N an N-device mesh).",
@@ -639,6 +651,7 @@ __all__ = [
     "assert_nonlinear_parallel_identity",
     "choose_auto_placement",
     "place_auto",
+    "print_linear_route",
     "resolve_nonlinear_parallel_plan",
     "resolve_species_hermite_mesh",
     "shard_nonlinear_state",

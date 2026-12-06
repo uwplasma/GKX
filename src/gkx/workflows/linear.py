@@ -46,6 +46,7 @@ from gkx.workflows.runtime.results import (
 )
 from gkx.solvers.time_explicit import integrate_linear_explicit_from_config
 from gkx.workflows.runtime.chunks import ProgressReporter
+from gkx.workflows.runtime.parallel_nonlinear import print_linear_route
 
 
 _StatusCallback = Callable[[str], None] | None
@@ -937,6 +938,7 @@ def run_runtime_linear(
         )
 
     cfg, Nl, Nm = _resolve_runtime_hl_dims(cfg, Nl=Nl, Nm=Nm)
+    print_linear_route()
     _status(status_callback, "building runtime geometry")
 
     ctx = _prepare_linear_runtime_context(

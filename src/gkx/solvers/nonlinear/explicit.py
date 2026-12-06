@@ -282,6 +282,7 @@ def block_checkpoint_plan(
 
 
 _COMPILED: dict[Any, Callable[..., Any]] = {}
+_RAN: set[Any] = set()  # executables that have run once
 
 
 def _nested_consts(jaxpr: Any) -> Any:
@@ -356,8 +357,15 @@ def cached_jit(fn: Callable[..., Any]) -> Callable[..., Any]:
         hit = resolve(args)
         if hit is None:
             return jax.jit(fn)(*args)
-        _key, run, out_tree = hit
-        return jax.tree.unflatten(out_tree, run(*jax.tree.leaves(args)))
+        key, run, out_tree = hit
+        leaves = jax.tree.leaves(args)
+        if key in _RAN or any(isinstance(x, jax.core.Tracer) for x in leaves):
+            return jax.tree.unflatten(out_tree, run(*leaves))
+        _RAN.add(key)  # the first call of a new executable compiles it
+        print("GKX: compiling the step ...", flush=True)
+        out = jax.block_until_ready(run(*leaves))
+        print("GKX: compile and first call done", flush=True)
+        return jax.tree.unflatten(out_tree, out)
 
     def key(*args: Any) -> str | None:
         hit = resolve(args)

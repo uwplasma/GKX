@@ -1,6 +1,6 @@
 """Cold and warm nonlinear step time of one box on one device route.
 
-Flat parameters, overridable from the environment (``PLACE_ROUTE=mesh4``).
+Flat parameters at the top of the file (``ROUTE = "mesh4"``).
 Run it once per device route: ``serial`` runs on the default JAX device (pick
 the platform with ``JAX_PLATFORMS=cpu`` or ``cuda``), ``meshN`` shards N
 devices. Prints one JSON line per case, flushed as it finishes.
@@ -26,10 +26,10 @@ if int(os.environ.get("SLURM_NTASKS", "1")) > 1:  # one process per GPU under sr
 import gkx
 from gkx.config import RuntimeParallelConfig
 
-ROUTE = os.environ.get("PLACE_ROUTE", "serial")  # "serial" or "mesh<N>"
-REGIMES = os.environ.get("PLACE_REGIMES", "es-ad,es-kin,em-ad,em-kin").split(",")
-SIZES = os.environ.get("PLACE_SIZES", "low,med,high").split(",")
-STEPS = int(os.environ.get("PLACE_STEPS", "10"))  # fixed rk4 steps per solve
+ROUTE = "serial"  # "serial" or "mesh<N>"
+REGIMES = ["es-ad", "es-kin", "em-ad", "em-kin"]
+SIZES = ["low", "med", "high"]
+STEPS = 10  # fixed rk4 steps per solve
 DT = {"ad": 1.0e-3, "kin": 1.0e-5}  # small enough that the timing steps stay finite
 GRIDS = {  # (Nx = Ny, ntheta, Nl, Nm) with the same moment counts on every species
     "low": (16, 16, 2, 4),
