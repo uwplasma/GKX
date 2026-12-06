@@ -1502,6 +1502,94 @@ def _shared_route_calls(monkeypatch):
     return calls
 
 
+def _chain_and_line(deck: str, nx: int, nperiod: int, **physics):
+    """Cache, params and terms of ``deck`` on a short ``ky = 0.1`` line (collisions on,
+    the end-damping rate pinned, hyperdiffusion off: its ``k_perp`` scale is a box property)."""
+
+    import gkx
+    from gkx.geometry import apply_geometry_grid_defaults
+    from gkx.workflows.runtime.startup import (
+        build_runtime_geometry,
+        build_runtime_linear_params,
+        build_runtime_term_config,
+    )
+
+    cfg = gkx.load(deck)
+    cfg = replace(
+        cfg,
+        species=tuple(replace(s, nu=0.05, Nl=None, Nm=None) for s in cfg.species),
+        grid=replace(
+            cfg.grid, Nx=nx, Ny=8, ntheta=16, nperiod=nperiod, y0=10.0, jtwist=1,
+            Lx=None if nx > 1 else cfg.grid.Lx,
+        ),
+        collisions=replace(cfg.collisions, D_hyper=0.0),
+        time=replace(cfg.time, damp_ends_rate=0.7),
+        physics=replace(cfg.physics, **physics),
+    )  # fmt: skip
+    geom = build_runtime_geometry(cfg)
+    grid = build_spectral_grid(apply_geometry_grid_defaults(geom, cfg.grid))
+    params = build_runtime_linear_params(cfg, Nm=6, geom=geom)
+    cache = build_linear_cache(grid, geom, params, 3, 6)
+    return cache, params, build_runtime_term_config(cfg)
+
+
+@pytest.mark.parametrize(
+    "deck, physics",
+    [
+        ("examples/01_linear_tokamak/case.toml", {}),
+        (
+            "examples/05_kinetic_electrons/case.toml",
+            dict(beta=0.01, electromagnetic=True, electrostatic=False, use_apar=True),
+        ),
+    ],
+    ids=["adiabatic-electrons", "kinetic-electrons-em"],
+)
+def test_twist_and_shift_chain_is_the_extended_ballooning_line(deck, physics):
+    """Three links of one turn (``Nx = 4``, ``jtwist = 1``) are the three-turn line
+    (``Nx = 1``, ``nperiod = 2``): unrolled, every linear term and every field agree
+    mode for mode (ballooning transform; the drifts, ``k_perp`` in the gyroaverages,
+    the Landau operator and the field solve carry ``kx`` on the chain and
+    ``theta`` on the line). End damping at a pinned rate: its default rate is set
+    by one segment, so a chain of n links holds n times the e-folds of the line
+    (docs/numerics.rst, end damping)."""
+
+    chain_cache, params_c, terms = _chain_and_line(deck, 4, 1, **physics)
+    line_cache, params_l, _ = _chain_and_line(deck, 1, 2, **physics)
+    ny, row, nz = int(chain_cache.ky.size), 1, 16
+    # The chain of ky row 1: three flat (ky + ny kx) indices, in field-line order.
+    (chain,) = [
+        c for idx in chain_cache.linked_indices for c in np.asarray(idx)
+        if c.size == 3 and np.all(c % ny == row)
+    ]  # fmt: skip
+    ns = int(chain_cache.Jl.shape[0])
+    rng = np.random.default_rng(1)
+    x = rng.normal(size=(ns, 3, 6, 3 * nz)) + 1j * rng.normal(size=(ns, 3, 6, 3 * nz))
+    G_line = np.zeros((ns, 3, 6, ny, 1, 3 * nz), complex)
+    G_line[:, :, :, row, 0] = x
+    G_chain = np.zeros((ns, 3, 6, ny, int(chain_cache.kx.size), nz), complex)
+    for j, k in enumerate(chain):
+        G_chain[:, :, :, row, k // ny] = x[..., j * nz : (j + 1) * nz]
+
+    def unroll(a):
+        return np.concatenate([np.asarray(a)[..., row, k // ny, :] for k in chain], -1)
+
+    _, f_chain, t_chain = assemble_rhs_terms_cached(
+        jnp.asarray(G_chain), chain_cache, params_c, terms=terms, use_custom_vjp=False
+    )
+    _, f_line, t_line = assemble_rhs_terms_cached(
+        jnp.asarray(G_line), line_cache, params_l, terms=terms, use_custom_vjp=False
+    )
+    tol = 1e-12 if jax.config.jax_enable_x64 else 2e-5
+    pairs = [(t_chain[k], t_line[k]) for k in t_line]
+    pairs += [(getattr(f_chain, k), getattr(f_line, k)) for k in ("phi", "apar")]
+    assert np.abs(np.asarray(t_line["end_damping"])).max() > 0
+    for a, b in pairs:
+        b = np.asarray(b)[..., row, 0, :]
+        np.testing.assert_allclose(
+            unroll(a), b, rtol=0, atol=tol * max(np.abs(b).max(), 1e-300)
+        )
+
+
 def test_linked_streaming_and_hypercollisions_share_the_chain_transform(
     monkeypatch,
 ) -> None:
@@ -2704,7 +2792,6 @@ def test_deck_species_counts_reach_params_and_the_initial_state(tmp_path):
 
     deck = tmp_path / "deck.toml"
     deck.write_text(
-        "schema_version = 1\n"
         "[[species]]\nname='ion'\nNm = 4\n"
         "[[species]]\nname='electron'\ncharge=-1.0\nmass=0.01\n"
         "[grid]\nNx = 1\nNy = 4\nNz = 8\nLx = 6.28\nLy = 6.28\nboundary='periodic'\n"
