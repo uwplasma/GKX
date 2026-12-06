@@ -280,8 +280,8 @@ class TimeConfig:
     cfl: float = 0.9
     cfl_fac: float | None = None
     nstep_restart: int | None = None
-    # None: the explicit steppers apply the collision operator once per step.
-    collision_split: bool | None = None
+    # True: explicit steppers apply collisions once per step (first order in time).
+    collision_split: bool = False
     # Explicit steppers: apply the split collision operator every N steps.
     collision_interval: int = 1
     collision_scheme: str = "implicit"

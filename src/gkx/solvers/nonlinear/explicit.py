@@ -601,7 +601,7 @@ def _advance_explicit_diagnostic_state(
         )
     if max_dt is not None:
         dt_local = jnp.minimum(dt_local, jnp.maximum(max_dt, 0.0))
-    if collision_dt_cap is not None:  # forward-Euler stability of the split update
+    if collision_dt_cap is not None:  # stability of the collision operator
         dt_local = jnp.minimum(dt_local, collision_dt_cap)
     dt_next = dt_local
     if scales is not None:
