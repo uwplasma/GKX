@@ -422,9 +422,10 @@ The runs behind the movies:
   electrons keep 0.95 at ``t = 1`` against 0.96 from the orbits, and 0.88 with
   absorbing walls. The truncated Hermite basis traps only approximately, so the
   electrons keep leaking: 0.81 with the sheath and 0.70 without at ``t = 20``.
-  A nonlinear run on the open line with Boltzmann electrons, which there
-  respond to all of the potential, does not saturate (the heat flux passes 1000
-  gyro-Bohm units by ``t = 200`` in a 32x32 box) and is not shown.
+  Nonlinear runs on the open line refuse Boltzmann species, which carry no
+  sheath current; with kinetic electrons and sheath walls the mirror-cell ITG
+  deck holds a heat flux of 1.1-2.5 gyro-Bohm units for about 90 time units
+  before a box-scale flute grows (:ref:`open-boundary`), so it is not shown.
 
 Geometry generation workflows
 -----------------------------
@@ -494,14 +495,16 @@ Secondary slab workflow
 
 The deck is the linear seed of the secondary-instability benchmark.
 
-Full-GK ETG nonlinear pilot
----------------------------
+Published nonlinear benchmarks
+------------------------------
 
 .. code-block:: bash
 
-   JAX_ENABLE_X64=1 gkx benchmarks/cases/etg_nonlinear.toml --steps 200
+   gkx benchmarks/cases/etg_nonlinear.toml
+   cd examples/vmec && vmex input.W7X_high_mirror && cd ../..
+   gkx benchmarks/cases/w7x_test5_nonlinear.toml
 
-This is the full-GK two-species ETG nonlinear pilot lane. The shipped deck
-uses the audited short-window startup contract: ``Lx = 1.25`` for the linked ETG box and
-``gaussian_init = true`` with ``init_single = false`` because GX reads
-``init_single`` from its ``[Expert]`` section, not from ``[Initialization]``.
+The ETG benchmark of [Nevins06]_ (Boltzmann ions, ``s_hat = 0.1``, electron
+units, ``t = 3000 L_T/v_te``; about 2.5 min on one A100) and test 5 of
+[GonzalezJerez22]_ (W7-X bean tube, Boltzmann electrons, ``t_paper = 1900``; about
+17 min). :doc:`validation` gives the measured heat fluxes and their convergence.

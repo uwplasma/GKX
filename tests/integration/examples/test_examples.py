@@ -84,7 +84,7 @@ SMOKE_KNOBS: dict[str, dict[str, str]] = {
         "MODELS": '("sugama", "coulomb_finite_kperp")',
         "NU": "(0.05,)",
     },
-    "06_electromagnetic/run.py": {"KBM_NZ": "8", "KBM_RESOLUTION": "(2, 4)"},
+    "06_electromagnetic/run.py": {"KBM_RESOLUTION": "(2, 4)"},
     "08_quasilinear/run.py": {"KY": "[0.2, 0.3]"},
     "09_autodiff/run.py": {"STEPS": "60", "GN_STEPS": "3"},
     "05_kinetic_electrons/run.py": {

@@ -612,11 +612,20 @@ value over ``k_y rho_i = 0.2`` to ``0.5``.
 The adiabatic Cyclone growth rate at ``k_y rho_i = 0.3`` is 0.1255 (GKX, GX),
 0.1254 (GS2) and 0.1252 (stella). GKX and GX share the Hermite-Laguerre model
 and agree to 0.1% for ``k_y rho_i >= 0.2``. GS2 and stella lie 1% below them at
-``k_y rho_i = 0.4`` and 3.5% at 0.6, and with kinetic electrons they stay
-within 6%. In the ``A_parallel`` scan GS2 is within 1% up to ``beta_ref = 0.01``
-and 5-6% lower on the ballooning branch above it. On W7-X, stella is 2-4% below
+``k_y rho_i = 0.4`` and 3.5% at 0.6. On W7-X, stella is 2-4% below
 for ``k_y rho_i >= 1``; for ``k_y rho_i <= 0.6`` near-degenerate modes make the
 fitted branch depend on the code.
+
+Kinetic electrons and the ``A_parallel`` scan are compared at matched line
+length: GKX, GS2 and stella run 5 poloidal turns (GKX ``nperiod = 3``, Nz 160;
+the kinetic ballooning mode is not converged at 3 turns, :doc:`guidance`); the
+GX column is its 3-turn run, which damps :math:`h` at the line ends. Against
+GKX, GS2 is 0.3-3% and stella 2.6-5.3% lower from ``k_y rho_i = 0.2`` to 0.6.
+In the ``A_parallel`` scan at ``k_y rho_i = 0.3`` GS2 is within 1% at
+``beta_ref = 0.005`` and 6-7% lower from 0.01 to 0.02 (0.294 against 0.317 at
+0.015; at GS2's 48 points per turn and ``(16, 48)`` GKX gives 0.304); GX is
+within 1% except at 0.01 (-6%). The GKX columns are the initial-value route at
+``(12, 48)``, 32 points per turn (rk4, dt 8e-4 to t = 40), on an RTX A4000.
 
 Cost. The linear time is one ``k_y`` to ``t v_ti/a = 60`` (GS2 and stella:
 the same physical time), taken from the initial-value route for GKX and GX. The
@@ -644,7 +653,7 @@ stella master ``8fa139e8``.
      - 55,296
      - 2.1 s (11 s with compilation)
      - 35 s (54 s with compilation)
-     - 7.04 +- 0.07 (eight seeds)
+     - 6.98 +- 0.02 (eight seeds)
      - 0.1255
    * - GX
      - one A100
@@ -697,13 +706,13 @@ paper's ion collisions, ``nu_ii = 0.01`` with the Dougherty operator
   default CFL control; stella keeps 0.02.
 
 GKX reaches ``t v_ti/a = 400`` in 35 s with the default end damping and GX in
-136 s. On this deck GKX gives ``Q_i = 7.04 +- 0.07`` (mean of eight seeds over
-``t = 100 .. 1000``) and GX 7.21 and 7.18 (two seeds, same window and estimator;
+136 s. On this deck GKX gives ``Q_i = 6.98 +- 0.02`` (seeds 1-7 and 22, each
+averaged over ``t = 100 .. 1000``, standard error over seeds) and GX 7.21 and 7.18 (two seeds, same window and estimator;
 a third GX run gives 7.0 +- 0.2 over ``t = 80 .. 400``); the GX paper gives
 7.2 +- 0.8. Without collisions both codes give 6.8 (GKX 6.79 +- 0.07, eight
-seeds; GX 6.82 and 6.78, two seeds). The heat-flux traces below and the flux printed on
-the speed figure are single runs: GKX without collisions, GX with
-``nu_ii = 0.01``. GKX takes about 5,040 steps of
+seeds; GX 6.82 and 6.78, two seeds). The heat-flux traces below are single runs
+with ``nu_ii = 0.01`` (GKX seed 22); the GKX flux on the speed figure is the
+eight-seed mean. GKX takes about 5,040 steps of
 7.0 ms (mean step 0.079), GX about 15,500 of 8.3 ms (step 0.026). On 64 ranks
 GS2 and stella take 0.61 and 0.27 s per step, measured as the difference between
 runs of 100 and 400 steps; at the step counts of their earlier runs (51,200 and
@@ -729,6 +738,187 @@ calculation. The saturated heat flux is ``Q = 7.3`` at ``Nx = 64`` and 5.2 at
 ``Nx = 192`` (9.1 and 5.0 with the end damping pinned at 0.1), and ``(4, 8)``
 overestimates the linear growth rate by 9 to 86% at ``k_y = 0.3`` to 0.5.
 
+Published nonlinear benchmarks: ETG and W7-X
+--------------------------------------------
+
+Both decks are in ``benchmarks/cases``. Heat fluxes are the mean over the
+published averaging window with Sokal's autocorrelation error per run, and over
+three random seeds the mean with its standard error (the estimator of the
+Cyclone study). NERSC Perlmutter (A100 GPU nodes, AMD EPYC 7763), one run per
+GPU, single precision, the explicit adaptive step; GX at its revision
+``3865a537`` on the same nodes.
+
+ETG, [Nevins06]_. ``benchmarks/cases/etg_nonlinear.toml`` is the operating point
+of their Sec. II: ``R/L_T = 6.9``, ``R/L_n = 2.2``, ``T_e = T_i``, ``q = 1.4``,
+``s_hat = 0.1``, ``r/R = 0.18``, circular s-alpha, collisionless, electrostatic,
+kinetic electrons and Boltzmann ions on every mode, ``k_y = 0`` included
+(``terms/fields.py`` subtracts the flux-surface average only for Boltzmann
+electrons, as GX does). The electron is the reference species and ``L_T`` the
+reference length: lengths are in ``rho_e`` with ``v_te = sqrt(T_e/m_e)`` (the speed
+of their gyro-Bohm unit), time is in ``L_T/v_te``, and the heat flux ``Q_e`` is
+``chi_e`` in their unit ``(rho_e/L_T) rho_e v_te``. In ion units
+(``m_e/m_i = 2.7e-4``, ``a = R/2.78``) the same physics gives
+``chi_e = Q_e sqrt(m_i/m_e) (L_T/a)^2``; both forms give the same growth rate to
+1e-6 at ``k_y rho_e = 0.3``, and the largest growth rate, at ``(Nl, Nm) = (12, 32)``
+over three ``2 pi`` segments, is ``0.0371 v_te/L_T`` at ``k_y rho_e = 0.35``
+against their 0.037. Box ``64 x 101.86 rho_e`` (``jtwist = 1``, the GYRO box),
+``Nx = 96``, ``Ny = 64`` (``k_y,max rho_e = 2.06``, ``k_x,max rho_e = 1.91``),
+``Nz = 32``, to ``t = 3000 L_T/v_te``, mean over ``t > 1000`` as in their Table I:
+
+.. list-table::
+   :header-rows: 1
+
+   * - run
+     - ``chi_e``
+     - zonal share of ``|phi|^2``
+     - wall time per run
+   * - GKX ``(4, 8)`` without the sink (before #650)
+     - 0.42 +- 0.06
+     - 0.56
+     - 2.4 min (A100, explicit stepper)
+   * - GKX ``(8, 16)`` without the sink
+     - 0.20 +- 0.03
+     - 0.72
+     - 12 min
+   * - GKX ``(4, 8)``, with the real-row Nyquist sink of #650
+     - 4.72 +- 0.45
+     - 0.04
+     - 2.4 min
+   * - GKX ``(6, 12)``, with the sink
+     - 3.99 +- 0.12
+     - 0.05
+     - 5.7 min
+   * - GKX ``(8, 16)``, with the sink
+     - 5.67 +- 0.44
+     - 0.07
+     - 14 min
+   * - GKX ``(12, 24)``, with the sink
+     - 4.68 +- 0.32
+     - 0.07
+     - 36 min
+   * - GKX ``(4, 8)``, real-row Nyquist wave removed (probe)
+     - 4.61 +- 0.07 (five seeds)
+     - 0.04
+     - 3.8 min
+   * - GKX ``(6, 12)``, probe
+     - 4.16 +- 0.13
+     - 0.03
+     - 5.9 min
+   * - GKX ``(8, 16)``, probe
+     - 5.38 +- 0.09
+     - 0.07
+     - 14 min
+   * - GKX ``(4, 8)``, ``Nz = 64``, probe
+     - 4.57 +- 0.01
+     - 0.04
+     - 14 min (RTX A4000)
+   * - GKX ``(4, 8)``, ``Ny = 96`` (``k_y,max rho_e = 3.1``), probe
+     - 5.18 +- 0.13
+     - 0.03
+     - 4 min
+   * - GX ``(4, 8)``
+     - 4.85 +- 0.11
+     - 0.07
+     - 6 min
+   * - Nevins et al., ``k_y,max rho_e > 1.4``
+     - 5.45 +- 0.19
+     -
+     -
+
+Without a sink for the real-row Nyquist wave (GKX before #650) GKX does not
+reproduce this benchmark: ``chi_e`` is about 3.7-4.0 for ``t = 300-1000``, then the
+zonal share of ``|phi|^2`` rises to 0.6-0.9 and the flux collapses nine- to
+twentyfold (0.42 at ``(4, 8)``, 0.20 at ``(8, 16)``). Neither the time step, the stepper, the
+hyperdiffusion, the end damping (on ``h`` or ``g``, at GX's rate or off), the
+binormal box nor ``(Nl, Nm)`` up to ``(8, 16)`` removes the collapse; weak
+collisions, constant-coefficient hypercollisions and ``Nz = 64`` only delay it.
+GX on the same deck and numerics does not collapse; started from GX's saturated
+state GKX collapses within 600 ``L_T/v_te``, and started from GKX's collapsed state
+GX recovers within 250. On one GX state the two codes' right-hand sides agree
+term by term (nonlinear term to 5e-4, field solve to 2e-5) except for the
+parallel derivative of the ``z``-Nyquist wave. In a collapsed GKX state 47% of the
+zonal free energy sits in the Nyquist wave of the real ``k_y = 0`` row, which only
+the :math:`|k_z|` sink of #650 damps at ``m < 3`` (:doc:`operators`); in GX's state,
+none. Removing that wave from the state at every step (the probe rows, a patch kept
+outside the repository) or streaming it as GX does (4.61 +- 0.07 at ``(4, 8)``) removes the
+collapse, and then ``(8, 16)`` agrees with the published value (5.38 +- 0.09
+against 5.45 +- 0.19) while raising ``k_y,max rho_e`` from 2.1 to 3.1 raises
+``chi_e`` by 10%, as their Table I does. Over ``t = 100-1000`` the probe leaves the collisionless
+Cyclone deck unchanged (``Q_i`` 6.83 +- 0.04 against 6.67 +- 0.13, two seeds each);
+the collapse #650 finds on that deck comes after ``t ~ 1500``. The ``(6, 12)``,
+``Nz = 64`` and ``Ny = 96`` probe rows used an
+earlier variant that zeroed the wave's share of the right-hand side instead (4.73
++- 0.13 at ``(4, 8)``). The velocity-space ladder of the probe is not monotonic, so
+it is not shown to be converged, and the ``(8, 16)`` value depends on how the wave
+is removed: 5.12 +- 0.14 with the right-hand-side variant, 5.38 with the state
+projection, 5.67 +- 0.44 with the sink of #650. The sink ladder, ``(4, 8)`` to
+``(12, 24)``, is not monotonic either, and ``(12, 24)`` lies two standard errors below
+the published value.
+
+W7-X, [GonzalezJerez22]_ test 5: nonlinear ITG with Boltzmann electrons in the
+bean tube (``alpha = 0``, ``s = 0.64``) of the W7-X high-mirror equilibrium with
+``<beta> ~ 3%`` (their Appendix A), ``a/L_T = 3``, ``a/L_n = 1``, collisionless.
+``examples/vmec/input.W7X_high_mirror`` is their input; vmex reproduces from it the
+``wout_w7x.nc`` GX ships for this benchmark (``iota(0.64) = 0.9104``,
+``a = 0.4944 m``, ``R = 5.4854 m``, ``beta = 0.0300``, to 1e-11).
+``benchmarks/cases/w7x_test5_nonlinear.toml`` is their stella setup (tables 2 and
+3) in GKX units (``rho_paper = sqrt(2) rho``, ``t_paper = sqrt(2) t``,
+``Q_paper = Q/(2 sqrt 2)``): ``Nz = 128`` over one poloidal turn, ``Ny = 192``
+(``Nky = 64``, ``Ly = 62.8 rho_paper``), ``Nx = 76`` (``Nkx = 51``) and ``jtwist = 3``
+(``kx_min rho_paper = 0.0665``, theirs 0.067; ``Lx = 94.5 rho_paper``), to
+``t_paper = 1900``. ``Q_i/Q_gB`` in their unit over their window
+``t_paper = 1500-1900``:
+
+.. list-table::
+   :header-rows: 1
+
+   * - run
+     - ``Q_i/Q_gB``
+     - zonal share of ``|phi|^2``
+     - wall time per run
+   * - GKX ``(4, 8)``, without the sink (before #650)
+     - 2.59 +- 0.11
+     - 0.26
+     - 18 min
+   * - GKX ``(4, 8)``, with the sink of #650
+     - 2.44 +- 0.04
+     - 0.28
+     - 18 min
+   * - GKX ``(6, 12)``
+     - 1.94 +- 0.01
+     - 0.63
+     - 46 min
+   * - GKX ``(8, 16)``, probe, two seeds
+     - 1.80 +- 0.03
+     - 0.78
+     - 83 min, 80 GB A100
+   * - GKX ``(4, 8)``, ``Nz = 64``
+     - 2.70 +- 0.07
+     - 0.18
+     - 7 min
+   * - GKX ``(4, 8)``, ``fix aspect`` box (``Lx = 62.9 rho_paper``)
+     - 2.48 +- 0.06
+     - 0.08
+     - 18 min
+   * - stella / GENE
+     - 2.26 / 2.47
+     -
+     -
+
+At ``(4, 8)`` GKX lies 5% above GENE and 15% above stella; at ``(6, 12)`` and
+``(8, 16)`` it falls to 1.94 and 1.80, 14-20% below stella and 21-27% below GENE,
+while the zonal share of ``|phi|^2`` rises from 0.26 to 0.63 and 0.78. Their codes
+resolve velocity on 60 x 24 grids; GKX's Hermite-Laguerre ladder still moves from ``(6, 12)`` to ``(8, 16)``, so this benchmark is not
+reproduced: GKX is about 20% below the two codes and not converged.
+Halving ``Nz`` raises the flux by 4%, the narrower ``fix aspect`` box lowers it by
+4%; a single earlier run in that box (3.4 over the window, 2.9 over
+``t_paper = 500-1900``) sat in a burst. The probe of the ETG section does not move
+this case (``(4, 8)`` 2.57 +- 0.09, ``(6, 12)`` 1.95 +- 0.01 with it; the real-row
+Nyquist wave holds 0.5% of the zonal free energy here), so its ``(8, 16)`` row
+stands for the code; the ``(6, 12)`` and ``(8, 16)`` rows were not rerun with the sink
+of #650. The deck matches their ``kx_min``; their table's ``lx = 99.9 rho_paper`` is
+not ``2 pi/0.067 = 93.8``.
+
 .. _cyclone-convergence:
 
 Cyclone heat flux: estimator, collisions and convergence
@@ -743,7 +933,10 @@ Sokal's self-consistent window [Sokal97]_ (``tau = 7 .. 27 a/v_ti`` on the deck;
 ten batch means give a median 0.93 of it over all 264 runs). A table entry is the mean over seeds with the
 standard error over seeds, ``sd / sqrt(n)``. Runs: NERSC Perlmutter, one A100
 per run, float32, the deck above with the change in the first column, four seeds
-(1-4) to ``t = 600`` unless marked.
+(1-4) to ``t = 600`` unless marked. These runs damp :math:`h` at the line ends;
+on the shipped deck's eight seeds the end layer as it is (on :math:`g`) gives
+6.98 +- 0.02 against 7.04 +- 0.07 (paired difference -0.05 +- 0.07), inside
+every error quoted below, so the convergence statements carry over.
 
 Collisions. Eight seeds each, ``t = 100 .. 1000``:
 
@@ -866,7 +1059,7 @@ after ``t`` of about 1000, and none of the GKX dissipation knobs tried closes th
 difference. It is an open item (the collisionless zonal-flow dynamics at long
 times), not a property of the shipped deck.
 
-The shipped deck's heat flux, 7.04 +- 0.07 over ``t = 100 .. 1000``, is
+The shipped deck's heat flux, 6.98 +- 0.02 over ``t = 100 .. 1000``, is
 therefore the steady value of that deck; it is not a transient-phase mean. A
 collisionless number from GKX is a mean of its first phase and should name its
 window (``t`` up to about 1000).

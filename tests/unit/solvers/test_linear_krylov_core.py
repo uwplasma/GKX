@@ -1625,20 +1625,124 @@ def test_dense_estimate_is_the_fastest_eigenvalue_of_the_leading_truncation(
     )
 
 
-def test_growth_excess_separates_the_kbm_trap() -> None:
-    """KBM (8,24): a certified 0.0332-0.1953j beside the fastest 0.3427-0.8314j."""
+def _diagonal_auto(monkeypatch, spectrum, coupling=None):
+    """``auto`` on the linked test case with ``A = diag(spectrum)`` (+ ``coupling``)."""
 
-    modes = np.array([0.0332 - 0.1953j, 0.3427 - 0.8314j, -0.05 + 0.1j])
-    dt = 0.2
-    step = lambda x: x / (1 - modes * dt)  # noqa: E731  (I - dt A)^-1, A diagonal
-    start = np.random.default_rng(1).standard_normal(3) + 0j
-    growth, grown = ap._step_growth(step, start)
-    trapped = ap._growth_excess(growth, modes[0], dt)
-    found = ap._growth_excess(growth, modes[1], dt)
-    assert trapped > 0.5 * modes[0].real * dt + 1e-3  # refused
-    assert found < 1e-3  # the fastest mode passes
-    # The stepped state sits on the fast mode: its Rayleigh quotient is the new shift.
-    assert abs(np.vdot(grown, modes * grown) / np.vdot(grown, grown) - modes[1]) < 0.05
+    cache, params, seed, terms = _selected_linked_case(nm=8)
+    unit = float(ka._omega_scale(cache, params)) / 1.0392
+    lam = jnp.asarray(spectrum(seed.shape) * unit, seed.dtype)
+
+    def apply(g, *_a):
+        return lam * g if coupling is None else lam * g + coupling(g) * unit
+
+    for module in (ap, lk, ka):
+        monkeypatch.setattr(module, "_apply_operator", apply)
+    monkeypatch.setattr(ap, "_DENSE_N", 320)  # the first two Hermite pairs
+    trail: list[str] = []
+    value, _ = lk.dominant_eigenpair(
+        seed, cache, params, terms=terms, status_callback=trail.append
+    )
+    assert not any("using adaptive" in m for m in trail), trail  # banded certified it
+    return complex(value) / unit, trail
+
+
+def _tem_spectrum(shape):
+    """Damped bulk; fast oscillators fill the dense truncation (first Hermite pair)."""
+
+    rng = np.random.default_rng(3)
+    spectrum = -0.06 - rng.random(shape) + 1j * rng.uniform(-2, 2, shape)
+    spectrum[0, 0] += 12.9j
+    spectrum[0, 0, 0, 0, 0], spectrum[1, 1, 0, 0, 3] = (
+        -0.002 + 12.963j,
+        -0.0433 + 0.1583j,
+    )
+    spectrum[1, -1, 0, 0, 4] = 0.6114 + 1.2020j  # chain mode, last Hermite pair
+    return spectrum
+
+
+def test_auto_does_not_certify_a_damped_pair_beside_a_growing_mode(monkeypatch) -> None:
+    """The Dannert-Jenko TEM deck (s-alpha) at (8, 24), k_y rho_s = 0.3 (Phys. Plasmas 12, 072309).
+
+    Its dense truncation lands on a fast damped oscillator (-0.0020+12.963j), the
+    stepped state's shift walks ARPACK to the damped edge -0.0433+0.1583j, and the
+    TEM 0.6114+1.2020j lies outside both. A diagonal operator with those three
+    eigenvalues (in units of that deck's drift frequency 1.0392), the TEM in the last
+    Hermite pair, puts the same spectrum outside the truncation.
+    """
+
+    value, _ = _diagonal_auto(monkeypatch, _tem_spectrum)
+    assert abs(value - (0.6114 + 1.2020j)) < 1e-4
+
+
+def test_auto_accepts_a_defective_rightmost_pair(monkeypatch) -> None:
+    """A Jordan block at the TEM: the Cayley state grows like n, not exponentially.
+
+    Its last-quarter growth, ln(100/75)/25 = 0.0115 per step, passes the refusal
+    threshold, but the grown state's shift returns the same pair: accepted on the
+    second pass, not sent to the adaptive route.
+    """
+
+    def jordan(g):  # couples the TEM slot to a twin at the same eigenvalue
+        return jnp.zeros_like(g).at[1, -1, 0, 0, 4].set(0.5 * g[1, -1, 0, 0, 5])
+
+    def spectrum(shape):
+        s = _tem_spectrum(shape)
+        s[1, -1, 0, 0, 5] = s[1, -1, 0, 0, 4]
+        return s
+
+    value, trail = _diagonal_auto(monkeypatch, spectrum, jordan)
+    assert abs(value - (0.6114 + 1.2020j)) < 1e-3
+    assert any("returns" in m and "accepted" in m for m in trail)
+
+
+def test_auto_survives_a_zero_drift_frequency(monkeypatch) -> None:
+    """k_y = 0 or no gradient gives omega_scale = 0; a real spectrum must not divide by it."""
+
+    monkeypatch.setattr(ap, "_omega_scale", lambda *_a: jnp.asarray(0.0))
+    value, _ = _diagonal_auto(
+        monkeypatch, lambda shape: -0.1 - np.random.default_rng(5).random(shape) + 0j
+    )
+    assert -0.11 < value.real < -0.1 and abs(value.imag) < 1e-6
+
+
+def test_complex64_gate_admits_a_pair_at_the_rounding_floor(monkeypatch) -> None:
+    """The gate scales with eps ||A|| / |lambda|: a fast (|A| ~ 1e3) operator in complex64.
+
+    The float32 Dannert-Jenko TEM pair sat at 1.55e-4, 0.9 of eps ||A|| / |lambda|
+    and above the fixed 1000 eps = 1.19e-4; spurious pairs sat 25-80 times higher.
+    """
+
+    cache, params, seed, terms = _selected_linked_case(nm=8)
+    shape = seed.shape
+    lam = np.full(shape, -1.0e3 + 0j)
+    lam[0, 0, 0, 0, 0] = 0.1 + 1.0j
+    lam = jnp.asarray(lam, jnp.complex64)
+    monkeypatch.setattr(lk, "_apply_operator", lambda g, *_a: lam * g)
+    vectors = np.zeros((2, *shape), np.complex64)
+    vectors[:, 0, 0, 0, 0, 0] = 1.0
+    vectors[0, 0, 0, 0, 0, 1] = 2e-7  # residual 2e-4: rounding level here
+    vectors[1, 0, 0, 0, 0, 1] = 1e-5  # residual 1e-2: not a pair
+    term_cfg = linear_terms_to_term_config(terms)
+    for vec, ok in zip(vectors, (True, False), strict=True):
+        pick = lambda: lk._pick_certified(  # noqa: E731
+            jnp.asarray([0.1 + 1.0j], jnp.complex64),
+            jnp.asarray(vec[None]),
+            np.ones(1, bool),
+            seed,
+            cache,
+            params,
+            term_cfg,
+            lk.KrylovConfig(),
+            None,
+            shift=0.1 + 1.0j,
+            select_overlap=False,
+            route="banded",
+        )
+        if ok:
+            assert pick()[2].residual > 1.0e3 * np.finfo(np.float32).eps
+        else:
+            with pytest.raises(RuntimeError, match="no original-operator-certified"):
+                pick()
 
 
 def test_banded_refuses_an_operator_with_long_range_hermite_coupling(
@@ -2724,6 +2828,8 @@ def test_adaptive_observables_match_dense_across_physics(
     """Cover branch, field, species, boundary, and geometry dispatch."""
 
     runtime, raw = load_runtime_from_toml(_ROOT / relative_path)
+    if _name == "KBM-Apar":  # example 06 is Miller; keep an s-alpha + A_par row
+        runtime = replace(runtime, geometry=replace(runtime.geometry, model="s-alpha"))
     runtime = replace(
         runtime,
         grid=replace(
@@ -2941,7 +3047,7 @@ def test_linked_pilot_eigenpair_is_unchanged_on_linked_chain_modes(
     monkeypatch.setattr(krylov, "_linked_covered_mode_mask", lambda _cache: None)
     full_sparse, full_status = solve("sparse_shift_invert", shift=sigma)
     assert "n=4096 " in full_status
-    assert abs(sparse - (0.115621 - 0.241179j)) < 1.0e-6
+    assert abs(sparse - (0.116940 - 0.240590j)) < 1.0e-6
     for value in (sparse, adaptive):
         assert abs(value - full_sparse) <= 1.0e-12 * abs(full_sparse)
 

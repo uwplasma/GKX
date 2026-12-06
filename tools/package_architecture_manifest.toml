@@ -173,7 +173,8 @@ path = "config.py"
 # 1259 -> 1276: DECK_CHOICES, every enumerated deck option checked at load from one table; EndDampingReference removed.
 # 1276 -> 1282: the deck's [fit] table kept on the case (Case.fit, FIT_KEYS), read by gkx.solve and gkx run; no version constant.
 # 1282 -> 1286: LINEAR_METHODS and NONLINEAR_METHODS, the steppers each route runs, checked at load.
-baseline_lines = 1286
+# 1286 -> 1302: one open-line refusal check for validate and every runtime route (after merging main).
+baseline_lines = 1302
 target_lines = 1200
 reason = "Each deck dataclass checks its own values at construction, so the load-time checks sit beside the fields they check."
 
@@ -190,7 +191,9 @@ reason = "The cache builder resolves the parallel boundary once, so the open-lin
 path = "workflows/runtime/startup.py"
 # 1200 -> 1203: collision_operator = "none" zeroes the species rates and the collision term.
 # 1203 -> 1205: the sheath drop of grid.open_wall = "sheath" passed to LinearParams.
-baseline_lines = 1205
+# 1205 -> 1208: the open-line refusals run on every runtime route, gkx.solve and gkx run included.
+# 1205 -> 1211: the init-file loader passes the grid's kx and ky to the restart reader.
+baseline_lines = 1208
 target_lines = 1200
 reason = "The runtime builds LinearParams and LinearTerms from the deck in one place, so every solver path sees the same collision switch."
 
@@ -237,7 +240,8 @@ path = "artifacts/nonlinear_netcdf.py"
 # 1185 -> 1189: rejected steps and chain residual.
 # 1189 -> 1196: restart controller state.
 # 1196 -> 1200: NetCDF units.
-baseline_lines = 1200
+# 1200 -> 1208: restart files carry their kx and ky wavenumbers.
+baseline_lines = 1208
 target_lines = 1000
 reason = "One NetCDF schema owner keeps dimensions, geometry, diagnostics, restart, and final-field variables consistent; reduce helper repetition without splitting the schema again."
 
@@ -246,7 +250,8 @@ path = "artifacts/io.py"
 # 1151 -> 1155: open-line wall-flux sidecar.
 # 1155 -> 1160: implicit runs save the fit before the backward-Euler inversion.
 # 1160 -> 1174: a restarted run appends the uninterrupted run's history, spectra included, also after a second restart (after merging main).
-baseline_lines = 1174
+# 1174 -> 1195: restart files in GX's kx order, stored kx and ky checked against the run grid (merge of main).
+baseline_lines = 1195
 target_lines = 1000
 reason = "One runtime I/O owner keeps summaries, tables, restart packing, and diagnostic reload consistent; reduce repeated serializers without restoring format-specific modules."
 
@@ -276,7 +281,8 @@ path = "workflows/nonlinear.py"
 # 1520 -> 1528: a chain IMEX chunk crossing t_max never has its step clipped; adaptive imex-ars3 refused.
 # 1520 -> 1521: a step-capped chunk asks the scan to land on its budget.
 # 1528 -> 1577: mesh start, restart and returned state placed per process; the fixed-step CFL report falls back to the analytic bound when the streaming estimate cannot run.
-baseline_lines = 1577
+# 1528 -> 1530: real-row Nyquist sink, its warning, the spectral Laguerre refusal and the two-sided projection, measured after merging main.
+baseline_lines = 1580
 target_lines = 1000
 reason = "One nonlinear-runtime dispatcher keeps the solver branches reporting the same result contract; reduce the per-branch duplication rather than splitting the dispatcher."
 
@@ -382,8 +388,15 @@ recursive = true
 # 72773 -> 72789: a restarted run appends the uninterrupted run's history, spectra included, also after a second restart (after merging main).
 # 72773 -> 72977: mesh state, Krylov basis and gathers held per process; agreed basis-memory check; CFL report fallback.
 # 72789 -> 72782: field solve rematerialised by jax.checkpoint; removed device_batch/pmap/pjit.
+# 72789 -> 72792: Boltzmann-ion switch of the ETG deck and its contract test, measured after merging main.
+# 72789 -> 72872: real-row Nyquist sink, its warning, the spectral Laguerre refusal and the two-sided projection, measured after merging main.
+# 72994 -> 72995: the collision rate is measured for the stages too; traced params count as collisional (after merging main).
+# 72994 -> 73013: open-line refusals on every route, one test per refusal (after merging main).
+# 73074 -> 73128: Cayley dominance check (defective pairs, non-finite state), zero drift frequency, rounding-floor residual gate, NaN for a damped auto fallback.
+# 72994 -> 73031: restart files in GX's kx order, with their kx and ky wavenumbers checked against the run grid (merge of main).
+# 72994 -> 72993: re-measured after merging main (#643) with the end layer on g.
 # 72994 -> 73009: help(gkx) example; deck-load errors and the shorthand deck read end in one line; widest-float refinement; ky-cutoff advice gated on a measured window.
-baseline = 73009
+baseline = 73191
 target = 45000
 
 [[line_budget_policy.counts]]
@@ -499,8 +512,15 @@ recursive = true
 # 66775 -> 66816: a restarted run appends the uninterrupted run's history, spectra included, also after a second restart (after merging main).
 # 66775 -> 66954: the mesh never holds a whole state on one device; two processes place and gather their shards.
 # 66816 -> 66907: dt-invariant fit window, halfway k_y tie, jvp = grad through integrate_linear, removed strategy values, OpenBLAS threads per xdist worker.
+# 66816 -> 66817: Boltzmann-ion switch of the ETG deck and its contract test, measured after merging main.
+# 66816 -> 66920: real-row Nyquist sink, its warning, the spectral Laguerre refusal and the two-sided projection, measured after merging main.
+# 66995 -> 67029: Lenard-Bernstein Hermite decay keeps each explicit stepper's order; adaptive collision cap in the stages and split (after merging main).
+# 66995 -> 67027: open-line refusals on every route, one test per refusal (after merging main).
+# 67225 -> 67342: Krylov auto dominance regression on the TEM spectrum, a defective rightmost pair, zero drift frequency, float32 gate and scan fallback; em_run pins s-alpha now example 06 is Miller.
+# 67087 -> 67160: GX restart layout (every mode at its wavenumber, Nx odd/even/1), bitwise round trip, another Lx or Ly refused (merge of main).
+# 67087 -> 67148: merge of main (#643); the end layer damps g, its spectrum against the closed form of the g and h layers.
 # 67086 -> 67159: one solver list for the deck, --solver and gkx.solve; load errors on stderr; x64-off banded refinement dtype test; ky-cutoff advice only for a saturated window.
-baseline = 67159
+baseline = 67508
 target = 35000
 
 [[line_budget_policy.counts]]

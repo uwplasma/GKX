@@ -560,15 +560,25 @@ def adaptive_propagator_eigenpair(
 # Without a shift, a dense eigensolve of a leading truncation (everything up to
 # ``_DENSE_N`` unknowns, else Laguerre < ``_COARSE_NL`` of the first Hermite
 # pairs) places it, and it follows the fastest-growing Ritz value while that
-# moves. Dominance is that of the nearest ``_RITZ`` eigenvalues, not a proof.
+# moves. The accepted pair is then checked against the whole spectrum: the
+# Cayley step ``x + 2h (A - (line + h))^{-1} x``, ``line`` the pair's growth
+# rate, multiplies an eigenvalue by ``|lam - line + h| / |lam - line - h|``, more
+# than one exactly when it lies right of ``line`` (the Cayley transform of
+# Meerbergen, Spence and Roose, BIT 34, 409 (1994)). A state that grows over
+# ``_CAYLEY`` steps refuses the pair and its Rayleigh quotient is the next shift.
+# With ``h`` the drift frequency ``_omega_scale``, a mode ``d`` right of the line
+# gains ``2 d h / (h^2 + omega^2)`` per step, so it is found when ``d`` exceeds a
+# few ``(h^2 + omega^2) / (2 h _CAYLEY)``; a smaller gap is not resolved.
 _COARSE_NL = 3  # Laguerre moments kept in the dense shift estimate
 _DENSE_N = 3072  # unknowns of the largest dense estimate
 _RITZ = 12  # eigenvalues asked of ARPACK around the shift
 _PASSES = 4  # shifts tried while the fastest-growing Ritz value keeps moving
 _RECENTER = 0.05  # that movement, in omega_scale, that starts another pass
 _REFINE = 2  # defect corrections per application
-_DOMINANCE = 0.5  # excess growth, in units of best gamma*dt, that refuses the pair
-_STEPS = 60  # backward-Euler steps of the dominance check
+_STEPS = 60  # backward-Euler steps of the shift estimate
+_CAYLEY = 100  # Cayley steps of the dominance check
+_TRIES = 3  # shifts tried before a pair that keeps failing the check is refused
+_GROWTH_TOL = 1e-2  # Cayley growth per step that refuses the pair
 _RESTARTS = 20  # ARPACK restarts allowed per shift before the route gives up
 _OFFSET = 1.0e-3  # step (in omega_scale) from the estimate to the shift
 _BAND_TOL = (
@@ -607,27 +617,25 @@ def _dense_estimate(
     return complex(values[np.argmax(values.real)])
 
 
-def _step_growth(step: Callable, v: np.ndarray) -> tuple[float, np.ndarray]:
+def _step_growth(
+    step: Callable, v: np.ndarray, steps: int = _STEPS
+) -> tuple[float, np.ndarray]:
     """Mean log amplification per step of a state, over its last quarter, and the state.
 
-    ``step`` applies ``(I - dt A)^{-1}``. A mode of rate ``lam`` is amplified by
-    ``1 / |1 - lam dt|`` per step, so after ``_STEPS`` steps the state sits on the
-    mode with the largest amplification, up to the transient growth of a
-    non-normal operator.
+    After ``steps`` applications of ``step`` the state sits on the mode it
+    amplifies most, up to the transient growth of a non-normal operator.
     """
 
     ratios = []
-    for _ in range(_STEPS):
+    for _ in range(steps):
         w = step(v)
         ratios.append(np.log(np.linalg.norm(w) / np.linalg.norm(v)))
         v = w / np.linalg.norm(w)
-    return float(np.mean(ratios[-_STEPS // 4 :])), v
+    return float(np.mean(ratios[-steps // 4 :])), v
 
 
-def _growth_excess(growth: float, found: complex, dt: float) -> float:
-    """Log growth per step beyond that of ``found``: positive means a faster mode."""
-
-    return growth + float(np.log(abs(1 - found * dt)))
+def _rayleigh(apply: Callable, g: jnp.ndarray) -> complex:
+    return complex(jnp.vdot(g, apply(g)) / jnp.vdot(g, g))
 
 
 def banded_fits(shape: tuple[int, ...]) -> bool:
@@ -735,6 +743,8 @@ def _banded_ritz_pairs(
         )
         note(f"banded shift from a dense truncation: sigma={shift:.5g}")
     sigma = complex(shift)
+    if not scale > 0:  # k_y = 0 or no gradient: take the spectrum's own scale
+        scale = max(abs(sigma), 1.0)
 
     @jax.jit  # factors are an argument: closed over, XLA would bake them in as constants
     def inverse(factors, b, sigma):
@@ -761,25 +771,37 @@ def _banded_ritz_pairs(
     )
 
     # Backward-Euler power iteration from the seeded state, with a step small
-    # against the fastest plausible frequency. It serves twice: its Rayleigh
-    # quotient is a second shift estimate (the truncation can sit far from the
-    # mode: TEM at (8, 24) is 0.55 away, where ARPACK stalls), and its growth is
-    # the dominance check.
-    dt = 0.25 / max(2 * scale, 1.5 * abs(sigma.imag))
-    growth = rayleigh = None
+    # against the fastest plausible frequency: its Rayleigh quotient is a second
+    # shift estimate (the truncation can sit far from the mode: TEM at (8, 24)
+    # is 0.55 away, where ARPACK stalls).
+    rayleigh = None
     if auto_shift:
+        dt = 0.25 / max(2 * scale, 1.5 * abs(sigma.imag))
         be_factors = block_thomas_factor(
             lower, diag, upper, shift=1 / dt, normalized=True
         )
-        growth, grown = _step_growth(
+        _growth, grown = _step_growth(
             lambda x: (
                 -np.asarray(inverse(be_factors, jnp.asarray(x, v0.dtype), 1 / dt)) / dt
             ),
             start.astype(np.complex128),
         )
-        g = jnp.asarray(grown, v0.dtype)
-        rayleigh = complex(jnp.vdot(g, apply(g)) / jnp.vdot(g, g))
+        rayleigh = _rayleigh(apply, jnp.asarray(grown, v0.dtype))
         note(f"banded Rayleigh quotient of the stepped state: {rayleigh:.5g}")
+
+    def cayley_growth(best: complex) -> tuple[float, np.ndarray]:
+        """Growth per Cayley step with the line at ``best``'s growth rate, and the state."""
+
+        h = max(scale, 1e-3 * abs(best))
+        pole = complex(best.real + h)
+        factors = block_thomas_factor(lower, diag, upper, shift=pole, normalized=True)
+        return _step_growth(
+            lambda x: (
+                x + 2 * h * np.asarray(inverse(factors, jnp.asarray(x, v0.dtype), pole))
+            ),
+            start.astype(np.complex128),
+            _CAYLEY,
+        )
 
     def ritz_passes(sigma: complex):
         """ARPACK about ``sigma``, re-centred while the fastest Ritz value moves."""
@@ -820,29 +842,34 @@ def _banded_ritz_pairs(
             sigma = best + _OFFSET * scale  # the fastest Ritz value moved: follow it
         return values, vectors, sigma, best
 
-    tries = [sigma]
+    shift = sigma
     if auto_shift:
         assert rayleigh is not None
-        tries = [max(sigma, rayleigh, key=lambda z: z.real), rayleigh]
-    for attempt, start_shift in enumerate(tries):
-        values, vectors, sigma, best = ritz_passes(
-            start_shift + _OFFSET * scale * auto_shift
-        )
+        shift = max(sigma, rayleigh, key=lambda z: z.real)
+    refused = None
+    for attempt in range(_TRIES):
+        values, vectors, sigma, best = ritz_passes(shift + _OFFSET * scale * auto_shift)
         note(f"banded Arnoldi: {solves[0]} solves")
         if not auto_shift:
             break
-        assert growth is not None
-        excess = _growth_excess(growth, best, dt)
-        note(f"banded dominance check: excess growth {excess:.3g} per step")
-        if excess <= _DOMINANCE * max(best.real, 0.0) * dt + 1e-3:
+        if refused is not None and abs(best - refused) <= 1e-3 * scale:
+            # The grown state led back to the same pair: its growth was polynomial
+            # (a defective or clustered pair), not a faster mode.
+            note(f"banded dominance: the Cayley state returns {best:.4g}; accepted")
             break
-        if attempt + 1 == len(tries) or tries[1] == tries[0]:
+        growth, grown = cayley_growth(best)
+        note(f"banded dominance check past {best:.4g}: growth {growth:.3g} per step")
+        if not np.isfinite(growth):
+            raise RuntimeError(f"the Cayley check past {best:.4g} is not finite")
+        if growth <= _GROWTH_TOL:
+            break
+        refused = best
+        if attempt + 1 == _TRIES:
             raise RuntimeError(
-                f"a faster mode than {best:.4g} is present (growth excess {excess:.3g} per step)"
+                f"a faster mode than {best:.4g} is present (Cayley growth {growth:.3g} per step)"
             )
-        note(
-            f"banded shift moved to the stepped state's Rayleigh quotient {rayleigh:.5g}"
-        )
+        shift = _rayleigh(apply, jnp.asarray(grown, v0.dtype))
+        note(f"banded shift moved to the Cayley state's Rayleigh quotient {shift:.5g}")
     return (
         jnp.asarray(values, v0.dtype),
         jnp.asarray(vectors.T, v0.dtype).reshape((-1, *shape)),
