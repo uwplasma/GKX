@@ -533,7 +533,11 @@ def _integrate_species_hermite_final_state(
             _run_dynamic_raw=reject_dynamic,
         )
     sharded_state = advance(ctx.G0).state
-    if not bool(jnp.all(jnp.isfinite(sharded_state))):
+    # Shard by shard: a reduction over the global array allocated about the
+    # whole state on each GPU of a mesh that holds it only in shards.
+    shards = sharded_state.addressable_shards
+    finite = all(bool(jnp.isfinite(shard.data).all()) for shard in shards)
+    if not process_allgather(np.asarray(finite)).all():
         raise FloatingPointError(
             "species-Hermite integration produced a non-finite state"
         )
