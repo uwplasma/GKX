@@ -650,23 +650,23 @@ def _hypercollision_kz_source(
     With ``ny_full``, the z-Nyquist wave of the real rows (``ky = 0``) is damped on
     every moment at the top moment's rate: its parallel derivative is zero, so
     streaming never carries it to the damped moments, and turbulence otherwise piles
-    free energy into it (docs/operators.rst, Hypercollisions).
+    free energy into it (docs/operators.rst, Hypercollisions). Like the band, this
+    gives way to the closure's sink in proportion to ``closure``.
     """
 
     vth_s = vth[:, None, None, None, None, None]
     kz_weight = jnp.asarray(weight) * jnp.asarray(hypercollisions_kz)
     nu_hyp_m = nu_hyper_m * m_norm_kz_factor * 2.3 * vth_s * jnp.abs(kpar_scale)
     rate = kz_weight * jnp.where(mask_kz, -nu_hyp_m * m_pow, 0.0)
+    top = rate + kz_weight * nu_hyp_m  # what the Nyquist wave's rate lacks
     if closure is not None:
         c = closure[:, None, None, None, None, None]
         profile = hermite_closure_profile(G.shape[-4], hermite_window)
         sink = jnp.asarray(weight) * jnp.abs(kpar_scale) * vth_s * profile
-        rate = (1.0 - c) * rate - c * sink
-    source = rate * G
-    if ny_full is not None:
-        nyquist = G - _real_fft_nyquist_derivative(G, ny_full)
-        source = source - (rate + kz_weight * nu_hyp_m) * nyquist
-    return source
+        rate, top = (1.0 - c) * rate - c * sink, (1.0 - c) * top
+    if ny_full is None:
+        return rate * G
+    return rate * G - top * (G - _real_fft_nyquist_derivative(G, ny_full))
 
 
 def _apply_parallel_hypercollision(

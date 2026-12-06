@@ -287,7 +287,7 @@ def hypercollision_kz_coefficient(
         nu_hyp_m * (1.0 if nyquist else cache.m_pow.astype(real_dtype)),
         0.0,
     )
-    if vth.ndim == 0 or nyquist:
+    if vth.ndim == 0:
         return rate
     closure = jnp.asarray(params.closure, dtype=real_dtype)
     closure = jnp.broadcast_to(closure, vth.shape)[:, None, None, None, None, None]
