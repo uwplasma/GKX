@@ -370,7 +370,7 @@ recursive = true
 # 72953 -> 73138: merge of feat/desc-native-reader (main #618) with the GVEC reader.
 # 73267 -> 72715: GKX 1.x root names and their table, run_*_case helpers, end-damping migration, deck/file version marker, set_plot_style, shift_solve_method, vmex boundary report, --estimate; deck choices table, per-route method sets and Case.fit added.
 # 73267 -> 73293: chain IMEX end-of-run rule and ars3 refusal, restart clock from the restart file, Nz = 1 refusal (merge of main).
-baseline = 72715
+baseline = 72741
 target = 45000
 
 [[line_budget_policy.counts]]
@@ -481,7 +481,7 @@ recursive = true
 # 66279 -> 66304: the k_y gate's helper is tested on the zonal-row tie and the grid end; nonlinear decks held to their dealiased rows.
 # 66797 -> 66443: tests of those removals; deck-choices, route-method, fit-table and shipped-deck round-trip gates added.
 # 66797 -> 66995: chain IMEX first chunk ends at the first step at or past t_max, refactored factor against a fresh one, the twist-and-shift chain against the ballooning line, a public lowering count for the species-Hermite RHS, resume without the output file (merge of main).
-baseline = 66443
+baseline = 66641
 target = 35000
 
 [[line_budget_policy.counts]]
