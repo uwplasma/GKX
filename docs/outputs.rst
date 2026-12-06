@@ -123,12 +123,6 @@ When the nonlinear output target ends in ``.out.nc`` (recommended) or another
 This is the format for nonlinear parity, restart, and external
 post-processing.
 
-Each file carries the root attribute ``schema_version = 1``. Readers accept
-files without the attribute (as written by GKX 1.8.2) as legacy schema 0 and
-refuse any other version with an upgrade/migration error. Schema 0 and 1 share
-the same groups, variables, dimensions, dtypes, complex ``ri`` convention,
-dealiased axes, and restart transpose.
-
 The equilibrium shorthand ``gkx wout_XXX.nc`` writes this bundle by default:
 a nonlinear run groups its artifacts under ``./<wout-stem>/`` with
 ``[output] path`` set to ``<wout-stem>/gkx.out.nc``, so the spectra, final
@@ -479,7 +473,6 @@ command:
    gkx plot tools_out/cyclone_release.out.nc
    gkx plot gx_run.out.nc --out gx_run_panel.png
 
-``gkx --plot FILE`` is the legacy spelling of the same command.
 ``gkx plot`` recognizes GX output as well as GKX's own and draws whatever the
 file carries -- ``Phi^2(t)``, the fluxes, and the ``ky`` spectrum when present
 -- with a title that names GX, so a panel lifted into a slide cannot be

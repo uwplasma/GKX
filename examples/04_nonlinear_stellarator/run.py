@@ -59,7 +59,6 @@ summary = {
     "heat_flux_final": float(heat_flux[-1]),
 }
 (OUTPUT / "summary.json").write_text(json.dumps(summary, indent=2) + "\n")
-gkx.set_plot_style()
 fig, _ = gkx.plot(result)
 fig.savefig(OUTPUT / "nonlinear_stellarator.png", dpi=150)
 print(f"wrote {OUTPUT}/summary.json and {OUTPUT}/nonlinear_stellarator.png")

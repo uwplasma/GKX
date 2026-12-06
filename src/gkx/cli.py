@@ -276,8 +276,8 @@ def _cmd_run(args: argparse.Namespace) -> int:
 
     attach_preloaded_runtime_config(args, cfg, data)
     if cfg.physics.nonlinear:
-        return _cmd_run_runtime_nonlinear(args)
-    return _cmd_run_runtime_linear(args)
+        return run_runtime_nonlinear_command(args)
+    return run_runtime_linear_command(args)
 
 
 def _add_quasilinear_flags(cmd: argparse.ArgumentParser) -> None:
@@ -342,65 +342,21 @@ def _add_saturation_flags(cmd: argparse.ArgumentParser) -> None:
     )
 
 
-def _add_resolution_flags(
-    cmd: argparse.ArgumentParser,
-    *,
-    ky_help: str | None = None,
-) -> None:
-    cmd.add_argument("--ky", type=float, default=None, help=ky_help)
+def _add_common_flags(cmd: argparse.ArgumentParser) -> None:
+    """Add the flags ``gkx run`` and ``gkx scan`` share."""
+
+    cmd.add_argument("--config", required=True, help="Path to TOML config")
     cmd.add_argument("--Nl", type=int, default=None)
     cmd.add_argument("--Nm", type=int, default=None)
-
-
-def _add_time_solver_flags(
-    cmd: argparse.ArgumentParser,
-    *,
-    solver: bool = False,
-    sample_stride: bool = False,
-    fit_signal: bool = False,
-) -> None:
-    if solver:
-        cmd.add_argument(
-            "--solver", type=str, default=None, help="auto, time, or krylov"
-        )
+    cmd.add_argument(
+        "--solver", type=str, default=None, help="auto, time, krylov or explicit_time"
+    )
     cmd.add_argument("--method", type=str, default=None, help="time integrator method")
     cmd.add_argument("--dt", type=float, default=None)
     cmd.add_argument("--steps", type=int, default=None)
-    if sample_stride:
-        cmd.add_argument("--sample-stride", type=int, default=None)
-    if fit_signal:
-        cmd.add_argument(
-            "--fit-signal", type=str, default=None, help="auto, phi, or density"
-        )
-
-
-def _add_runtime_paths(
-    cmd: argparse.ArgumentParser,
-    *,
-    init_help: str | None = None,
-    out_help: str = "Optional output path/prefix",
-) -> None:
-    if init_help is not None:
-        cmd.add_argument("--init-file", type=str, default=None, help=init_help)
+    cmd.add_argument("--sample-stride", type=int, default=None)
     cmd.add_argument(
-        "--vmec-file", type=str, default=None, help="Override [geometry].vmec_file"
-    )
-    cmd.add_argument(
-        "--geometry-file",
-        type=str,
-        default=None,
-        help="Override [geometry].geometry_file",
-    )
-    cmd.add_argument("--out", type=str, default=None, help=out_help)
-
-
-def _add_config_flag(cmd: argparse.ArgumentParser) -> None:
-    cmd.add_argument("--config", required=True, help="Path to TOML config")
-
-
-def _add_ky_values_flag(cmd: argparse.ArgumentParser) -> None:
-    cmd.add_argument(
-        "--ky-values", type=str, default=None, help="Comma-separated ky list"
+        "--fit-signal", type=str, default=None, help="auto, phi, or density"
     )
 
 
@@ -435,10 +391,6 @@ def _add_scan_worker_flags(cmd: argparse.ArgumentParser) -> None:
     )
 
 
-def _add_laguerre_mode_flag(cmd: argparse.ArgumentParser, *, help_text: str) -> None:
-    cmd.add_argument("--laguerre-mode", type=str, default=None, help=help_text)
-
-
 def _cmd_generate_geometry(args: argparse.Namespace) -> int:
     cfg, _ = load_runtime_from_toml(args.config)
     if args.geometry == "vmec":
@@ -457,24 +409,6 @@ def _cmd_generate_geometry(args: argparse.Namespace) -> int:
     return 0
 
 
-_DEPRECATED_COMMANDS = {
-    "run-runtime-linear": "run",
-    "scan-runtime-linear": "scan",
-    "run-runtime-nonlinear": "run",
-}
-
-
-def _warn_deprecated_command(name: str) -> None:
-    """Name the replacement for a command kept for one release."""
-
-    replacement = _DEPRECATED_COMMANDS[name]
-    print(
-        f"gkx: '{name}' is deprecated and will be removed in the next release; "
-        f"use 'gkx {replacement}' instead.",
-        file=sys.stderr,
-    )
-
-
 def _cmd_estimate(args: argparse.Namespace) -> int:
     """Print the deterministic minimum-grid estimate for an equilibrium."""
 
@@ -484,7 +418,10 @@ def _cmd_estimate(args: argparse.Namespace) -> int:
     )
 
     estimate = estimate_resolution(
-        args.equilibrium, torflux=args.torflux, target_error=args.tier
+        args.equilibrium,
+        torflux=args.torflux,
+        target_error=args.tier,
+        deck_path=args.config,
     )
     print(f"equilibrium: {args.equilibrium}")
     print(format_estimate_table(estimate))
@@ -504,14 +441,9 @@ def _cmd_inspect(args: argparse.Namespace) -> int:
     else:
         from gkx.artifacts.plotting import _artifact_base, _sidecar
 
-        # A run whose output path is foo.out.nc writes foo.summary.json; older
-        # linear runs wrote foo.out.nc.summary.json, so try that first.
-        candidates = (
-            _sidecar(target, ".summary.json"),
-            _sidecar(_artifact_base(target), ".summary.json"),
-        )
-        summary_path = next((c for c in candidates if c.exists()), None)
-        if summary_path is None:
+        # A run whose output path is foo.out.nc writes foo.summary.json.
+        summary_path = _sidecar(_artifact_base(target), ".summary.json")
+        if not summary_path.exists():
             print(f"gkx: no summary beside {target}", file=sys.stderr)
             return 1
         payload = json.loads(summary_path.read_text(encoding="utf-8"))
@@ -553,6 +485,9 @@ def _add_product_parsers(sub: argparse._SubParsersAction) -> None:
         default="standard",
     )
     estimate.add_argument("--torflux", type=float, default=None)
+    estimate.add_argument(
+        "--config", default=None, help="deck whose settings the estimate starts from"
+    )
     estimate.set_defaults(func=_cmd_estimate)
 
     inspect_p = sub.add_parser(
@@ -597,79 +532,47 @@ def _add_generic_run_parser(sub: argparse._SubParsersAction) -> None:
         "run",
         help="Run a simulation from a TOML config (auto-detect linear/nonlinear)",
     )
-    _add_config_flag(generic_run)
-    _add_resolution_flags(generic_run)
-    generic_run.add_argument("--solver", type=str, default=None)
-    _add_time_solver_flags(generic_run, sample_stride=True, fit_signal=True)
+    _add_common_flags(generic_run)
+    generic_run.add_argument("--ky", type=float, default=None)
     generic_run.add_argument("--diagnostics-stride", type=int, default=None)
     _add_diagnostics_flags(generic_run)
     _add_saturation_flags(generic_run)
-    _add_laguerre_mode_flag(generic_run, help_text="grid or spectral (nonlinear only)")
-    _add_runtime_paths(generic_run, init_help="Optional init file for nonlinear runs")
+    generic_run.add_argument(
+        "--laguerre-mode", type=str, default=None, help="grid or spectral (nonlinear)"
+    )
+    generic_run.add_argument(
+        "--init-file", type=str, default=None, help="Restart/init state (nonlinear)"
+    )
+    for flag in ("vmec_file", "geometry_file"):
+        generic_run.add_argument(
+            f"--{flag.replace('_', '-')}",
+            type=str,
+            default=None,
+            help=f"Override [geometry].{flag}",
+        )
+    generic_run.add_argument(
+        "--out", type=str, default=None, help="Optional output path/prefix"
+    )
     _add_quasilinear_flags(generic_run)
     _add_progress_flags(generic_run)
     _add_plot_flags(generic_run)
     generic_run.set_defaults(func=_cmd_run)
 
 
-def _add_runtime_parsers(sub: argparse._SubParsersAction) -> None:
-    run_runtime = sub.add_parser(
-        "run-runtime-linear",
-        help="Run one linear point from unified runtime TOML config",
+def _add_scan_parser(sub: argparse._SubParsersAction) -> None:
+    scan = sub.add_parser("scan", help="Run a ky scan from unified runtime TOML config")
+    _add_common_flags(scan)
+    scan.add_argument(
+        "--ky-values", type=str, default=None, help="Comma-separated ky list"
     )
-    _add_config_flag(run_runtime)
-    _add_resolution_flags(run_runtime, ky_help="Single ky value")
-    _add_time_solver_flags(
-        run_runtime, solver=True, sample_stride=True, fit_signal=True
-    )
-    _add_runtime_paths(run_runtime)
-    _add_quasilinear_flags(run_runtime)
-    _add_progress_flags(run_runtime)
-    _add_plot_flags(run_runtime)
-    run_runtime.set_defaults(func=_cmd_run_runtime_linear)
-
-    scan_runtime = sub.add_parser(
-        "scan",
-        aliases=("scan-runtime-linear",),
-        help="Run a ky scan from unified runtime TOML config",
-    )
-    _add_config_flag(scan_runtime)
-    _add_ky_values_flag(scan_runtime)
-    scan_runtime.add_argument("--Nl", type=int, default=None)
-    scan_runtime.add_argument("--Nm", type=int, default=None)
-    _add_time_solver_flags(
-        scan_runtime, solver=True, sample_stride=True, fit_signal=True
-    )
-    _add_scan_worker_flags(scan_runtime)
-    scan_runtime.add_argument(
+    _add_scan_worker_flags(scan)
+    scan.add_argument(
         "--out", type=str, default=None, help="Optional scan output path/prefix"
     )
-    _add_quasilinear_flags(scan_runtime)
-    _add_progress_flags(scan_runtime)
-    _add_plot_flags(scan_runtime)
-    scan_runtime.set_defaults(func=_cmd_scan_runtime_linear)
-
-    run_runtime_nl = sub.add_parser(
-        "run-runtime-nonlinear",
-        help="Run one nonlinear point from unified runtime TOML config",
-    )
-    _add_config_flag(run_runtime_nl)
-    _add_resolution_flags(run_runtime_nl, ky_help="Single ky value")
-    _add_time_solver_flags(run_runtime_nl)
-    run_runtime_nl.add_argument("--sample-stride", type=int, default=None)
-    run_runtime_nl.add_argument("--diagnostics-stride", type=int, default=None)
-    _add_diagnostics_flags(run_runtime_nl)
-    _add_saturation_flags(run_runtime_nl)
-    _add_laguerre_mode_flag(
-        run_runtime_nl, help_text="grid or spectral (nonlinear Laguerre handling)"
-    )
-    _add_runtime_paths(
-        run_runtime_nl,
-        init_help="Optional restart/init-state file containing a matching distribution state",
-    )
-    _add_progress_flags(run_runtime_nl)
-    _add_plot_flags(run_runtime_nl)
-    run_runtime_nl.set_defaults(func=_cmd_run_runtime_nonlinear)
+    _add_quasilinear_flags(scan)
+    _add_progress_flags(scan)
+    _add_plot_flags(scan)
+    scan.set_defaults(func=scan_runtime_linear_command)
 
 
 # Path-valued CLI flags (--vmec-file, --geometry-file, --init-file) follow
@@ -682,9 +585,8 @@ def build_parser() -> argparse.ArgumentParser:
         epilog=(
             "Run without arguments for the self-contained linear demo. "
             "Run a VMEC/VMEX equilibrium with: %(prog)s wout_XXX.nc [deck.toml] "
-            "[--linear] (aliases: --vmec/--vmex FILE); add --estimate to print "
-            "the minimum-grid estimate and exit without running. "
-            "Plot a saved result with: %(prog)s plot OUTPUT_FILE [--out FIGURE.png] (legacy: %(prog)s --plot OUTPUT_FILE)."
+            "[--linear]. "
+            "Plot a saved result with: %(prog)s plot OUTPUT_FILE [--out FIGURE.png]."
         ),
     )
     parser.add_argument(
@@ -693,57 +595,80 @@ def build_parser() -> argparse.ArgumentParser:
         version=f"%(prog)s {__version__}",
     )
     sub = parser.add_subparsers(dest="cmd")
+    # Listed for --help; main() dispatches it before argparse.
+    sub.add_parser(
+        "plot", help="Plot a saved result: plot OUTPUT_FILE [--out FIGURE.png]"
+    )
     _add_generic_run_parser(sub)
-    _add_runtime_parsers(sub)
+    _add_scan_parser(sub)
     _add_geometry_parser(sub)
     _add_product_parsers(sub)
 
     return parser
 
 
+# Removed spellings and what replaces each; main() refuses them with one message.
+_REMOVED_SPELLINGS = {
+    "run-runtime-linear": "gkx run --config CASE.toml",
+    "run-runtime-nonlinear": "gkx run --config CASE.toml",
+    "scan-runtime-linear": "gkx scan --config CASE.toml",
+    "--plot": "gkx plot OUTPUT_FILE",
+    "--vmec": "gkx wout_XXX.nc [deck.toml]",
+    "--vmex": "gkx wout_XXX.nc [deck.toml]",
+    "--estimate": "gkx estimate wout_XXX.nc [--tier TIER] [--config deck.toml]",
+}
+# Removed flags that may follow a positional (the rest are only checked first).
+_REMOVED_FLAGS = {"--vmec", "--vmex", "--estimate"}
+
+
+def _refuse_removed_or_missing(argv: list[str], commands: Sequence[str]) -> int | None:
+    """Exit 2 naming the replacement of a removed spelling or a missing input file."""
+
+    names = [arg.split("=", 1)[0] for arg in argv]
+    for name in names[:1] + [n for n in names[1:] if n in _REMOVED_FLAGS]:
+        if name in _REMOVED_SPELLINGS:
+            print(
+                f"gkx: '{name}' was removed; use {_REMOVED_SPELLINGS[name]}",
+                file=sys.stderr,
+            )
+            return 2
+    first = argv[0]
+    if first not in commands and not first.startswith("-") and not Path(first).exists():
+        print(
+            f"gkx: '{first}' is neither a command ({', '.join(commands)}) nor an "
+            "existing file",
+            file=sys.stderr,
+        )
+        return 2
+    return None
+
+
 def main() -> int:
     argv = extract_set_overrides(sys.argv[1:])
     if not argv or argv == ["--plot"]:
         return run_default_linear_demo(show=bool(argv))
-    if argv[0] in {"plot", "--plot"}:
+    if argv[0] == "plot":
         from gkx.artifacts.plotting import plot_saved_output
 
         return plot_saved_output_command(argv, plot_saved_output=plot_saved_output)
 
+    parser = build_parser()
+    sub = next(a for a in parser._actions if isinstance(a, argparse._SubParsersAction))
+    commands = list(sub.choices)
+    refused = _refuse_removed_or_missing(argv, commands)
+    if refused is not None:
+        return refused
     if argv[0] == "run" and argv[1:2] and argv[1].endswith(".toml"):
         argv = ["run", "--config", *argv[1:]]  # gkx run case.toml
     shorthand_args = _direct_config_shorthand_args(argv)
     if shorthand_args is not None:
-        parser = build_parser()
         args = parser.parse_args(shorthand_args)
         return args.func(args)
 
-    parser = build_parser()
     args = parser.parse_args(argv)
     if args.cmd is None:
         return run_default_linear_demo()
     return args.func(args)
-
-
-def _warn_if_invoked_deprecated(args: argparse.Namespace) -> None:
-    # ``gkx run`` and ``gkx scan`` dispatch here too; only the old spellings warn.
-    if getattr(args, "cmd", None) in _DEPRECATED_COMMANDS:
-        _warn_deprecated_command(args.cmd)
-
-
-def _cmd_run_runtime_linear(args: argparse.Namespace) -> int:
-    _warn_if_invoked_deprecated(args)
-    return run_runtime_linear_command(args)
-
-
-def _cmd_scan_runtime_linear(args: argparse.Namespace) -> int:
-    _warn_if_invoked_deprecated(args)
-    return scan_runtime_linear_command(args)
-
-
-def _cmd_run_runtime_nonlinear(args: argparse.Namespace) -> int:
-    _warn_if_invoked_deprecated(args)
-    return run_runtime_nonlinear_command(args)
 
 
 if __name__ == "__main__":  # pragma: no cover

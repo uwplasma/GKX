@@ -1,5 +1,3 @@
-schema_version = 1
-
 # Cyclone ITG k_y scan dispatched to independent workers, tutorial resolution.
 # [parallel] strategy = "batch" runs one ordinary single-k_y solve per k_y value
 # in the independent worker pool and gathers results in input order. It does
