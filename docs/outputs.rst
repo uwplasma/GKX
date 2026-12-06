@@ -123,14 +123,6 @@ When the nonlinear output target ends in ``.out.nc`` (recommended) or another
 This is the format for nonlinear parity, restart, and external
 post-processing.
 
-Each file carries the root attribute ``schema_version = 1``. Readers accept
-files without the attribute (as written by GKX 1.8.2) as legacy schema 0 and
-refuse any other version with an upgrade/migration error. Schema 0 and 1 share
-the same groups, variables, dimensions, dtypes, complex ``ri`` convention and
-dealiased axes. The restart file's ``kx`` order is described under
-``*.restart.nc`` below: a restart file without ``schema_version`` is read as a
-GX file, so a GKX 1.x restart file must be regenerated.
-
 The equilibrium shorthand ``gkx wout_XXX.nc`` writes this bundle by default:
 a nonlinear run groups its artifacts under ``./<wout-stem>/`` with
 ``[output] path`` set to ``<wout-stem>/gkx.out.nc``, so the spectra, final
@@ -380,12 +372,13 @@ only, with ``kx`` in FFT order (zero, the positive rows, then the negative
 rows) and the real and imaginary parts on ``ri``; ``time`` is the final time.
 GKX also writes the wavenumbers of the two axes as ``kx`` and ``ky`` and
 refuses a file whose wavenumbers differ from the run's (another ``Lx`` or
-``Ly``). This is
-the layout of ``restart_write`` and ``restart_read`` in GX's ``moments.cu``
-(checked at GX commit ``3865a537``): a GX restart file starts a GKX run, and GX
-reads a GKX file written in float32 (GX reads ``G`` in the file's own type, so
-not an ``f8`` file). A GKX file with ``schema_version`` but no ``kx`` variable
-stores ``kx`` as negative then positive rows and is refused; regenerate it.
+``Ly``). This is the layout of ``restart_write`` and ``restart_read`` in GX's
+``moments.cu`` (checked at GX commit ``3865a537``): a GX restart file starts a
+GKX run, and GX reads a GKX file written in float32 (GX reads ``G`` in the
+file's own type, so not an ``f8`` file). A GKX 2.x restart file (root attribute
+``schema_version``, no ``kx`` variable) stores ``kx`` as negative then positive
+rows and is refused; a file with neither is read as a GX file, so a GKX 1.x
+restart file must be regenerated too.
 
 Restart workflow
 ----------------

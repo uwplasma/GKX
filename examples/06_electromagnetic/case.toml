@@ -1,5 +1,3 @@
-schema_version = 1
-
 # Electromagnetic Cyclone case: A_parallel at beta = 0.015 with kinetic ions and
 # adiabatic electrons at tutorial resolution. This is
 # the electromagnetic ITG branch; the kinetic ballooning mode needs kinetic

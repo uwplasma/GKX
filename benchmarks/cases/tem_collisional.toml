@@ -1,5 +1,3 @@
-schema_version = 1
-
 # Collisional trapped-electron mode: Cyclone Miller geometry (q = 1.4,
 # s_hat = 0.8, r/a = 0.5, R/a = 2.77778), kinetic electrons at m_i/m_e = 3670,
 # T_e = T_i, a/L_Te = 2.49, a/L_n = 2, no ion temperature gradient. Species

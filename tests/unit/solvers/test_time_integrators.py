@@ -1412,10 +1412,9 @@ def test_integrate_linear_from_config_applies_selected_collision_operator():
         G = G.at[0, 0, 1, 0, :].set(1.0e-3).at[0, 1, 1, 0, :].set(2.0e-3)
         return integrate_linear_from_config(G, grid, geom, params, time_cfg)[0]
 
-    landau, coulomb = evolve("landau"), evolve("coulomb")
+    landau = evolve("landau")
     sugama, improved = evolve("sugama"), evolve("improved_sugama")
 
-    assert jnp.allclose(landau, coulomb)  # alias
     for model in (sugama, improved):
         assert jnp.all(jnp.isfinite(model))
         assert not jnp.allclose(landau, model)

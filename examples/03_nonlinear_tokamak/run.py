@@ -83,7 +83,6 @@ summary = {
     },
 }
 (OUTPUT / "summary.json").write_text(json.dumps(summary, indent=2) + "\n")
-gkx.set_plot_style()
 fig, (ax_energy, ax_flux) = plt.subplots(1, 2, figsize=(10.0, 3.8))
 ax_energy.semilogy(d.t, free_energy)
 ax_energy.set(xlabel=r"$t\,v_{ti}/a$", ylabel=r"$W_g$", title="Tutorial run")

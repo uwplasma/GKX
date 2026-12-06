@@ -24,7 +24,6 @@ from gkx.artifacts.spectral_layout import (
     _dealiased_ky_values,
     _require_netcdf4,
     _restart_kx_indices,
-    _validate_netcdf_schema_version,
 )
 from gkx._version import __version__
 from gkx.core_ky_layout import (
@@ -972,11 +971,10 @@ def load_netcdf_restart_state(
         raise ImportError("netCDF4 is required to load NetCDF restart files") from exc
 
     with Dataset(Path(path), "r") as root:
-        _validate_netcdf_schema_version(root)
         if "G" not in root.variables:
             raise ValueError(f"restart file {path} does not contain variable 'G'")
-        # Only GKX 2.x restarts carry schema_version without kx: keep this check
-        # when the schema validator goes, or those files load shifted in kx.
+        # GKX 2.x restart files carry schema_version and no kx; their kx rows are
+        # [negative, positive]. No writer sets the attribute now: keep the check.
         if "kx" not in root.variables and "schema_version" in root.ncattrs():
             raise ValueError(
                 f"{path} predates the FFT-ordered kx restart layout; regenerate it"
@@ -1083,7 +1081,7 @@ def _condense_diagnostics_for_netcdf_output(
 ) -> SimulationDiagnostics:
     # Nonlinear NetCDF output artifacts do not persist the monitored complex mode trace.
     # Drop it when appending from an existing artifact so restart concatenation
-    # preserves the exact on-disk schema instead of mixing persisted and transient
+    # preserves the exact on-disk layout instead of mixing persisted and transient
     # diagnostics.
     return replace(
         diag,
@@ -1095,7 +1093,6 @@ def _condense_diagnostics_for_netcdf_output(
 def load_nonlinear_netcdf_diagnostics(path: str | Path) -> SimulationDiagnostics:
     Dataset = _require_netcdf4()
     with Dataset(Path(path), "r") as root:
-        _validate_netcdf_schema_version(root)
         grids = root.groups["Grids"]
         diag_group = root.groups["Diagnostics"]
         time_vals = np.asarray(grids.variables["time"][:], dtype=np.float64)
