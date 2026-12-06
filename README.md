@@ -35,8 +35,8 @@ those need one more package each ([Geometry](#geometry)).
 
 ```bash
 gkx                                           # linear Cyclone ITG: prints gamma and omega
-gkx examples/01_linear_tokamak/case.toml      # any TOML deck
-gkx examples/03_nonlinear_tokamak/case.toml   # a short nonlinear run, to t = 10
+git clone https://github.com/uwplasma/GKX && cd GKX    # the example decks
+gkx examples/03_nonlinear_tokamak/case.toml --out tools_out/cyclone.out.nc  # nonlinear, to t = 10
 ```
 
 ```python
@@ -48,8 +48,8 @@ print(result.gamma, result.omega)
 ```
 
 A nonlinear run stops when heat flux, field energy and free energy are
-stationary, or reports that it did not, and writes figures, a restartable NetCDF
-bundle and the resolved deck. [Inputs](docs/inputs.rst) lists every deck key;
+stationary, or reports that it did not; with `--out` it writes figures, a restartable
+NetCDF bundle and the resolved deck. [Inputs](docs/inputs.rst) lists every deck key;
 [guidance](docs/guidance.rst) the defaults and the settings for kinetic electrons
 and electromagnetic runs. `gkx doctor case.toml` reports the machine, the
 packages and the devices for a support request
@@ -64,7 +64,7 @@ of the GX paper, run twice: ion-temperature-gradient (ITG) turbulence with
 Boltzmann electrons, and its electron-scale image (ETG) with Boltzmann ions. Both
 grow the same linear mode [Jenko et al. 2000]. Zonal flows break the ITG mode
 into eddies; ETG keeps radial streamers and does not saturate in this box. The
-ITG heat flux with the paper's collisions is Q_i = 7.0 +- 0.1 gyro-Bohm units,
+ITG heat flux with the paper's collisions is Q_i = 6.98 +- 0.02 gyro-Bohm units,
 against 7.2 from GX and 7.2 +- 0.8 in the GX paper [Mandell et al. 2024]; with
 converged velocity and k_y resolution it is 8.2 +- 0.2 ([validation](docs/validation.rst)).
 
@@ -106,8 +106,8 @@ k_y rho_i = 0.26-1.05 ([example 16](examples/16_mirror_hybrid/run.py)).
 <img src="docs/_static/four_code_linear.png" width="860" alt="Growth rate, real frequency and growth-rate deviation from GKX for GKX, GX, GS2 and stella: Cyclone with adiabatic and kinetic electrons, a finite-beta scan, and W7-X">
 
 The adiabatic Cyclone growth rate at k_y rho_i = 0.3 is 0.1255 in GKX and GX,
-0.1254 in GS2 and 0.1252 in stella; kinetic-electron and finite-beta cases agree
-to within 6% ([validation](docs/validation.rst)).
+0.1254 in GS2 and 0.1252 in stella; at matched line length GS2 and stella are
+within 5% with kinetic electrons and GS2 within 7% at finite beta ([validation](docs/validation.rst)).
 
 ### Zonal flows
 

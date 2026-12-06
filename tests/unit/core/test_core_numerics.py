@@ -672,11 +672,12 @@ def test_progress_lines_are_timed_by_the_wall_clock_not_the_step(monkeypatch) ->
                 1.0,
                 t,
                 45.0,
-                ("|phi|_max", "|n|_max"),
+                ("|phi|_max", ""),  # no second metric: nothing printed for it
             )
     lines = out.getvalue().strip().splitlines()
     assert [line.split()[1] for line in lines] == ["step=1/9", "step=5/9", "step=9/9"]
     assert "gamma~--" in lines[0] and "gamma~0.1" in lines[1]
+    assert all(line.split()[-1].startswith("|phi|_max=") for line in lines)
 
     seen: list[str] = []
     rep = ProgressReporter(seen.append, interval=2.0, clock=lambda: now[0])

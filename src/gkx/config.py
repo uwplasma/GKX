@@ -58,6 +58,8 @@ NONLINEAR_METHODS = frozenset(
     "lawson-rk3 lawson-rk4 lawson-rk4-pi".split()
 )
 _METHODS = (tuple(sorted(LINEAR_METHODS | NONLINEAR_METHODS)), None)
+#: Linear solvers of [run]/[scan] solver, --solver and gkx.solve; "explicit" runs the time path.
+LINEAR_SOLVERS = ("auto", "krylov", "explicit_time", "time", "explicit")
 _LAGUERRE = _one_of("grid spectral fast spectral_fast spectral-fast")
 
 #: Every enumerated deck option -> (accepted values, separator). The loader
@@ -114,10 +116,7 @@ DECK_CHOICES: dict[tuple[str, str], tuple[tuple[str, ...], str | None]] = {
         "linear_electrostatic_slices",
         "_",
     ),
-    **{
-        (s, "solver"): _one_of("auto krylov explicit_time time explicit", "_")
-        for s in ("run", "scan")
-    },
+    **{(s, "solver"): (LINEAR_SOLVERS, "_") for s in ("run", "scan")},
     **{(s, "fit_signal"): _one_of("auto phi density") for s in ("run", "scan", "fit")},
     ("fit", "mode_method"): _one_of("z_index max project svd"),
     ("fit", "window_method"): _one_of("stationary loglinear fixed"),
@@ -246,6 +245,27 @@ class GridConfig:
         return asdict(self)
 
 
+def open_line_errors(cfg: Any, *, nonlinear: bool) -> list[str]:
+    """What ``boundary = "open"`` cannot run (numerics docs, open field-line ends)."""
+
+    if cfg.grid.boundary != "open":
+        return []
+    errors = []
+    if (
+        cfg.physics.electromagnetic
+        or str(cfg.time.method).startswith(("imex", "implicit"))
+        or cfg.parallel.strategy != "serial"
+    ):
+        errors.append("boundary = 'open' runs electrostatic, explicit and serial")
+    if nonlinear and (cfg.physics.adiabatic_electrons or cfg.physics.adiabatic_ions):
+        errors.append(
+            "nonlinear boundary = 'open' refuses a Boltzmann species: it carries no "
+            "sheath current, so nothing ties the lines to the walls or keeps the "
+            "zonal flow; run every species kinetically"
+        )
+    return errors
+
+
 @dataclass(frozen=True)
 class TimeConfig:
     """Time integration parameters.
@@ -280,8 +300,8 @@ class TimeConfig:
     cfl: float = 0.9
     cfl_fac: float | None = None
     nstep_restart: int | None = None
-    # None: the explicit steppers apply the collision operator once per step.
-    collision_split: bool | None = None
+    # True: explicit steppers apply collisions once per step (first order in time).
+    collision_split: bool = False
     # Explicit steppers: apply the split collision operator every N steps.
     collision_interval: int = 1
     collision_scheme: str = "implicit"
@@ -1177,12 +1197,7 @@ class RuntimeConfig:
                 f"model = '{self.geometry.model}' requires geometry.equilibrium_file"
             )
         errors.extend(field_line_errors(self))
-        if self.grid.boundary == "open" and (
-            self.physics.electromagnetic
-            or str(self.time.method).startswith(("imex", "implicit"))
-            or self.parallel.strategy != "serial"
-        ):
-            errors.append("boundary = 'open' runs electrostatic, explicit and serial")
+        errors.extend(open_line_errors(self, nonlinear=bool(self.physics.nonlinear)))
         if errors:
             raise ValueError("invalid case: " + "; ".join(errors))
         warn_short_field_line(self)

@@ -65,8 +65,8 @@ def test_probe_1_baseline_point_is_certified_without_a_warning(reference) -> Non
     assert summary["resolution_below_minimum"] is False
     assert not caught
     assert result.gamma == pytest.approx(
-        0.09504, rel=1e-3
-    )  # float64, measured 0.0950404
+        0.09552, rel=1e-3
+    )  # float64, measured 0.0955172 (end layer on g; 0.0950404 damping h)
 
 
 @pytest.mark.parametrize(

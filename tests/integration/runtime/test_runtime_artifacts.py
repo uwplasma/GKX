@@ -122,6 +122,7 @@ from gkx.artifacts.io import (
 )
 from gkx.artifacts.nonlinear_netcdf import (
     _write_nonlinear_netcdf_outputs,
+    _write_restart_netcdf,
 )
 from gkx.workflows.runtime.artifacts import (
     write_runtime_linear_scan_artifacts,
@@ -135,6 +136,7 @@ from gkx.workflows.runtime.diagnostic_arrays import (
 )
 from gkx.workflows.runtime.artifacts import resolve_nonlinear_artifact_policy
 from netCDF4 import Dataset
+from gkx.core_ky_layout import HALF
 from pathlib import Path
 from types import SimpleNamespace
 import gkx.artifacts.nonlinear_netcdf as nonlinear_netcdf
@@ -985,6 +987,9 @@ def test_write_runtime_nonlinear_artifacts_writes_nonlinear_netcdf_bundle(
         assert root.dimensions["Nky"].size == 3
         assert root.variables["G"].shape[-1] == 2
         assert "time" in root.variables
+        # GX's kx order (FFT): zero, the positive rows, then the negative ones.
+        assert np.all(np.diff(np.sign(root.variables["kx"][:])) == [1, 0, -2, 0])
+        assert np.all(np.diff(root.variables["ky"][:]) > 0)
 
     with Dataset(paths["big"], "r") as root:
         assert root.variables["code_info"].getncattr("value") == "gkx"
@@ -2553,19 +2558,87 @@ def test_load_netcdf_restart_state_accepts_full_ky_reduced_kx_layout(
     state = load_netcdf_restart_state(path, nspecies=1, Nl=2, Nm=2, ny=4, nx=4, nz=3)
 
     assert state.shape == (1, 2, 2, 4, 4, 3)
-    # GX's reduced kx axis is stored in active spectral order [negative, zero,
-    # positive]. For nx=4 that maps active Nkx indices [0, 1, 2] to full kx
-    # indices [3, 0, 1], matching the restart writer.
-    assert state[0, 0, 0, 1, 3, 0] == np.complex64(1.5 + 0.0j)
-    assert state[0, 0, 0, 3, 1, 1] == np.complex64(0.0 - 0.25j)
-    assert state[0, 0, 0, 1, 0, 0] == np.complex64(0.0 + 0.0j)
+    # The reduced kx axis is in FFT order: for nx=4 the file's Nkx rows
+    # [0, 1, 2] are the full kx rows [0, 1, 3] (kx = 0, +1, -1).
+    assert state[0, 0, 0, 1, 0, 0] == np.complex64(1.5 + 0.0j)
+    assert state[0, 0, 0, 3, 3, 1] == np.complex64(0.0 - 0.25j)
+    assert state[0, 0, 0, 3, 1, 1] == np.complex64(0.0 + 0.0j)
     # GX writes f4 and loads as complex64; a float64 GKX run writes f8, which
     # loads as complex128 so the run resumes in its own precision.
     assert state.dtype == np.complex64
     _write_restart_G(path, data.astype(np.float64) + 1e-12)
     wide = load_netcdf_restart_state(path, nspecies=1, Nl=2, Nm=2, ny=4, nx=4, nz=3)
     assert wide.dtype == np.complex128
-    assert wide[0, 0, 0, 1, 3, 0] == 1.5 + 1e-12 + 1e-12j
+    assert wide[0, 0, 0, 1, 0, 0] == 1.5 + 1e-12 + 1e-12j
+
+
+@pytest.mark.parametrize("nx", [7, 8, 1])
+def test_gx_restart_file_loads_every_mode_at_its_wavenumber(
+    tmp_path: Path, nx: int
+) -> None:
+    """A file packed by GX's ``restart_write`` loop (moments.cu, GX 3865a537).
+
+    Every mode carries its own wavenumber indices: Re = p + 10 m + 100 l and
+    Im = j for kx = p kx_min, ky = j ky_min.  GX packs kx row i to ``it = i``
+    for i <= (Nx-1)/3 and to ``it = i - 2Nx/3 + (Nx-1)/3`` for i > 2Nx/3.
+    """
+
+    ny, third = 7, (nx - 1) // 3
+    nakx, naky = 1 + 2 * third, 1 + (ny - 1) // 3
+    data = np.zeros((1, 3, 2, 2, nakx, naky, 2), dtype=np.float32)
+    m, ell = np.arange(3), np.arange(2)
+    for i in [*range(third + 1), *range(2 * nx // 3 + 1, nx)]:
+        it = i if i <= third else i - 2 * nx // 3 + third
+        p = i if i <= third else i - nx
+        data[0, :, :, :, it, :, 0] = (p + 10 * m[:, None] + 100 * ell)[..., None, None]
+        data[0, :, :, :, it, :, 1] = np.arange(naky)
+    path = tmp_path / "gx.restart.nc"
+    _write_restart_G(path, data)
+
+    state = load_netcdf_restart_state(
+        path, nspecies=1, Nl=2, Nm=3, ny=ny, nx=nx, nz=2, ky_layout=HALF
+    )
+
+    p, j = np.fft.fftfreq(nx, 1.0 / nx), np.arange(1 + ny // 2)[:, None]
+    tag = p + 1j * j + 10 * m[:, None, None] + 100 * ell[:, None, None, None]
+    kept = (np.abs(p) <= third) & (j < naky)
+    expected = np.where(kept, tag, 0.0)[None, ..., None].repeat(2, axis=-1)
+    np.testing.assert_array_equal(state, expected.astype(np.complex64))
+
+    with Dataset(path, "a") as root:
+        root.setncattr("schema_version", 1)
+    with pytest.raises(ValueError, match="predates the FFT-ordered kx restart layout"):
+        load_netcdf_restart_state(path, nspecies=1, Nl=2, Nm=3, ny=ny, nx=nx, nz=2)
+
+
+@pytest.mark.parametrize("dtype", [np.complex64, np.complex128])
+def test_restart_file_round_trip_is_bitwise(tmp_path: Path, dtype) -> None:
+    nx, ny = 8, 6
+    rng = np.random.default_rng(3)
+    kept = np.abs(np.fft.fftfreq(nx, 1.0 / nx)) <= (nx - 1) // 3
+    state = np.zeros((2, 2, 3, 1 + ny // 2, nx, 4), dtype=dtype)
+    shape = state[:, :, :, :2, kept].shape
+    state[:, :, :, :2, kept] = rng.normal(size=shape) + 1j * rng.normal(size=shape)
+
+    kx, ky = 0.5 * np.fft.fftfreq(nx, 1.0 / nx), 0.1 * np.arange(1 + ny // 2)
+    path = _write_restart_netcdf(
+        Dataset,
+        tmp_path / "run.restart.nc",
+        state,
+        np.array([0.0, 2.5]),
+        kx=kx[[0, 1, 2, 6, 7]],
+        ky=ky[:2],
+        ny_full=ny,
+    )
+    sizes = dict(nspecies=2, Nl=2, Nm=3, ny=ny, nx=nx, nz=4, ky_layout=HALF)
+    back = load_netcdf_restart_state(path, kx=kx, ky=ky, **sizes)
+
+    assert back.dtype == dtype
+    np.testing.assert_array_equal(back, state)
+    # Another Lx (or Ly) gives other wavenumbers on the same mode numbers.
+    for other in (dict(kx=2 * kx, ky=ky), dict(kx=kx, ky=2 * ky)):
+        with pytest.raises(ValueError, match="other k[xy] wavenumbers than the run"):
+            load_netcdf_restart_state(path, **other, **sizes)
 
 
 def test_raw_restart_writer_and_positive_ky_expansion(tmp_path: Path) -> None:

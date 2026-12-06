@@ -263,7 +263,7 @@ def test_cli_without_args_runs_default_demo(
     assert run_kwargs["solver"] == "time"
     assert run_kwargs["sample_stride"] == 50
     assert run_kwargs["show_progress"] is True
-    assert (tmp_path / "gkx_default_linear.png").exists()
+    assert (tmp_path / "gkx_default_linear.plot.png").exists()
     assert (tmp_path / "gkx_default_linear.toml").exists()
     assert (tmp_path / "gkx_default_linear.summary.json").exists()
 
@@ -454,11 +454,18 @@ def test_cmd_run_handles_load_error_and_dispatches(monkeypatch, capsys) -> None:
     args = argparse.Namespace(config="bad.toml")
 
     def _boom(_path):
-        raise RuntimeError("forced")
+        raise ValueError("forced")
 
     patch_runtime(monkeypatch, "load_runtime_from_toml", _boom)
-    assert _cmd_run(args) == 1
-    assert "Error loading bad.toml" in capsys.readouterr().out
+    assert _cmd_run(args) == 2
+    assert "gkx: error: cannot load bad.toml: forced" in capsys.readouterr().err
+
+    def _bug(_path):
+        raise RuntimeError("an internal bug keeps its traceback")
+
+    patch_runtime(monkeypatch, "load_runtime_from_toml", _bug)
+    with pytest.raises(RuntimeError):
+        _cmd_run(args)
 
     nonlinear_cfg = type(
         "Cfg", (), {"physics": type("Phys", (), {"nonlinear": True})()}
@@ -970,7 +977,7 @@ def test_cli_nonlinear_run_does_not_shade_a_rejected_window(
     assert run_runtime_nonlinear_command(_nonlinear_namespace(out=str(bundle))) == 0
 
     assert captured["window"] is None
-    assert captured["warning_window"] is None
+    assert "warning_window" not in captured  # no resolution advice on a transient
     assert "not saturated; diagnostic only" in str(captured["title"])
 
 
@@ -1228,6 +1235,30 @@ def test_cli_validate_reports_a_missing_file_rather_than_raising(
     assert "not runnable" in capsys.readouterr().err
 
 
+def test_a_deck_that_cannot_be_read_ends_in_one_line(tmp_path, capsys, monkeypatch):
+    """``gkx case.toml`` on a binary file: an input mistake, not a traceback."""
+
+    deck = tmp_path / "case.toml"
+    deck.write_bytes(b"CDF\x01\xff\xfe")
+    monkeypatch.setattr(sys, "argv", ["gkx", str(deck)])
+    assert main() == 2
+    assert capsys.readouterr().err.startswith("gkx: error:")
+
+
+def test_a_misspelt_solver_is_refused_with_the_valid_names(capsys, monkeypatch):
+    """--solver, [run] solver and gkx.solve share one list: a typo runs no solver."""
+
+    monkeypatch.setattr(
+        sys, "argv", ["gkx", "run", "--config", "case.toml", "--solver", "krylof"]
+    )
+    with pytest.raises(SystemExit) as exit_info:
+        main()
+    assert exit_info.value.code == 2 and "explicit_time" in capsys.readouterr().err
+    assert _normalize_linear_solver_name(" Explicit ") == "explicit"
+    with pytest.raises(ValueError, match="krylof"):
+        _normalize_linear_solver_name("krylof")
+
+
 @pytest.mark.parametrize(
     "line",
     ['model = "vmec"\nvmec_file = "absent.nc"', 'equilibrium_file = "absent.nc"'],
@@ -1246,8 +1277,8 @@ def test_cli_validate_rejects_a_missing_equilibrium_file(
 def test_run_takes_the_deck_as_a_positional(tmp_path, capsys, monkeypatch) -> None:
     deck = str(tmp_path / "absent.toml")
     monkeypatch.setattr(sys, "argv", ["gkx", "run", deck])
-    assert main() == 1
-    assert f"Error loading {deck}" in capsys.readouterr().out
+    assert main() == 2
+    assert f"cannot load {deck}" in capsys.readouterr().err
 
 
 def test_python_dash_m_gkx_runs_the_cli(tmp_path, capsys, monkeypatch) -> None:
