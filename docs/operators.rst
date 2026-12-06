@@ -142,8 +142,21 @@ For a chain of :math:`N` points separated by :math:`\Delta z`,
 
 Opposite Nyquist signs give the same sampled wave :math:`(-1)^j` but opposite
 first derivatives. Match this convention before comparing another code's RHS;
-filtering a mode is not a substitute for spatial convergence. Linked chains
-must use the total chain length and preserve their gather/scatter ordering.
+filtering a mode is not a substitute for spatial convergence. GX's linked chains
+take :math:`k_{N/2}=+\pi/\Delta z`; on a turbulent ETG state that sign makes up
+the difference between the two codes' linear right-hand sides on ``ky > 0`` rows
+(12% of the increment, 1.9% left once the signs match).
+
+The ``ky = 0`` row is real in :math:`(x, z)`, so the derivative of its sampled
+Nyquist wave is zero and streaming does not reach that wave. Without a sink for it
+(GKX before #650, which adds one to the :math:`|k_z|` hypercollisions; see
+Hypercollisions) turbulence on the ETG benchmark of [Nevins06]_ piles free energy
+into it until half of the zonal free energy sits there and the heat flux falls by an
+order of magnitude (:doc:`validation`). Removing the wave from the right-hand side
+or the state was rejected: the first no longer conserves the free energy, the second
+is not the identity the half-spectrum scans assume.
+
+Linked chains must use the total chain length and preserve their gather/scatter ordering.
 ``test_fft_highest_modes_and_ad_contract`` checks analytic derivatives, JVPs
 and real-parameter pullbacks on odd/even periodic and reordered linked chains.
 The linked-map tests independently check signed frequencies and exact topology.
