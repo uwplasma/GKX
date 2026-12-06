@@ -4072,6 +4072,32 @@ def test_explicit_step_respects_a_large_end_damping_rate(method):
     assert float(np.max(np.asarray(d.dt_t))) * radius <= cap
 
 
+def test_fixed_step_cfl_report_falls_back_when_the_estimate_does_not_fit(monkeypatch):
+    """The estimate refused (a mesh device too small for its Krylov basis): the
+    report says so, warns, and still gives the analytic margin, which omits the
+    field-solve gain on the absorber."""
+    from gkx.operators.nonlinear import policies
+    from gkx.workflows.nonlinear import _prepare_context, _report_nonlinear_cfl_margin
+
+    cfg, *_ = _tiny_kinetic_electron_box()
+    time = replace(cfg.time, method="rk4", fixed_dt=True, damp_ends_rate=600.0)
+    cfg = cfg.replace(time=replace(time, dt=1.0e-6, run_to="t_max"))
+    ctx, _ = _prepare_context(
+        cfg, ky_target=cfg.run.ky, kx_target=None, Nl=KE_NL, Nm=KE_NM,
+        dt=None, steps=1, status=lambda _line: None,
+    )  # fmt: skip
+
+    def refused(*_args, **_kwargs):
+        raise MemoryError("the estimate needs 85 GB per device")
+
+    monkeypatch.setattr(policies, "measured_streaming_frequency", refused)
+    lines: list[str] = []
+    with pytest.warns(RuntimeWarning, match="could not be computed"):
+        total = _report_nonlinear_cfl_margin(cfg, ctx, Nl=KE_NL, Nm=KE_NM, status=lines.append)  # fmt: skip
+    assert total is not None and total < 600.0  # analytic: no absorber gain
+    assert "estimate not run (MemoryError" in lines[-1]
+
+
 def test_fixed_step_cfl_bound_counts_the_end_absorber():
     """rk4 at the reported fixed-step bound stays finite on a kinetic-electron box.
 

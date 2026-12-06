@@ -483,6 +483,8 @@ def _build_explicit_runtime_policies(
 ) -> _ExplicitRuntimePolicies:
     """Build timestep and collision-splitting policies for explicit scans."""
 
+    from gkx.parallel.integrators import mesh_streaming_operator
+
     def cfl_components(fields: FieldState, *args: Any, **kwargs: Any):
         fields = FieldState(
             fields.phi,
@@ -510,6 +512,7 @@ def _build_explicit_runtime_policies(
         linear_frequency_bound_fn=_linear_frequency_bound,
         laguerre_velocity_max_fn=_laguerre_velocity_max,
         cfl_frequency_components_fn=cfl_components,
+        mesh_operator=mesh_streaming_operator(prepared.G0),
     )
 
     collision_policy = build_nonlinear_collision_split_policy(
@@ -1425,29 +1428,27 @@ def prepare_explicit_nonlinear_diagnostics_impl(
         )
 
     chain = _chain_operand(components.step)
-    output_shardings = None
-    if named_sharding is not None:
-        from gkx.parallel.integrators import stage_from_host
+    mesh = getattr(named_sharding, "mesh", None)
+    whole = mesh and jax.sharding.NamedSharding(mesh, jax.sharding.PartitionSpec())
 
-        replicated = jax.sharding.NamedSharding(
-            named_sharding.mesh, jax.sharding.PartitionSpec()
-        )
-        output_shardings = (None, replicated, replicated, replicated)
+    def replicated_traces(fn):  # traces, fields and next step are read on every process
+        def run(*args):
+            final, *rest = fn(*args)
+            return final, *jax.lax.with_sharding_constraint(tuple(rest), whole)
 
-    # Digest-keyed executables survive re-preparation on the same deck.
-    exe = (
-        cached_jit
-        if output_shardings is None
-        else partial(jax.jit, out_shardings=output_shardings)
-    )
-    # The named RHS is an argument: a multi-process mesh holds its operands
-    # across tasks, and jit may not close over such arrays.
-    run_exec = exe(run_raw)
+        return fn if whole is None else run
+
+    # Digest-keyed executables survive re-preparation on the same deck. The named
+    # RHS is an argument: a multi-process mesh holds its operands across tasks,
+    # and jit may not close over such arrays.
+    run_exec = cached_jit(replicated_traces(run_raw))
 
     def run_keyed(
         initial_state, time_horizon=None, chain=None, initial_dt=None, step_limit=None
     ):
         if named_sharding is not None:  # every chunk enters with one placement
+            from gkx.parallel.integrators import stage_from_host
+
             initial_state = stage_from_host(initial_state, named_sharding)
         return run_exec(
             initial_state, time_horizon, chain, initial_dt, named_rhs, step_limit
@@ -1459,7 +1460,7 @@ def prepare_explicit_nonlinear_diagnostics_impl(
         cache=components.prepared.cache,
         params=params,
         _run_raw=partial(run_keyed, chain=chain),
-        _run_dynamic_raw=exe(run_dynamic_raw),
+        _run_dynamic_raw=cached_jit(replicated_traces(run_dynamic_raw)),
         _finalize=finalize_nonlinear_scan_diagnostics,
         stride=stride,
         sampled_scan=sampled_scan,
