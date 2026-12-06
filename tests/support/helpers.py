@@ -16,6 +16,17 @@ import numpy as np
 import pytest
 
 
+def by_precision(float64: Any, float32: Any) -> Any:
+    """The bound a check holds at the precision JAX runs at (``JAX_ENABLE_X64``).
+
+    CI runs float64; float32 is GKX's default and runs on CPU and GPU alike.
+    """
+
+    import jax
+
+    return float64 if jax.config.jax_enable_x64 else float32
+
+
 SOLVE_LAYER_MODULES = (
     "gkx.runtime",
     "gkx.cli",

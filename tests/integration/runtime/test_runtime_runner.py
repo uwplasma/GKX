@@ -101,7 +101,7 @@ from gkx.workflows.runtime.orchestration_scan import (
 from gkx.workflows.runtime.results import RuntimeParameterScanResult
 from gkx.workflows.runtime.toml import load_runtime_from_toml
 from pathlib import Path
-from support.helpers import requires_paired_solvax, uniform_moments
+from support.helpers import by_precision, requires_paired_solvax, uniform_moments
 from support.paths import REPO_ROOT
 from types import SimpleNamespace
 import gkx.workflows.runtime.startup as startup
@@ -3936,7 +3936,9 @@ def test_runtime_imex_chunks_share_one_scan_and_end_past_t_max() -> None:
     assert np.isfinite(short.state).all()
     # The factor's build residual and the rejected count reach the chunked summary.
     assert short.summary()["status"] == "ok"
-    assert short.summary()["chain_factor_residual"] < 1.0e-6
+    # complex64 leaves cond * eps of a factor that is ill-conditioned here: 8e-4
+    # (macOS CPU) and 3e-4 (A100) measured; float64 stays at its own gate.
+    assert short.summary()["chain_factor_residual"] < by_precision(1.0e-6, 5.0e-3)
     assert short.summary()["rejected_steps"] == 0
 
 

@@ -121,6 +121,29 @@ jobs:
           # shellcheck disable=SC2086
           pytest -q -n 4 --disable-warnings -m "not slow" $FLOOR_TESTS
 
+      - name: Default-f32 smoke (precision-aware bounds)
+        # float32 is the default precision and every other lane runs float64.
+        # These are the identities and solves whose bounds were written for
+        # float64 until a float32 census on CPU and GPU found them failing.
+        env:
+          MPLBACKEND: Agg
+          JAX_ENABLE_X64: "false"
+          GKX_X64: "0"
+        run: |
+          pytest -q -n 4 --disable-warnings -m "not slow" \
+            tests/unit/core/test_core_numerics.py tests/unit/operators/test_terms_fields.py \
+            tests/unit/operators/test_open_boundary.py tests/unit/linear/test_linear.py \
+            tests/unit/nonlinear/test_nonlinear.py tests/unit/geometry/test_geometry.py \
+            tests/integration/runtime/test_runtime_config.py \
+            tests/validation/physics_gates/test_collision_physics.py \
+            tests/unit/solvers/test_linear_krylov_core.py \
+            -k "widening_agree or quadrature_j1_over_alpha or three_field_dense_system \
+            or pulse_leaves or streaming_zero_for_constant_z or chain_collisions_are_a_conserving \
+            or compact_modes_restarts_across_the_two_paths or complex_observable_is_checked \
+            or zonal_solve_is_continuous_in_beta or chunk_policy_preserves_state \
+            or landau_block_apply_equals_dense or hermite_line_inverts_kz \
+            or banded_shift_invert_finds"
+
       - name: Default-f32 compressed nonlinear gradient (isolated backend failures)
         if: github.event_name != 'pull_request'
         env:

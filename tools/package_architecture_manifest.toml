@@ -383,7 +383,8 @@ recursive = true
 # 72773 -> 72977: mesh state, Krylov basis and gathers held per process; agreed basis-memory check; CFL report fallback.
 # 72789 -> 72782: field solve rematerialised by jax.checkpoint; removed device_batch/pmap/pjit.
 # 72789 -> 72792: Boltzmann-ion switch of the ETG deck and its contract test, measured after merging main.
-baseline = 72994
+# 72994 -> 73002: full-precision contractions where TF32 broke float32 (open-boundary einsums, adaptive primal/adjoint solves); chain-factor dtype canonicalized; optional backends imported under geometry_precision in the shared importers (merge of main #631).
+baseline = 73002
 target = 45000
 
 [[line_budget_policy.counts]]
@@ -500,7 +501,8 @@ recursive = true
 # 66775 -> 66954: the mesh never holds a whole state on one device; two processes place and gather their shards.
 # 66816 -> 66907: dt-invariant fit window, halfway k_y tie, jvp = grad through integrate_linear, removed strategy values, OpenBLAS threads per xdist worker.
 # 66816 -> 66817: Boltzmann-ion switch of the ETG deck and its contract test, measured after merging main.
-baseline = 67087
+# 67087 -> 67226: float32 bounds from one helper, by_precision, at every float64-only assertion the float32 census failed; float32 xfail markers; the x64-unchanged fixture; a jaxpr check of the full-precision open-boundary contractions (merge of main #631).
+baseline = 67226
 target = 35000
 
 [[line_budget_policy.counts]]

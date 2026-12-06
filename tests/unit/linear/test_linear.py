@@ -50,6 +50,7 @@ from gkx.terms.linear_terms import (
     conservative_full_f_dougherty_cross_moments,
     multispecies_collision_invariant_rates,
 )
+from support.helpers import by_precision
 from support.reference_physics import drift_kinetic_sugama_six_moment_contribution
 from scripts.checks._gates.validation_gates import (
     drift_kinetic_dougherty_contribution,
@@ -1271,7 +1272,7 @@ def test_streaming_zero_for_constant_z(cyclone_world, only_terms):
     G = G.at[:, 1:, ...].set(jnp.sqrt(geom.bmag(grid.z)))
     terms = only_terms(streaming=1.0)
     dG, _phi = linear_rhs(G, grid, geom, params, terms=terms)
-    assert jnp.allclose(dG, 0.0)
+    assert jnp.allclose(dG, 0.0, atol=by_precision(1e-8, 1e-6))  # float32: ~10 ulp
 
 
 def test_linear_rhs_shapes(cyclone_world):
