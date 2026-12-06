@@ -31,7 +31,7 @@ import numpy as np
 
 import gkx
 
-print(f"GKX {gkx.__version__} on {jax.devices()}, route auto ([parallel])", flush=True)
+print(f"GKX {gkx.__version__} on {jax.devices()}", flush=True)
 
 CASE = Path(__file__).with_name("case.toml")
 OUTPUT = Path("outputs/03_nonlinear_tokamak")

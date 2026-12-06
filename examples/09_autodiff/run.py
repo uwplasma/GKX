@@ -34,7 +34,7 @@ from gkx.operators.linear.cache_builder import build_linear_cache
 from gkx.operators.linear.params import LinearParams, Species, build_linear_params
 from gkx.solvers.linear.integrators import integrate_linear
 
-print(f"GKX {gkx.__version__} on {jax.devices()}, route auto ([parallel])", flush=True)
+print(f"GKX {gkx.__version__} on {jax.devices()}", flush=True)
 
 OUTPUT = Path("outputs/09_autodiff")
 STEPS = 120  # forward-integration steps per observable evaluation

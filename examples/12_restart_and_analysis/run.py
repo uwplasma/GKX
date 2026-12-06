@@ -33,7 +33,7 @@ import gkx
 from gkx.artifacts.io import write_netcdf_restart_state
 from gkx.diagnostics.saturation import assess_saturation
 
-print(f"GKX {gkx.__version__} on {jax.devices()}, route auto ([parallel])", flush=True)
+print(f"GKX {gkx.__version__} on {jax.devices()}", flush=True)
 
 CASE = Path(__file__).parents[1] / "03_nonlinear_tokamak" / "case.toml"
 OUTPUT = Path("outputs/12_restart_and_analysis")

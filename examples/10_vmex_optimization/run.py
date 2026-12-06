@@ -31,7 +31,7 @@ from vmex.core.turbulence import turbulent_growth_rate
 
 import gkx
 
-print(f"GKX {gkx.__version__} on {jax.devices()}, route auto ([parallel])", flush=True)
+print(f"GKX {gkx.__version__} on {jax.devices()}", flush=True)
 
 
 SEED = Path(__file__).parents[1] / "vmec" / "input.LandremanPaul2021_QA_lowres"

@@ -35,7 +35,7 @@ from scipy.signal import resample
 import gkx
 from gkx.geometry import MirrorGeometry
 
-print(f"GKX {gkx.__version__} on {jax.devices()}, route auto ([parallel])", flush=True)
+print(f"GKX {gkx.__version__} on {jax.devices()}", flush=True)
 
 CASE = Path(__file__).with_name("case.toml")
 OUTPUT = Path("outputs/15_mirror")

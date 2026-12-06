@@ -33,7 +33,7 @@ from gkx.diagnostics.modes import zonal_response
 from gkx.geometry import ensure_flux_tube_geometry_data
 from gkx.runtime import build_runtime_geometry
 
-print(f"GKX {gkx.__version__} on {jax.devices()}, route auto ([parallel])", flush=True)
+print(f"GKX {gkx.__version__} on {jax.devices()}", flush=True)
 
 CASE = Path(__file__).with_name("case.toml")
 OUTPUT = Path("outputs/14_zonal_flows")

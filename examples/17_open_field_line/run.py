@@ -38,7 +38,7 @@ from scipy.special import erf
 
 import gkx
 
-print(f"GKX {gkx.__version__} on {jax.devices()}, route auto ([parallel])", flush=True)
+print(f"GKX {gkx.__version__} on {jax.devices()}", flush=True)
 
 CASE = Path(__file__).with_name("case.toml")
 SHEATH = Path(__file__).with_name("sheath.toml")

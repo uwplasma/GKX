@@ -36,7 +36,7 @@ from scipy.special import roots_laguerre
 import gkx
 from gkx.operators.linear.open_boundary import floating_lambda
 
-print(f"GKX {gkx.__version__} on {jax.devices()}, route auto ([parallel])", flush=True)
+print(f"GKX {gkx.__version__} on {jax.devices()}", flush=True)
 
 HERE = Path(__file__).parent
 OUTPUT = Path("outputs/18_open_mirror")
