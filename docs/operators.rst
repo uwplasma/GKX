@@ -142,8 +142,21 @@ For a chain of :math:`N` points separated by :math:`\Delta z`,
 
 Opposite Nyquist signs give the same sampled wave :math:`(-1)^j` but opposite
 first derivatives. Match this convention before comparing another code's RHS;
-filtering a mode is not a substitute for spatial convergence. Linked chains
-must use the total chain length and preserve their gather/scatter ordering.
+filtering a mode is not a substitute for spatial convergence. GX's linked chains
+take :math:`k_{N/2}=+\pi/\Delta z`; on a turbulent ETG state that sign makes up
+the difference between the two codes' linear right-hand sides on ``ky > 0`` rows
+(12% of the increment, 1.9% left once the signs match).
+
+The ``ky = 0`` row is real in :math:`(x, z)`, so the derivative of its sampled
+Nyquist wave is zero and streaming does not reach that wave. Without a sink for it
+(GKX before #650, which adds one to the :math:`|k_z|` hypercollisions; see
+Hypercollisions) turbulence on the ETG benchmark of [Nevins06]_ piles free energy
+into it until half of the zonal free energy sits there and the heat flux falls by an
+order of magnitude (:doc:`validation`). Removing the wave from the right-hand side
+or the state was rejected: the first no longer conserves the free energy, the second
+is not the identity the half-spectrum scans assume.
+
+Linked chains must use the total chain length and preserve their gather/scatter ordering.
 ``test_fft_highest_modes_and_ad_contract`` checks analytic derivatives, JVPs
 and real-parameter pullbacks on odd/even periodic and reordered linked chains.
 The linked-map tests independently check signed frequencies and exact topology.
@@ -855,6 +868,36 @@ Hermite/Laguerre branch, and a :math:`|k_z|`-scaled Hermite branch:
    \mathcal{R}_{hyper}^{|k_z|}
    \propto
    -w_{hyper}\,\nu_{k_z}\,|k_z|\,m^{p_m}\,G.
+
+The real ``k_y = 0`` row carries one more piece of the :math:`|k_z|` branch. Its
+sampled z-Nyquist wave :math:`(-1)^j` has zero parallel derivative (the row is real,
+so the derivative of that wave is zero), streaming never carries it to the moments
+:math:`m > 2` the branch damps, and nothing else removes it at :math:`m \le 2`
+without collisions. There the branch acts on every moment at the top moment's rate,
+:math:`-w_{hyper}\nu_{k_z}|k_N|\,P_N G` with :math:`P_N` the projection on that
+wave, so it adds no rate the explicit step does not already resolve (acting on
+:math:`h` would multiply the rate by the field response, as for the end layer). It
+removes :math:`w_{hyper}\nu_{k_z}|k_N|\,\mathrm{Re}\langle P_N h, P_N G\rangle` of
+free energy, positive whenever the wave dominates the row
+(``test_real_row_z_nyquist_wave_decays_at_the_top_hypercollision_rate``).
+Without it turbulence piles free energy into the wave until the zonal flow it carries
+quenches the flux: half the zonal free energy on the ETG deck of Nevins et al.
+(2006, Phys. Plasmas 13, 122306) by ``t ~ 1000 L_T/v_te``, and a third of it on
+collisionless Cyclone by ``t ~ 3000 a/v_ti``, where the ion heat flux falls from 6.9
+to 1.9.
+GX streams the wave with :math:`k_{N/2} = +\pi/\Delta z` on every row; GS2 and
+stella difference along the field line with a little upwinding (``bakdif``,
+``zed_upwind``), which damps the grid-scale wave.
+
+The sink acts on ``k_y = 0`` only; the ``Ny/2`` row is a reported ``k_y > 0`` row and
+keeps the :math:`m^{p}` law. It is part of the :math:`|k_z|` branch: with that branch
+off, ``nu_hyper_m = 0``, only the constant branch on, or a species on the
+reflectionless closure (whose last-moment sink replaces the band and this sink with
+it), a collisionless species' wave is undamped, and nonlinear runs warn at setup. An
+odd ``Nz`` has no such wave. At 4 points per turn the wave also carries resolved
+geodesic content: with the :math:`|k_z|` branch on, the Rosenbluth-Hinton residual of
+example 14 drops by 24% at ``Nz = 4`` per turn, 1% at 8, and not at all at 16. Zonal
+decks with hypercollisions on therefore need ``Nz >= 16`` per turn.
 
 Controls, and the branch each one reaches:
 

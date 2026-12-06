@@ -198,7 +198,10 @@ Keys in ``[time]`` besides ``t_max``, ``dt`` and ``method``:
   runs.
 - ``sample_stride`` and ``diagnostics_stride``: step-based sampling controls.
   Nonlinear explicit diagnostics use the larger stride for fresh retained
-  rows. ``diagnostics = false`` (or ``--no-diagnostics``) disables diagnostics.
+  rows. A linear run given a new ``dt`` (``gkx.solve(..., dt=...)``, ``--dt``)
+  without ``steps`` or ``sample_stride`` keeps the deck's sample interval
+  ``dt * sample_stride`` in time, so the automatic fit window does not move
+  with the step. ``diagnostics = false`` (or ``--no-diagnostics``) disables diagnostics.
 - ``chunk_steps``: optional positive integer controlling the nonlinear runtime
   chunk length. When omitted, explicit chunks use 128 steps and adaptive
   chain-IMEX chunks use 32. A chunk boundary is a monitoring and host-handoff
@@ -239,8 +242,9 @@ Keys in ``[time]`` besides ``t_max``, ``dt`` and ``method``:
   ``rk4-pi`` elsewhere. It prints the choice, the share and the ratio
   (``stepper auto: ...``). The sharded
   routes (``[parallel]``, ``state_sharding``) and decks with per-species moment
-  counts take ``rk4-pi``. Kinetic electrons at :math:`\beta \le 3\times10^{-4}`
-  default to ``imex-ark3`` instead.
+  counts take ``rk4-pi``. Kinetic electrons without Boltzmann ions at
+  :math:`\beta \le 3\times10^{-4}` default to ``imex-ark3`` instead; with
+  Boltzmann ions (ETG) they take ``auto``.
 - ``method = "rk4-pi"`` (nonlinear, ``fixed_dt = false``): RK4 whose step is
   chosen from an embedded error estimate and capped at twice the CFL step; see
   :doc:`solvers`. ``cfl_fac`` defaults to ``2.82`` as for ``rk4``.
@@ -256,7 +260,12 @@ Keys in ``[time]`` besides ``t_max``, ``dt`` and ``method``:
   Laguerre-coefficient basis, and raise otherwise.
 - ``laguerre_nonlinear_mode``: ``"grid"`` (reference quadrature, default) or
   ``"spectral"`` (spectral ``Jl`` without the quadrature transform) for the
-  Laguerre handling in nonlinear brackets.
+  Laguerre handling in nonlinear brackets. ``"spectral"`` advects moment ``l``
+  by the gyroaverage's ``l``-th coefficient ``J_l``, which vanishes for
+  ``l >= 1`` as ``k_perp rho -> 0``. Runtime nonlinear runs (``gkx.solve``,
+  ``prepare``, the command line and restarts, which all pass through
+  ``run_runtime_nonlinear``) refuse it unless ``Nl = 1``; the operator-level
+  ``integrate_nonlinear`` keeps it for tests.
 - ``nonlinear_dealias`` (default ``true``): 2/3 dealias masking. With masking
   on, nonlinear mode selection is dealias-aware: a requested ``ky`` removed by
   the mask is replaced by the nearest retained ``ky``, and the executable prints
@@ -397,7 +406,8 @@ Solver and fit-signal keys
 
 The ``[run]`` and ``[scan]`` sections accept ``solver`` and ``fit_signal`` keys:
 
-* ``solver = "auto"`` (default): choose time vs Krylov and fall back if needed
+* ``solver = "auto"`` (default): the time route; the eigensolver runs only when
+  the fitted rate is not a valid growth rate
 * ``solver = "time"``: always use time integration
 * ``solver = "explicit_time"``: force the explicit single-mode time integrator
   used by controlled explicit-time comparisons
@@ -789,7 +799,7 @@ rates and departures from the stepper carry a comment (:ref:`common-deck`).
    :header: "Key", "Type", "Default", "Meaning"
    :widths: 18, 9, 14, 59
 
-   "``strategy``","str","``""serial""``","``serial``, ``batch``, ``combined_ky``, ``device_batch``, ``pmap``, ``pjit``, ``shard_map``, ``state`` or ``velocity``."
+   "``strategy``","str","``""serial""``","``serial``, ``batch``, ``combined_ky``, ``shard_map``, ``state`` or ``velocity``."
    "``axis``","str","``""ky""``","Decomposed axis: ``ky`` or ``species_hermite``."
    "``batch_size``","int","unset","Points per batch."
    "``num_devices``","int","unset","Workers or devices to use."
@@ -906,7 +916,11 @@ Notable runtime-only keys:
   ``NotImplementedError`` instead of silently routing through the wrong equations.
 * ``[collisions] hypercollisions_const`` / ``hypercollisions_kz``: defaults are
   ``0.0`` / ``1.0`` (kz-proportional hypercollisions enabled by
-  default, constant hypercollisions off).
+  default, constant hypercollisions off). The ``|k_z|`` branch also carries
+  the sink of the ``k_y = 0`` row's z-Nyquist wave (:doc:`operators`); with it
+  off (or ``nu_hyper_m = 0``, or the reflectionless closure) and no collisions,
+  that wave is undamped and long nonlinear runs can collapse; nonlinear runs
+  warn at setup, and an odd ``Nz`` has no such wave.
   The parallel multiplier is spectral:
   :math:`|\partial_z|G=\mathcal{F}^{-1}(|k_z|\mathcal{F}G)`,
   on each periodic line or linked chain. It is not pointwise multiplication
@@ -1126,8 +1140,7 @@ serial by default:
    strict_identity = true
    backend = "auto"
 
-Accepted strategies are ``"serial"``, ``"batch"``,
-``"combined_ky"``, ``"device_batch"``, ``"pmap"``, ``"pjit"``,
+Accepted strategies are ``"serial"``, ``"batch"``, ``"combined_ky"``,
 ``"shard_map"``, ``"state"``, and ``"velocity"``. ``"batch-ky"`` is an alias
 for ``"combined_ky"`` (the combined-``k_y`` time-integration scan path), and
 ``"none"``/``"off"`` are aliases for ``"serial"``. Quasilinear scan artifacts
@@ -1144,9 +1157,8 @@ arguments, together with the requested/effective worker counts and the
 ordering-preservation identity contract.
 
 A ``k_y`` scan reads ``strategy`` at two levels, and each strategy belongs to
-exactly one of them. ``"batch"``, ``"combined_ky"``, ``"device_batch"``,
-``"pmap"`` and ``"pjit"`` are *scan-level*: they say how the ``k_y`` points are
-dispatched, the scan honours them itself, and each worker then runs an ordinary
+exactly one of them. ``"batch"`` and ``"combined_ky"`` are *scan-level*: they
+say how the ``k_y`` points are dispatched, the scan honours them itself, and each worker then runs an ordinary
 single-``k_y`` solve with ``strategy = "serial"``. Their reported growth rates
 are bit-identical to a serial scan. ``"velocity"``, ``"state"`` and
 ``"shard_map"`` are *solver-level*: they say how one solve is decomposed, so
