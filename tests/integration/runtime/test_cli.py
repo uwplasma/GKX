@@ -476,7 +476,7 @@ def test_cmd_run_handles_load_error_and_dispatches(monkeypatch, capsys) -> None:
     assert _cmd_run(args) == 9
 
 
-def test_cmd_run_honours_fit_signal_from_the_fit_table(monkeypatch) -> None:
+def test_cmd_run_honours_fit_signal_from_the_fit_table(monkeypatch, tmp_path) -> None:
     """``[fit] fit_signal`` is honoured by ``gkx run``, as by the case helpers.
 
     The command path used to filter it out and fit ``auto`` instead, while
@@ -484,11 +484,18 @@ def test_cmd_run_honours_fit_signal_from_the_fit_table(monkeypatch) -> None:
     dropped the same silent way.
     """
 
+    from gkx.workflows.runtime.toml import load_runtime_from_toml
+
+    deck = tmp_path / "case.toml"
+    deck.write_text("[fit]\nwindow = 0.3\n", encoding="utf-8")
+    with pytest.raises(ValueError, match=r"\[fit\].*'window'"):
+        load_runtime_from_toml(deck)
+
     captured: dict[str, object] = {}
     decks: list[dict[str, object]] = []
 
-    def _load_runtime(_path):
-        return RuntimeConfig(), decks[-1]
+    def _load_runtime(_path):  # the loader keeps [fit] on the case
+        return RuntimeConfig(fit=tuple(sorted(decks[-1]["fit"].items()))), decks[-1]
 
     def _run_runtime_linear(_cfg, **kwargs):
         captured.update(kwargs)
@@ -513,10 +520,6 @@ def test_cmd_run_honours_fit_signal_from_the_fit_table(monkeypatch) -> None:
         {"run": {"ky": 0.2, "fit_signal": "density"}, "fit": {"fit_signal": "phi"}}
     )
     with pytest.raises(ValueError, match="fit_signal"):
-        _cmd_run(args)
-
-    decks.append({"run": {"ky": 0.2}, "fit": {"window": 0.3}})
-    with pytest.raises(ValueError, match=r"\[fit\].*'window'"):
         _cmd_run(args)
 
 
@@ -1051,7 +1054,7 @@ def test_direct_config_shorthand_toml_plus_wout_both_orders_force_vmec_model(
         assert args == ["run", "--config", str(resolved)]
         data = tomllib.loads(resolved.read_text(encoding="utf-8"))
         # Non-VMEC deck geometry is forced onto the supplied equilibrium.
-        assert data["schema_version"] == 1
+        assert "schema_version" not in data
         assert data["geometry"]["model"] == "vmec"
         assert data["geometry"]["vmec_file"] == str(wout.resolve())
         # The rest of the user deck is preserved.
@@ -1252,6 +1255,7 @@ def test_cli_removed_spellings_and_missing_inputs_name_the_fix(
         (["--plot", "x.out.nc"], "use gkx plot OUTPUT_FILE"),
         (["c.toml", "--vmec", "w.nc"], "use gkx wout_XXX.nc"),
         (["--vmex=w.nc"], "use gkx wout_XXX.nc"),
+        (["w.nc", "--estimate=preview"], "use gkx estimate wout_XXX.nc"),
         (["missing.toml"], "'missing.toml' is neither a command (plot, run, scan"),
     ):
         monkeypatch.setattr(sys, "argv", ["gkx", *argv])
@@ -2454,6 +2458,47 @@ def test_cli_split_restart_equals_uninterrupted_run(tmp_path: Path, x64: bool) -
     g = [Dataset(tmp_path / leg / "run.restart.nc")["G"][:] for leg in ("one", "two")]
     np.testing.assert_array_equal(g[1], g[0])
     assert g[0].dtype == (np.float64 if x64 else np.float32)
+
+
+def test_cli_split_restart_appends_the_uninterrupted_history(tmp_path: Path) -> None:
+    """The history a restarted run appends to ``*.out.nc`` is the 200-step run's.
+
+    Every time-resolved diagnostic, totals and ``k_y``/``k_x`` spectra alike, of a
+    fixed-step run split 100 + 50 + 50 (a restart of a restarted run) equals the
+    uninterrupted run's rows. The
+    appended leg's ``k_y > 0`` rows of Phi2, Wg, Wphi and TurbulentHeating, and
+    Phi2_t, used to be twice the uninterrupted values.
+    """
+
+    from netCDF4 import Dataset
+
+    deck = tmp_path / "case.toml"
+    deck.write_text(
+        (REPO_ROOT / "examples/03_nonlinear_tokamak/case.toml").read_text()
+        + "save_for_restart = true\nrestart_if_exists = true\n"
+    )
+    _restart_cli(deck, tmp_path / "one" / "run.out.nc", 200, x64=True)
+    for steps in (100, 50, 50):
+        _restart_cli(deck, tmp_path / "two" / "run.out.nc", steps, x64=True)
+    with (
+        Dataset(tmp_path / "one" / "run.out.nc") as one,
+        Dataset(tmp_path / "two" / "run.out.nc") as two,
+    ):
+        # Each leg also records its own end: compare at the shared times.
+        t_one, t_two = one["Grids"]["time"][:], two["Grids"]["time"][:]
+        rows = np.flatnonzero(np.isin(np.round(t_two, 9), np.round(t_one, 9)))
+        assert rows.size == t_one.size
+        ref, got = one["Diagnostics"].variables, two["Diagnostics"].variables
+        assert sorted(got) == sorted(ref)
+        for name in ref:
+            want = np.asarray(ref[name][:])
+            np.testing.assert_allclose(
+                np.asarray(got[name][:])[rows],
+                want,
+                rtol=1e-6,
+                atol=1e-6 * np.abs(want).max(),
+                err_msg=name,
+            )
 
 
 def test_cli_split_adaptive_restart_equals_uninterrupted_run(tmp_path: Path) -> None:

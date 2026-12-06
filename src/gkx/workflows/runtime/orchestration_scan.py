@@ -20,6 +20,7 @@ from gkx.diagnostics.normalization import apply_diagnostic_normalization
 from gkx.geometry import apply_geometry_grid_defaults
 from gkx.parallel import independent_map
 from gkx.solvers.linear.integrators import integrate_linear_diagnostics
+from gkx.solvers.time_explicit import warn_if_fixed_dt_exceeds_cfl
 from gkx.solvers.linear.implicit import ImplicitSolveError
 from gkx.solvers.linear.krylov import KrylovConfig
 from gkx.workflows.linear import (
@@ -374,6 +375,7 @@ def _scan_result_from_worker_results(
             "quasilinear_state_extraction": bool(ql_payloads),
         }
     )
+    r2 = [getattr(res, "fit_r2", None) for res in results]
     return RuntimeLinearScanResult(
         ky=ky_arr,
         gamma=gamma,
@@ -383,6 +385,7 @@ def _scan_result_from_worker_results(
         implicit_dt=getattr(results[0], "implicit_dt", None) if results else None,
         gamma_uncorrected=None if np.isnan(raw).all() else raw[0],
         omega_uncorrected=None if np.isnan(raw).all() else raw[1],
+        fit_r2=np.asarray([np.nan if v is None else float(v) for v in r2]),
         fit_settled=tuple(getattr(res, "fit_settled", None) for res in results),
     )
 
@@ -632,7 +635,7 @@ def _fit_batch_scan_result(
     """Fit each requested ky from one combined-ky diagnostic time history with
     the single-run fit, so both paths report the same rate and settled flag."""
 
-    rates = np.zeros((4, ky_arr.size))
+    rates = np.full((5, ky_arr.size), np.nan)
     settled: list[bool | None] = []
     policy = {f.name: getattr(options, f.name) for f in fields(_RuntimeLinearFitOptions)}  # fmt: skip
     norm: dict[str, Any] = dict(
@@ -654,14 +657,15 @@ def _fit_batch_scan_result(
         if fit.gamma_uncorrected is not None:
             raw = (fit.gamma_uncorrected, float(fit.omega_uncorrected or 0.0))
         rates[:2, i] = apply_diagnostic_normalization(fit.gamma, fit.omega, **norm)
-        rates[2:, i] = apply_diagnostic_normalization(*raw, **norm)
+        rates[2:4, i] = apply_diagnostic_normalization(*raw, **norm)
+        rates[4, i] = np.nan if fit.fit_r2 is None else fit.fit_r2
         settled.append(fit.fit_settled)
     implicit = diagnostics.implicit_dt is not None
     return RuntimeLinearScanResult(
         ky=ky_arr, gamma=rates[0], omega=rates[1], implicit_dt=diagnostics.implicit_dt,
         gamma_uncorrected=rates[2] if implicit else None,
         omega_uncorrected=rates[3] if implicit else None,
-        fit_settled=tuple(settled),
+        fit_r2=rates[4], fit_settled=tuple(settled),
     )  # fmt: skip
 
 
@@ -823,6 +827,11 @@ def run_runtime_scan_batch(
         show_progress=show_progress,
     )
     tcfg = _batch_time_config(cfg, options=options)
+    if options.dt is not None or tcfg.fixed_dt:  # the per-ky path's refusal
+        warn_if_fixed_dt_exceeds_cfl(
+            grid=setup.grid, geom=setup.geom, params=setup.params,
+            n_laguerre=Nl, n_hermite=Nm, tcfg=tcfg,
+        )  # fmt: skip
     diagnostics = _run_batch_diagnostics(
         setup,
         g0,
