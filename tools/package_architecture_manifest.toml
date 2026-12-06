@@ -511,8 +511,8 @@ recursive = true
 # 65923 -> 66090: merge of main (#612) with linear imex-ars3.
 # 66151 -> 66318: merge of main (#604) with linear imex-ars3.
 # 66246 -> 66413: merge of main (#618) with linear imex-ars3.
-# 66816 -> 67062: merge of main (#627-#645) with linear imex-ars3 and its review fixes (loader route, factor checks, collision bound, dense budget).
-baseline = 67062
+# 66816 -> 67072: merge of main (#627-#645) with linear imex-ars3 and its review fixes (loader route, factor checks, collision bound, dense budget).
+baseline = 67072
 target = 35000
 
 [[line_budget_policy.counts]]

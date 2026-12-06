@@ -1981,6 +1981,16 @@ def test_linear_chain_imex_refuses_a_factor_of_another_step_or_method() -> None:
                 G0, grid, geom, params, dt, 2, method, cache=cache, factor=factor
             )
 
+    def run(scale):  # the stage-solve tangent rule, at the factor's parameters
+        q = dataclasses.replace(params, kpar_scale=scale)
+        _, phi = integrate_linear(
+            G0, grid, geom, q, 0.1, 2, "imex-ars3", cache=cache, factor=factor
+        )
+        return jnp.sum(jnp.abs(phi[-1]) ** 2)
+
+    value, tangent = jax.jvp(run, (1.0,), (1.0,))
+    assert np.isfinite(float(tangent)) and float(tangent) != 0.0
+
 
 def test_linear_chain_imex_step_bound_counts_explicit_collisions() -> None:
     """Collisions stay explicit in the linear chain step: at nu = 20 the bound
