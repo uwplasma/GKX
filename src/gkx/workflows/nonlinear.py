@@ -747,6 +747,7 @@ def _run_chunked_diagnostics(
             last = not cfg.time.fixed_dt or remaining_time <= steps_now * dt_cap
             kwargs["time_horizon"] = remaining_time if last else float("inf")
         kwargs["compile_cache"] = compile_cache
+        kwargs["land_on_horizon"] = step_capped and not imex
         kwargs["cfl_fac"] *= control["cfl_scale"]
         next_dt = control["next_dt"]
         while True:
