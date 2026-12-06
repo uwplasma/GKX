@@ -475,8 +475,8 @@ recursive = true
 # 66151 -> 66184: merge of main (#604) with the k_y tie gate.
 # 66246 -> 66279: merge of main (#618) with the k_y tie gate.
 # 66279 -> 66304: the k_y gate's helper is tested on the zonal-row tie and the grid end; nonlinear decks held to their dealiased rows.
-# 66797 -> 66993: chain IMEX first chunk ends at the first step at or past t_max, refactored factor against a fresh one, the twist-and-shift chain against the ballooning line, a public lowering count for the species-Hermite RHS, resume without the output file (merge of main).
-baseline = 66993
+# 66797 -> 66995: chain IMEX first chunk ends at the first step at or past t_max, refactored factor against a fresh one, the twist-and-shift chain against the ballooning line, a public lowering count for the species-Hermite RHS, resume without the output file (merge of main).
+baseline = 66995
 target = 35000
 
 [[line_budget_policy.counts]]
