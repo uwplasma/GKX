@@ -1,12 +1,10 @@
-schema_version = 1
-
 # ITG turbulence on an open, sheath-bounded mirror line: the cell of
 # examples/15_mirror/case_nonlinear.toml (mirror ratio 4, a/L_Ti = 6, ion collisions)
 # ended at sheath walls beyond the throats, z = +-1.25 pi z0, where B = 3.56 B0. Kinetic
-# electrons at m_i/m_e = 100 carry the sheath current. The open ends damp the box-scale
-# flute that makes the periodic cell interchange-unstable; at m_i/m_e = 25 one flute
-# (k_y rho_i = k_x rho_i = 0.2) stays weakly unstable and grows out of the turbulence.
-# Heat flux, convergence and free-energy budget: docs/numerics.rst, open field-line ends.
+# electrons at m_i/m_e = 100 carry the sheath current. The open ends tie the box-scale
+# flute that makes the periodic cell interchange-unstable, but only marginally: the
+# heat flux is steady in time and moves with the seed and the resolution (numerics docs,
+# turbulence on an open mirror line). At m_i/m_e = 25 that flute grows out of the run.
 
 [[species]]
 name = "ion"

@@ -833,7 +833,21 @@ between absorbing walls at :math:`m_i/m_e=25`, and is damped at 100
 (:math:`-0.005`; :math:`-0.04` at :math:`k_x=0`, :math:`-0.06` at 400), and its
 sign moves with :math:`N_m` (:math:`k_x=0`: :math:`-0.03` at :math:`N_m=12`,
 :math:`+0.01` at 16). At :math:`m_i/m_e=25` that flute grows out of the turbulence
-after a plateau (Boltzmann species on an open line, above). NONLINEAR_NUMBERS
+after a plateau. At :math:`m_i/m_e=100` the deck (32x32x24, :math:`(4, 8)`) is
+statistically steady: :math:`Q_i = 11.3\pm0.1` gyro-Bohm units over
+:math:`t = 200`-460 (autocorrelation time 3.3, 79 of them in the window, the two
+halves 11.3 and 11.2), 11.2 for another seed over :math:`t = 200`-300, but a third
+seed settles at :math:`7.6\pm0.3` (:math:`t = 200`-460, halves 7.6 and 7.5) with
+less of the potential in the box-scale flute, and refining moves it up while it
+rises in time: :math:`10.7\pm1.5` at :math:`N_m=12` (:math:`t = 200`-360) and
+:math:`12.2\pm0.5` at :math:`N_z=32` (:math:`t = 200`-380). The flux is therefore
+bounded and steady at one resolution but not converged: it is set by how far the
+marginal box-scale flute grows, to within 7-17. The free-energy budget closes
+(step residual below :math:`10^{-3}` of the drive): in the steady runs, of the energy the gradient
+injects the walls take 74-77%, ion collisions 21-22% and the hyperdiffusion 2-3%;
+hypercollisions take none. No published simulation of this configuration exists
+to compare with; the mirror gyrokinetic and sheath-interchange simulations in the
+literature are global and source-driven.
 
 Absorbing walls at low :math:`k_\perp`. With any number of kinetic species and
 the electrostatic field solve, quasineutrality makes
