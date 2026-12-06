@@ -167,6 +167,11 @@ def test_runtime_toml_refuses_removed_keys_naming_the_replacement(
         ("[physics]\ntau_fac = 2.0\n", r"\[physics\] tau_fac \(\[physics\] tau_e\)"),
         # Older resolved decks wrote these at their old value; that is refused too.
         ("[physics]\nz_ion = 1.0\n[time]\nsave_state = false\n", r"z_ion.*save_state"),
+        # A removed value: these strategies ran one serial worker.
+        (
+            '[parallel]\nstrategy = "pmap"\n',
+            r"strategy = 'pmap' \(strategy = \"batch\"",
+        ),
     ):
         path.write_text(body, encoding="utf-8")
         with pytest.raises(ValueError, match="removed deck key") as excinfo:
@@ -175,6 +180,8 @@ def test_runtime_toml_refuses_removed_keys_naming_the_replacement(
 
     path.write_text('[time]\nmethod = "rk4"\n', encoding="utf-8")
     assert load_runtime_from_toml(path)[0].time.method == "rk4"
+    path.write_text('[parallel]\nstrategy = "batch"\n', encoding="utf-8")
+    assert load_runtime_from_toml(path)[0].parallel.strategy == "batch"
 
 
 def test_runtime_toml_rejects_misspelled_keys_and_sections(tmp_path: Path) -> None:
@@ -354,8 +361,10 @@ _DEFAULT_STEPPER_DECKS = {
     "benchmarks/cases/circular_vmec_nonlinear.toml",
     "benchmarks/cases/cyclone_nonlinear_miller.toml",
     "benchmarks/cases/cyclone_nonlinear_t400.toml",
+    "benchmarks/cases/etg_nonlinear.toml",
     "benchmarks/cases/w7x_nonlinear_imported_geometry.toml",
     "benchmarks/cases/w7x_nonlinear_vmec_geometry.toml",
+    "benchmarks/cases/w7x_test5_nonlinear.toml",
     "examples/03_nonlinear_tokamak/case.toml",
     "examples/03_nonlinear_tokamak/case_full.toml",
     "examples/04_nonlinear_stellarator/case.toml",
@@ -534,20 +543,14 @@ _TOOLS_OUT = REPO_ROOT / "tools_out"
 # Each shipped deck's pinned contract, as dotted paths into (cfg, raw data).
 _SHIPPED_DECK_CONTRACTS = {
     "benchmarks/cases/etg_nonlinear.toml": {
-        "cfg.physics.linear": False,
         "cfg.physics.nonlinear": True,
         "cfg.physics.electrostatic": True,
-        "cfg.physics.electromagnetic": False,
-        "cfg.physics.adiabatic_ions": False,
+        "cfg.physics.adiabatic_ions": True,
         "cfg.physics.adiabatic_electrons": False,
-        "cfg.grid.Lx": 1.25,
-        "cfg.init.gaussian_init": True,
-        "cfg.init.init_single": False,
-        "cfg.collisions.hypercollisions_const": 0.0,
-        "cfg.collisions.hypercollisions_kz": 1.0,
-        "data.run.ky": 5.0,
-        "cfg.output.path": str((_TOOLS_OUT / "etg_nonlinear_runtime").resolve()),
-        "n_species": 2,
+        "cfg.geometry.s_hat": 0.1,
+        "cfg.grid.jtwist": 1,
+        "cfg.time.run_to": "t_max",
+        "n_species": 1,
     },
     "benchmarks/cases/w7x_linear_imported_geometry.toml": {
         "cfg.geometry.model": "vmec",

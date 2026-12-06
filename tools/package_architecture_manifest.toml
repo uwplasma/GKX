@@ -81,7 +81,8 @@ name = "tool_python_files"
 path = "tools"
 pattern = "*.py"
 recursive = true
-baseline = 64726
+# 64726 -> 0: tools/ holds no Python; the old value was a copy of a line count.
+baseline = 0
 target = 0
 
 [[topology_policy.counts]]
@@ -107,7 +108,8 @@ name = "flat_tool_python_files"
 path = "tools"
 pattern = "*.py"
 recursive = false
-baseline = 64726
+# 64726 -> 0: tools/ holds no Python; the old value was a copy of a line count.
+baseline = 0
 target = 0
 
 [layer_policy]
@@ -379,8 +381,10 @@ recursive = true
 # 72757 -> 72773: objective omega sign; scan fit quality; zero signal raises (after merging main).
 # 72773 -> 72789: a restarted run appends the uninterrupted run's history, spectra included, also after a second restart (after merging main).
 # 72773 -> 72977: mesh state, Krylov basis and gathers held per process; agreed basis-memory check; CFL report fallback.
-# 72994 -> 73001: full-precision contractions where TF32 broke float32 (open-boundary einsums, adaptive primal/adjoint solves); chain-factor dtype canonicalized; optional backends imported under geometry_precision (after merging main).
-baseline = 73001
+# 72789 -> 72782: field solve rematerialised by jax.checkpoint; removed device_batch/pmap/pjit.
+# 72789 -> 72792: Boltzmann-ion switch of the ETG deck and its contract test, measured after merging main.
+# 72994 -> 73002: full-precision contractions where TF32 broke float32 (open-boundary einsums, adaptive primal/adjoint solves); chain-factor dtype canonicalized; optional backends imported under geometry_precision in the shared importers (merge of main #631).
+baseline = 73002
 target = 45000
 
 [[line_budget_policy.counts]]
@@ -495,9 +499,10 @@ recursive = true
 # 66712 -> 66775: objective omega sign; scan fit quality; zero signal raises (after merging main).
 # 66775 -> 66816: a restarted run appends the uninterrupted run's history, spectra included, also after a second restart (after merging main).
 # 66775 -> 66954: the mesh never holds a whole state on one device; two processes place and gather their shards.
-# 66995 -> 67091: float32 bounds from one helper, by_precision, at every float64-only assertion the float32 census failed; the x64 import leak (merge of main through #645).
-# 67091 -> 67093: float32 bound on main's refactored-against-fresh chain factor check (#639).
-baseline = 67093
+# 66816 -> 66907: dt-invariant fit window, halfway k_y tie, jvp = grad through integrate_linear, removed strategy values, OpenBLAS threads per xdist worker.
+# 66816 -> 66817: Boltzmann-ion switch of the ETG deck and its contract test, measured after merging main.
+# 67087 -> 67226: float32 bounds from one helper, by_precision, at every float64-only assertion the float32 census failed; float32 xfail markers; the x64-unchanged fixture; a jaxpr check of the full-precision open-boundary contractions (merge of main #631).
+baseline = 67226
 target = 35000
 
 [[line_budget_policy.counts]]
@@ -505,7 +510,8 @@ name = "tool_python_lines"
 path = "tools"
 pattern = "*.py"
 recursive = true
-baseline = 64726
+# 64726 -> 0: tools/ holds no Python; the old value was a copy of the test count.
+baseline = 0
 target = 0
 
 [[line_budget_policy.counts]]

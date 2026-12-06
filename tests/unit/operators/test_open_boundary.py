@@ -416,3 +416,27 @@ def test_open_refuses_what_needs_a_periodic_or_linked_z() -> None:
         end_damping_status(_params(), grid, "open")
         == "end damping: off (open boundary)"
     )
+
+
+def test_open_stream_contractions_keep_full_precision() -> None:
+    """The Hermite-characteristic contractions run at Precision.HIGHEST: an A100's
+    default float32 product (TF32) moved the absorbing-wall rate by 1.3%."""
+
+    grid, cache, params = _world(8, 4)
+    G = jnp.ones((1, 1, 4, grid.ky.size, 1, 8), complex)
+
+    def dots(jaxpr):
+        for eqn in jaxpr.eqns:
+            if eqn.primitive.name == "dot_general":
+                yield eqn.params["precision"]
+            for value in eqn.params.values():
+                inner = getattr(value, "jaxpr", value)
+                if hasattr(inner, "eqns"):
+                    yield from dots(inner)
+
+    closed = jax.make_jaxpr(
+        lambda g: linear_rhs_cached(g, cache, params, use_jit=False)
+    )
+    precisions = list(dots(closed(G).jaxpr))
+    highest = (jax.lax.Precision.HIGHEST, jax.lax.Precision.HIGHEST)
+    assert precisions.count(highest) >= 2, precisions

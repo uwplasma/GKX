@@ -134,11 +134,12 @@ def _drop_format_marker(data: dict[str, Any]) -> None:
         )
 
 
-# Removed deck keys and what replaces each. The unknown-key check would refuse
-# them too; this table only names the replacement in the error.
+# Removed deck keys (section, key) and values (section, key, value), and what
+# replaces each. The unknown-key and unknown-value checks would refuse them too;
+# this table only names the replacement in the error.
 _DIFFRAX = 'the Diffrax integrators are gone: method = "rk2", "rk3", "rk4" or "sspx3"'
 _UNREAD = "no code read it: delete it"
-_REMOVED_KEYS: dict[tuple[str, str], str] = {
+_REMOVED_KEYS: dict[tuple[str, ...], str] = {
     **{("time", key): _DIFFRAX for key in ("use_diffrax", "diffrax_solver")},
     ("time", "diffrax_adaptive"): "fixed_dt = false (nonlinear adaptive step)",
     **{("time", key): "dt" for key in ("diffrax_rtol", "diffrax_atol")},
@@ -161,6 +162,10 @@ _REMOVED_KEYS: dict[tuple[str, str], str] = {
             ("quasilinear", "write_spectrum"),
         )
     },
+    **{
+        ("parallel", "strategy", value): 'strategy = "batch" (it ran one serial worker)'
+        for value in ("device_batch", "pmap", "pjit")
+    },
 }
 
 
@@ -168,9 +173,11 @@ def _refuse_removed_keys(data: dict[str, Any]) -> None:
     """Raise on removed deck keys, naming what replaces each."""
 
     gone = [
-        f"[{section}]{'' if key == '*' else ' ' + key} ({why})"
-        for (section, key), why in _REMOVED_KEYS.items()
-        if isinstance(data.get(section), dict) and (key == "*" or key in data[section])
+        f"[{section}]{'' if key == '*' else ' ' + ' = '.join([key, *map(repr, value)])}"
+        f" ({why})"
+        for (section, key, *value), why in _REMOVED_KEYS.items()
+        if isinstance(table := data.get(section), dict)
+        and (key == "*" or (key in table and value in ([], [table[key]])))
     ]
     if gone:
         raise ValueError("removed deck key(s): " + "; ".join(gone))
@@ -372,8 +379,10 @@ _IMEX_BETA_MAX = 3.0e-4  # electromagnetic threshold for automatic IMEX selectio
 def _default_nonlinear_stepper(physics: Any) -> str:
     """Stepper of a nonlinear deck with no ``dt`` and no ``method``.
 
-    Kinetic electrons at low beta: adaptive ``imex-ark3`` (the electron streaming
-    CFL is gone; falls back to ``rk4-pi`` where the factor check refuses it).
+    Kinetic electrons beside kinetic ions at low beta: adaptive ``imex-ark3`` (the
+    electron streaming CFL is gone; falls back to ``rk4-pi`` where the factor check
+    refuses it). With Boltzmann ions the electrons set every time scale, nothing is
+    stiff against them, and the chain factor grows with the linked chain length.
     Everything else: ``auto``, which the run resolves to ``lawson-rk4-pi`` where the drift
     is most of the linear CFL bound and to ``rk4-pi`` elsewhere (about 2x fewer steps than
     ``rk4`` + CFL).
@@ -381,6 +390,7 @@ def _default_nonlinear_stepper(physics: Any) -> str:
 
     ph = physics if isinstance(physics, dict) else {}
     kinetic_electrons = not ph.get("adiabatic_electrons", True)
+    kinetic_electrons &= not ph.get("adiabatic_ions", False)
     return (
         "imex-ark3"
         if kinetic_electrons and float(ph.get("beta", 0.0)) <= _IMEX_BETA_MAX

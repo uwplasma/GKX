@@ -2625,21 +2625,32 @@ def _adaptive_eigen_marked(fn):
 
 
 _ROOT = Path(__file__).resolve().parents[3]
-_PHYSICS_CASES = (
-    ("ITG-adiabatic-electron", "examples/08_quasilinear/case_full.toml", False),
-    ("ETG-adiabatic-ion", "benchmarks/cases/etg_linear_scan.toml", False),
-    ("TEM-finite-electron-mass", "benchmarks/cases/tem_linear.toml", False),
-    ("KBM-Apar", "examples/06_electromagnetic/case_full.toml", False),
-    ("KBM-Apar-Bpar", "examples/06_electromagnetic/case_full.toml", True),
-    ("Miller", "benchmarks/cases/cyclone_miller_quasilinear.toml", False),
-    ("QHS", "examples/02_linear_stellarator/case_full.toml", False),
-    ("QI", "benchmarks/cases/w7x_linear_quasilinear_vmec.toml", False),
-)
-# Open in float32 (CPU and GPU census, 2026-12-04): with the fast config below
-# the adaptive-propagator pair does not certify for ETG (residual 1.9) and TEM
-# (6.9) anywhere, nor for ITG and Miller on an RTX A4000, and KBM is 0.6% off
-# the dense pair. Float64 runs every case.
-_F32_OPEN_ADAPTIVE = "float32: adaptive-propagator pair at the fast config (open)"
+# Open in float32 (GKX issue #664), measured on CPU with the fast config below: ETG
+# (residual 1.86) and TEM (6.85) do not certify; KBM certifies 0.6% off the dense
+# pair. ITG and Miller pass on CPU (they did not certify on an RTX A4000, jax 0.6.2).
+
+
+def _f32_open(reason: str) -> pytest.MarkDecorator:
+    return pytest.mark.xfail(
+        not jax.config.jax_enable_x64, reason=f"float32, #664: {reason}", strict=False
+    )
+
+
+_UNCERTIFIED = _f32_open("adaptive-propagator pair does not certify")
+_KBM_OFF = _f32_open("adaptive-propagator pair 0.6% off the dense pair")
+_PHYSICS_CASES = [
+    pytest.param(*case, id=case[0], marks=marks)
+    for case, marks in (
+        (("ITG-adiabatic-electron", "examples/08_quasilinear/case_full.toml", False), ()),
+        (("ETG-adiabatic-ion", "benchmarks/cases/etg_linear_scan.toml", False), _UNCERTIFIED),
+        (("TEM-finite-electron-mass", "benchmarks/cases/tem_linear.toml", False), _UNCERTIFIED),
+        (("KBM-Apar", "examples/06_electromagnetic/case_full.toml", False), _KBM_OFF),
+        (("KBM-Apar-Bpar", "examples/06_electromagnetic/case_full.toml", True), _KBM_OFF),
+        (("Miller", "benchmarks/cases/cyclone_miller_quasilinear.toml", False), ()),
+        (("QHS", "examples/02_linear_stellarator/case_full.toml", False), ()),
+        (("QI", "benchmarks/cases/w7x_linear_quasilinear_vmec.toml", False), ()),
+    )
+]  # fmt: skip
 _FAST_CONFIG = AdaptiveLinearEigensolverConfig(
     krylov_dim=16,
     restart_krylov_dim=8,
@@ -2705,7 +2716,6 @@ def _generated_vmec_eik(runtime, tmp_path):
 @pytest.mark.parametrize(
     ("_name", "relative_path", "enable_bpar"),
     _PHYSICS_CASES,
-    ids=[case[0] for case in _PHYSICS_CASES],
 )
 @_adaptive_eigen_marked
 def test_adaptive_observables_match_dense_across_physics(
@@ -2716,8 +2726,6 @@ def test_adaptive_observables_match_dense_across_physics(
 ) -> None:
     """Cover branch, field, species, boundary, and geometry dispatch."""
 
-    if not jax.config.jax_enable_x64 and _name not in {"QHS", "QI"}:
-        pytest.xfail(_F32_OPEN_ADAPTIVE)
     runtime, raw = load_runtime_from_toml(_ROOT / relative_path)
     runtime = replace(
         runtime,
@@ -2945,14 +2953,10 @@ def test_linked_pilot_eigenpair_is_unchanged_on_linked_chain_modes(
 
 
 @_adaptive_eigen_marked
+@_f32_open("the continuation does not follow the tracked branch to tprim = 14")
 def test_biorthogonal_continuation_crosses_real_growth_ordering() -> None:
     """Track a Cyclone ITG mode after it becomes the third-fastest branch."""
 
-    if not jax.config.jax_enable_x64:
-        pytest.xfail(
-            "float32: continuation reports success at tprim = 14 on the fastest "
-            "branch, not the tracked third one (open)"
-        )
     scan = (12.0, 13.0, 13.25, 14.0)
     cfg = CycloneBaseCase(grid=GridConfig(Nx=1, Ny=4, Nz=8, Lx=6.0, Ly=12.0))
     grid = select_ky_grid(build_spectral_grid(cfg.grid), 1)
