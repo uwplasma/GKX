@@ -382,8 +382,9 @@ recursive = true
 # 72773 -> 72789: a restarted run appends the uninterrupted run's history, spectra included, also after a second restart (after merging main).
 # 72773 -> 72977: mesh state, Krylov basis and gathers held per process; agreed basis-memory check; CFL report fallback.
 # 72789 -> 72782: field solve rematerialised by jax.checkpoint; removed device_batch/pmap/pjit.
-# 72994 -> 72990: re-measured after merging main (#631) with the end layer on g.
-baseline = 72990
+# 72789 -> 72792: Boltzmann-ion switch of the ETG deck and its contract test, measured after merging main.
+# 72994 -> 72993: re-measured after merging main (#643) with the end layer on g.
+baseline = 72993
 target = 45000
 
 [[line_budget_policy.counts]]
@@ -499,8 +500,9 @@ recursive = true
 # 66775 -> 66816: a restarted run appends the uninterrupted run's history, spectra included, also after a second restart (after merging main).
 # 66775 -> 66954: the mesh never holds a whole state on one device; two processes place and gather their shards.
 # 66816 -> 66907: dt-invariant fit window, halfway k_y tie, jvp = grad through integrate_linear, removed strategy values, OpenBLAS threads per xdist worker.
-# 67086 -> 67147: merge of main (#631); the end layer damps g, its spectrum against the closed form of the g and h layers.
-baseline = 67147
+# 66816 -> 66817: Boltzmann-ion switch of the ETG deck and its contract test, measured after merging main.
+# 67087 -> 67148: merge of main (#643); the end layer damps g, its spectrum against the closed form of the g and h layers.
+baseline = 67148
 target = 35000
 
 [[line_budget_policy.counts]]
