@@ -179,7 +179,8 @@ reason = "Each deck dataclass checks its own values at construction, so the load
 path = "operators/linear/cache_builder.py"
 # 1200 -> 1201: the open-line cache mark and its refusals (open_boundary.open_cache).
 # 1201 -> 1202: the mirror coefficient comes from the streaming derivative (skew_mirror_bgrad).
-baseline_lines = 1202
+# 1202 -> 1204: a one-point field line is refused instead of failing on z[1].
+baseline_lines = 1204
 target_lines = 1200
 reason = "The cache builder resolves the parallel boundary once, so the open-line mark sits beside the twist-shift policy."
 
@@ -215,7 +216,8 @@ path = "solvers/nonlinear/diagnostics.py"
 # 2933 -> 2937: rejected steps and chain residual.
 # 2937 -> 2951: a short last chunk runs the cached full-length scan with a step limit.
 # 2937 -> 2945: the final-state IMEX route passes the implicit preconditioner and restart length.
-baseline_lines = 2951
+# 2951 -> 2961: the static land_on_horizon option of a step-capped run, threaded through four entry points (merge of #604).
+baseline_lines = 2961
 target_lines = 1200
 reason = "The explicit and IMEX diagnostic drivers, the state integrators and the cached RHS share one set of kernels and options; the split modules only forwarded names to each other."
 
@@ -242,9 +244,9 @@ reason = "One NetCDF schema owner keeps dimensions, geometry, diagnostics, resta
 path = "artifacts/io.py"
 # 1151 -> 1155: open-line wall-flux sidecar.
 # 1155 -> 1160: implicit runs save the fit before the backward-Euler inversion.
-# 1160 -> 1164: restart files in GX's kx order refuse the earlier GKX order.
-# 1164 -> 1181: a restart's stored kx and ky are checked against the run grid.
-baseline_lines = 1181
+# 1160 -> 1174: a restarted run appends the uninterrupted run's history, spectra included, also after a second restart (after merging main).
+# 1174 -> 1195: restart files in GX's kx order, stored kx and ky checked against the run grid (merge of main).
+baseline_lines = 1195
 target_lines = 1000
 reason = "One runtime I/O owner keeps summaries, tables, restart packing, and diagnostic reload consistent; reduce repeated serializers without restoring format-specific modules."
 
@@ -271,7 +273,9 @@ path = "workflows/nonlinear.py"
 # 1507 -> 1516: checkpoints in memory.
 # 1516 -> 1519: state_sharding with diagnostics is refused.
 # 1519 -> 1520: an explicit steps < 1 names the value given.
-baseline_lines = 1520
+# 1520 -> 1528: a chain IMEX chunk crossing t_max never has its step clipped; adaptive imex-ars3 refused.
+# 1520 -> 1521: a step-capped chunk asks the scan to land on its budget.
+baseline_lines = 1528
 target_lines = 1000
 reason = "One nonlinear-runtime dispatcher keeps the solver branches reporting the same result contract; reduce the per-branch duplication rather than splitting the dispatcher."
 
@@ -371,8 +375,12 @@ recursive = true
 # 72706 -> 72891: merge of feat/desc-native-reader (main #604) with the GVEC state reader.
 # 72953 -> 73138: merge of feat/desc-native-reader (main #618) with the GVEC reader.
 # 73267 -> 72715: GKX 1.x root names and their table, run_*_case helpers, end-damping migration, deck/file version marker, set_plot_style, shift_solve_method, vmex boundary report, --estimate; deck choices table, per-route method sets and Case.fit added.
-# 72715 -> 72756: restart files in GX's kx order, with their kx and ky wavenumbers checked against the run grid.
-baseline = 72756
+# 73267 -> 73293: chain IMEX end-of-run rule and ars3 refusal, restart clock from the restart file, Nz = 1 refusal (merge of main).
+# 72704 -> 72721: an adaptive leg ends on the step reaching t_max; a step-capped run still lands on steps * dt.
+# 72757 -> 72773: objective omega sign; scan fit quality; zero signal raises (after merging main).
+# 72773 -> 72789: a restarted run appends the uninterrupted run's history, spectra included, also after a second restart (after merging main).
+# 72789 -> 72830: restart files in GX's kx order, with their kx and ky wavenumbers checked against the run grid (merge of main).
+baseline = 72830
 target = 45000
 
 [[line_budget_policy.counts]]
@@ -482,8 +490,12 @@ recursive = true
 # 66246 -> 66279: merge of main (#618) with the k_y tie gate.
 # 66279 -> 66304: the k_y gate's helper is tested on the zonal-row tie and the grid end; nonlinear decks held to their dealiased rows.
 # 66797 -> 66443: tests of those removals; deck-choices, route-method, fit-table and shipped-deck round-trip gates added.
-# 66443 -> 66516: GX restart layout (every mode at its wavenumber, Nx odd/even/1), bitwise round trip, another Lx or Ly refused.
-baseline = 66516
+# 66797 -> 66995: chain IMEX first chunk ends at the first step at or past t_max, refactored factor against a fresh one, the twist-and-shift chain against the ballooning line, a public lowering count for the species-Hermite RHS, resume without the output file (merge of main).
+# 66246 -> 66315: restart legs ended by t_max; Cyclone deck nu against GX's Dougherty vnewk (merge of #618).
+# 66712 -> 66775: objective omega sign; scan fit quality; zero signal raises (after merging main).
+# 66775 -> 66816: a restarted run appends the uninterrupted run's history, spectra included, also after a second restart (after merging main).
+# 66816 -> 66889: GX restart layout (every mode at its wavenumber, Nx odd/even/1), bitwise round trip, another Lx or Ly refused (merge of main).
+baseline = 66889
 target = 35000
 
 [[line_budget_policy.counts]]

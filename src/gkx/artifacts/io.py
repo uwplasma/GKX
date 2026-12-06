@@ -22,6 +22,7 @@ from gkx.artifacts.spectral_layout import (
     _dealiased_kx_count,
     _dealiased_ky_count,
     _dealiased_ky_values,
+    _half_ky_publish_factor,
     _require_netcdf4,
     _restart_kx_indices,
 )
@@ -1067,10 +1068,26 @@ def _condense_resolved_for_output(
             payload[field.name] = None
         elif field.name.endswith(("_kxt", "_kxst")):
             payload[field.name] = _condense_kx(np.asarray(value))
-        elif field.name.endswith(("_kyt", "_kyst")):
-            payload[field.name] = _condense_ky(np.asarray(value), ny_full=ny_full)
-        elif field.name.endswith(("_kxkyt", "_kxkyst")):
-            payload[field.name] = _condense_kykx(np.asarray(value), ny_full=ny_full)
+        elif field.name.endswith(("_kyt", "_kyst", "_kxkyt", "_kxkyst")):
+            kykx = field.name.endswith(("_kxkyt", "_kxkyst"))
+            arr = np.asarray(value)
+            out = (_condense_kykx if kykx else _condense_ky)(arr, ny_full=ny_full)
+            if ny_full is not None and arr.shape[-2 if kykx else -1] == nyc_from_ny(
+                int(ny_full)
+            ):
+                # A half-spectrum row holds its conjugate partner's share too:
+                # publish the per-row value, as the writer does for a fresh run.
+                from gkx.artifacts.nonlinear_netcdf import _ky_weighting_for
+
+                factor = _half_ky_publish_factor(
+                    int(ny_full),
+                    ky_weighting=_ky_weighting_for(field.name.rsplit("_", 1)[0]),
+                    what=field.name,
+                )
+                if factor is not None:
+                    factor = factor.astype(out.dtype, copy=False)
+                    out = out * (factor[:, None] if kykx else factor)
+            payload[field.name] = out
         else:
             payload[field.name] = np.asarray(value)
     return ResolvedDiagnostics(**payload)

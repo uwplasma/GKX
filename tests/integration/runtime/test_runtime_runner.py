@@ -564,11 +564,32 @@ def test_runtime_scan_batch_matches_serial() -> None:
     assert np.allclose(serial.omega, batched.omega, rtol=5.0e-2, atol=1.0e-8)
 
 
+def test_a_scan_keeps_each_points_fit_quality_and_refuses_a_zero_signal() -> None:
+    """A time-solver scan reports each k_y's fit R^2 and settled flag, as a single
+    run does; a run whose mode signal is identically zero raises instead of
+    reporting gamma = omega = 0."""
+
+    cfg = _ion_cfg("none")
+    ky_vals = [float(k) for k in build_spectral_grid(cfg.grid).ky[1:3]]
+    kw = dict(Nl=4, Nm=6, solver="time", method="rk2", dt=0.005, steps=20)
+    scan = run_runtime_scan(cfg, ky_values=ky_vals, fit_signal="phi", **kw)
+    single = [
+        run_runtime_linear(cfg, ky_target=k, fit_signal="phi", **kw) for k in ky_vals
+    ]
+    np.testing.assert_array_equal(scan.fit_r2, [r.fit_r2 for r in single])
+    assert scan.fit_settled == tuple(r.fit_settled for r in single)
+    unsettled = [k for k, r in zip(ky_vals, single) if r.fit_settled is False]
+    assert scan.summary()["unsettled_ky"] == unsettled
+    dead = replace(cfg, init=replace(cfg.init, init_amp=0.0))
+    with pytest.raises(RuntimeError, match="identically zero"):
+        run_runtime_linear(dead, ky_target=ky_vals[0], fit_signal="phi", **kw)
+
+
 def test_runtime_linear_time_solver_can_return_state() -> None:
     cfg = _ion_cfg("none")
     res = run_runtime_linear(
         cfg,
-        ky_target=0.1,
+        ky_target=1.0,  # the first finite row (spacing 1); 0.1 picks k_y = 0, phi = 0
         Nl=3,
         Nm=4,
         solver="time",
@@ -587,7 +608,7 @@ def test_runtime_linear_records_fit_window_metadata() -> None:
     cfg = _ion_cfg("none")
     res = run_runtime_linear(
         cfg,
-        ky_target=0.1,
+        ky_target=1.0,
         Nl=3,
         Nm=4,
         solver="time",
@@ -952,7 +973,8 @@ def test_prepare_runtime_nonlinear_reuses_existing_execution_contract(
     )
     for _ in range(2):
         t, diagnostics, state, _fields = simulation.run()
-        assert len(t) > 1 and float(t[-1]) == pytest.approx(0.1)
+        # the run ends on the first step at or past t_max, not on a shortened one
+        assert len(t) > 1 and 0.1 <= float(t[-1]) < 0.1 + float(diagnostics.dt_t[-1])
         np.testing.assert_allclose(t, direct.t)
         np.testing.assert_allclose(state, direct.state)
         np.testing.assert_allclose(
@@ -1744,7 +1766,7 @@ def _adiabatic_ion_cfg(**overrides) -> RuntimeConfig:
     ("solver", "time_overrides"),
     [
         ("krylov", {}),
-        ("explicit_time", {"dt": 0.02, "t_max": 0.08, "sample_stride": 1}),
+        ("explicit_time", {"dt": 0.008, "t_max": 0.08, "sample_stride": 1}),
     ],
 )
 def test_runtime_linear_accepts_root_level_gx_eik_geometry(
@@ -1759,10 +1781,9 @@ def test_runtime_linear_accepts_root_level_gx_eik_geometry(
             cfg.geometry, model="imported-netcdf", geometry_file=str(path)
         ),
     )
-    # The eigensolver needs a finite row (ky = 1): ky = 0.2 selects the all-neutral
-    # (0, 0) mode; the time run keeps it, inside its CFL step.
-    ky = 1.0 if solver == "krylov" else 0.2
-    out = run_runtime_linear(cfg_nc, ky_target=ky, Nl=4, Nm=6, solver=solver)
+    # A finite row (ky = 1): ky = 0.2 selects the all-neutral (0, 0) mode, whose
+    # phi is zero and has no growth rate.
+    out = run_runtime_linear(cfg_nc, ky_target=1.0, Nl=4, Nm=6, solver=solver)
 
     assert np.isfinite(out.gamma)
     assert np.isfinite(out.omega)
@@ -2396,15 +2417,15 @@ def test_scan_level_strategy_solves_every_ky_point_exactly_like_serial(
         species=(RuntimeSpeciesConfig(name="ion", tprim=3.0, fprim=1.0),),
         normalization=RuntimeNormalizationConfig(contract="cyclone"),
     )
-    ky_values = [0.2, 0.4]
+    ky_values = [1.0, 2.0]  # rows 1 apart: 0.2 and 0.4 both picked k_y = 0
     shared = dict(
         Nl=2,
         Nm=4,
         solver="time",
         method="rk4",
-        dt=0.05,
-        steps=200,
-        sample_stride=2,
+        dt=0.025,  # under the CFL step 0.029 at k_y = 2
+        steps=400,
+        sample_stride=4,
         fit_signal="phi",
     )
 
@@ -2439,15 +2460,15 @@ def test_combined_ky_on_its_fall_through_axis_still_reaches_the_worker() -> None
         species=(RuntimeSpeciesConfig(name="ion", tprim=3.0, fprim=1.0),),
         normalization=RuntimeNormalizationConfig(contract="cyclone"),
     )
-    ky_values = [0.2, 0.4]
+    ky_values = [1.0, 2.0]  # rows 1 apart: 0.2 and 0.4 both picked k_y = 0
     shared = dict(
         Nl=2,
         Nm=4,
         solver="time",
         method="rk4",
-        dt=0.05,
-        steps=200,
-        sample_stride=2,
+        dt=0.025,  # under the CFL step 0.029 at k_y = 2
+        steps=400,
+        sample_stride=4,
         fit_signal="phi",
     )
     dispatched = run_runtime_scan(
@@ -3859,7 +3880,7 @@ def test_implicit_cyclone_rate_is_the_inverted_fit_in_runs_scans_and_files(
     assert header == "ky,gamma,omega,gamma_uncorrected,omega_uncorrected"
 
 
-def test_runtime_imex_chunks_share_one_scan_and_end_on_a_short_final_chunk() -> None:
+def test_runtime_imex_chunks_share_one_scan_and_end_past_t_max() -> None:
     # A chunk after the first reused no scan, rebuilt its own factor and then
     # failed on the retuned one (UnexpectedTracerError) from the third chunk on.
     cfg, _ = load_runtime_from_toml(
@@ -3881,12 +3902,14 @@ def test_runtime_imex_chunks_share_one_scan_and_end_on_a_short_final_chunk() -> 
     # Equal to rounding (2e-12 of the peak in float64; the factor is ill-conditioned).
     peak = float(np.abs(one.state).max())
     np.testing.assert_allclose(two.state, one.state, rtol=0, atol=1e-3 * peak)
-    # The step grows 0.1 -> 0.14 -> 0.22 between chunks; the fourth is short.
+    # The step grows 0.1 -> 0.14 -> 0.22 between chunks; the last chunk ends on
+    # its first whole step at or past t_max, as every adaptive run does.
     adaptive = replace(cfg.time, t_max=2.0, chunk_steps=4)
     short = run_runtime_nonlinear(
         replace(cfg, time=adaptive), Nl=2, Nm=4, return_state=True
     )
-    assert short.t[-1] == pytest.approx(2.0)
+    last = float(short.t[-1])
+    assert last >= 2.0 - 1e-12 > last - float(short.diagnostics.dt_t[-1])
     assert np.isfinite(short.state).all()
     # The factor's build residual and the rejected count reach the chunked summary.
     assert short.summary()["status"] == "ok"
@@ -3908,7 +3931,8 @@ def test_chunked_nonlinear_run_ends_at_its_step_cap_or_at_t_max(monkeypatch) -> 
     cfg = replace(cfg, grid=replace(cfg.grid, Nx=8, Ny=8, Nz=8, ntheta=8), time=time)
     capped = run_runtime_nonlinear(cfg, Nl=2, Nm=4, steps=6, dt=1.0)
     assert 0.0 < capped.t[-1] < 1.0  # six CFL steps, far short of 6 * dt
-    assert run_runtime_nonlinear(cfg, Nl=2, Nm=4).t[-1] == pytest.approx(1.0)
+    full = run_runtime_nonlinear(cfg, Nl=2, Nm=4)  # ends on the step reaching t_max
+    assert 1.0 <= full.t[-1] < 1.0 + full.diagnostics.dt_t[-1]
     # Steps longer than dt (rk4-pi without dt_max): the run ends at steps * dt.
     short = run_runtime_nonlinear(cfg, Nl=2, Nm=4, steps=6, dt=1.0e-3)
     assert short.t[-1] == pytest.approx(6.0e-3)
