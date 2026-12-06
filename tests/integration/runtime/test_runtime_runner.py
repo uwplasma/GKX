@@ -3879,7 +3879,7 @@ def test_implicit_cyclone_rate_is_the_inverted_fit_in_runs_scans_and_files(
     assert header == "ky,gamma,omega,gamma_uncorrected,omega_uncorrected"
 
 
-def test_runtime_imex_chunks_share_one_scan_and_end_on_a_short_final_chunk() -> None:
+def test_runtime_imex_chunks_share_one_scan_and_end_past_t_max() -> None:
     # A chunk after the first reused no scan, rebuilt its own factor and then
     # failed on the retuned one (UnexpectedTracerError) from the third chunk on.
     cfg, _ = load_runtime_from_toml(
@@ -3901,12 +3901,14 @@ def test_runtime_imex_chunks_share_one_scan_and_end_on_a_short_final_chunk() -> 
     # Equal to rounding (2e-12 of the peak in float64; the factor is ill-conditioned).
     peak = float(np.abs(one.state).max())
     np.testing.assert_allclose(two.state, one.state, rtol=0, atol=1e-3 * peak)
-    # The step grows 0.1 -> 0.14 -> 0.22 between chunks; the fourth is short.
+    # The step grows 0.1 -> 0.14 -> 0.22 between chunks; the last chunk ends on
+    # its first whole step at or past t_max, as every adaptive run does.
     adaptive = replace(cfg.time, t_max=2.0, chunk_steps=4)
     short = run_runtime_nonlinear(
         replace(cfg, time=adaptive), Nl=2, Nm=4, return_state=True
     )
-    assert short.t[-1] == pytest.approx(2.0)
+    last = float(short.t[-1])
+    assert last >= 2.0 - 1e-12 > last - float(short.diagnostics.dt_t[-1])
     assert np.isfinite(short.state).all()
     # The factor's build residual and the rejected count reach the chunked summary.
     assert short.summary()["status"] == "ok"

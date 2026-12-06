@@ -5,6 +5,7 @@ from __future__ import annotations
 
 # ---- test_linear_parallel_dispatch.py ----
 
+import sys
 from types import SimpleNamespace
 
 import jax.numpy as jnp
@@ -1099,6 +1100,19 @@ def test_mixed_species_hermite_electrostatic_rhs_matches_serial_production_route
         use_custom_vjp=False,
         force_electrostatic_fields=True,
     )
+    # Count lowerings inside the sharded call with the public monitoring hook.
+    lowered, counting = [], [True]
+
+    def listen(event: str, _duration: float, **_kwargs: object) -> None:
+        frame = sys._getframe()
+        name = "linear_rhs_electrostatic_species_hermite_sharded"
+        while frame is not None and frame.f_code.co_name != name:
+            frame = frame.f_back
+        if counting and frame and event.endswith("jaxpr_to_mlir_module_duration"):
+            lowered.append(event)
+
+    jax.monitoring.register_event_duration_secs_listener(listen)
+    jax.clear_caches()  # the first call below must lower: the hook is live
     observed_rhs, observed_phi = (
         linear_parallel_streaming.linear_rhs_electrostatic_species_hermite_sharded(
             state,
@@ -1145,7 +1159,8 @@ def test_mixed_species_hermite_electrostatic_rhs_matches_serial_production_route
         for name in ("mirror", "curvature", "gradb", "diamagnetic")
     }
     term_cases["collision_free_electrostatic"] = _electrostatic_slice_terms()
-    compiled = linear_parallel_streaming._species_hermite_rhs._cache_size()
+    assert lowered, "the monitoring hook saw no lowering of a first call"
+    lowered.clear()
     for name, active_terms in term_cases.items():
         expected_term_rhs, expected_term_phi = linear_rhs_cached(
             state,
@@ -1179,8 +1194,13 @@ def test_mixed_species_hermite_electrostatic_rhs_matches_serial_production_route
             atol=6e-6,
             err_msg=name,
         )
-    # Terms are operands, not constants: every term case reuses one program.
-    assert linear_parallel_streaming._species_hermite_rhs._cache_size() == compiled
+    counting.clear()  # jax < 0.10 has no public unregister
+    unregister = getattr(jax.monitoring, "unregister_event_duration_listener", None)
+    if unregister is not None:
+        unregister(listen)
+    # Terms are operands, not constants: every term case reuses one program,
+    # and each gives its own serial answer (no branch taken on a term value).
+    assert lowered == []
 
     dissipative_params = replace(
         params,
