@@ -2968,3 +2968,46 @@ def test_lenard_bernstein_spectrum_is_the_gyroaveraged_dougherty_operator(b) -> 
         top(_gyroaveraged_dougherty_matrix(b, 2 * nl, nm)),
         atol=1.0e-8 if jnp.zeros(1).dtype == jnp.float64 else 1.0e-4,
     )
+
+
+def test_cyclone_deck_nu_is_the_gx_vnewk_of_the_dougherty_operator() -> None:
+    """The Cyclone nonlinear deck's ``nu`` enters as GX's ``vnewk``.
+
+    GX's Dougherty term (``device_funcs.cu`` at revision 3865a537, Mandell et al.
+    2018 Sec. 3.5) damps every moment not restored by the conservation terms
+    (``m >= 3``) at ``-vnewk (b + 2l + m)`` with ``b = k_perp^2 rho_i^2``,
+    ``k_perp^2 = k_y^2 gds2 / B^2`` at ``k_x = 0``, in units of ``v_ti/a`` with
+    ``v_ti = sqrt(T/m)``. With every other term off, the runtime operator built
+    from the shipped deck must give exactly that rate; the GX paper's
+    ``nu_ii = 0.01`` is then the deck's ``nu = 0.01`` (docs/validation.rst
+    checks the same number on the linear Cyclone growth rate against GX).
+    """
+
+    import gkx
+    from gkx.geometry.core import apply_geometry_grid_defaults
+    from gkx.workflows.runtime.startup import (
+        build_runtime_geometry,
+        build_runtime_linear_params,
+    )
+
+    cfg = gkx.load(
+        Path(__file__).parents[3] / "benchmarks/cases/cyclone_nonlinear_miller.toml"
+    )
+    nu = cfg.species[0].nu
+    assert nu == 0.01 and cfg.time.collision_operator == "lenard_bernstein"
+    cfg = cfg.replace(grid=dataclasses.replace(cfg.grid, Nx=4, Ny=4, Nz=8, ntheta=8))
+    geom = build_runtime_geometry(cfg)
+    grid = build_spectral_grid(apply_geometry_grid_defaults(geom, cfg.grid))
+    params = build_runtime_linear_params(cfg, Nm=6, geom=geom)
+    cache = build_linear_cache(grid, geom, params, Nl=2, Nm=6)
+    only = LinearTerms(**{f.name: 0.0 for f in dataclasses.fields(LinearTerms)})
+    only = dataclasses.replace(only, collisions=1.0)
+    G = np.zeros((1, 2, 6, grid.ky.size, grid.kx.size, grid.z.size), np.complex128)
+    G[0, 1, 4, 1, 0, :] = 1.0  # l = 1, m = 4, first ky > 0, kx = 0, every z
+    dG, _ = linear_rhs_cached(jnp.asarray(G), cache, params, terms=only)
+    b = grid.ky[1] ** 2 * geom.gds2_profile / geom.bmag_profile**2
+    np.testing.assert_allclose(
+        np.asarray(dG)[0, 1, 4, 1, 0, :].real,
+        -nu * (np.asarray(b) + 2 * 1 + 4),
+        rtol=1e-5,
+    )
