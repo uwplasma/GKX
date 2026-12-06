@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import replace
+import warnings
 
 import jax
 import jax.numpy as jnp
@@ -20,6 +21,7 @@ from gkx.core_grid import build_spectral_grid
 from scripts.checks._gates.validation_gates import (
     particle_flux_channel_species,
 )
+from gkx.operators.linear import dissipation
 from gkx.operators.linear.cache_builder import build_linear_cache
 from gkx.operators.linear.moments import build_H, quasineutrality_phi
 from gkx.operators.linear.params import LinearParams, Species, build_linear_params
@@ -2852,6 +2854,83 @@ def test_run_summary_lists_the_species_that_keep_fewer_moments():
         k != "species moments"
         for k, _ in _resolution_lines({"run": {"Nl": 2, "Nm": 4}}, {})
     )
+
+
+@pytest.mark.parametrize("boundary", ["periodic", "linked"])
+def test_real_row_z_nyquist_wave_decays_at_the_top_hypercollision_rate(
+    boundary, monkeypatch
+):
+    """The ky = 0 row is real in (x, z): its z-Nyquist wave (-1)**j has zero parallel
+    derivative, so streaming never carries it to the high Hermite moments. The |k_z|
+    branch damps it on every moment at the top moment's rate (GX's Eq. 50 at m = Nm - 1),
+    which removes free energy from a state where the wave dominates the row; a complex
+    row keeps the m**p law."""
+
+    grid = build_spectral_grid(
+        GridConfig(Nx=4, Ny=4, Nz=8, Lx=6.28, Ly=6.28, boundary=boundary, jtwist=1)
+    )
+    geom = SAlphaGeometry.from_config(CycloneBaseCase().geometry)
+    params = LinearParams(
+        kpar_scale=float(geom.gradpar()),
+        hypercollisions_kz=1.0,
+        hypercollisions_const=0.0,
+    )
+    cache = build_linear_cache(grid, geom, params, Nl=1, Nm=6)
+    wave = (-1.0) ** np.arange(grid.z.size)
+    G = np.zeros((1, 1, 6, grid.ky.size, grid.kx.size, grid.z.size), complex)
+    G[..., :2, 1, :] = wave  # ky = 0 (real row) and ky > 0, one kx
+    G[..., 0, -1, :] = wave  # the conjugate kx of the real row
+    G = jnp.asarray(G)
+    off = dict.fromkeys(TermConfig.__dataclass_fields__, 0.0)
+    terms = TermConfig(**{**off, "hypercollisions": 1.0})
+    _, fields, parts = assemble_rhs_terms_cached(G, cache, params, terms=terms)
+    dG = np.asarray(parts["hypercollisions"])
+    rate = dG[0, 0, :, :2, 1, 0] / wave[0]  # (m, ky)
+    np.testing.assert_allclose(rate[:, 0], rate[-1, 0], rtol=1e-6)
+    assert rate[-1, 0] < 0.0
+    H = build_H(G, cache.Jl, fields.phi, jnp.asarray([params.tz]))
+    assert float(jnp.real(jnp.sum(jnp.conj(H[..., 0, :, :]) * dG[..., 0, :, :]))) < 0.0
+    if boundary == "periodic":
+        m_pow = np.asarray(cache.m_pow).reshape(-1)[3:]
+        assert np.all(rate[:3, 1] == 0.0)
+        np.testing.assert_allclose(
+            rate[3:, 1] / rate[-1, 1], m_pow / m_pow[-1], rtol=1e-6
+        )
+    # Only ky = 0 changes: every ky > 0 row, Ny/2 included, keeps its RHS.
+    rng = np.random.default_rng(0)
+    R = jnp.asarray(rng.normal(size=G.shape) + 1j * rng.normal(size=G.shape))
+
+    def hyper():
+        parts = assemble_rhs_terms_cached(R, cache, params, terms=terms)[2]
+        return np.asarray(parts["hypercollisions"])
+
+    with_sink = hyper()
+    monkeypatch.setattr(dissipation, "_real_fft_nyquist_derivative", lambda G, n: G)
+    without = hyper()
+    np.testing.assert_array_equal(with_sink[..., 1:, :, :], without[..., 1:, :, :])
+    assert not np.allclose(with_sink[..., 0, :, :], without[..., 0, :, :])
+
+
+@pytest.mark.parametrize(
+    "change",
+    [{"hypercollisions_kz": 0.0}, {"nu_hyper_m": 0.0}, {"closure": 1.0}, {}],
+)
+def test_a_collisionless_species_without_the_nyquist_sink_warns(change):
+    from gkx.operators.linear.dissipation import warn_unsunk_nyquist
+
+    params = LinearParams(**{"hypercollisions_kz": 1.0, **change})
+    terms = TermConfig(hypercollisions=1.0, collisions=0.0)
+    if not change:
+        with warnings.catch_warnings():
+            warnings.simplefilter("error")
+            warn_unsunk_nyquist(params, terms, 8)
+        return
+    with pytest.warns(UserWarning, match="odd Nz"):
+        warn_unsunk_nyquist(params, terms, 8)
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        warn_unsunk_nyquist(params, terms, 7)  # odd Nz has no Nyquist wave
+        warn_unsunk_nyquist(replace(params, nu=0.1), replace(terms, collisions=1.0), 8)
 
 
 # ---- Electromagnetic and parallel-sign bug classes found in other gyrokinetic codes ----
