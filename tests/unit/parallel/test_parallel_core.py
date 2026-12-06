@@ -1860,6 +1860,7 @@ def test_cpu_placement_never_stops_a_run(monkeypatch, capsys) -> None:
     assert parallel_batch.limit_cpu_threads(2) is None
     assert "CPU mask kept (Operation not permitted)" in capsys.readouterr().err
     pinned: list[list[int]] = []
+    monkeypatch.setattr(parallel_batch, "_cpu_sort_key", lambda c: (0, c, c))
     monkeypatch.setattr(
         os, "sched_setaffinity", lambda pid, c: pinned.append(list(c)), raising=False
     )
