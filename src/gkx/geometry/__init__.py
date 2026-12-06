@@ -27,6 +27,7 @@ from gkx.geometry.flux_tube import (
     sample_flux_tube_geometry,
     write_geometry_netcdf,
 )
+from gkx.geometry.flux_tube_contract import flux_tube_geometry_from_mapping
 from gkx.geometry.vmec_eik import desc_to_wout
 from gkx.geometry.vmec_tensor_mapping import from_vmex, from_vmex_mirror, from_vmex_wout
 
@@ -47,6 +48,7 @@ __all__ = [
     "desc_to_wout",
     "effective_boundary",
     "ensure_flux_tube_geometry_data",
+    "flux_tube_geometry_from_mapping",
     "from_vmex",
     "from_vmex_mirror",
     "from_vmex_wout",

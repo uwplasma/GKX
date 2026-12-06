@@ -137,9 +137,9 @@ def discover_differentiable_geometry_backends() -> dict[str, object]:
         except OSError:
             continue
         vmec_defaults += [parent / n for n in ("vmex", "VMEX") if n in entries]
-    vmec_paths = _candidate_paths(("GKX_VMEX_PATH", "VMEX_PATH"), vmec_defaults)
+    vmec_paths = _candidate_paths(("GKX_VMEX_PATH",), vmec_defaults)
     booz_paths = _candidate_paths(
-        ("GKX_BOOZ_XFORM_JAX_PATH", "BOOZ_XFORM_JAX_PATH"),
+        ("GKX_BOOZ_XFORM_JAX_PATH",),
         (
             repo_parent / "booz_xform_jax",
             home / "booz_xform_jax",
@@ -155,19 +155,6 @@ def discover_differentiable_geometry_backends() -> dict[str, object]:
             else _find_importable_module("booz_xform_jax.jax_api", booz_paths)
         )
 
-    # The boundary bridge still targets the retired vmex boundary helpers;
-    # vmex does not expose them, so this reports False until that route is
-    # ported (gkx.geometry.differentiable).
-    vmec_boundary_api = vmec is not None and all(
-        hasattr(vmec, name)
-        for name in (
-            "BoundaryCoeffs",
-            "boundary_aspect_ratio",
-            "build_helical_basis",
-            "make_angle_grid",
-            "vmec_mode_table",
-        )
-    )
     booz_api = (
         booz_jax_api is not None
         and hasattr(booz_jax_api, "prepare_booz_xform_constants_from_inputs")
@@ -177,7 +164,6 @@ def discover_differentiable_geometry_backends() -> dict[str, object]:
 
     return {
         "vmex_available": vmec is not None,
-        "vmex_boundary_api_available": vmec_boundary_api,
         "booz_xform_jax_available": booz is not None,
         "booz_xform_jax_api_available": booz_api,
         "vmex_paths": [str(path) for path in vmec_paths],
@@ -188,10 +174,8 @@ def discover_differentiable_geometry_backends() -> dict[str, object]:
 def _booz_xform_jax_search_paths() -> list[Path]:
     repo_root = Path(__file__).resolve().parents[3]
     raw_paths: list[Path] = []
-    for env_name in ("GKX_BOOZ_XFORM_JAX_PATH", "BOOZ_XFORM_JAX_PATH"):
-        raw = os.environ.get(env_name)
-        if raw:
-            raw_paths.append(Path(os.path.expandvars(raw)).expanduser())
+    if raw := os.environ.get("GKX_BOOZ_XFORM_JAX_PATH"):
+        raw_paths.append(Path(os.path.expandvars(raw)).expanduser())
     raw_paths.append(repo_root.parent / "booz_xform_jax")
 
     search_paths: list[Path] = []

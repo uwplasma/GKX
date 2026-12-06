@@ -316,7 +316,6 @@ def _run_krylov_linear(
         shift_tol=kcfg.shift_tol,
         shift_maxiter=kcfg.shift_maxiter,
         shift_restart=kcfg.shift_restart,
-        shift_solve_method=kcfg.shift_solve_method,
         shift_preconditioner=kcfg.shift_preconditioner,
         shift_precond_alpha=kcfg.shift_precond_alpha,
         shift_precond_block_solve=kcfg.shift_precond_block_solve,

@@ -396,7 +396,7 @@ differentiated with respect to the DESC coefficients. Gradients with respect
 to the flux-tube and physics inputs of the VMEC bridge are unchanged.
 
 When ``booz_xform_jax`` is not installed into the active environment, point
-GKX at it through ``BOOZ_XFORM_JAX_PATH`` or ``GKX_BOOZ_XFORM_JAX_PATH``. The
+GKX at it through ``GKX_BOOZ_XFORM_JAX_PATH``. The
 JAX backend is preferred; a ``booz_xform`` install is used only as an automatic
 fallback reader. Differentiable VMEC/Boozer transport-gradient audits require a
 ``booz_xform_jax`` checkout at or after upstream commit ``1d5e8c``. That
@@ -656,7 +656,7 @@ Differentiable stellarator optimization must stay on the in-memory path:
 
 .. code-block:: python
 
-   from gkx import flux_tube_geometry_from_vmec_boozer_state
+   from gkx.geometry.vmec_boozer_core import flux_tube_geometry_from_vmec_boozer_state
 
    geom = flux_tube_geometry_from_vmec_boozer_state(
        state,

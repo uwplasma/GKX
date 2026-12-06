@@ -123,12 +123,6 @@ When the nonlinear output target ends in ``.out.nc`` (recommended) or another
 This is the format for nonlinear parity, restart, and external
 post-processing.
 
-Each file carries the root attribute ``schema_version = 1``. Readers accept
-files without the attribute (as written by GKX 1.8.2) as legacy schema 0 and
-refuse any other version with an upgrade/migration error. Schema 0 and 1 share
-the same groups, variables, dimensions, dtypes, complex ``ri`` convention,
-dealiased axes, and restart transpose.
-
 The equilibrium shorthand ``gkx wout_XXX.nc`` writes this bundle by default:
 a nonlinear run groups its artifacts under ``./<wout-stem>/`` with
 ``[output] path`` set to ``<wout-stem>/gkx.out.nc``, so the spectra, final
@@ -398,7 +392,14 @@ Behavior of the main restart controls:
 - ``restart_scale``: scale the loaded state
 - ``restart_with_perturb``: add a new analytic perturbation on top of the
   loaded state instead of replacing it
-- ``append_on_restart``: keep prior ``*.out.nc`` history and append new samples
+- ``append_on_restart``: keep prior ``*.out.nc`` history and append new samples;
+  without that history (the file is gone, the key is ``false``, or
+  ``restart_from_file`` names another run's file) the clock continues from the
+  ``time`` stored in the restart file. Either way ``t_max`` is the end time on
+  that clock, as in GX, not a duration: a restart already at or past it runs
+  nothing; pass ``steps`` to run a given number of steps more. A sheared run
+  (``exb_shear != 0``) is the exception: it restarts its clock and shearing
+  origin at t = 0, so its ``t_max`` counts from the restart
 - ``save_for_restart``: emit the checkpoint file during nonlinear runs
 - ``time.nstep_restart`` or ``output.nsave``: choose checkpoint cadence in steps
 
