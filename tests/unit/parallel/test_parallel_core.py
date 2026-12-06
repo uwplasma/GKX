@@ -925,20 +925,14 @@ def test_z_axis_is_rejected_with_the_measured_reason() -> None:
 
 
 @pytest.mark.parametrize(
-    ("nl", "nm", "steps", "supported", "chosen"),
-    [
-        (8, 32, 2000, True, 4),
-        (4, 32, 2000, True, 2),
-        (4, 16, 2000, True, None),
-        (8, 32, 1999, True, None),
-        (8, 32, 2000, False, None),
-    ],
+    ("nl", "nm", "supported", "chosen"),
+    [(8, 32, True, 4), (4, 32, True, 2), (4, 16, True, None), (8, 32, False, None)],
 )
-def test_unset_auto_takes_the_mesh_at_64_moments_per_gpu_on_long_runs(
-    nl, nm, steps, supported, chosen, monkeypatch
+def test_unset_auto_takes_the_mesh_at_64_moments_per_gpu(
+    nl, nm, supported, chosen, monkeypatch
 ) -> None:
     """An unset ``auto`` splits only where 64 or more of the Ns*Nl*Nm moments stay
-    on each of several GPUs over 2000 or more steps, and says which; CPU devices,
+    on each of several GPUs, and says which; CPU devices,
     ``num_devices = 1``, ``auto = false`` and ``GKX_PARALLEL_AUTO=0`` keep one device."""
 
     import gkx.workflows.runtime.parallel_nonlinear as routing
@@ -954,7 +948,7 @@ def test_unset_auto_takes_the_mesh_at_64_moments_per_gpu_on_long_runs(
     said: list[str] = []
 
     def plan_on(platform, nm=nm):
-        ctx = SimpleNamespace(G0=jnp.zeros((1, nl, nm, 4, 4, 4)), steps=steps)
+        ctx = SimpleNamespace(G0=jnp.zeros((1, nl, nm, 4, 4, 4)))
         devices = [SimpleNamespace(platform=platform, id=i) for i in range(4)]
         return routing.default_nonlinear_plan(
             cfg, ctx, None, method=None, status=said.append, devices=devices
@@ -968,7 +962,6 @@ def test_unset_auto_takes_the_mesh_at_64_moments_per_gpu_on_long_runs(
     )
     assert "GKX_PARALLEL_AUTO=0" in said[0]
     assert chosen or ("named mesh route" in said[0]) == (not supported)
-    assert chosen or ("steps" in said[0]) == (steps < 2000)
     assert plan_on("cpu", 32) is None
     cfg.parallel = RuntimeParallelConfig(num_devices=1)
     assert plan_on("gpu") is None

@@ -45,8 +45,8 @@ Request the nonlinear mesh explicitly:
 
 When ``auto`` is unset, a nonlinear run in one process with several GPUs
 takes the largest species--Hermite mesh that keeps 64 or more of the
-``Ns * Nl * Nm`` velocity moments on every GPU, if the run has 2000 or more
-steps and its stepper and terms have the named route below; otherwise it stays
+``Ns * Nl * Nm`` velocity moments on every GPU, if its stepper and terms
+have the named route below; otherwise it stays
 on one device. The run log says which, in a line that starts with
 ``parallel auto:``. On four A100s (Cyclone 192 x 64 x 24, 2048 steps) the rule
 takes 2 GPUs at ``(Nl, Nm) = (4, 32)`` (21.4 against 24.3 ms per step), 4 GPUs at
@@ -60,7 +60,7 @@ configuration error.
    :header: "What", "Default", "Change it with"
    :widths: 22, 40, 38
 
-   "Nonlinear run, one process, several GPUs","Species--Hermite mesh at 64 or more Ns*Nl*Nm moments per GPU on runs of 2000 or more steps, else one GPU","``[parallel] auto = false`` or ``true``; ``gkx case.toml --set parallel.auto=false``; ``GKX_PARALLEL_AUTO=0`` or ``1``"
+   "Nonlinear run, one process, several GPUs","Species--Hermite mesh at 64 or more Ns*Nl*Nm moments per GPU, else one GPU","``[parallel] auto = false`` or ``true``; ``gkx case.toml --set parallel.auto=false``; ``GKX_PARALLEL_AUTO=0`` or ``1``"
    "Linear ``k_y`` scan","One device, ``k_y`` after ``k_y``","``[parallel] strategy = ""batch""``; ``gkx scan --workers N``"
    "Compilation cache","On, in ``$XDG_CACHE_HOME/gkx/jax``","``GKX_JAX_CACHE=0``; ``GKX_JAX_CACHE_DIR``"
 
