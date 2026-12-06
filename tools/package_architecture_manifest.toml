@@ -392,8 +392,8 @@ recursive = true
 # 72773 -> 72789: a restarted run appends the uninterrupted run's history, spectra included, also after a second restart (after merging main).
 # 72607 -> 72704: linear imex-ars3/imex-ark3 with exact tangents and a dense GPU chain inverse; nested cached_jit key.
 # 72704 -> 72925: merge of main (#618) with linear imex-ars3.
-# 72789 -> 73051: merge of main (#627-#645) with linear imex-ars3 and its review fixes (loader route, factor checks, collision bound, dense budget).
-baseline = 73051
+# 72789 -> 73053: merge of main (#627-#645) with linear imex-ars3 and its review fixes (loader route, factor checks, collision bound, dense budget).
+baseline = 73053
 target = 45000
 
 [[line_budget_policy.counts]]
