@@ -209,18 +209,16 @@ def _streaming_operator(G, *, keep, cache, params, terms, shape):
 
 
 @jax.jit
-def _project_out(v: jnp.ndarray, w: jnp.ndarray) -> tuple[jnp.ndarray, jnp.ndarray]:
-    """One Gram-Schmidt update ``(c, w - c v)``, ``c = <v, w>``, as one dispatch.
+def _inner(v: jnp.ndarray, w: jnp.ndarray) -> jnp.ndarray:
+    """``<v, w>`` summed over the unflattened arrays: ``vdot`` ravels, which reshards
+    a mesh state (two to three times slower than serial on two A100s)."""
 
-    A sum over the unflattened arrays: ``vdot`` ravels, which reshards a mesh state.
-    """
-
-    c = jnp.sum(jnp.conj(v) * w)
-    return c, w - c * v
+    return jnp.sum(jnp.conj(v) * w)
 
 
 def _require_basis_memory(shape: tuple, dtype: Any, sharding: Any, k: int) -> None:
-    """Refuse the estimate on every process alike when a device cannot hold it.
+    """Refuse the estimate on every process of a mesh alike when a device cannot
+    hold its share of the basis.
 
     About ``k + 10`` state blocks per device at the peak (the basis, the operator
     and its temporaries; measured on A100). An out-of-memory error on one process
@@ -230,20 +228,33 @@ def _require_basis_memory(shape: tuple, dtype: Any, sharding: Any, k: int) -> No
 
     from jax.experimental.multihost_utils import process_allgather
 
-    block = shape if sharding is None else sharding.shard_shape(shape)
-    need = (k + 10) * int(np.prod(block)) * np.dtype(dtype).itemsize
-    devices = (
-        jax.local_devices()[:1] if sharding is None else sharding.addressable_devices
+    need = (
+        (k + 10) * int(np.prod(sharding.shard_shape(shape))) * np.dtype(dtype).itemsize
     )
-    stats = [device.memory_stats() or {} for device in devices]
+    stats = [device.memory_stats() or {} for device in sharding.addressable_devices]
     fits = all(s["bytes_limit"] - s.get("bytes_in_use", 0) >= need for s in stats if "bytes_limit" in s)  # fmt: skip
-    if sharding is not None and jax.process_count() > 1:
+    if jax.process_count() > 1:
         fits = bool(process_allgather(np.asarray(fits)).all())
     if not fits:
         raise MemoryError(
             f"the streaming-frequency estimate needs about {need / 1e9:.1f} GB per "
             f"device for its {k + 1}-vector Krylov basis"
         )
+
+
+def _krylov_basis_module(nbytes: int) -> Any:
+    """Return ``jnp`` when ``nbytes`` (the Krylov basis plus the operator's working
+    states) fits in the free memory of this process's first device, else ``np`` (the
+    basis then lives in host memory and the device holds one state at a time).
+
+    On an A100 the device basis is ten times faster at Nm = 64 (9 s against 105 s);
+    on a CPU backend, which reports no memory statistics, the host arrays are the
+    faster.
+    """
+
+    stats = jax.local_devices()[0].memory_stats() or {}
+    free = stats.get("bytes_limit", 0) - stats.get("bytes_in_use", 0)
+    return jnp if nbytes <= free else np
 
 
 def measured_streaming_frequency(
@@ -339,25 +350,35 @@ def measured_streaming_frequency(
         op, sharding = mesh_operator(keep, cache, params, terms, shape, dtype)
         start = jax.jit(start, out_shardings=sharding)
     k = _STREAMING_ARNOLDI_STEPS
-    _require_basis_memory(shape, dtype, sharding, k)
     v = start()
-    basis = [v / jnp.linalg.norm(v)]
+    # Arnoldi (Saad, Numerical Methods for Large Eigenvalue Problems, 2nd ed.,
+    # 2011, Sec. 6.2) by classical Gram-Schmidt, repeated when the norm falls
+    # below 1/sqrt(2) of its value (Daniel, Gragg, Kaufman & Stewart, Math.
+    # Comp. 30, 772, 1976), as ARPACK does.
+    if sharding is None:
+        xp = _krylov_basis_module((k + 9) * v.nbytes)  # basis + 8 working states
+    else:  # a mesh keeps its shards on the devices, if every process can
+        xp = jnp
+        _require_basis_memory(shape, dtype, sharding, k)
+    inner = np.vdot if xp is np else _inner
+    basis = [xp.asarray(v / jnp.linalg.norm(v))]
     hess = np.zeros((k + 1, k), dtype=complex)
     for j in range(k):
-        w, coefficients = op(basis[j]), []
-        for _ in range(2):  # modified Gram-Schmidt with one reorthogonalization
-            for v in basis:
-                c, w = _project_out(v, w)
-                coefficients.append(c)
-        # One host read per step: on a multi-process mesh each read is a barrier.
-        hess[: j + 1, j] = np.reshape(jax.device_get(coefficients), (2, -1)).sum(0)
-        hess[j + 1, j] = float(jnp.linalg.norm(w))
-        if hess[j + 1, j].real <= 1e-12 * max(
-            float(np.abs(hess[: j + 1, j]).max()), 1e-300
-        ):
+        w = xp.asarray(op(jnp.asarray(basis[j])))
+        norm = float(xp.linalg.norm(w))
+        for _ in range(2):
+            # One host read per pass: on a multi-process mesh each read is a barrier.
+            c = np.asarray(jax.device_get([inner(b, w) for b in basis]))
+            hess[: j + 1, j] += c
+            w = w - sum(complex(ci) * b for ci, b in zip(c, basis))
+            norm, before = float(xp.linalg.norm(w)), norm
+            if norm > before / np.sqrt(2.0):
+                break
+        hess[j + 1, j] = norm
+        if norm <= 1e-12 * max(float(np.abs(hess[: j + 1, j]).max()), 1e-300):
             k = j + 1
             break
-        basis.append(w / hess[j + 1, j])
+        basis.append(w / norm)
     return float(np.max(np.abs(np.linalg.eigvals(hess[:k, :k]))))
 
 

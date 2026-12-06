@@ -25,8 +25,8 @@ excluded_modules = [
 ]
 
 [[modules]]
-module = "gkx.api.prepared"
-path = "src/gkx/api/prepared.py"
+module = "gkx.api"
+path = "src/gkx/api.py"
 owner_lane = "public prepared-simulation object"
 status = "closed"
 coverage_priority = "medium"
@@ -36,19 +36,6 @@ fast_tests = [
 ]
 artifact_paths = ["docs/api.rst"]
 
-[[modules]]
-module = "gkx.api.__init__"
-path = "src/gkx/api/__init__.py"
-owner_lane = "compact lazy public API registry"
-status = "closed"
-coverage_priority = "low"
-coverage_target_percent = 95.0
-fast_tests = [
-  "tests/unit/core/test_core_numerics.py",
-  "tests/unit/objectives/test_autodiff_solver_objectives.py",
-  "tests/unit/parallel/test_parallel_core.py",
-]
-artifact_paths = ["docs/design.rst", "docs/api.rst"]
 [[modules]]
 module = "gkx.operators.collision"
 path = "src/gkx/operators/collision.py"
@@ -67,6 +54,7 @@ module = "gkx.runtime"
 path = "src/gkx/runtime.py"
 owned_modules = [
   "gkx.cli",
+  "gkx.doctor",
   "gkx.__main__",
   "gkx.config",
   "gkx.solvers.time_explicit",
@@ -484,6 +472,7 @@ owned_modules = [
   "gkx.geometry.imported_miller",
   "gkx.geometry.miller_eik",
   "gkx.geometry.vmec_eik",
+  "gkx.geometry.gvec_state",
 ]
 owner_lane = "VMEC import/remap geometry and future differentiable geometry bridge"
 status = "active"

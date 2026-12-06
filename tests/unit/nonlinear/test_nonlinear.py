@@ -424,8 +424,10 @@ def test_nonlinear_diagnostics_honors_time_horizon():
         resolved_diagnostics=False,
     )
 
-    np.testing.assert_allclose(np.asarray(t), [0.1, 0.2, 0.25, 0.25])
-    np.testing.assert_allclose(np.asarray(diag.dt_t), [0.1, 0.1, 0.05, 0.0])
+    # The step that crosses the horizon is taken whole (as in GX), so a restart
+    # from this state continues the run without a shortened step; then it stops.
+    np.testing.assert_allclose(np.asarray(t), [0.1, 0.2, 0.3, 0.3])
+    np.testing.assert_allclose(np.asarray(diag.dt_t), [0.1, 0.1, 0.1, 0.0])
 
 
 def test_prepared_nonlinear_diagnostics_preserves_adaptive_default_path():
@@ -3918,8 +3920,26 @@ def _ke_dense(op, shape, dtype):
     return np.asarray(jax.lax.map(op, eye)).reshape(n, n).T
 
 
-def test_measured_streaming_frequency_is_the_operator_spectral_radius():
+@pytest.mark.parametrize("on_host", [True, False])
+def test_measured_streaming_frequency_is_the_operator_spectral_radius(
+    monkeypatch, on_host
+):
+    """The radius matches a dense eigensolve with the Krylov basis in host memory
+    (a CPU backend reports no free memory) or on the device. In host memory each
+    operator call sees no more state-sized device arrays than the first one."""
+    import gkx.operators.nonlinear.policies as policies
+
+    assert policies._krylov_basis_module(1) is np
     _, params, cache, shape = _tiny_kinetic_electron_box()
+    held, apply = [], policies._streaming_operator
+
+    def counting(G, **kw):
+        held.append(sum(a.shape == G.shape for a in jax.live_arrays()))
+        return apply(G, **kw)
+
+    xp = np if on_host else jnp
+    monkeypatch.setattr(policies, "_krylov_basis_module", lambda _nbytes: xp)
+    monkeypatch.setattr(policies, "_streaming_operator", counting)
     terms = TermConfig(
         **dict.fromkeys(
             "mirror curvature gradb diamagnetic collisions hypercollisions".split(), 0.0
@@ -3935,6 +3955,7 @@ def test_measured_streaming_frequency_is_the_operator_spectral_radius():
     measured = measured_streaming_frequency(params, cache, nl=KE_NL, nm=KE_NM)
     assert measured > 0.0
     np.testing.assert_allclose(measured, radius, rtol=1e-3)
+    assert len(held) == 30 and (max(held) == held[0]) == on_host
 
 
 def test_measured_streaming_frequency_skips_adiabatic_like_decks():
@@ -4018,8 +4039,10 @@ def test_explicit_step_respects_a_large_end_damping_rate(method):
 
 
 def test_fixed_step_cfl_report_falls_back_when_the_estimate_does_not_fit(monkeypatch):
-    """A device too small for the Krylov basis: the report says so, warns, and still
-    gives the analytic margin (which omits the field-solve gain on the absorber)."""
+    """The estimate refused (a mesh device too small for its Krylov basis): the
+    report says so, warns, and still gives the analytic margin, which omits the
+    field-solve gain on the absorber."""
+    from gkx.operators.nonlinear import policies
     from gkx.workflows.nonlinear import _prepare_context, _report_nonlinear_cfl_margin
 
     cfg, *_ = _tiny_kinetic_electron_box()
@@ -4029,13 +4052,11 @@ def test_fixed_step_cfl_report_falls_back_when_the_estimate_does_not_fit(monkeyp
         cfg, ky_target=cfg.run.ky, kx_target=None, Nl=KE_NL, Nm=KE_NM,
         dt=None, steps=1, status=lambda _line: None,
     )  # fmt: skip
-    full = jax.local_devices()
 
-    class Small:  # a device with 1 kB free
-        def memory_stats(self):
-            return {"bytes_limit": 1024, "bytes_in_use": 0}
+    def refused(*_args, **_kwargs):
+        raise MemoryError("the estimate needs 85 GB per device")
 
-    monkeypatch.setattr(jax, "local_devices", lambda *a, **k: [Small()] if not a and not k else full)  # fmt: skip
+    monkeypatch.setattr(policies, "measured_streaming_frequency", refused)
     lines: list[str] = []
     with pytest.warns(RuntimeWarning, match="could not be computed"):
         total = _report_nonlinear_cfl_margin(cfg, ctx, Nl=KE_NL, Nm=KE_NM, status=lines.append)  # fmt: skip
@@ -4184,6 +4205,14 @@ def test_chain_collisions_are_a_conserving_local_implicit_substep():
     again = refactor_chain_implicit_linear(op, 4 * 0.05)
     assert jax.tree.structure(again) == jax.tree.structure(op)
     assert not np.allclose(again.cfac[0], op.cfac[0])
+    # ... and equals the factor built at that dt from scratch (stella test 3d).
+    fresh = build_chain_implicit_linear(
+        split, fields, shape, 4 * 0.05, modes=np.ones(shape[3:5], bool),
+        scheme="imex-ars3", dtype=jnp.complex128, mirror_rhs=mirror, collision_rhs=coll,
+    )  # fmt: skip
+    for apply in (lambda o: o.solve(G), lambda o: o.collide(G)):
+        ref = apply(fresh)
+        assert float(jnp.abs(apply(again) - ref).max() / jnp.abs(ref).max()) < 1e-12
 
 
 def test_collision_substep_is_used_only_when_explicit_collisions_would_bind():
@@ -4329,6 +4358,45 @@ def test_adaptive_chain_imex_grows_dt_between_chunks(
     assert float(d.t[-1]) == pytest.approx(horizon)
     if horizon > 1.0:
         assert dt[-1] > 1.2 * dt[0]  # the linear phase allows far more than 0.05
+
+
+def test_adaptive_chain_imex_ends_on_the_first_step_past_t_max_with_its_state():
+    """An adaptive chain IMEX run ends on its first whole step at or past t_max.
+
+    The chain step advances its factor's dt whatever the clock says: a horizon
+    that clipped the last step left the clock at t_max = 0.054 and the state
+    one full step later, at 0.06. Now the clock and the state both read 0.06,
+    as for the other adaptive methods. ``imex-ars3`` has no embedded pair to
+    choose dt with, and is refused for ``fixed_dt = false``.
+    """
+    import gkx
+
+    deck = uniform_moments(
+        gkx.load(REPO_ROOT / "examples/05_kinetic_electrons/case.toml")
+    )
+    case = deck.replace(
+        grid=replace(deck.grid, Nx=4, Ny=4, Nz=8, ntheta=8),
+        time=replace(
+            deck.time, method="imex-ark3", dt=0.01, t_max=0.054, chunk_steps=8
+        ),
+    )
+
+    def run(steps=None, **time):
+        timed = case.replace(time=replace(case.time, **time))
+        return gkx.solve(
+            timed, ky_target=case.run.ky, Nl=2, Nm=3, steps=steps, return_state=True
+        )
+
+    adaptive = run(fixed_dt=False)
+    fixed = run(6, fixed_dt=True)
+    tol = 1e-12 if jax.config.jax_enable_x64 else 1e-5
+    np.testing.assert_allclose(adaptive.t, fixed.t, rtol=tol)
+    assert float(adaptive.t[-1]) == pytest.approx(0.06, rel=tol)
+    np.testing.assert_allclose(
+        adaptive.state, fixed.state, rtol=0, atol=tol * np.abs(fixed.state).max()
+    )
+    with pytest.raises(ValueError, match="set fixed_dt = true or use imex-ark3"):
+        run(fixed_dt=False, method="imex-ars3")
 
 
 def test_fixed_step_budget_ending_short_of_t_max_adds_no_empty_chunk():
