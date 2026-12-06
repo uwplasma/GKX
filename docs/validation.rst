@@ -653,7 +653,7 @@ stella master ``8fa139e8``.
      - 55,296
      - 2.1 s (11 s with compilation)
      - 35 s (54 s with compilation)
-     - 7.04 +- 0.07 (eight seeds)
+     - 6.98 +- 0.02 (eight seeds)
      - 0.1255
    * - GX
      - one A100
@@ -706,13 +706,13 @@ paper's ion collisions, ``nu_ii = 0.01`` with the Dougherty operator
   default CFL control; stella keeps 0.02.
 
 GKX reaches ``t v_ti/a = 400`` in 35 s with the default end damping and GX in
-136 s. On this deck GKX gives ``Q_i = 7.04 +- 0.07`` (mean of eight seeds over
-``t = 100 .. 1000``) and GX 7.21 and 7.18 (two seeds, same window and estimator;
+136 s. On this deck GKX gives ``Q_i = 6.98 +- 0.02`` (seeds 1-7 and 22, each
+averaged over ``t = 100 .. 1000``, standard error over seeds) and GX 7.21 and 7.18 (two seeds, same window and estimator;
 a third GX run gives 7.0 +- 0.2 over ``t = 80 .. 400``); the GX paper gives
 7.2 +- 0.8. Without collisions both codes give 6.8 (GKX 6.79 +- 0.07, eight
-seeds; GX 6.82 and 6.78, two seeds). The heat-flux traces below and the flux printed on
-the speed figure are single runs: GKX without collisions, GX with
-``nu_ii = 0.01``. GKX takes about 5,040 steps of
+seeds; GX 6.82 and 6.78, two seeds). The heat-flux traces below are single runs
+with ``nu_ii = 0.01`` (GKX seed 22); the GKX flux on the speed figure is the
+eight-seed mean. GKX takes about 5,040 steps of
 7.0 ms (mean step 0.079), GX about 15,500 of 8.3 ms (step 0.026). On 64 ranks
 GS2 and stella take 0.61 and 0.27 s per step, measured as the difference between
 runs of 100 and 400 steps; at the step counts of their earlier runs (51,200 and
@@ -752,7 +752,10 @@ Sokal's self-consistent window [Sokal97]_ (``tau = 7 .. 27 a/v_ti`` on the deck;
 ten batch means give a median 0.93 of it over all 264 runs). A table entry is the mean over seeds with the
 standard error over seeds, ``sd / sqrt(n)``. Runs: NERSC Perlmutter, one A100
 per run, float32, the deck above with the change in the first column, four seeds
-(1-4) to ``t = 600`` unless marked.
+(1-4) to ``t = 600`` unless marked. These runs damp :math:`h` at the line ends;
+on the shipped deck's eight seeds the end layer as it is (on :math:`g`) gives
+6.98 +- 0.02 against 7.04 +- 0.07 (paired difference -0.05 +- 0.07), inside
+every error quoted below, so the convergence statements carry over.
 
 Collisions. Eight seeds each, ``t = 100 .. 1000``:
 
@@ -875,7 +878,7 @@ after ``t`` of about 1000, and none of the GKX dissipation knobs tried closes th
 difference. It is an open item (the collisionless zonal-flow dynamics at long
 times), not a property of the shipped deck.
 
-The shipped deck's heat flux, 7.04 +- 0.07 over ``t = 100 .. 1000``, is
+The shipped deck's heat flux, 6.98 +- 0.02 over ``t = 100 .. 1000``, is
 therefore the steady value of that deck; it is not a transient-phase mean. A
 collisionless number from GKX is a mean of its first phase and should name its
 window (``t`` up to about 1000).
