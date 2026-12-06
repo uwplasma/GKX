@@ -124,21 +124,27 @@ one cache domain is often faster. On Linux:
 * ``gkx run`` never places itself. ``--cpu-threads N`` (opt-in) keeps the JAX
   CPU backend on N CPUs of the process's mask, largest last-level-cache domain
   first (8 cores on an AMD EPYC 7763; the whole socket where one L3 serves every
-  core); ``--cpu-threads 0`` keeps every CPU. A linear run on a mask spanning
-  several cache domains prints one line on stderr naming the domain size.
+  core); ``--cpu-threads 0`` keeps every CPU. Where it cannot act (macOS, or
+  after JAX started) it says so on stderr.
 * ``gkx scan`` of a cold serial scan runs one worker process per cache domain,
   each pinned to its own, when the process owns its host: its mask is every CPU,
-  Slurm has not bound it, it is a single launched rank (``SLURM_NTASKS``,
-  ``OMPI_COMM_WORLD_SIZE``, ``PMI_SIZE``) and no cgroup ``cpu.max`` quota is
-  set. Otherwise (a login node, a shared allocation, ``taskset``, any ``srun``
-  binding including Perlmutter's default, a container quota) it runs one
-  process and prints how to opt in. ``--workers N`` splits the mask it is given
-  into N pinned shares; ``--parallel-executor`` and ``[parallel] strategy =
-  "batch"`` with ``backend = "process"`` work as before. Process workers
-  re-import the calling script, which therefore needs an ``if __name__ ==
-  "__main__":`` guard.
+  a Slurm job has the whole node (``SLURM_CPUS_ON_NODE``) and has not bound it,
+  it is a single launched rank (the largest of ``SLURM_NTASKS``,
+  ``OMPI_COMM_WORLD_SIZE``, ``PMI_SIZE``, ``MV2_COMM_WORLD_SIZE``) and no CPU
+  quota is set on its cgroup or a parent (v2 ``cpu.max``, v1
+  ``cpu.cfs_quota_us``). Otherwise (a login node, a shared allocation,
+  ``taskset``, any ``srun`` binding including Perlmutter's default, a container
+  quota) it runs one process and prints how to opt in. ``--workers N`` splits
+  the mask it is given into N pinned shares (CPUs are shared when N exceeds
+  them); ``--parallel-executor`` and ``[parallel] strategy = "batch"`` with
+  ``backend = "process"`` work as before. Process workers re-import the calling
+  script, which therefore needs an ``if __name__ == "__main__":`` guard.
+* The growth rates of a multi-process scan agree with a one-process scan to the
+  float32 reduction order (5.8e-8 relative), not bitwise, so scans compared
+  across hosts can differ in the last digits.
 * GKX keeps no state across processes: two concurrent ``gkx run --cpu-threads
-  8`` take the same CPUs; place them with ``taskset`` or ``srun``.
+  8`` take the same CPUs; place them with ``taskset`` or ``srun``. A refused
+  affinity call (some containers) keeps the mask and the run continues.
 * Placement needs JAX's CPU backend: with an accelerator plugin installed (e.g.
   ``jax[cuda]`` on a CPU node) set ``JAX_PLATFORMS=cpu``. From Python,
   ``gkx.parallel.limit_cpu_threads`` acts before the first JAX computation.

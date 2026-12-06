@@ -852,11 +852,10 @@ def test_a_zero_eigenvector_never_certifies(monkeypatch: pytest.MonkeyPatch) -> 
 
 
 def test_default_krylov_config_and_wrapper_resolve_to_auto() -> None:
-    from gkx.api import KrylovConfig
     from gkx.config import RuntimeConfig
+    from gkx.solvers.linear.krylov import KrylovConfig
     from gkx.workflows.runtime.startup import _runtime_default_krylov_config
 
-    assert KrylovConfig is lk.KrylovConfig
     assert KrylovConfig().method == "auto"
     assert KrylovConfig().certify is True
     assert _runtime_default_krylov_config(RuntimeConfig()) == KrylovConfig()
@@ -3119,3 +3118,12 @@ def test_banded_route_ignores_moments_a_species_does_not_keep() -> None:
     assert abs(value("Rayleigh quotient") - exact) < 0.03 * abs(exact)
     np.testing.assert_allclose(result.gamma, exact.real, rtol=1e-3)
     np.testing.assert_allclose(result.omega, -exact.imag, rtol=1e-3)
+
+
+def test_banded_fits_reads_a_device_this_process_owns(monkeypatch) -> None:
+    class Remote:  # jax.devices()[0] of another process: its statistics raise
+        def memory_stats(self):
+            raise RuntimeError("MemoryStats is only supported for addressable devices")
+
+    monkeypatch.setattr(ap.jax, "devices", lambda *a: [Remote()])
+    assert ap.banded_fits((2, 1, 8, 1, 1, 4)) is True

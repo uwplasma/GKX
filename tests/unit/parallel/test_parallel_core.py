@@ -18,7 +18,7 @@ import pytest
 import gkx
 import gkx.parallel as parallel
 import gkx.parallel.independent as parallel_batch
-from dataclasses import replace
+from dataclasses import dataclass, replace
 import gkx.workflows.nonlinear as nonlinear_workflow
 from gkx.core_grid import build_spectral_grid
 from gkx.operators.linear.cache_builder import build_linear_cache
@@ -58,10 +58,8 @@ def test_parallel_public_api_exports_are_stable() -> None:
         "parallel_identity_report",
     )
 
-    assert set(public_names).isdisjoint(gkx.__all__)
     assert set(public_names) <= set(parallel.__all__)
-    for name in public_names:
-        assert getattr(gkx, name) is getattr(parallel, name)
+    assert not any(hasattr(gkx, name) for name in public_names)
 
 
 def test_parallel_lazy_registry_matches_owner_exports() -> None:
@@ -117,6 +115,51 @@ def test_batch_map_matches_vmap_for_pytree_outputs_single_device() -> None:
         observed,
         expected,
     )
+
+
+@pytest.mark.skipif(
+    len(jax.devices()) < 2,
+    reason="needs XLA_FLAGS=--xla_force_host_platform_device_count=4",
+)
+@pytest.mark.parametrize("batch_size", [None, 3, 5])
+def test_batch_map_over_devices_is_vmap_with_a_nondividing_tail(batch_size) -> None:
+    values = jnp.linspace(0.1, 0.9, 7)
+
+    def fn(x):
+        return {"mode": jnp.asarray([x, x**2, jnp.sin(x)]), "flux": x**3 + 0.5}
+
+    observed = parallel.batch_map(fn, values, batch_size=batch_size)
+    jax.tree_util.tree_map(
+        lambda obs, exp: np.testing.assert_array_equal(
+            np.asarray(obs), np.asarray(exp)
+        ),
+        observed,
+        jax.jit(jax.vmap(fn))(values),
+    )
+
+
+def test_batch_map_takes_a_callable_that_cannot_be_hashed() -> None:
+    @dataclass
+    class Scale:  # eq=True leaves it unhashable, like a module holding arrays
+        a: float
+
+        def __call__(self, x):
+            return self.a * x
+
+    values = jnp.linspace(0.1, 0.9, 7)
+    observed = parallel.batch_map(Scale(2.0), values, batch_size=3)
+    np.testing.assert_array_equal(np.asarray(observed), np.asarray(2.0 * values))
+
+
+def test_batch_map_takes_an_integer_batch_size_on_every_path() -> None:
+    values = jnp.linspace(0.1, 0.9, 7)
+    np.testing.assert_array_equal(
+        np.asarray(parallel.batch_map(jnp.sin, values, batch_size=np.int64(3))),
+        np.asarray(jax.jit(jax.vmap(jnp.sin))(values)),
+    )
+    for devices in (jax.devices()[:1], [object(), object()]):
+        with pytest.raises(TypeError, match="integer"):
+            parallel.batch_map(jnp.sin, values, batch_size=3.0, devices=devices)
 
 
 def test_parallel_identity_report_records_tree_errors_and_metadata() -> None:
@@ -231,29 +274,6 @@ def test_pad_to_multiple_noops_when_already_aligned_and_split_empty() -> None:
     assert original_n == 4
     assert np.allclose(np.asarray(padded), np.asarray(values))
     assert parallel.split_evenly(np.asarray([]), 3) == []
-
-
-def test_batch_map_multi_device_branch_preserves_vmap_identity(monkeypatch) -> None:
-    def fake_pmap(fn, devices):
-        assert len(devices) == 2
-
-        def mapped(sharded):
-            return jnp.stack([fn(shard) for shard in sharded], axis=0)
-
-        return mapped
-
-    monkeypatch.setattr(parallel_batch.jax, "pmap", fake_pmap)
-    values = jnp.linspace(0.0, 1.0, 5)
-
-    def fn(x):
-        return jnp.asarray([x, x + 1.0])
-
-    observed = parallel.batch_map(
-        fn, values, batch_size=3, devices=[object(), object()]
-    )
-    expected = jax.vmap(fn)(values)
-
-    assert np.allclose(np.asarray(observed), np.asarray(expected))
 
 
 def test_parallel_helpers_reject_invalid_inputs() -> None:
@@ -413,25 +433,6 @@ def test_independent_ensemble_provenance_gate_rejects_empty_and_bad_workloads() 
             [1.0],
             workload="independent_ky_scan",
         )
-
-
-def test_independent_map_identity_helpers_are_exported_at_package_top_level() -> None:
-    import gkx as sgk
-
-    assert (
-        sgk.IndependentEnsembleProvenanceReport
-        is parallel.IndependentEnsembleProvenanceReport
-    )
-    assert sgk.IndependentMapExecutionError is parallel.IndependentMapExecutionError
-    assert sgk.IndependentWorkerMetadata is parallel.IndependentWorkerMetadata
-    assert (
-        sgk.independent_ensemble_provenance_gate
-        is parallel.independent_ensemble_provenance_gate
-    )
-    assert sgk.independent_worker_metadata is parallel.independent_worker_metadata
-    assert (
-        sgk.independent_map_identity_report is parallel.independent_map_identity_report
-    )
 
 
 def test_independent_map_parallel_failures_include_worker_metadata() -> None:
@@ -1642,33 +1643,85 @@ def test_cpu_shares_and_pinning_keep_cache_domains(monkeypatch) -> None:
 def test_a_process_owns_its_host_only_when_nobody_placed_it(
     monkeypatch, tmp_path
 ) -> None:
-    """Whole mask, no Slurm binding, one rank, no cgroup v2 CPU quota (real files)."""
+    """Whole mask, the whole node allocated, no Slurm binding, one rank (the largest
+    count any launcher sets), no CPU quota on this cgroup or a parent, v2 or v1."""
 
     for name in (
         "SLURM_CPU_BIND_TYPE",
         "SLURM_NTASKS",
+        "SLURM_CPUS_ON_NODE",
         "OMPI_COMM_WORLD_SIZE",
         "PMI_SIZE",
+        "MV2_COMM_WORLD_SIZE",
     ):
         monkeypatch.delenv(name, raising=False)
     monkeypatch.setattr(os, "cpu_count", lambda: 8)
     (tmp_path / "proc/self").mkdir(parents=True)
-    (tmp_path / "proc/self/cgroup").write_text("0::/job\n")
-    (tmp_path / "sys/fs/cgroup/job").mkdir(parents=True)
+    cgroup = tmp_path / "proc/self/cgroup"
+    v2, v1 = tmp_path / "sys/fs/cgroup", tmp_path / "sys/fs/cgroup/cpu,cpuacct"
+    (v2 / "slice/job").mkdir(parents=True)
+    (v1 / "docker/c").mkdir(parents=True)
 
     def owns(cpus=range(8)) -> bool:
         return parallel_batch._owns_host(list(cpus), f"{tmp_path}/")
 
-    (tmp_path / "sys/fs/cgroup/job/cpu.max").write_text("max 100000\n")
+    cgroup.write_text("0::/slice/job\n")
+    (v2 / "slice/job/cpu.max").write_text("max 100000\n")
     assert owns() and not owns(range(7))
-    (tmp_path / "sys/fs/cgroup/job/cpu.max").write_text("400000 100000\n")
-    assert not owns()  # docker --cpus=4 on a full mask
-    (tmp_path / "sys/fs/cgroup/job/cpu.max").unlink()
+    (v2 / "slice/cpu.max").write_text("400000 100000\n")
+    assert not owns()  # a quota on the parent cgroup
+    cgroup.write_text("4:cpu,cpuacct:/docker/c\n1:memory:/docker/c\n")
+    (v1 / "docker/c/cpu.cfs_quota_us").write_text("-1\n")
     assert owns()
-    for name, value in (("SLURM_CPU_BIND_TYPE", "mask_cpu:"), ("SLURM_NTASKS", "4")):
+    (v1 / "docker/c/cpu.cfs_quota_us").write_text("400000\n")
+    assert not owns()  # docker --cpus=4 on a cgroup v1 host
+    cgroup.write_text("1:memory:/docker/c\n")
+    for name, value in (
+        ("SLURM_CPU_BIND_TYPE", "mask_cpu:"),
+        ("SLURM_CPUS_ON_NODE", "2"),  # a non-exclusive job sees the whole mask
+        ("OMPI_COMM_WORLD_SIZE", "4"),  # mpirun inside sbatch -n 1
+    ):
+        assert owns()
+        monkeypatch.setenv("SLURM_NTASKS", "1")
         monkeypatch.setenv(name, value)
         assert not owns()
         monkeypatch.delenv(name)
+
+
+def test_cpu_placement_never_stops_a_run(monkeypatch, capsys) -> None:
+    """A refused affinity call keeps the mask and says so; no affinity call at all
+    (macOS) makes ``--cpu-threads`` say it has no effect; more workers than CPUs
+    share them."""
+    import multiprocessing
+    from types import SimpleNamespace
+    from jax._src import xla_bridge
+
+    def refuse(pid, cpus):
+        raise PermissionError(1, "Operation not permitted")
+
+    monkeypatch.setattr(
+        os, "sched_getaffinity", lambda pid: {0, 1, 2, 3}, raising=False
+    )
+    monkeypatch.setattr(os, "sched_setaffinity", refuse, raising=False)
+    monkeypatch.setattr(xla_bridge, "backends_are_initialized", lambda: False)
+    assert parallel_batch.limit_cpu_threads(2) is None
+    assert "CPU mask kept (Operation not permitted)" in capsys.readouterr().err
+    pinned: list[list[int]] = []
+    monkeypatch.setattr(
+        os, "sched_setaffinity", lambda pid, c: pinned.append(list(c)), raising=False
+    )
+    for slot in range(1, 9):  # --workers 8 on a 4-CPU mask
+        monkeypatch.setattr(parallel_batch, "_PINNED", [])
+        monkeypatch.setattr(
+            multiprocessing,
+            "current_process",
+            lambda: SimpleNamespace(_identity=(slot,)),
+        )
+        parallel_batch._pin_worker_process(8)
+    assert pinned == [[0], [1], [2], [3]] * 2
+    monkeypatch.setattr(parallel_batch, "_affinity", lambda: None)
+    assert parallel_batch.limit_cpu_threads(2) is None
+    assert "--cpu-threads has no effect here" in capsys.readouterr().err
 
 
 _PLACE = """
@@ -1683,13 +1736,11 @@ print(json.dumps([sorted(kept), sorted(os.sched_getaffinity(0)), full]))
 @pytest.mark.skipif(not hasattr(os, "sched_setaffinity"), reason="Linux affinity")
 def test_cpu_threads_with_real_affinity_calls() -> None:
     """Real ``sched_setaffinity`` in fresh processes: ``--cpu-threads 1`` keeps one
-    CPU of the mask, 0 keeps the mask; nothing in the test process is narrowed."""
+    CPU of the mask, 0 keeps the mask; process workers, one more than the CPUs,
+    each pin inside the mask and together use all of it."""
 
-    import argparse
     import json
     import subprocess
-
-    import gkx.cli as cli
 
     def run(count: int) -> list:
         out = subprocess.run(
@@ -1701,9 +1752,18 @@ def test_cpu_threads_with_real_affinity_calls() -> None:
     assert len(kept) == 1 and mask == kept and set(kept) <= set(full)
     kept, mask, full = run(0)
     assert kept == mask == full
-    before = os.sched_getaffinity(0)
-    cli._place_cpu_threads(argparse.Namespace(cpu_threads=None), linear=True)
-    assert os.sched_getaffinity(0) == before  # gkx run never places by itself
+    # Three process workers on a two-CPU mask: each pinned inside it, all of it used.
+    two = sorted(os.sched_getaffinity(0))[:2]
+    code = (
+        f"import os, json; os.sched_setaffinity(0, {two}); "
+        "import gkx.parallel.independent as p; m = p.independent_map("
+        "os.sched_getaffinity, [0] * 3, workers=3, executor='process'); "
+        "print(json.dumps([sorted(x) for x in m]))"
+    )
+    out = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True)
+    masks = json.loads(out.stdout.splitlines()[-1])
+    assert len(masks) == 3 and all(m and set(m) <= set(two) for m in masks)
+    assert sorted(set().union(*map(set, masks))) == two
 
 
 def test_scan_workers_are_processes_only_where_they_can_be_pinned() -> None:

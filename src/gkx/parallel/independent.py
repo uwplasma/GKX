@@ -8,12 +8,15 @@ import sys
 import pickle
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
+from functools import partial
+import operator
 from typing import Any
 
 import jax
 import numpy as np
 import jax.numpy as jnp
-from solvax import map_independent
+from jax.sharding import Mesh
+from solvax import chunk_map, map_independent
 from collections import Counter
 from collections.abc import Sequence
 from typing import Literal, TypeVar
@@ -565,12 +568,17 @@ def _affinity() -> list[int] | None:
     return sorted(get(0)) if get and hasattr(os, "sched_setaffinity") else None
 
 
-def _set_cpus(cpus: list[int]) -> None:
-    """Pin, then re-apply the two-to-three-CPU Eigen guard of ``import gkx``."""
+def _set_cpus(cpus: list[int]) -> bool:
+    """Pin and re-apply ``import gkx``'s Eigen guard; a refused call keeps the mask."""
     from gkx import _cpu_thread_defaults
 
-    getattr(os, "sched_setaffinity")(0, cpus)
+    try:
+        getattr(os, "sched_setaffinity")(0, cpus)
+    except OSError as exc:
+        print(f"gkx: CPU mask kept ({exc.strerror})", file=sys.stderr)
+        return False
     _cpu_thread_defaults()
+    return True
 
 
 def worker_cpu_shares(
@@ -594,22 +602,33 @@ def _domains(cpus: Sequence[int]) -> list[list[int]]:
 
 
 def _owns_host(cpus: Sequence[int], root: str = "/") -> bool:
-    """Every CPU of the host, no Slurm binding, one launched rank, no CFS quota.
-
-    A login node's mask (CPUs held back), a shared allocation, ``taskset``,
-    ``srun`` (Perlmutter binds by default), MPI ranks and a container's
-    ``cpu.max`` quota all mean the CPUs are someone else's to place."""
+    """Every CPU of the host, no Slurm binding, all of the node allocated, one
+    launched rank and no cgroup CPU quota on this process or a parent (v2
+    ``cpu.max``, v1 ``cpu.cfs_quota_us``): else the CPUs are someone else's."""
     env = os.environ.get
-    ranks = env("SLURM_NTASKS") or env("OMPI_COMM_WORLD_SIZE") or env("PMI_SIZE")
-    try:  # cgroup v2: "max <period>" when unlimited
-        group = Path(f"{root}proc/self/cgroup").read_text().split("::")[-1].strip()
-        quota = Path(f"{root}sys/fs/cgroup{group}/cpu.max").read_text()[:3] != "max"
-    except OSError:
-        quota = False
+    names = ("SLURM_NTASKS", "OMPI_COMM_WORLD_SIZE", "PMI_SIZE", "MV2_COMM_WORLD_SIZE")
+    ranks = max([int(env(k) or 1) for k in names])
+    node = int(env("SLURM_CPUS_ON_NODE") or len(cpus))  # non-exclusive jobs: fewer
     bound = env("SLURM_CPU_BIND_TYPE", "none").strip(",") not in ("", "none")
-    return (
-        len(cpus) == os.cpu_count() and not bound and int(ranks or 1) == 1 and not quota
-    )
+    full = len(cpus) == os.cpu_count() == node
+    return full and not bound and ranks == 1 and not _cpu_quota(root)
+
+
+def _cpu_quota(root: str = "/") -> bool:
+    try:
+        lines = Path(f"{root}proc/self/cgroup").read_text().splitlines()
+    except OSError:
+        return False
+    for _, ctrl, path in (line.split(":", 2) for line in lines if line.count(":") >= 2):
+        if ctrl and "cpu" not in ctrl.split(","):
+            continue
+        base = f"{root}sys/fs/cgroup" + (f"/{ctrl}" if ctrl else "")
+        for group in (Path(path), *Path(path).parents):
+            for name, free in (("cpu.max", "max"), ("cpu.cfs_quota_us", "-1")):
+                file = Path(f"{base}{group}".rstrip("/") + f"/{name}")
+                if file.is_file() and file.read_text().split()[:1] != [free]:
+                    return True
+    return False
 
 
 def limit_cpu_threads(count: int) -> list[int] | None:
@@ -623,10 +642,10 @@ def limit_cpu_threads(count: int) -> list[int] | None:
     except ImportError:
         return None
     if (cpus := _affinity()) is None or started():
+        print("gkx: --cpu-threads has no effect here", file=sys.stderr)
         return None
     keep = [c for d in _domains(cpus) for c in d][: count or None]
-    _set_cpus(keep)
-    return keep
+    return keep if _set_cpus(keep) else None
 
 
 def jax_runs_on_cpu() -> bool:
@@ -643,10 +662,8 @@ def jax_runs_on_cpu() -> bool:
 
 
 def scan_workers(args: Any, *, split: bool) -> dict[str, Any]:
-    """``gkx scan`` workers. Unset, a cold serial scan on the JAX CPU backend of a
-    process that owns its host runs one process per last-level-cache domain, each
-    pinned to its own; otherwise one, with a line on how to opt in. Processes are
-    the default only where they can be pinned (Linux)."""
+    """Unset on an owned CPU host, a cold serial scan runs one pinned process per
+    L3 domain; else one. Processes are the default only where pinning exists."""
     cpus = _affinity() if jax_runs_on_cpu() else None  # None: nothing to pin
     workers = getattr(args, "workers", None)
     if getattr(args, "cpu_threads", None) is not None:
@@ -656,12 +673,9 @@ def scan_workers(args: Any, *, split: bool) -> dict[str, Any]:
         if n > 1 and _owns_host(cpus):
             workers = n
         elif n > 1 and not getattr(args, "no_progress", False):
-            print(
-                f"gkx: one process on {len(cpus)} CPUs; --workers {n} pins one per cache domain",
-                file=sys.stderr,
-            )
-    executor = getattr(args, "parallel_executor", None) or (
-        "process" if cpus else "thread"
+            print(f"gkx: one scan process; opt in: --workers {n}", file=sys.stderr)
+    executor = (
+        getattr(args, "parallel_executor", None) or ("thread", "process")[bool(cpus)]
     )
     return {"workers": int(workers or 1), "parallel_executor": str(executor)}
 
@@ -677,9 +691,9 @@ def _pin_worker_process(workers: int) -> None:
     if _PINNED or (cpus := _affinity()) is None:
         return
     slot = (multiprocessing.current_process()._identity or (1,))[0] - 1
-    share = worker_cpu_shares(cpus, workers)[slot % workers]  # the whole mask, split
+    shares = worker_cpu_shares(cpus, workers)  # the whole mask; fewer if few CPUs
+    _PINNED.extend(share := shares[slot % len(shares)])  # tried once, kept or not
     _set_cpus(share)
-    _PINNED.extend(share)
 
 
 def _run_indexed_independent_task(
@@ -1042,14 +1056,11 @@ def pad_to_multiple(values: jnp.ndarray, multiple: int) -> tuple[jnp.ndarray, in
     return jnp.concatenate([arr, tail], axis=0), n
 
 
-def _concat_batch_outputs(outputs: list[Any]) -> Any:
-    """Concatenate a sequence of batched array or pytree outputs."""
+@partial(jax.jit, static_argnums=(1, 2, 3))
+def _compiled_chunk_map(arr, fn, chunk_size, mesh):
+    """One compiled program per ``(fn, chunk_size, mesh)``, reused across calls."""
 
-    if not outputs:
-        raise ValueError("cannot concatenate an empty batch output list")
-    return jax.tree_util.tree_map(
-        lambda *parts: jnp.concatenate(parts, axis=0), *outputs
-    )
+    return chunk_map(fn, arr, chunk_size=chunk_size, mesh=mesh)
 
 
 def batch_map(
@@ -1062,41 +1073,40 @@ def batch_map(
     """Map ``fn`` over independent inputs with optional multi-device batching.
 
     This helper is intended for embarrassingly parallel physics workloads such
-    as linear ``k_y`` scans, parameter sweeps, and UQ ensembles. It preserves
-    numerical identity with ``jax.vmap(fn)(values)`` while allowing the leading
-    batch axis to be distributed over available devices when more than one
-    device is supplied.
+    as linear ``k_y`` scans, parameter sweeps, and UQ ensembles. It is
+    :func:`solvax.chunk_map`: ``batch_size`` items are mapped at a time
+    (``None`` maps all of them in one ``vmap``), and with more than one device
+    the leading axis is split over a one-axis device mesh, each device taking
+    ``ceil(batch_size / n_devices)`` items per chunk. The map is compiled and
+    equals ``jax.jit(jax.vmap(fn))`` to rounding: bitwise for elementwise ``fn``
+    or ``batch_size=None``; a chunked contraction (a matrix product or solve) can
+    differ in the last bit, on CPU in float32 and on GPU in both precisions.
     """
 
     arr = jnp.asarray(values)
     if arr.shape[0] == 0:
         raise ValueError("values must contain at least one item")
-    chunk_size = int(arr.shape[0] if batch_size is None else batch_size)
-    if chunk_size < 1:
-        raise ValueError("batch_size must be >= 1")
-
+    if batch_size is not None:
+        try:
+            batch_size = operator.index(batch_size)
+        except TypeError:
+            raise TypeError(
+                f"batch_size must be an integer or None, got {batch_size!r}"
+            ) from None
+        if batch_size < 1:
+            raise ValueError("batch_size must be >= 1")
     device_list = list(devices) if devices is not None else list(jax.devices())
-    chunks = jnp.array_split(arr, int(np.ceil(arr.shape[0] / chunk_size)), axis=0)
-    if len(device_list) < 2:
-        return _concat_batch_outputs([jax.vmap(fn)(chunk) for chunk in chunks])
-
-    ndev = len(device_list)
-    per_device = max(1, int(np.ceil(chunk_size / ndev)))
-    pmapped = jax.pmap(lambda shard: jax.vmap(fn)(shard), devices=device_list)
-    outputs = []
-    for chunk in chunks:
-        padded, original_n = pad_to_multiple(chunk, ndev * per_device)
-        sharded = padded.reshape((ndev, per_device) + tuple(padded.shape[1:]))
-        mapped = pmapped(sharded)
-        outputs.append(
-            jax.tree_util.tree_map(
-                lambda leaf: jnp.asarray(leaf).reshape(
-                    (ndev * per_device,) + tuple(jnp.asarray(leaf).shape[2:])
-                )[:original_n],
-                mapped,
-            )
-        )
-    return _concat_batch_outputs(outputs)
+    chunk, mesh = batch_size, None
+    if len(device_list) > 1:
+        chunk = None if batch_size is None else -(-batch_size // len(device_list))
+        mesh = Mesh(np.asarray(device_list), ("batch",))
+    try:
+        hash(fn)
+    except (
+        TypeError
+    ):  # e.g. an eq dataclass or a module holding arrays: compile per call
+        return jax.jit(lambda a: chunk_map(fn, a, chunk_size=chunk, mesh=mesh))(arr)
+    return _compiled_chunk_map(arr, fn, chunk, mesh)
 
 
 def batch_map_identity_report(
@@ -1108,7 +1118,7 @@ def batch_map_identity_report(
     atol: float = 1e-12,
     rtol: float = 1e-10,
 ) -> ParallelIdentityReport:
-    """Compare ``batch_map`` against ``vmap`` and return a CI-ready gate report."""
+    """Compare ``batch_map`` against compiled ``vmap``; return a CI-ready gate report."""
 
     arr = jnp.asarray(values)
     if arr.shape[0] == 0:
@@ -1116,7 +1126,7 @@ def batch_map_identity_report(
     device_list = list(devices) if devices is not None else list(jax.devices())
     requested = max(1, len(device_list))
     observed = batch_map(fn, arr, batch_size=batch_size, devices=device_list)
-    reference = jax.vmap(fn)(arr)
+    reference = jax.jit(jax.vmap(fn))(arr)
     return parallel_identity_report(
         reference,
         observed,

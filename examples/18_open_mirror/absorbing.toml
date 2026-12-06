@@ -1,5 +1,3 @@
-schema_version = 1
-
 # Ions leaving an open mirror cell (grid.boundary = "open", stage-1 absorbing walls).
 # The paraxial mirror B = B0 [1 + (R - 1) sin^2(z / 2 z0)], R = 4, throats at z = +-pi z0,
 # walls beyond them at z = +-1.25 pi z0 where B = 3.56 B0. A density perturbation at the

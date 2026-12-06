@@ -130,8 +130,7 @@ carry the charge, mass, density, temperature, and gradient inputs:
   :math:`Z_s / T_s`, for the charge-temperature coupling.
 - ``tprim`` / ``fprim``: normalized gradients for each species,
   :math:`a/L_T` and :math:`a/L_n`. These are the only gradient units the
-  operator consumes. The legacy names ``R_over_LTi`` / ``R_over_Ln`` are
-  accepted as aliases with a ``DeprecationWarning``. Use the :math:`R/L = R_0 \, (a/L)` conversion above
+  operator consumes. Use the :math:`R/L = R_0 \, (a/L)` conversion above
   when quoting a result against literature values.
 
 For adiabatic closures, ``tau_e`` provides the ratio between the kinetic
@@ -239,7 +238,7 @@ Benchmark runners expose ``diagnostic_norm`` and route it through
 
 This affects reporting only; it does not alter the RHS/operator.
 
-The unified runtime schema defaults to ``diagnostic_norm = "rho_star"`` so that
+The runtime deck defaults to ``diagnostic_norm = "rho_star"`` so that
 out-of-the-box reports match the tracked benchmark normalization. Set
 ``diagnostic_norm = "none"`` in the TOML or runtime config to recover raw
 solver outputs.
@@ -249,7 +248,7 @@ Diagnostic scaling
 
 The reference diagnostics apply fixed factors in a few places that depend on
 the storage convention (for example real-FFT Nyquist handling or per-unit-time
-damping). The runtime schema exposes two diagnostic scale factors:
+damping). The runtime deck exposes two diagnostic scale factors:
 
 - ``flux_scale``: multiplicative factor applied to the reported heat/particle
   fluxes (default ``1.0`` for the tracked comparison convention).

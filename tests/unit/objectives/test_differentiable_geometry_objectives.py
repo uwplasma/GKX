@@ -15,7 +15,6 @@ import jax.numpy as jnp
 import numpy as np
 import pytest
 
-import gkx
 import gkx.geometry.autodiff_checks as diff_autodiff
 import gkx.geometry.differentiable as diff_geom
 import gkx.geometry.vmec_boozer_core as vmec_boozer_core
@@ -29,7 +28,6 @@ from gkx.geometry.differentiable import (
     booz_xform_spectral_sensitivity_report,
     geometry_inverse_design_report,
     geometry_sensitivity_report,
-    vmec_boundary_aspect_sensitivity_report,
 )
 from gkx.geometry.flux_tube_contract import (
     flux_tube_geometry_from_mapping,
@@ -107,13 +105,6 @@ def _sample_mapping() -> dict[str, object]:
 
 
 def test_flux_tube_geometry_from_mapping_builds_solver_contract() -> None:
-    assert gkx.flux_tube_geometry_from_mapping is flux_tube_geometry_from_mapping
-    assert (
-        gkx.flux_tube_geometry_from_vmec_boozer_state
-        is flux_tube_geometry_from_vmec_boozer_state
-    )
-    assert gkx.geometry_observable_names is geometry_observable_names
-    assert gkx.flux_tube_geometry_observables is flux_tube_geometry_observables
     geom = flux_tube_geometry_from_mapping(_sample_mapping(), source_model="vmex:test")
 
     assert geom.source_model == "vmex:test"
@@ -312,7 +303,6 @@ def test_vmex_discovery_finds_a_checkout_named_after_the_repository(
     monkeypatch.setattr(discovery.Path, "home", lambda: tmp_path)
     monkeypatch.setattr(discovery, "_find_importable_module", lambda name, paths: None)
     monkeypatch.delenv("GKX_VMEX_PATH", raising=False)
-    monkeypatch.delenv("VMEX_PATH", raising=False)
 
     paths = discovery.discover_differentiable_geometry_backends()["vmex_paths"]
 
@@ -336,7 +326,6 @@ def test_vmex_discovery_keeps_a_vmex_imported_from_a_lowercase_checkout(
     monkeypatch.setattr(discovery, "__file__", str(source))
     monkeypatch.setattr(discovery.Path, "home", lambda: tmp_path)
     monkeypatch.delenv("GKX_VMEX_PATH", raising=False)
-    monkeypatch.delenv("VMEX_PATH", raising=False)
     for name in [m for m in sys.modules if m == "vmex" or m.startswith("vmex.")]:
         monkeypatch.delitem(sys.modules, name)
     monkeypatch.syspath_prepend(str(checkout))
@@ -375,59 +364,12 @@ def test_differentiable_backend_path_helpers_prefer_configured_checkout(
     assert str(local_pkg) in str(module.__file__)
 
 
-def test_vmec_boundary_aspect_sensitivity_report_uses_discovered_jax_api(
-    tmp_path: Path, monkeypatch
-) -> None:
-    vmec_root = tmp_path / "vmex" / "src" / "vmex"
-    vmec_root.mkdir(parents=True)
-    (vmec_root / "__init__.py").write_text(
-        "import jax.numpy as jnp\n"
-        "class BoundaryCoeffs:\n"
-        "    def __init__(self, R_cos, R_sin, Z_cos, Z_sin):\n"
-        "        self.R_cos = R_cos; self.R_sin = R_sin; self.Z_cos = Z_cos; self.Z_sin = Z_sin\n"
-        "class _Modes:\n"
-        "    K = 2\n"
-        "def vmec_mode_table(*args, **kwargs): return _Modes()\n"
-        "def make_angle_grid(*args, **kwargs): return object()\n"
-        "def build_helical_basis(*args, **kwargs): return object()\n"
-        "def boundary_aspect_ratio(boundary, basis):\n"
-        "    return 2.0 * boundary.R_cos[1] + 0.5 * boundary.Z_sin[1]\n",
-        encoding="utf-8",
-    )
-    sys.modules.pop("vmex", None)
-    monkeypatch.setenv("GKX_VMEX_PATH", str(tmp_path / "vmex"))
-
-    report = vmec_boundary_aspect_sensitivity_report(
-        jnp.asarray([0.08, 0.2]), fd_step=1.0e-3
-    )
-
-    assert report["available"] is True
-    assert report["backend_info"]["vmex_boundary_api_available"] is True
-    assert float(report["max_abs_ad_fd_error"]) < 2.0e-5
-    conditioning = report["conditioning"]
-    assert conditioning["jacobian_shape"] == [1, 2]
-    assert conditioning["sensitivity_map_rank"] == 1
-    assert conditioning["worst_abs_error"]["observable_name"] == "aspect_ratio"
-    assert conditioning["finite_difference_step_by_parameter"][0]["parameter_name"] == (
-        "ripple"
-    )
-
-
-def test_vmec_boundary_aspect_sensitivity_report_validates_parameter_shape() -> None:
-    with pytest.raises(ValueError, match="length-2"):
-        vmec_boundary_aspect_sensitivity_report(jnp.ones(3))
-
-
 def test_booz_xform_spectral_sensitivity_report_is_bounded_when_available() -> None:
     for name in ("booz_xform_jax", "booz_xform_jax.jax_api"):
         sys.modules.pop(name, None)
 
     report = booz_xform_spectral_sensitivity_report(ripple=0.05, fd_step=2.0e-5)
 
-    assert (
-        gkx.booz_xform_spectral_sensitivity_report
-        is booz_xform_spectral_sensitivity_report
-    )
     assert "available" in report
     if not report["available"]:
         assert report["objective"] is None
@@ -785,7 +727,6 @@ def test_flux_tube_geometry_from_mapping_is_tracer_safe_for_geometry_sensitiviti
         _differentiable_mapping, params, fd_step=fd_step
     )
 
-    assert gkx.geometry_sensitivity_report is geometry_sensitivity_report
     assert report["observable_names"] == list(geometry_observable_names())
     assert np.asarray(report["jacobian_ad"]).shape == (
         len(geometry_observable_names()),
@@ -820,7 +761,6 @@ def test_geometry_tracer_detection_recurses_through_containers() -> None:
 
 
 def test_finite_difference_jacobian_matches_closed_form_linear_map() -> None:
-    assert gkx.finite_difference_jacobian is finite_difference_jacobian
     x64_enabled = bool(jax.config.jax_enable_x64)
     fd_step = 1.0e-5 if x64_enabled else 1.0e-3
     rtol = 1.0e-10 if x64_enabled else 2.0e-4
@@ -929,20 +869,6 @@ def test_parity_metric_helpers_report_shape_and_error_scales() -> None:
     assert scalar["rel"] == pytest.approx(0.5)
 
 
-def test_optional_vmec_boundary_report_unavailable_path(monkeypatch) -> None:
-    monkeypatch.setattr(
-        diff_geom,
-        "discover_differentiable_geometry_backends",
-        lambda: {"vmex_boundary_api_available": False},
-    )
-
-    report = vmec_boundary_aspect_sensitivity_report(jnp.asarray([0.1, 0.2]))
-
-    assert report["available"] is False
-    assert report["aspect"] is None
-    assert report["grad_ad"] is None
-
-
 def test_evaluate_boozer_bmag_on_field_line_matches_axisymmetric_series() -> None:
     theta = jnp.linspace(-jnp.pi, jnp.pi, 16, endpoint=False)
     bmag, dbmag = diff_geom.evaluate_boozer_bmag_on_field_line(
@@ -995,7 +921,6 @@ def test_geometry_inverse_design_report_recovers_selected_observables() -> None:
         fd_step=fd_step,
     )
 
-    assert gkx.geometry_inverse_design_report is geometry_inverse_design_report
     assert report["observable_names"] == [
         "relative_bmag_ripple",
         "metric_frobenius_rms",

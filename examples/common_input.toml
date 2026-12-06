@@ -1,5 +1,3 @@
-schema_version = 1
-
 # The common deck: nonlinear adiabatic-electron ITG in a stellarator flux tube,
 # the case behind `gkx wout_XXX.nc`. The CLI fills in [geometry].vmec_file from
 # the wout argument and writes the resolved deck next to the run outputs
@@ -38,7 +36,7 @@ diagnostics_stride = 10  # steps between diagnostic rows
 
 [geometry]
 model = "vmec"
-# vmec_file is injected by the CLI from the wout positional or --vmec/--vmex.
+# vmec_file is injected by the CLI from the wout positional.
 torflux = 0.64
 # Short field line: growth rates are not converged below npol = 3; see docs/guidance.rst.
 npol = 1.0  # VMEC line length in poloidal turns; a speed choice, docs/guidance.rst advises npol >= 3 for converged rates
