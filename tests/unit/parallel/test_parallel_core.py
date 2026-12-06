@@ -1229,6 +1229,159 @@ def test_shard_map_nonlinear_run_matches_serial_diagnostics(
         np.testing.assert_allclose(model_gradients[1][1], fd, rtol=1e-3, atol=1e-10)
 
 
+@pytest.mark.parametrize("fixed_dt", [True, False])
+def test_mesh_never_holds_a_whole_state_on_one_device(monkeypatch, fixed_dt) -> None:
+    """Initial state, the 31-vector CFL Krylov basis (inspected at its eigenvalue
+    solve) and the run's arguments (at the compiled-step check) stay in shards.
+    The linked deck's end absorber makes fixed and adaptive steps measure the CFL."""
+
+    from gkx.operators.nonlinear import policies
+    import gkx.parallel.integrators as integrators
+
+    _require_devices(2)
+    cfg = _linked_mesh_cfg(fixed_dt)
+    before, seen = {id(a) for a in jax.live_arrays()}, []
+
+    def sharded(where, value):
+        whole = [
+            a.shape for a in jax.live_arrays()
+            if id(a) not in before and a.shape[1:3] == (3, 8) and a.ndim == 6
+            and len(a.sharding.device_set) < 2
+        ]  # fmt: skip
+        assert not whole, f"{where}: whole states {whole}"
+        return seen.append(where) or value
+
+    eigvals, check = np.linalg.eigvals, integrators.check_device_memory
+    monkeypatch.setattr(
+        policies.np.linalg, "eigvals", lambda h: eigvals(sharded("krylov", h))
+    )
+    monkeypatch.setattr(integrators, "check_device_memory", lambda c, *a: check(sharded("run", c), *a))  # fmt: skip
+    full = {
+        str(n): None for n in range(16)
+    }  # a full executable cache evicts its oldest
+    monkeypatch.setattr(integrators, "_EXECUTABLES", full)
+    local_devices = jax.local_devices
+
+    def no_cpu_backend(
+        backend=None,
+    ):  # JAX_PLATFORMS without cpu: start built on device
+        if backend == "cpu":
+            raise RuntimeError("Unknown backend cpu")
+        return local_devices(backend=backend)
+
+    if not fixed_dt:
+        monkeypatch.setattr(jax, "local_devices", no_cpu_backend)
+    options = {**_RUN_KWARGS, "Nm": 8, "steps": None, "return_state": True}
+    state = run_runtime_nonlinear(cfg, **options).state  # fmt: skip
+    assert "krylov" in seen and ("run" in seen) == fixed_dt
+    assert np.isfinite(np.asarray(state)).all()
+
+
+def test_a_serial_run_keeps_the_callers_default_device(monkeypatch) -> None:
+    _require_devices(2)
+    seen, build = [], nonlinear_workflow._build_initial_condition
+
+    def recorded(*args, **kwargs):
+        seen.append(jnp.zeros(()).devices())
+        return build(*args, **kwargs)
+
+    monkeypatch.setattr(nonlinear_workflow, "_build_initial_condition", recorded)
+    with jax.default_device(jax.devices()[1]):
+        run_runtime_nonlinear(_nonlinear_cfg(), **_RUN_KWARGS)
+    assert seen == [{jax.devices()[1]}]
+
+
+def _linked_mesh_cfg(fixed_dt: bool) -> RuntimeConfig:
+    mesh = RuntimeParallelConfig(
+        strategy="shard_map", axis="species_hermite", num_devices=2, strict_identity=False
+    )  # fmt: skip
+    cfg = _live_cfg(mesh)
+    time = replace(
+        cfg.time, fixed_dt=fixed_dt, diagnostics=not fixed_dt, run_to="t_max"
+    )
+    return replace(
+        cfg,
+        grid=replace(cfg.grid, boundary="linked"),
+        terms=replace(cfg.terms, end_damping=1.0),
+        time=time,
+    )
+
+
+def test_mesh_streaming_frequency_is_the_serial_one(monkeypatch) -> None:
+    """The sharded Arnoldi (end absorber included) gives the serial eigenvalue."""
+    from gkx.operators.nonlinear import policies
+
+    _require_devices(2)
+    pairs, measure = [], policies.measured_streaming_frequency
+
+    def both(*args, mesh_operator=None, **kwargs):
+        value = measure(*args, mesh_operator=mesh_operator, **kwargs)
+        if mesh_operator is not None:
+            pairs.append((value, measure(*args, **kwargs)))
+        return value
+
+    monkeypatch.setattr(policies, "measured_streaming_frequency", both)
+    run_runtime_nonlinear(_linked_mesh_cfg(True), **{**_RUN_KWARGS, "Nm": 8, "steps": None})  # fmt: skip
+    assert pairs and pairs[0][0] > 0
+    np.testing.assert_allclose(*np.asarray(pairs).T, rtol=1e-10)
+
+
+def test_a_non_finite_shard_stops_the_mesh_run(monkeypatch) -> None:
+    import gkx.parallel.integrators as integrators
+
+    _require_devices(2)
+    prepare = integrators._prepare_nonlinear_species_hermite
+
+    def poisoned(*args, **kwargs):
+        run = prepare(*args, **kwargs)
+
+        def nan_in_the_last_block(G):
+            out = run(G)
+            return replace(out, state=out.state.at[:, :, -1].set(jnp.nan))
+
+        return nan_in_the_last_block
+
+    monkeypatch.setattr(integrators, "_prepare_nonlinear_species_hermite", poisoned)
+    with pytest.raises(FloatingPointError, match="non-finite state"):
+        run_runtime_nonlinear(_linked_mesh_cfg(True), **{**_RUN_KWARGS, "Nm": 8, "steps": None})  # fmt: skip
+
+
+_SHARD_TASK = """
+import jax, numpy as np
+jax.config.update("jax_cpu_collectives_implementation", "gloo")
+jax.distributed.initialize()
+from jax.sharding import Mesh, NamedSharding, PartitionSpec
+from gkx.parallel.integrators import host_copy, stage_from_host
+full = np.arange(96, dtype=np.complex64).reshape(1, 3, 8, 2, 1, 2)
+mesh = Mesh(np.asarray(jax.devices()).reshape(1, 2), ("s", "m"))
+state = stage_from_host(full, NamedSharding(mesh, PartitionSpec("s", None, "m")))
+assert [x.data.shape for x in state.addressable_shards] == [(1, 3, 4, 2, 1, 2)]
+assert np.array_equal(host_copy(state), full)
+"""
+
+
+def test_two_processes_place_and_gather_only_their_hermite_shards() -> None:
+    """Each task copies its own half of the state to its device, and the whole
+    state comes back to every host one shard at a time."""
+    import os
+    import subprocess
+    import sys
+
+    env = {**os.environ, "JAX_PLATFORMS": "cpu", "XLA_FLAGS": ""}
+    env = {k: v for k, v in env.items() if not k.startswith(("SLURM_", "OMPI_"))}
+    step = {"SLURM_JOB_ID": str(40000 + os.getpid() % 20000), "SLURM_NTASKS": "2"}
+    step |= {"SLURM_STEP_NUM_TASKS": "2", "SLURM_STEP_NUM_NODES": "1"}
+    step |= {"SLURM_STEP_NODELIST": "localhost"}
+    tasks = [
+        subprocess.Popen(
+            [sys.executable, "-c", _SHARD_TASK],
+            env={**env, **step, "SLURM_PROCID": str(i), "SLURM_LOCALID": str(i)},
+        )
+        for i in range(2)
+    ]
+    assert [task.wait(timeout=120) for task in tasks] == [0, 0]
+
+
 @pytest.mark.parametrize("axis", [None, "species_hermite"])
 def test_a_chunked_run_compiles_one_chunk_scan(axis: str | None) -> None:
     """Three chunks and a short last one lower the chunk scan (``run_keyed``) once,
