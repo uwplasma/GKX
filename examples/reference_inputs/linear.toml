@@ -215,7 +215,7 @@ channels = ["es"]  # Transport channels; only es
 # output_path = (unset)  Prefix of the quasilinear output files; [output] path when unset
 
 [parallel]
-strategy = "serial"  # serial, batch, combined_ky, device_batch, pmap, pjit, shard_map, state or velocity
+strategy = "serial"  # serial, batch, combined_ky, shard_map, state or velocity
 axis = "ky"  # Decomposed axis: ky or species_hermite
 # batch_size = (unset)  Points per batch
 # num_devices = (unset)  Workers or devices to use
