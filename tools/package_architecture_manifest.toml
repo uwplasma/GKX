@@ -486,8 +486,8 @@ recursive = true
 # 66797 -> 66443: tests of those removals; deck-choices, route-method, fit-table and shipped-deck round-trip gates added.
 # 66797 -> 66995: chain IMEX first chunk ends at the first step at or past t_max, refactored factor against a fresh one, the twist-and-shift chain against the ballooning line, a public lowering count for the species-Hermite RHS, resume without the output file (merge of main).
 # 66246 -> 66315: restart legs ended by t_max; Cyclone deck nu against GX's Dougherty vnewk (merge of #618).
-# 66710 -> 66773: objective omega sign; scan fit quality; zero signal raises (after merging main).
-baseline = 66773
+# 66712 -> 66775: objective omega sign; scan fit quality; zero signal raises (after merging main).
+baseline = 66775
 target = 35000
 
 [[line_budget_policy.counts]]
