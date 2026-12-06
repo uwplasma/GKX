@@ -491,7 +491,7 @@ def _hermite_line_solver(
         idx = idx_map.reshape(-1)
         d = jnp.mean(chains(diagonal_flat, idx, n_chains), axis=-1)
         d = jnp.moveaxis(d, 2, -1)[..., None, :]
-        rows = real[np.asarray(idx_map)[:, 0] % ny, None, None] & (n_links == 1)
+        rows = real[idx_map[:, 0] % ny, None, None] & (n_links == 1)
         solve = _streaming_line_solver(
             kz_link,
             d + kz_rate(kz_link, rows, hyper.reshape(ns, 1, 1, 1, nm), top[:, 0]),
