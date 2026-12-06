@@ -9,7 +9,6 @@ import numpy as np
 
 from gkx.core_ky_layout import half_ky_values, is_half, ky_row_weights, nyc_from_ny
 
-NETCDF_SCHEMA_VERSION = 1
 
 #: How a ``ky``-resolved diagnostic array counts a conjugate pair.
 #:
@@ -82,6 +81,7 @@ NETCDF_UNITS: dict[str, str] = {
     "y": "rho_i",
     "theta": "1",
     "dt_t": "a/v_ti",
+    "FreeEnergyBudget_t": "W_gB (W), W_gB v_ti/a (rates)",
     # geometry and inputs, in units of L_ref and B_ref
     **dict.fromkeys(
         (
@@ -214,18 +214,6 @@ def write_netcdf_units(path: str | Path, dataset_class: Any) -> None:
                 var.setncattr("units", unit)
     if missing:
         raise ValueError(f"{path}: no unit in NETCDF_UNITS for {sorted(missing)}")
-
-
-def _validate_netcdf_schema_version(root: Any) -> None:
-    raw = root.getncattr("schema_version") if "schema_version" in root.ncattrs() else 0
-    if isinstance(raw, bool) or not isinstance(raw, (int, np.integer)):
-        raise ValueError("NetCDF schema_version must be the integer 1")
-    version = int(raw)
-    if version not in (0, NETCDF_SCHEMA_VERSION):
-        raise ValueError(
-            f"unsupported GKX NetCDF schema_version {version}; upgrade GKX or "
-            "migrate the artifact"
-        )
 
 
 def _require_netcdf4():
@@ -408,7 +396,6 @@ def _species_matrix(
 def _write_runtime_root_metadata(
     root: Any, cfg: Any, *, nspecies: int, nl: int, nm: int
 ) -> None:
-    root.setncattr("schema_version", NETCDF_SCHEMA_VERSION)
     root.createVariable("ny", "i4", ())[:] = np.int32(cfg.grid.Ny)
     root.createVariable("nx", "i4", ())[:] = np.int32(cfg.grid.Nx)
     root.createVariable("ntheta", "i4", ())[:] = np.int32(

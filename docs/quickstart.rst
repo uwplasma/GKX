@@ -16,9 +16,9 @@ or install the development checkout:
    cd GKX
    pip install -e .            # or -e ".[dev]" for the test, lint and docs tools
 
-GKX needs Python 3.10 or later. Analytic geometries, VMEC and VMEX wout files
-and GX-style geometry files need nothing more; the extras ``desc`` and ``gvec``
-add the DESC and GVEC readers and ``pip install vmex`` the in-memory VMEX states
+GKX needs Python 3.10 or later. Analytic geometries, VMEC and VMEX wout files,
+DESC outputs, GVEC states and GX-style geometry files need nothing more;
+``pip install vmex`` adds the in-memory VMEX states
 (:doc:`geometry`).
 
 First run
@@ -218,17 +218,17 @@ Python demo
 
 .. code-block:: python
 
-   from gkx import load_runtime_from_toml, run_runtime_linear
+   import gkx
 
    # gkx_default_linear.toml is written by the no-argument ``gkx`` run above.
-   config, _ = load_runtime_from_toml("gkx_default_linear.toml")
-   result = run_runtime_linear(
-       config, ky_target=0.3, Nl=16, Nm=48, solver="time", fit_signal="phi"
+   case = gkx.load("gkx_default_linear.toml")
+   result = gkx.solve(
+       case, ky_target=0.3, Nl=16, Nm=48, solver="time", fit_signal="phi"
    )
 
    print(result.gamma, result.omega)  # gamma about 0.093
 
-Arguments left out of ``run_runtime_linear`` come from the deck's ``[run]``
+Arguments left out of ``gkx.solve`` come from the deck's ``[run]``
 table; with no ``Nl``/``Nm`` there either it falls back to
 ``(Nl, Nm) = (12, 24)``.
 

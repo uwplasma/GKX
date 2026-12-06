@@ -400,6 +400,13 @@ def concat_runtime_diagnostics(
         values = [getattr(diag, name) for diag in diags]
         if all(value is None for value in values):
             return None
+        if any(value is None for value in values) and name == "free_energy_budget":
+            # a leg that switched the budget on: earlier rows are unknown, not zero
+            width = next(np.shape(v)[1] for v in values if v is not None)
+            values = [
+                np.full((np.size(d.t), width), np.nan) if v is None else v
+                for d, v in zip(diags, values, strict=True)
+            ]
         if any(value is None for value in values):
             raise ValueError(
                 f"inconsistent optional diagnostic {name}: every concatenated chunk must either provide it or omit it"

@@ -538,11 +538,11 @@ def _channel_resolved_tail(
     return (*es[1:5], *apar[1:5], *bpar[1:5])
 
 
-def _pack_resolved_schema(
+def _pack_resolved_layout(
     field_groups: _ResolvedFieldGroups,
     transport_groups: _ResolvedTransportGroups,
 ) -> tuple[Any, ...]:
-    """Pack resolved spectra in the NetCDF/diagnostic metadata schema order."""
+    """Pack resolved spectra in the NetCDF/diagnostic metadata order."""
 
     return (
         *field_groups.phi2[1:8],
@@ -579,7 +579,7 @@ def _compute_resolved_diagnostic_tuple(
     wphi_scale: float,
     kernels: NonlinearDiagnosticKernels,
 ) -> tuple[Any, ...]:
-    """Build scalar plus resolved nonlinear diagnostics in schema order."""
+    """Build scalar plus resolved nonlinear diagnostics in file order."""
 
     field_groups = _compute_resolved_field_groups(
         G_state,
@@ -620,7 +620,7 @@ def _compute_resolved_diagnostic_tuple(
         transport_groups.particle_flux[0],
         transport_groups.turbulent_heating[0],
         phi_mode,
-        _pack_resolved_schema(field_groups, transport_groups),
+        _pack_resolved_layout(field_groups, transport_groups),
     )
 
 

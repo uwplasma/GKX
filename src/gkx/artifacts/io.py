@@ -23,7 +23,6 @@ from gkx.artifacts.spectral_layout import (
     _dealiased_kx_indices,
     _dealiased_ky_count,
     _require_netcdf4,
-    _validate_netcdf_schema_version,
 )
 from gkx._version import __version__
 from gkx.core_ky_layout import (
@@ -971,7 +970,6 @@ def load_netcdf_restart_state(
         raise ImportError("netCDF4 is required to load NetCDF restart files") from exc
 
     with Dataset(Path(path), "r") as root:
-        _validate_netcdf_schema_version(root)
         if "G" not in root.variables:
             raise ValueError(f"restart file {path} does not contain variable 'G'")
         g_var = root.variables["G"]
@@ -1065,7 +1063,7 @@ def _condense_diagnostics_for_netcdf_output(
 ) -> SimulationDiagnostics:
     # Nonlinear NetCDF output artifacts do not persist the monitored complex mode trace.
     # Drop it when appending from an existing artifact so restart concatenation
-    # preserves the exact on-disk schema instead of mixing persisted and transient
+    # preserves the exact on-disk layout instead of mixing persisted and transient
     # diagnostics.
     return replace(
         diag,
@@ -1077,7 +1075,6 @@ def _condense_diagnostics_for_netcdf_output(
 def load_nonlinear_netcdf_diagnostics(path: str | Path) -> SimulationDiagnostics:
     Dataset = _require_netcdf4()
     with Dataset(Path(path), "r") as root:
-        _validate_netcdf_schema_version(root)
         grids = root.groups["Grids"]
         diag_group = root.groups["Diagnostics"]
         time_vals = np.asarray(grids.variables["time"][:], dtype=np.float64)
@@ -1096,6 +1093,7 @@ def load_nonlinear_netcdf_diagnostics(path: str | Path) -> SimulationDiagnostics
             diag_group.variables["ParticleFlux_st"][:], dtype=np.float32
         )
         turb_heat_st = _read_optional_var(diag_group, "TurbulentHeating_st")
+        budget = _read_optional_var(diag_group, "FreeEnergyBudget_t")
         resolved_payload = {
             field.name: _read_optional_var(diag_group, field.name)
             for field in ResolvedDiagnostics.__dataclass_fields__.values()
@@ -1134,6 +1132,7 @@ def load_nonlinear_netcdf_diagnostics(path: str | Path) -> SimulationDiagnostics
         turbulent_heating_t=turb_heat_t,
         turbulent_heating_species_t=np.asarray(turb_heat_st, dtype=np.float32),
         phi_mode_t=None,
+        free_energy_budget=budget,
         resolved=ResolvedDiagnostics(**resolved_payload),
     )
 

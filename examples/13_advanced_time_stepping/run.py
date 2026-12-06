@@ -82,7 +82,6 @@ print(f"gkx.prepare: warmup {compile_s:.1f} s, repeat solve {repeat_s:.1f} s")
 # ---- Outputs ----
 OUTPUT.mkdir(parents=True, exist_ok=True)
 (OUTPUT / "summary.json").write_text(json.dumps(summary, indent=2) + "\n")
-gkx.set_plot_style()
 fig, ax = plt.subplots(figsize=(6.0, 3.8))
 for label, (t, dt) in steps_dt.items():
     ax.plot(t, dt, label=label)

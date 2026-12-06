@@ -42,7 +42,6 @@ from gkx.artifacts.spectral_layout import (
     _spectral_to_xy,
     _state_basis_moments,
     _write_runtime_root_metadata,
-    NETCDF_SCHEMA_VERSION,
     write_netcdf_units,
 )
 from gkx.core_grid import (
@@ -522,7 +521,7 @@ def _phi2_outputs_for_netcdf(
     active_nx: int,
     active_ny: int,
 ) -> tuple[np.ndarray, np.ndarray | None, np.ndarray | None, np.ndarray | None]:
-    """Return mutually consistent Phi2 spectra for the NetCDF schema.
+    """Return mutually consistent Phi2 spectra for the NetCDF file.
 
     The published ``ky`` spectra are per row, so ``Phi2_t`` is their
     pair-weighted sum, and ``Phi2_kxt`` is the in-memory ``kx`` reduction,
@@ -534,7 +533,7 @@ def _phi2_outputs_for_netcdf(
     phi2_ky_out = None
     phi2_kykx_out = None
     if resolved is not None and resolved.Phi2_kxkyt is not None:
-        # The NetCDF schema stores Phi2 on the rFFT-positive ky view. Deriving
+        # The NetCDF file stores Phi2 on the rFFT-positive ky view. Deriving
         # one-dimensional spectra from the condensed two-dimensional spectrum
         # keeps Phi2_t, Phi2_kxt, and Phi2_kyt mutually consistent when the
         # solver evolved a full Hermitian ky layout internally.
@@ -863,6 +862,12 @@ def _write_diagnostics_group(
         if native_dt.shape != np.shape(diag.t):
             raise ValueError("native NetCDF timesteps must match the time records")
         diag_group.createVariable("dt_t", "f8", ("time",))[:] = native_dt
+    if (budget := getattr(diag, "free_energy_budget", None)) is not None:
+        budget = np.asarray(budget, dtype=np.float64)  # FREE_ENERGY_BUDGET_LABELS
+        diag_group.createDimension("budget", budget.shape[1])
+        diag_group.createVariable("FreeEnergyBudget_t", "f8", ("time", "budget"))[
+            :, :
+        ] = budget
     resolved = diag.resolved
     phi2_t, phi2_kx_out, phi2_ky_out, phi2_kykx_out = _phi2_outputs_for_netcdf(
         resolved,
@@ -961,7 +966,6 @@ def _write_restart_netcdf(
     path = Path(restart_path)
     _ensure_parent(path)
     with Dataset(path, "w") as root:
-        root.setncattr("schema_version", NETCDF_SCHEMA_VERSION)
         root.createDimension("Nspecies", restart_state_layout.shape[0])
         root.createDimension("Nm", restart_state_layout.shape[1])
         root.createDimension("Nl", restart_state_layout.shape[2])

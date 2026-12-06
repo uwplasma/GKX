@@ -24,6 +24,7 @@ from gkx.geometry import apply_geometry_grid_defaults
 from gkx.operators.linear.linked import project_to_linked_cover
 from gkx.operators.nonlinear.policies import bracket_cfl_rate
 from gkx.solvers.nonlinear.imex import (
+    ARS_TABLEAUX,
     IMEX_CHAIN_METHODS,
     ImexDtControl,
     refactor_chain_implicit_linear,
@@ -668,6 +669,11 @@ def _run_chunked_diagnostics(
     compile_cache = {} if compile_cache is None else compile_cache
     # Chain IMEX retunes its fixed factor between chunks.
     imex = ctx.adaptive_chunked and (method or cfg.time.method) in IMEX_CHAIN_METHODS
+    if imex and ARS_TABLEAUX[method or cfg.time.method][4] is None:
+        raise ValueError(
+            "imex-ars3 has no embedded error estimate for fixed_dt = false: "
+            "set fixed_dt = true or use imex-ark3"
+        )
     control = {} if controller is None else controller
     control |= {
         "dt": min(ctx.dt, float(cfg.time.dt_max or ctx.dt)),
@@ -719,6 +725,12 @@ def _run_chunked_diagnostics(
     def run_chunk(chunk_show_progress: bool, remaining_time: float):
         nonlocal G_chunk, steps_left
         steps_now = min(chunk_steps, steps_left) if step_capped else chunk_steps
+        dt_cap = control["dt"] if imex else float(cfg.time.dt_max or ctx.dt)
+        # A horizon must never clip a chain step (it advances its factor's dt): a
+        # chunk that would cross t_max takes whole steps to the first at or past it.
+        crossing = imex and remaining_time < steps_now * dt_cap
+        if crossing:
+            steps_now = max(1, int(np.ceil(remaining_time / dt_cap - 1e-9)))
         kwargs = _diagnostic_kwargs(
             cfg,
             ctx,
@@ -730,18 +742,13 @@ def _run_chunked_diagnostics(
             fixed_dt=bool(cfg.time.fixed_dt) or imex,
             show_progress=chunk_show_progress,
         )
-        dt_cap = control["dt"] if imex else float(cfg.time.dt_max or ctx.dt)
-        if imex and "op" in control and remaining_time < steps_now * dt_cap:
-            # Last chunk: a smaller dt keeps the step count (no recompile).
-            control["dt"] = remaining_time / steps_now
-            control["op"] = refactor_chain_implicit_linear(
-                control["op"], control["dt"], free=True
-            )
-            kwargs["time_horizon"] = float("inf")  # the first chunk's scan again
+        if crossing:
+            kwargs["time_horizon"] = float("inf")  # never clips a step
         else:  # fixed steps: horizon inf until the last chunk
             last = not cfg.time.fixed_dt or remaining_time <= steps_now * dt_cap
             kwargs["time_horizon"] = remaining_time if last else float("inf")
         kwargs["compile_cache"] = compile_cache
+        kwargs["land_on_horizon"] = step_capped and not imex
         kwargs["cfl_fac"] *= control["cfl_scale"]
         next_dt = control["next_dt"]
         while True:

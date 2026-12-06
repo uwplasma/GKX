@@ -1209,16 +1209,19 @@ What it shows (tests in ``tests/unit/operators``):
 
 Cyclone. On the documented nonlinear deck
 (``benchmarks/cases/cyclone_nonlinear_miller.toml``, 192x64x24, ``(Nl, Nm) =
-(4, 8)``, float32, ``t = 100 .. 400``, seeds 22 and 1, one A100) the drive is
-:math:`17.2` and :math:`17.0` (:math:`a/L_T\,Q` with ``Q`` = 6.92 and 6.83). It
-leaves through the hypercollisions (77 %), the end layers (19 %) and
-hyperdiffusion (3.4 %); the deck is collisionless, so none of it is physical
-dissipation: every unit of free energy the gradients inject is removed by a
-numerical regularization, three quarters of it at the top Hermite moments. The
-residual averages :math:`2\times10^{-4}` of the drive and the Laguerre-grid
-bracket :math:`-1.6\times10^{-4}`. The heat flux of this deck is therefore only
-as converged as its dependence on ``nu_hyper_m``, ``p_hyper_m`` and the end-layer
-rate, which is what a resolution or collisionality scan has to show.
+(4, 8)``, Dougherty collisions :math:`\nu_{ii}=0.01`, float32, ``t = 100 .. 400``,
+seeds 22 and 1, one A100) the drive is :math:`17.4` and :math:`17.5`
+(:math:`a/L_T\,Q` with ``Q`` = 7.01 and 7.03). It leaves through collisions
+(40 %), the hypercollisions (47 %), the end layers (11 %) and hyperdiffusion
+(2 %): physical dissipation removes 40 % of the injected free energy and
+numerical regularization 60 %. Without collisions (the same deck at
+:math:`\nu=0`, ``Q`` = 6.92 and 6.83) the hypercollisions take 77 %, the end
+layers 19 % and hyperdiffusion 3.4 %. The residual averages
+:math:`5\times10^{-3}` of the drive with collisions (the split collision step
+acts outside the right-hand side) and :math:`2\times10^{-4}` without; the
+Laguerre-grid bracket is below :math:`2\times10^{-4}`. The heat flux is
+therefore as converged as its dependence on ``nu_hyper_m``, ``p_hyper_m`` and the
+end-layer rate, which a resolution or collisionality scan has to show.
 
 Operator assembly
 -----------------
