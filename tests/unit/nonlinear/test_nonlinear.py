@@ -4760,6 +4760,8 @@ def test_auto_stepper_follows_the_drift_share_and_the_step_cap(
     )
     assert out.time.method == method
     assert method in messages[0]
+    # a mesh run that would take lawson says why its steps differ from serial
+    assert ("differ from a serial auto run" in messages[0]) == sharded
 
 
 def test_auto_stepper_without_a_bound_takes_rk4_pi():

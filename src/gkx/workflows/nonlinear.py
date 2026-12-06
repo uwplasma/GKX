@@ -571,16 +571,15 @@ def _resolve_auto_stepper(
     share = cap_ratio = 0.0
     if margin is not None:
         share, cap_ratio = float(margin[2][:2].sum() / margin[2].sum()), margin[1]
-    lawson = (
-        exact_drift_ok
-        and share >= LAWSON_DRIFT_SHARE
-        and cap_ratio >= LAWSON_CAP_OVER_BOUND
-    )
-    method = "lawson-rk4-pi" if lawson else "rk4-pi"
+    pays = share >= LAWSON_DRIFT_SHARE and cap_ratio >= LAWSON_CAP_OVER_BOUND
+    method = "lawson-rk4-pi" if exact_drift_ok and pays else "rk4-pi"
     status(
         f"stepper auto: {method} (drift is {100 * share:.0f}% of the CFL bound, "
         f"step cap is {cap_ratio:.1f}x the bound step)"
-    )
+        + ("" if exact_drift_ok or not pays else "; lawson-rk4-pi would pay but "
+           "needs the whole Hermite axis on one device and uniform moments, so "
+           "this run's steps differ from a serial auto run")
+    )  # fmt: skip
     return replace(cfg, time=replace(cfg.time, method=method))
 
 
