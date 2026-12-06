@@ -385,7 +385,8 @@ recursive = true
 # 72789 -> 72782: field solve rematerialised by jax.checkpoint; removed device_batch/pmap/pjit.
 # 72789 -> 72792: Boltzmann-ion switch of the ETG deck and its contract test, measured after merging main.
 # 72789 -> 72872: real-row Nyquist sink, its warning, the spectral Laguerre refusal and the two-sided projection, measured after merging main.
-baseline = 73073
+# 72994 -> 72995: the collision rate is measured for the stages too; traced params count as collisional (after merging main).
+baseline = 73074
 target = 45000
 
 [[line_budget_policy.counts]]
@@ -503,7 +504,8 @@ recursive = true
 # 66816 -> 66907: dt-invariant fit window, halfway k_y tie, jvp = grad through integrate_linear, removed strategy values, OpenBLAS threads per xdist worker.
 # 66816 -> 66817: Boltzmann-ion switch of the ETG deck and its contract test, measured after merging main.
 # 66816 -> 66920: real-row Nyquist sink, its warning, the spectral Laguerre refusal and the two-sided projection, measured after merging main.
-baseline = 67191
+# 66995 -> 67029: Lenard-Bernstein Hermite decay keeps each explicit stepper's order; adaptive collision cap in the stages and split (after merging main).
+baseline = 67225
 target = 35000
 
 [[line_budget_policy.counts]]
