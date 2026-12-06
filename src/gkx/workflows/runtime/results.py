@@ -219,6 +219,9 @@ class RuntimeLinearScanResult(_ResultArtifacts):
     implicit_dt: float | None = None
     gamma_uncorrected: np.ndarray | None = None
     omega_uncorrected: np.ndarray | None = None
+    # Per-k_y fit quality of a time-solver scan (NaN / None where not fitted).
+    fit_r2: np.ndarray | None = None
+    fit_settled: tuple[bool | None, ...] | None = None
     # Provenance for a state-carrying scan: visit order and how many points
     # were seeded from a neighbour. None when every point started cold.
     warm_start: dict[str, Any] | None = None
@@ -239,6 +242,9 @@ class RuntimeLinearScanResult(_ResultArtifacts):
             "ky_min": float(ky.min()) if ky.size else None,
             "ky_max": float(ky.max()) if ky.size else None,
             "gamma_peak": float(gamma[peak]) if peak is not None else None,
+            "unsettled_ky": [
+                float(k) for k, ok in zip(ky, self.fit_settled or ()) if ok is False
+            ],
             "ky_at_gamma_peak": float(ky[peak]) if peak is not None else None,
         }
 
