@@ -173,6 +173,24 @@ def pytest_report_header(config) -> str:
     return "gkx precision: DEFAULT (float32) -- missing " + " ".join(missing)
 
 
+def _share_blas_threads(config) -> None:
+    """Give each xdist worker its share of the CPUs for OpenBLAS.
+
+    OpenBLAS sizes its pool from the CPUs the process may use and its threads
+    spin between calls, so N workers ran N full pools on the same CPUs: the
+    dense eigvals of the mirror tests took 2.7x longer at ``-n 2`` on four
+    pinned Linux cores. Workers inherit this environment when xdist starts
+    them, before their numpy loads; an explicit setting wins.
+    """
+
+    workers = getattr(config.option, "numprocesses", None)
+    if not isinstance(workers, int) or workers < 2:
+        return
+    getaff = getattr(os, "sched_getaffinity", None)
+    cpus = len(getaff(0)) if getaff else (os.cpu_count() or 1)
+    os.environ.setdefault("OPENBLAS_NUM_THREADS", str(max(1, cpus // workers)))
+
+
 def pytest_configure(config) -> None:
     """Warn, unmissably, when the suite is about to run at the wrong precision.
 
@@ -190,6 +208,7 @@ def pytest_configure(config) -> None:
     configured run stays silent. Nothing is skipped or loosened.
     """
 
+    _share_blas_threads(config)
     enabled, missing = _precision_environment()
     if enabled:
         return
