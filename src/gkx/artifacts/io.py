@@ -20,10 +20,11 @@ from gkx.artifacts.spectral_layout import (
     _condense_ky,
     _condense_kykx,
     _dealiased_kx_count,
-    _dealiased_kx_indices,
     _dealiased_ky_count,
+    _dealiased_ky_values,
     _half_ky_publish_factor,
     _require_netcdf4,
+    _restart_kx_indices,
 )
 from gkx._version import __version__
 from gkx.core_ky_layout import (
@@ -863,7 +864,7 @@ def _expand_netcdf_restart_state_to_full_positive_ky(
             f"restart Nkx={nakx} does not match nx_full={nx_full} (expected {expected_nakx})"
         )
     out = np.zeros((nspec, nl, nm, nyc_full, int(nx_full), nz), dtype=state.dtype)
-    out[..., :naky, _dealiased_kx_indices(int(nx_full)), :] = state
+    out[..., :naky, _restart_kx_indices(int(nx_full)), :] = state
     return out
 
 
@@ -884,7 +885,7 @@ def _expand_netcdf_restart_state_full_ky(
             f"restart Nkx={nakx} does not match nx_full={nx_full} (expected {expected_nakx})"
         )
     out = np.zeros((nspec, nl, nm, int(ny_full), int(nx_full), nz), dtype=state.dtype)
-    out[..., _dealiased_kx_indices(int(nx_full)), :] = state
+    out[..., _restart_kx_indices(int(nx_full)), :] = state
     return out
 
 
@@ -954,15 +955,18 @@ def load_netcdf_restart_state(
     nx: int,
     nz: int,
     ky_layout: KyLayout = FULL,
+    kx: ArrayLike | None = None,
+    ky: ArrayLike | None = None,
 ) -> np.ndarray:
     """Load a NetCDF restart file onto ``ky_layout``.
 
     ``ny`` is the length of the two-sided axis in both layouts; ``ky_layout``
     says how many rows the caller wants back, ``Ny`` or
-    ``Nyc = 1 + Ny // 2``.  The file itself is unchanged by the layout: it has
-    always stored the dealiased ``ky >= 0`` block, which is why a run started
-    on either axis can continue from a file written by the other, and why a
-    2.1.0 restart still loads.
+    ``Nyc = 1 + Ny // 2``.  The file is the dealiased ``ky >= 0`` block, ``kx``
+    in FFT order, whichever axis or code wrote it.  A GKX file without the
+    ``kx`` variable stores ``kx`` as ``[negative, positive]`` and is refused.
+    ``kx`` and ``ky`` are the run grid's axes; a file whose stored wavenumbers
+    differ (another ``Lx``, ``Ly`` or twist-shift ``x0``) is refused.
     """
 
     try:
@@ -973,6 +977,23 @@ def load_netcdf_restart_state(
     with Dataset(Path(path), "r") as root:
         if "G" not in root.variables:
             raise ValueError(f"restart file {path} does not contain variable 'G'")
+        # GKX 2.x restart files carry schema_version and no kx; their kx rows are
+        # [negative, positive]. No writer sets the attribute now: keep the check.
+        if "kx" not in root.variables and "schema_version" in root.ncattrs():
+            raise ValueError(
+                f"{path} predates the FFT-ordered kx restart layout; regenerate it"
+            )
+        if kx is not None and ky is not None and "kx" in root.variables:
+            want = (
+                np.asarray(kx)[_restart_kx_indices(int(nx))],
+                _dealiased_ky_values(np.asarray(ky), ny_full=int(ny)),
+            )
+            for name, axis in zip(("kx", "ky"), want, strict=True):
+                got = np.asarray(root.variables[name][:])
+                if got.shape == axis.shape and not np.allclose(got, axis, rtol=1e-5):
+                    raise ValueError(
+                        f"{path} stores other {name} wavenumbers than the run grid"
+                    )
         g_var = root.variables["G"]
         cdtype = np.complex128 if g_var.dtype == np.float64 else np.complex64
         raw = np.asarray(g_var[:], dtype=float)

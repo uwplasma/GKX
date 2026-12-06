@@ -34,6 +34,7 @@ from gkx.artifacts.spectral_layout import (
     _dealiased_spectral_field,
     _real_space_axis,
     _require_netcdf4,
+    _restart_kx_indices,
     _restart_to_netcdf_layout,
     _species_matrix,
     _spectral_species_to_ri,
@@ -947,11 +948,14 @@ def _write_restart_netcdf(
     state: Any,
     time_vals: np.ndarray,
     *,
+    kx: np.ndarray,
+    ky: np.ndarray,
     ny_full: int | None = None,
     dt_next: float | None = None,
 ) -> str | None:
     """Write the compact restart file and return its path when state exists.
 
+    ``kx`` is in FFT order; the ``kx`` and ``ky`` variables are its wavenumbers.
     ``dt_next`` is the adaptive controller's next step, so a resumed run takes
     the step the uninterrupted run would have taken.
 
@@ -978,6 +982,8 @@ def _write_restart_netcdf(
             restart_state_layout.dtype,
             ("Nspecies", "Nm", "Nl", "Nz", "Nkx", "Nky", "ri"),
         )[:, :, :, :, :, :, :] = restart_state_layout
+        root.createVariable("kx", "f8", ("Nkx",))[:] = kx
+        root.createVariable("ky", "f8", ("Nky",))[:] = ky
         time_last = float(time_vals[-1]) if time_vals.size else 0.0
         root.createVariable("time", "f8", ())[:] = time_last
         if dt_next is not None:
@@ -1135,6 +1141,8 @@ def _write_optional_nonlinear_netcdf_artifacts(
         paths.restart_path,
         result.state,
         layout.time_vals,
+        kx=np.asarray(layout.grid.kx)[_restart_kx_indices(layout.full_nx)],
+        ky=layout.ky_vals,
         ny_full=source_ny_full(layout.grid),
         dt_next=getattr(result, "dt_next", None),
     )

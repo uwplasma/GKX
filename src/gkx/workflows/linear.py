@@ -852,11 +852,22 @@ def _run_linear_runtime_branch(
         _status(
             status_callback, "time-path result rejected; falling back to Krylov solve"
         )
-        return _run_krylov_linear_runtime(
+        eigen = _run_krylov_linear_runtime(
             ctx,
             krylov_cfg=krylov_cfg,
             status_callback=status_callback,
         )
+        if fit_policy.require_positive and not eigen.gamma > 0.0:
+            # The fallback answers the time fit's question: no growing mode is NaN.
+            warnings.warn(
+                f"no growing mode at ky={eigen.ky:.4g}: the most unstable eigenvalue "
+                f"is damped (gamma={eigen.gamma:.4g}, omega={eigen.omega:.4g}); "
+                "reported as NaN under require_positive (pass require_positive=False "
+                "to keep it)",
+                stacklevel=2,
+            )
+            eigen = replace(eigen, gamma=float("nan"), omega=float("nan"))
+        return eigen
 
     return _finalize_linear_result(
         result,
