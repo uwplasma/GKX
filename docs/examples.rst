@@ -118,22 +118,22 @@ the package helpers:
 .. code-block:: python
 
    import jax.numpy as jnp
-   import gkx
+   from gkx.parallel import batch_map, independent_map, ky_scan_batches
 
    ky = jnp.asarray([0.1, 0.2, 0.3, 0.4])
-   chunks = gkx.ky_scan_batches(ky, n_batches=2)
-   values = gkx.batch_map(
+   chunks = ky_scan_batches(ky, n_batches=2)
+   values = batch_map(
        lambda x: {"gamma": x, "ql_weight": x**2},
        ky,
        batch_size=2,
    )
 
 For file-backed calibration and uncertainty workflows that are independent but
-not JAX-array ``vmap`` workloads, use ``gkx.independent_map``:
+not JAX-array ``vmap`` workloads, use ``independent_map``:
 
 .. code-block:: python
 
-   rows = gkx.independent_map(
+   rows = independent_map(
        lambda case: {"case": case, "score": len(case)},
        ["cyclone", "hsx", "w7x"],
        workers=2,

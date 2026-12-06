@@ -42,7 +42,6 @@ from gkx.artifacts.spectral_layout import (
     _spectral_to_xy,
     _state_basis_moments,
     _write_runtime_root_metadata,
-    NETCDF_SCHEMA_VERSION,
     write_netcdf_units,
 )
 from gkx.core_grid import (
@@ -522,7 +521,7 @@ def _phi2_outputs_for_netcdf(
     active_nx: int,
     active_ny: int,
 ) -> tuple[np.ndarray, np.ndarray | None, np.ndarray | None, np.ndarray | None]:
-    """Return mutually consistent Phi2 spectra for the NetCDF schema.
+    """Return mutually consistent Phi2 spectra for the NetCDF file.
 
     The published ``ky`` spectra are per row, so ``Phi2_t`` is their
     pair-weighted sum, and ``Phi2_kxt`` is the in-memory ``kx`` reduction,
@@ -534,7 +533,7 @@ def _phi2_outputs_for_netcdf(
     phi2_ky_out = None
     phi2_kykx_out = None
     if resolved is not None and resolved.Phi2_kxkyt is not None:
-        # The NetCDF schema stores Phi2 on the rFFT-positive ky view. Deriving
+        # The NetCDF file stores Phi2 on the rFFT-positive ky view. Deriving
         # one-dimensional spectra from the condensed two-dimensional spectrum
         # keeps Phi2_t, Phi2_kxt, and Phi2_kyt mutually consistent when the
         # solver evolved a full Hermitian ky layout internally.
@@ -961,7 +960,6 @@ def _write_restart_netcdf(
     path = Path(restart_path)
     _ensure_parent(path)
     with Dataset(path, "w") as root:
-        root.setncattr("schema_version", NETCDF_SCHEMA_VERSION)
         root.createDimension("Nspecies", restart_state_layout.shape[0])
         root.createDimension("Nm", restart_state_layout.shape[1])
         root.createDimension("Nl", restart_state_layout.shape[2])

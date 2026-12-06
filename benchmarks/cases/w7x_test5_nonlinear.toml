@@ -1,5 +1,3 @@
-schema_version = 1
-
 # Gonzalez-Jerez et al., J. Plasma Phys. 88, 905880310 (2022), test 5: nonlinear ITG
 # in the bean flux tube (alpha = 0, s = 0.64) of the W7-X high-mirror equilibrium
 # with <beta> ~ 3% (its Appendix A): `cd examples/vmec && vmex input.W7X_high_mirror`

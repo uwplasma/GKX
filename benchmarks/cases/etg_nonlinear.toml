@@ -1,5 +1,3 @@
-schema_version = 1
-
 # ETG benchmark of Nevins et al., Phys. Plasmas 13, 122306 (2006), Sec. II:
 # R/L_T = 6.9, R/L_n = 2.2, T_e/T_i = 1, q = 1.4, s_hat = 0.1, r/R = 0.18,
 # circular s-alpha, kinetic electrons, Boltzmann ions (dn_i/n = -Z e phi/T_i on

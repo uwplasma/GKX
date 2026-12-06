@@ -263,11 +263,6 @@ resolves the same name from Python:
      - No collision operator: every species ``nu`` is ignored (hypercollisions
        stay as configured)
      - --
-   * - ``coulomb``
-     - Alias of ``landau``. The eight-moment table of Frei, Ernst & Ricci
-       (2022), Eqs. (C9a)--(C9f), it replaced is the same operator with twice
-       GKX's collision frequency
-     - shipped data kept as a regression reference
    * - ``coulomb_finite_kperp``
      - Gyrokinetic Coulomb retaining finite :math:`k_\perp`, one species
      - Frei, Ball, Hoffmann, Jorge, Ricci & Stenger (2021), Eqs. (3.47)--(3.50)

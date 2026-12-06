@@ -77,7 +77,7 @@ The same decks run from the shell; ``examples/README.md`` lists the ``gkx run``,
 .. code-block:: bash
 
    python examples/02_linear_stellarator/run.py
-   gkx wout_circular_tokamak.nc --estimate    # print the chosen grid
+   gkx estimate wout_circular_tokamak.nc      # print the chosen grid
    gkx wout_circular_tokamak.nc               # run to saturation
    gkx plot wout_circular_tokamak/gkx.out.nc  # replot the saved bundle
 
