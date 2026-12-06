@@ -171,6 +171,8 @@ class _ExplicitDiagnosticOptions:
     resolved_diagnostics: bool
     show_progress: bool
     compact_modes: bool
+    # Shorten the last step onto time_horizon (a step-capped run's steps * dt).
+    land_on_horizon: bool
 
 
 @dataclass(frozen=True)
@@ -623,6 +625,7 @@ def _make_explicit_scan_step(
     time_horizon: float | None,
     collision_interval: int = 1,
     step_limit: Any = None,
+    land_on_horizon: bool = False,
 ) -> Callable[..., Any]:
     """Build the explicit scan-step closure from prepared policies."""
 
@@ -656,6 +659,7 @@ def _make_explicit_scan_step(
         time_horizon=time_horizon,
         collision_interval=collision_interval,
         step_limit=step_limit,
+        land_on_horizon=land_on_horizon,
         collision_dt_cap=(
             _COLLISION_EULER_LIMIT
             / (policies.collision_policy.rate * collision_interval)
@@ -1076,6 +1080,7 @@ def _build_explicit_scan_closures(
         external_phi=options.external_phi,
         collision_scheme=options.collision_scheme,
         collision_interval=options.collision_interval,
+        land_on_horizon=options.land_on_horizon,
     )
     step = make_step(time_horizon=options.time_horizon)
     # The adaptive chunk loop changes only the horizon between chunks; this
@@ -1273,6 +1278,7 @@ def prepare_explicit_nonlinear_diagnostics_impl(
     resolved_diagnostics: bool = True,
     show_progress: bool = False,
     compact_modes: bool = True,
+    land_on_horizon: bool = False,
     _rhs_factory: Callable[..., Any] | None = None,
 ) -> PreparedExplicitNonlinearDiagnostics:
     """Prepare one compile-stable explicit nonlinear diagnostic simulation."""
@@ -1518,6 +1524,7 @@ def _integrate_nonlinear_explicit_diagnostics_impl(
     resolved_diagnostics: bool = True,
     show_progress: bool = False,
     compact_modes: bool = True,
+    land_on_horizon: bool = False,
 ) -> tuple[jnp.ndarray, SimulationDiagnostics, jnp.ndarray, FieldState]:
     """Integrate an explicit nonlinear run and return diagnostics plus final state."""
 
@@ -2280,6 +2287,7 @@ _EXPLICIT_DIAGNOSTIC_OPTION_KEYS = (
     "resolved_diagnostics",
     "show_progress",
     "compact_modes",
+    "land_on_horizon",
 )
 _IMEX_DIAGNOSTIC_OPTION_KEYS = tuple(
     key
@@ -2295,6 +2303,7 @@ _IMEX_DIAGNOSTIC_OPTION_KEYS = tuple(
         "collision_interval",
         "resolved_diagnostics",
         "compact_modes",
+        "land_on_horizon",
     }
 )
 
@@ -2369,6 +2378,7 @@ def integrate_nonlinear_explicit_diagnostics(
     resolved_diagnostics: bool = True,
     show_progress: bool = False,
     compact_modes: bool = True,
+    land_on_horizon: bool = False,
     return_solve_stats: bool = False,
 ) -> tuple[Any, ...]:
     """Integrate nonlinear system and return runtime diagnostics.
@@ -2448,6 +2458,7 @@ def integrate_nonlinear_explicit_diagnostics_state(
     resolved_diagnostics: bool = True,
     show_progress: bool = False,
     compact_modes: bool = True,
+    land_on_horizon: bool = False,
     compile_cache: dict[Any, Any] | None = None,
 ) -> tuple[jnp.ndarray, SimulationDiagnostics, jnp.ndarray, FieldState]:
     """Return diagnostics and final state using the prepared reference graph.

@@ -1,5 +1,3 @@
-schema_version = 1
-
 # Reference-aligned kinetic-electron Cyclone linear case. The effective seed
 # and linked-boundary damping are explicit; no benchmark wrapper overrides it.
 # This is the linear benchmark deck (scripts/benchmarks, test_benchmarking);

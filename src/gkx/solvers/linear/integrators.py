@@ -104,6 +104,7 @@ def chain_imex_factor(
     dt: float,
     method: str = "imex-ars3",
     terms: LinearTerms | None = None,
+    dense: bool | None = None,
 ) -> ChainFactor:
     """Factor ``I - gamma dt S`` of the nonlinear IMEX step for a linear run.
 
@@ -111,7 +112,10 @@ def chain_imex_factor(
     the mirror force of species over 4x the slowest thermal speed, inverted
     per twist-shift chain (:func:`~gkx.solvers.nonlinear.imex.build_chain_implicit_linear`).
     Built from concrete inputs; pass it as ``integrate_linear(factor=...)`` to
-    run inside ``jax.jit``/``grad``, where derivatives in every parameter are exact.
+    run inside ``jax.jit``/``grad``: derivatives are exact at the parameters it
+    was built at (rebuild it, host-side, at any other point). ``dense`` (default:
+    on a GPU) stores the inverse dense within ``CHAIN_DENSE_BYTES`` and a quarter
+    of the device's free memory.
     """
     refuse_open(cache, f"method '{method}'")
     G = _initial_state(G0)[0]
@@ -129,8 +133,12 @@ def chain_imex_factor(
         dtype=G.dtype,
         mirror_rhs=mirror,
     )
-    if jax.default_backend() != "cpu":  # dense on a GPU only: Nm x the flops of a sweep
-        op = densify_chain(op, CHAIN_DENSE_BYTES)
+    if (
+        jax.default_backend() != "cpu" if dense is None else dense
+    ):  # Nm x a sweep's flops
+        stats = jax.local_devices()[0].memory_stats() or {}
+        free = stats.get("bytes_limit", np.inf) - stats.get("bytes_in_use", 0)
+        op = densify_chain(op, min(CHAIN_DENSE_BYTES, free / 4))
     return ChainFactor(op, fast)
 
 
@@ -794,6 +802,13 @@ def integrate_linear(
         if parallel_strategy != "serial":
             raise NotImplementedError(f"method '{method}' runs serial")
         factor = factor or chain_imex_factor(G0, cache, params, dt, method, terms)
+        op = factor.op  # the factor fixes the scheme and the step
+        if op.scheme != method or not isinstance(dt, jax.core.Tracer) and op.dt != dt:
+            raise ValueError(
+                f"factor is {op.scheme} at dt={op.dt}, not {method} at {dt}"
+            )
+    elif factor is not None:
+        raise ValueError(f"a factor runs imex-ars3/imex-ark3, not {method!r}")
     if collision_operator is not None:
         if method == "implicit":
             raise NotImplementedError(
@@ -1195,14 +1210,16 @@ def integrate_linear_diagnostics(
             ),
         )
     elif method in IMEX_CHAIN_METHODS:
-        factor = chain_imex_factor(G, cache_use, params, dt, method, terms_use)
+        factor: Any = chain_imex_factor(G, cache_use, params, dt, method, terms_use)
 
-        def advance(state: jnp.ndarray, stats: Any) -> tuple[jnp.ndarray, Any]:
+        # The factor rides in the carry: an argument of the compiled scan, not
+        # a constant baked into it and hashed on the host every run.
+        def advance(state: jnp.ndarray, fac: Any) -> tuple[jnp.ndarray, Any]:
             def rhs(value: jnp.ndarray) -> jnp.ndarray:
                 return _rhs(value, cache_use, params, terms_use, collision_operator)[0]
 
-            step = _chain_imex_step(state, rhs, factor, cache_use, params, terms_use)
-            return step, stats
+            step = _chain_imex_step(state, rhs, fac, cache_use, params, terms_use)
+            return step, fac
 
     else:
         damping = _linear_damping(
@@ -1230,6 +1247,8 @@ def integrate_linear_diagnostics(
     initial_stats = (
         _empty_implicit_solve_stats(G.dtype) if method == "implicit" else None
     )
+    if method in IMEX_CHAIN_METHODS:
+        initial_stats = factor
     if sample_stride <= 1:
         (G_out, solve_stats), outputs = _every_step_scan(
             G,
@@ -1264,6 +1283,7 @@ def integrate_linear_diagnostics(
     if squeeze_species:
         G_out = G_out[0]
     result = (G_out, *outputs)
+    solve_stats = None if method in IMEX_CHAIN_METHODS else solve_stats  # the factor
     return (*result, solve_stats) if return_solve_stats else result
 
 

@@ -74,25 +74,33 @@ hypercollisions), the field response and the mirror force of species over 4x
 the slowest thermal speed are implicit, solved directly per twist-shift chain
 (block Thomas in Hermite with a Woodbury field correction; no GMRES); drifts,
 drive, the ion mirror and collisions are explicit, as in stella and the GX IMEX
-scheme. On a GPU the chain inverse is stored dense when it fits in 1 GiB
-(``CHAIN_DENSE_BYTES``), so a solve is one batched product instead of
-:math:`2N_m` sequential block steps. Without ``dt`` the step is the
-drift-and-drive bound :math:`2.5\,\mathrm{cfl}/\omega` (capped at the
-deck's ``dt``) and every step is sampled. The factor
+scheme. On a GPU the chain inverses are stored dense when together they fit
+in 1 GiB (``CHAIN_DENSE_BYTES``) and a quarter of the device's free memory,
+so a solve is one batched product instead of :math:`2N_m` sequential block
+steps. Without ``dt`` the step is the explicit bound
+:math:`2.5\,\mathrm{cfl}/(\omega_d + \nu_{\max})` of the drifts, drive and
+largest collision rate, not the deck's ``dt`` (often tuned for rk4), capped
+so the fit window keeps its samples, and every step is sampled; a deck
+``dt`` with ``fixed_dt = true`` is taken as it is. The factor
 (:func:`~gkx.solvers.linear.integrators.chain_imex_factor`) is built from
 concrete inputs and held there; each stage solve carries the tangent of the
 traced stiff operator, :math:`\delta y = (I-\gamma\Delta t S)^{-1}(\delta R
 + \gamma\Delta t\,\delta S\,y)`, so ``jvp`` and ``grad`` through a jitted
-run are exact in every parameter: pass the factor as
-``integrate_linear(factor=...)`` inside a traced function. Reverse mode needs
+run are exact at the parameters the factor was built at (pass it as
+``integrate_linear(factor=...)`` inside a traced function; a factor of another
+``dt`` or method is refused). Away from them the stage solves keep the old
+stiff operator, a local loss of order (relative 4e-5 at a 1% change of the
+k_par scale, dt 0.1): rebuild the factor, host-side, at each new point of an
+optimizer or a ``vmap``. Reverse mode needs
 jax 0.10 or newer (0.6.2 asserts transposing the block-Thomas scan inside the
 time scan); forward mode works on every supported jax.
 
 Measured on one NERSC Perlmutter A100 and its AMD EPYC 7763 host:
 
-- Order three: halving ratios 2.7 and 2.9 below ``dt`` = 0.05 on a linked
-  Cyclone line with the end layer (1.1 and 2.0 above it, where the stiff
-  streaming modes are damped rather than resolved). The ion-acoustic Landau
+- Order three: observed orders 2.7, 2.9 and 3.0 (error ratios 6.5, 7.7, 7.9)
+  below ``dt`` = 0.05 on a linked Cyclone line with the end layer (1.1 and
+  2.0 above it, where the stiff streaming modes are damped rather than
+  resolved). The ion-acoustic Landau
   root of a slab is recovered to 1% at 9x the rk4 streaming step, where rk4
   overflows, and growth rates agree with rk4 to 0.1-0.3% at the largest
   stable step.

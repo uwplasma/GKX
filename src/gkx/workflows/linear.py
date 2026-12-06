@@ -316,7 +316,6 @@ def _run_krylov_linear(
         shift_tol=kcfg.shift_tol,
         shift_maxiter=kcfg.shift_maxiter,
         shift_restart=kcfg.shift_restart,
-        shift_solve_method=kcfg.shift_solve_method,
         shift_preconditioner=kcfg.shift_preconditioner,
         shift_precond_alpha=kcfg.shift_precond_alpha,
         shift_precond_block_solve=kcfg.shift_precond_block_solve,
@@ -673,6 +672,12 @@ def _fit_linear_time_series(
         window_method=fit_policy.window_method,
         implicit_dt=implicit_dt,
     )
+    if not np.any(np.abs(np.asarray(fit_result.signal)) > 0.0):
+        raise RuntimeError(
+            f"the {fit_result.fit_signal_used} signal of the selected mode is "
+            "identically zero, so it has no growth rate: check init_amp and the "
+            "requested k_y"
+        )
     if ctx.fit_key == "auto":
         _status(
             status_callback,
@@ -805,12 +810,17 @@ def _run_linear_runtime_branch(
         dt_cfl = _warn_if_linear_dt_exceeds_cfl(
             ctx, replace(time_config, dt=0.0), measure=True
         )
-        # imex-ars3/ark3 steps are as long as rk4's samples: keep each one.
-        if time_config.method in {"imex-ars3", "imex-ark3"}:
-            time_config = replace(time_config, sample_stride=1)
         if dt_cfl is not None and time_config.method == "implicit":
             time_config = _implicit_auto_time_config(
                 ctx, time_config, fit_policy, dt_cfl, status_callback
+            )
+        elif dt_cfl is not None and time_config.method in {"imex-ars3", "imex-ark3"}:
+            # The drift-collision bound, not the deck's dt (often rk4's); its steps
+            # are as long as rk4's samples, so each is kept.
+            n_fit = math.ceil(fit_policy.min_points / fit_policy.window_fraction)
+            n = math.ceil(time_config.t_max / min(dt_cfl, time_config.t_max / n_fit))
+            time_config = replace(
+                time_config, dt=time_config.t_max / n, sample_stride=1
             )
         elif dt_cfl is not None and dt_cfl < time_config.dt:
             stride = int(time_config.sample_stride)

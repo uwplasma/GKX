@@ -1238,14 +1238,17 @@ def _put(full: jnp.ndarray, part: jnp.ndarray, i: int, axis: int) -> jnp.ndarray
     return jax.lax.dynamic_update_slice_in_dim(full, part, i, axis)
 
 
-def _densify(fac: tuple[Any, ...], budget: float) -> tuple[Any, ...]:
-    """``fac`` plus its dense inverse per ``(chain, s, Laguerre block)`` if that
-    fits in ``budget`` bytes: a solve is then one batched product instead of
-    2 Nm sequential block steps (launch-bound on a GPU)."""
+def _dense_bytes(fac: tuple[Any, ...]) -> int:
+    nm, c, ns, lb, kn = fac[0].shape[:5]
+    return c * ns * lb * (nm * kn) ** 2 * fac[0].dtype.itemsize
+
+
+def _densify(fac: tuple[Any, ...]) -> tuple[Any, ...]:
+    """``fac`` plus its dense inverse per ``(chain, s, Laguerre block)``: a solve
+    is then one batched product instead of 2 Nm sequential block steps
+    (launch-bound on a GPU)."""
     nm, c, ns, lb, kn = fac[0].shape[:5]
     size = nm * kn
-    if len(fac) > 6 or c * ns * lb * size**2 * fac[0].dtype.itemsize > budget:
-        return fac
     shape = (c, ns, lb * (kn // fac[1].shape[-1]), nm, fac[1].shape[-1])
 
     def column(j):
@@ -1257,9 +1260,13 @@ def _densify(fac: tuple[Any, ...], budget: float) -> tuple[Any, ...]:
 
 
 def densify_chain(op: ChainImplicitLinear, budget: float) -> ChainImplicitLinear:
-    """``op`` with each factor's dense inverse where it fits in ``budget`` bytes."""
+    """``op`` with every factor's dense inverse if all of them fit in ``budget``
+    bytes, else ``op`` unchanged (the build holds about twice that)."""
+    facs = [f for g in op.groups for f in g.factors]
+    if any(len(f) > 6 for f in facs) or sum(map(_dense_bytes, facs)) > budget:
+        return op
     groups = tuple(
-        dataclasses.replace(g, factors=tuple(_densify(f, budget) for f in g.factors))
+        dataclasses.replace(g, factors=tuple(_densify(f) for f in g.factors))
         for g in op.groups
     )
     return dataclasses.replace(op, groups=groups)

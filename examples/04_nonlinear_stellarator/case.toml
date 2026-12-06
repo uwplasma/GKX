@@ -1,5 +1,3 @@
-schema_version = 1
-
 # Nonlinear ITG in the quasi-helically symmetric HSX-like equilibrium of
 # Nuhrenberg & Zille (1988), tutorial resolution (16x16x32, (Nl, Nm) = (2, 4),
 # 200 fixed steps). The flux tube is sampled from a VMEC wout at s = 0.64;

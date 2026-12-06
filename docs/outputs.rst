@@ -123,12 +123,6 @@ When the nonlinear output target ends in ``.out.nc`` (recommended) or another
 This is the format for nonlinear parity, restart, and external
 post-processing.
 
-Each file carries the root attribute ``schema_version = 1``. Readers accept
-files without the attribute (as written by GKX 1.8.2) as legacy schema 0 and
-refuse any other version with an upgrade/migration error. Schema 0 and 1 share
-the same groups, variables, dimensions, dtypes, complex ``ri`` convention,
-dealiased axes, and restart transpose.
-
 The equilibrium shorthand ``gkx wout_XXX.nc`` writes this bundle by default:
 a nonlinear run groups its artifacts under ``./<wout-stem>/`` with
 ``[output] path`` set to ``<wout-stem>/gkx.out.nc``, so the spectra, final
@@ -364,9 +358,10 @@ restart layout together with the final time. ``G`` is stored as ``f8`` when
 the run is in float64 and as ``f4`` otherwise, so a fixed-step run split at a
 restart equals the uninterrupted run bit for bit in either precision; GX's
 ``f4`` files still load. An adaptive ``rk4-pi`` run also stores the controller's
-next step as the scalar ``dt_next``, so legs counted in steps (``--steps``) take
-the steps of the uninterrupted run; a leg ended by ``t_max`` ends on a shortened
-step and does not. A file without ``dt_next``, or with one that is not a finite
+next step as the scalar ``dt_next``. An adaptive run does not shorten its last
+step onto ``t_max``; it ends on the first step at or past it, as GX does. Legs
+counted in steps (``--steps``) or ended by ``t_max`` therefore take the steps of
+the uninterrupted run and continue it bit for bit on the same hardware. A file without ``dt_next``, or with one that is not a finite
 positive number, starts from the CFL limit, as before. GKX can reload this file directly through either:
 
 - the explicit ``[init] init_file`` path, or
@@ -398,7 +393,14 @@ Behavior of the main restart controls:
 - ``restart_scale``: scale the loaded state
 - ``restart_with_perturb``: add a new analytic perturbation on top of the
   loaded state instead of replacing it
-- ``append_on_restart``: keep prior ``*.out.nc`` history and append new samples
+- ``append_on_restart``: keep prior ``*.out.nc`` history and append new samples;
+  without that history (the file is gone, the key is ``false``, or
+  ``restart_from_file`` names another run's file) the clock continues from the
+  ``time`` stored in the restart file. Either way ``t_max`` is the end time on
+  that clock, as in GX, not a duration: a restart already at or past it runs
+  nothing; pass ``steps`` to run a given number of steps more. A sheared run
+  (``exb_shear != 0``) is the exception: it restarts its clock and shearing
+  origin at t = 0, so its ``t_max`` counts from the restart
 - ``save_for_restart``: emit the checkpoint file during nonlinear runs
 - ``time.nstep_restart`` or ``output.nsave``: choose checkpoint cadence in steps
 
@@ -479,7 +481,6 @@ command:
    gkx plot tools_out/cyclone_release.out.nc
    gkx plot gx_run.out.nc --out gx_run_panel.png
 
-``gkx --plot FILE`` is the legacy spelling of the same command.
 ``gkx plot`` recognizes GX output as well as GKX's own and draws whatever the
 file carries -- ``Phi^2(t)``, the fluxes, and the ``ky`` spectrum when present
 -- with a title that names GX, so a panel lifted into a slide cannot be

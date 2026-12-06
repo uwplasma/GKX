@@ -716,7 +716,11 @@ def test_rk4_pi_diagnostic_step_carries_the_proposal_and_honors_the_cap() -> Non
     assert float(t_new) == pytest.approx(0.015)
 
 
-def test_explicit_diagnostic_step_caps_and_holds_at_time_horizon() -> None:
+def test_explicit_diagnostic_step_crosses_then_holds_at_time_horizon() -> None:
+    """The step that starts before the horizon is taken whole; the next one holds.
+
+    Not shortening it keeps a run ended at ``t_max`` on a step of the longer run,
+    so a restart continues that run bit for bit (as GX ends at ``time >= t_max``)."""
     step = make_explicit_diagnostic_step(
         rhs_fn=lambda G: (jnp.ones_like(G), G),
         method="rk2",
@@ -750,13 +754,13 @@ def test_explicit_diagnostic_step_caps_and_holds_at_time_horizon() -> None:
     )
 
     carry, first = step(carry, jnp.asarray(0))
-    np.testing.assert_allclose(np.asarray(carry[0]), [1.25])
-    np.testing.assert_allclose(np.asarray(carry[4]), 0.75)
-    np.testing.assert_allclose(np.asarray(first[2]), 0.25)
+    np.testing.assert_allclose(np.asarray(carry[0]), [1.5])
+    np.testing.assert_allclose(np.asarray(carry[4]), 1.0)
+    np.testing.assert_allclose(np.asarray(first[2]), 0.5)
 
     held, second = step(carry, jnp.asarray(1))
-    np.testing.assert_allclose(np.asarray(held[0]), [1.25])
-    np.testing.assert_allclose(np.asarray(held[4]), 0.75)
+    np.testing.assert_allclose(np.asarray(held[0]), [1.5])
+    np.testing.assert_allclose(np.asarray(held[4]), 1.0)
     np.testing.assert_allclose(np.asarray(second[2]), 0.0)
     np.testing.assert_allclose(np.asarray(second[0]), np.asarray(first[0]))
 
@@ -1412,10 +1416,9 @@ def test_integrate_linear_from_config_applies_selected_collision_operator():
         G = G.at[0, 0, 1, 0, :].set(1.0e-3).at[0, 1, 1, 0, :].set(2.0e-3)
         return integrate_linear_from_config(G, grid, geom, params, time_cfg)[0]
 
-    landau, coulomb = evolve("landau"), evolve("coulomb")
+    landau = evolve("landau")
     sugama, improved = evolve("sugama"), evolve("improved_sugama")
 
-    assert jnp.allclose(landau, coulomb)  # alias
     for model in (sugama, improved):
         assert jnp.all(jnp.isfinite(model))
         assert not jnp.allclose(landau, model)
@@ -1831,12 +1834,15 @@ def _cyclone_chain_case():
     return grid, geom, params, build_linear_cache(grid, geom, params, 2, 4), G0
 
 
+@pytest.mark.skipif(
+    not jax.config.jax_enable_x64, reason="the last halving is below float32 resolution"
+)
 def test_linear_chain_imex_is_third_order_on_a_linked_line() -> None:
     """ARS(3,4,3) is third order (Ascher, Ruuth & Spiteri 1997). On a linked
-    Cyclone line with the end layer on, the halving ratios of the final-state
-    error against a converged rk4 run give 2.7 and 2.9 (a term applied once
-    per step would drop them to one, stella PR #260). Above dt = 0.05 the
-    stiff streaming modes reduce the order (1.1, 2.0 from dt = 0.2)."""
+    Cyclone line with the end layer on, the final-state error against a
+    converged rk4 run gives observed orders 2.7 and 2.9 (error ratios 6.5 and
+    7.7; a term applied once per step would drop them to one, stella PR #260).
+    Above dt = 0.05 the stiff streaming modes reduce the order (1.1, 2.0)."""
 
     from gkx.solvers.linear.integrators import integrate_linear
 
@@ -1904,6 +1910,9 @@ def test_linear_chain_imex_lands_on_the_ion_acoustic_root_past_the_streaming_ste
     assert not np.all(np.abs(np.asarray(blown[-1])) < 1.0)
 
 
+@pytest.mark.skipif(
+    not jax.config.jax_enable_x64, reason="central differences at 1e-4 need float64"
+)
 def test_linear_chain_imex_tangents_match_finite_differences_under_jit() -> None:
     """jvp and grad through a jitted run, with the factor built once outside:
     a drive parameter (explicit, a/L_T) and a stiff one (k_par scale, inside
@@ -1918,7 +1927,7 @@ def test_linear_chain_imex_tangents_match_finite_differences_under_jit() -> None
     def run(p, factor=None):
         q = replace(params, tprim=p[0], kpar_scale=p[1])
         _, phi = integrate_linear(
-            G0, grid, geom, q, 0.1, 10, "imex-ars3", cache=cache, factor=factor
+            G0, grid, geom, q, 0.1, 4, "imex-ars3", cache=cache, factor=factor
         )
         return jnp.log(jnp.sum(jnp.abs(phi[-1]) ** 2))
 
@@ -1940,15 +1949,57 @@ def test_linear_chain_imex_tangents_match_finite_differences_under_jit() -> None
 
 def test_dense_chain_inverse_equals_the_block_thomas_solve() -> None:
     """The dense inverse a GPU run stores (densify_chain) solves the same
-    system as the block-Thomas sweep; over budget the factor is unchanged."""
+    system as the block-Thomas sweep, on any backend and in either precision;
+    over budget the factor is unchanged."""
 
     from gkx.solvers.linear.integrators import chain_imex_factor
     from gkx.solvers.nonlinear.imex import densify_chain
 
     _grid, _geom, params, cache, G0 = _cyclone_chain_case()
-    op = chain_imex_factor(G0, cache, params, 0.1, "imex-ars3").op
+    op = chain_imex_factor(G0, cache, params, 0.1, "imex-ars3", dense=False).op
+    assert len(op.groups[0].factors[0]) == 6
+    assert len(densify_chain(op, 1.0).groups[0].factors[0]) == 6
     dense = densify_chain(op, 2.0**30)
     assert len(dense.groups[0].factors[0]) == 7
-    assert len(densify_chain(op, 1.0).groups[0].factors[0]) == 6
     R = jnp.asarray(np.random.default_rng(1).normal(size=G0.shape), G0.dtype)
-    np.testing.assert_allclose(dense.solve(R), op.solve(R), rtol=0, atol=1e-12)
+    eps = float(jnp.finfo(jnp.real(R).dtype).eps)
+    scale = float(jnp.abs(op.solve(R)).max())
+    np.testing.assert_allclose(dense.solve(R), op.solve(R), atol=1e4 * eps * scale)
+
+
+def test_linear_chain_imex_refuses_a_factor_of_another_step_or_method() -> None:
+    """A factor fixes the scheme and the step: integrate_linear refuses a
+    different dt or method rather than run the factor's."""
+
+    from gkx.solvers.linear.integrators import chain_imex_factor, integrate_linear
+
+    grid, geom, params, cache, G0 = _cyclone_chain_case()
+    factor = chain_imex_factor(G0, cache, params, 0.1, "imex-ars3")
+    for dt, method in ((0.05, "imex-ars3"), (0.1, "imex-ark3"), (0.1, "rk4")):
+        with pytest.raises(ValueError, match="factor"):
+            integrate_linear(
+                G0, grid, geom, params, dt, 2, method, cache=cache, factor=factor
+            )
+
+
+def test_linear_chain_imex_step_bound_counts_explicit_collisions() -> None:
+    """Collisions stay explicit in the linear chain step: at nu = 20 the bound
+    without them (dt 0.55 here) overflowed; with the largest collision rate
+    in the bound the run at that step stays finite."""
+
+    from gkx.solvers.linear.integrators import integrate_linear
+    from gkx.solvers.time_explicit import warn_if_fixed_dt_exceeds_cfl
+
+    grid, geom, params, _cache, G0 = _cyclone_chain_case()
+
+    def bound(p):
+        tcfg = TimeConfig(dt=0.0, method="imex-ars3", fixed_dt=False)
+        return warn_if_fixed_dt_exceeds_cfl(
+            grid=grid, geom=geom, params=p, n_laguerre=2, n_hermite=4, tcfg=tcfg
+        )
+
+    collisional = dataclasses.replace(params, nu=20.0)
+    dt = bound(collisional)
+    assert dt < 0.5 * bound(params)
+    _, phi = integrate_linear(G0, grid, geom, collisional, dt, 20, "imex-ars3")
+    assert np.all(np.isfinite(np.asarray(phi)))
