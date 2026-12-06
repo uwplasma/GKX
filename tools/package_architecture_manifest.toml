@@ -373,8 +373,9 @@ recursive = true
 # 73267 -> 72715: GKX 1.x root names and their table, run_*_case helpers, end-damping migration, deck/file version marker, set_plot_style, shift_solve_method, vmex boundary report, --estimate; deck choices table, per-route method sets and Case.fit added.
 # 73267 -> 73293: chain IMEX end-of-run rule and ars3 refusal, restart clock from the restart file, Nz = 1 refusal (merge of main).
 # 72704 -> 72721: an adaptive leg ends on the step reaching t_max; a step-capped run still lands on steps * dt.
-# 72757 -> 72759: Boltzmann-ion switch of the ETG deck and its contract test, measured after merging main.
-baseline = 72759
+# 72757 -> 72773: objective omega sign; scan fit quality; zero signal raises (after merging main).
+# 72773 -> 72775: Boltzmann-ion switch of the ETG deck and its contract test, measured after merging main.
+baseline = 72775
 target = 45000
 
 [[line_budget_policy.counts]]
@@ -486,8 +487,9 @@ recursive = true
 # 66797 -> 66443: tests of those removals; deck-choices, route-method, fit-table and shipped-deck round-trip gates added.
 # 66797 -> 66995: chain IMEX first chunk ends at the first step at or past t_max, refactored factor against a fresh one, the twist-and-shift chain against the ballooning line, a public lowering count for the species-Hermite RHS, resume without the output file (merge of main).
 # 66246 -> 66315: restart legs ended by t_max; Cyclone deck nu against GX's Dougherty vnewk (merge of #618).
-# 66712 -> 66713: Boltzmann-ion switch of the ETG deck and its contract test, measured after merging main.
-baseline = 66713
+# 66712 -> 66775: objective omega sign; scan fit quality; zero signal raises (after merging main).
+# 66775 -> 66776: Boltzmann-ion switch of the ETG deck and its contract test, measured after merging main.
+baseline = 66776
 target = 35000
 
 [[line_budget_policy.counts]]
