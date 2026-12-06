@@ -491,8 +491,8 @@ recursive = true
 # 66246 -> 66315: restart legs ended by t_max; Cyclone deck nu against GX's Dougherty vnewk (merge of #618).
 # 66712 -> 66775: objective omega sign; scan fit quality; zero signal raises (after merging main).
 # 66775 -> 66816: a restarted run appends the uninterrupted run's history, spectra included, also after a second restart (after merging main).
-# 66816 -> 66879: one solver list for the deck, --solver and gkx.solve; load errors on stderr; x64-off banded refinement dtype test; ky-cutoff advice only for a saturated window.
-baseline = 66879
+# 66816 -> 66889: one solver list for the deck, --solver and gkx.solve; load errors on stderr; x64-off banded refinement dtype test; ky-cutoff advice only for a saturated window.
+baseline = 66889
 target = 35000
 
 [[line_budget_policy.counts]]

@@ -1188,6 +1188,16 @@ def test_cli_validate_reports_a_missing_file_rather_than_raising(
     assert "not runnable" in capsys.readouterr().err
 
 
+def test_a_deck_that_cannot_be_read_ends_in_one_line(tmp_path, capsys, monkeypatch):
+    """``gkx case.toml`` on a binary file: an input mistake, not a traceback."""
+
+    deck = tmp_path / "case.toml"
+    deck.write_bytes(b"CDF\x01\xff\xfe")
+    monkeypatch.setattr(sys, "argv", ["gkx", str(deck)])
+    assert main() == 2
+    assert capsys.readouterr().err.startswith("gkx: error:")
+
+
 def test_a_misspelt_solver_is_refused_with_the_valid_names(capsys, monkeypatch):
     """--solver, [run] solver and gkx.solve share one list: a typo runs no solver."""
 
