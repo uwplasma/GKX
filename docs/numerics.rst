@@ -819,6 +819,22 @@ modes, no Boltzmann-electron sheath current.
 energy and free-energy flux through each wall (a function of the state, not yet a
 run output).
 
+Turbulence on an open mirror line. ``benchmarks/cases/open_mirror_nonlinear.toml``
+is the ITG mirror cell of ``examples/15_mirror/case_nonlinear.toml`` ended at sheath
+walls beyond the throats (:math:`z=\pm1.25\pi`, :math:`B_{wall}=3.56B_0`), with
+kinetic electrons. Linear rates (:math:`v_{ti}/a`, :math:`N_m=8`, :math:`N_z=24`):
+in the periodic cell the box-scale flute is the interchange of a simple mirror,
+0.55 and 0.32 at :math:`k_y\rho_i=0.1, 0.2` (:math:`k_x=0`, :math:`m_i/m_e=25`); the
+open ends tie it, and it is damped at :math:`k_y\rho_i\le0.4` with either wall
+(sheath: :math:`-0.020` at 0.2, :math:`-0.007` at 0.4), while ITG grows at
+:math:`k_y\rho_i=0.6`-0.8 (0.03-0.06). The tie is marginal at the box scale:
+:math:`(k_y, k_x)\rho_i=(0.2, 0.2)` grows at 0.009 with the sheath and 0.021
+between absorbing walls at :math:`m_i/m_e=25`, and is damped at 100
+(:math:`-0.005`; :math:`-0.04` at :math:`k_x=0`, :math:`-0.06` at 400), and its
+sign moves with :math:`N_m` (:math:`k_x=0`: :math:`-0.03` at :math:`N_m=12`,
+:math:`+0.01` at 16). At :math:`m_i/m_e=25` that flute grows out of the turbulence
+after a plateau (Boltzmann species on an open line, above). NONLINEAR_NUMBERS
+
 Absorbing walls at low :math:`k_\perp`. With any number of kinetic species and
 the electrostatic field solve, quasineutrality makes
 :math:`dW/dt = \mathrm{Re}\sum_s T_s\int h_s^*\,\partial_t g_s/F_{0s}`, so the
