@@ -160,7 +160,8 @@ At :math:`\beta=0.015` the parallel vector potential, from Ampère's law
 :math:`k_\perp^2A_\parallel\propto\beta\,j_\parallel`, bends field lines and
 modifies the ITG. The tutorial deck uses adiabatic electrons and settles in a
 few seconds. The kinetic ballooning mode (KBM) needs kinetic electrons and
-:math:`(N_l,N_m)=(16,48)`: ``case_full.toml`` (Nz 96; a GPU run) is the deck for
+:math:`(N_l,N_m)=(16,48)`: ``case_full.toml`` (GX's KBM input: circular Miller,
+Nz 96; a GPU run) is the deck for
 any KBM number, and :doc:`guidance` lists what to check.
 
 7. Collisions

@@ -392,8 +392,9 @@ recursive = true
 # 72789 -> 72872: real-row Nyquist sink, its warning, the spectral Laguerre refusal and the two-sided projection, measured after merging main.
 # 72994 -> 72995: the collision rate is measured for the stages too; traced params count as collisional (after merging main).
 # 72994 -> 73013: open-line refusals on every route, one test per refusal (after merging main).
+# 73074 -> 73128: Cayley dominance check (defective pairs, non-finite state), zero drift frequency, rounding-floor residual gate, NaN for a damped auto fallback.
 # 72994 -> 73031: restart files in GX's kx order, with their kx and ky wavenumbers checked against the run grid (merge of main).
-baseline = 73134
+baseline = 73147
 target = 45000
 
 [[line_budget_policy.counts]]
@@ -513,8 +514,9 @@ recursive = true
 # 66816 -> 66920: real-row Nyquist sink, its warning, the spectral Laguerre refusal and the two-sided projection, measured after merging main.
 # 66995 -> 67029: Lenard-Bernstein Hermite decay keeps each explicit stepper's order; adaptive collision cap in the stages and split (after merging main).
 # 66995 -> 67027: open-line refusals on every route, one test per refusal (after merging main).
+# 67225 -> 67342: Krylov auto dominance regression on the TEM spectrum, a defective rightmost pair, zero drift frequency, float32 gate and scan fallback; em_run pins s-alpha now example 06 is Miller.
 # 67087 -> 67160: GX restart layout (every mode at its wavenumber, Nx odd/even/1), bitwise round trip, another Lx or Ly refused (merge of main).
-baseline = 67330
+baseline = 67374
 target = 35000
 
 [[line_budget_policy.counts]]
