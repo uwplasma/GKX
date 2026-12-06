@@ -240,7 +240,7 @@ Keys in ``[time]`` besides ``t_max``, ``dt`` and ``method``:
   ``rk4-pi`` elsewhere. It prints the choice, the share and the ratio
   (``stepper auto: ...``). The sharded
   routes (``[parallel]``, ``state_sharding``) and decks with per-species moment
-  counts take ``rk4-pi``. Kinetic electrons beside kinetic ions at
+  counts take ``rk4-pi``. Kinetic electrons without Boltzmann ions at
   :math:`\beta \le 3\times10^{-4}` default to ``imex-ark3`` instead; with
   Boltzmann ions (ETG) they take ``auto``.
 - ``method = "rk4-pi"`` (nonlinear, ``fixed_dt = false``): RK4 whose step is
