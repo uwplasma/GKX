@@ -246,7 +246,8 @@ path = "artifacts/io.py"
 # 1151 -> 1155: open-line wall-flux sidecar.
 # 1155 -> 1160: implicit runs save the fit before the backward-Euler inversion.
 # 1160 -> 1174: a restarted run appends the uninterrupted run's history, spectra included, also after a second restart (after merging main).
-baseline_lines = 1174
+# 1174 -> 1181: scans record fit_settled per ky (summary list, CSV column).
+baseline_lines = 1181
 target_lines = 1000
 reason = "One runtime I/O owner keeps summaries, tables, restart packing, and diagnostic reload consistent; reduce repeated serializers without restoring format-specific modules."
 
@@ -382,7 +383,8 @@ recursive = true
 # 72773 -> 72789: a restarted run appends the uninterrupted run's history, spectra included, also after a second restart (after merging main).
 # 72773 -> 72977: mesh state, Krylov basis and gathers held per process; agreed basis-memory check; CFL report fallback.
 # 72789 -> 72782: field solve rematerialised by jax.checkpoint; removed device_batch/pmap/pjit.
-baseline = 72994
+# 72994 -> 72948: auto falls back to Krylov on unconverged GMRES; the combined-ky scan checks GMRES and the CFL step, takes the deck's implicit options, fits with the single-run fit, falls back to Krylov per rejected ky under auto and records fit_settled (after merging main).
+baseline = 72948
 target = 45000
 
 [[line_budget_policy.counts]]
@@ -498,7 +500,8 @@ recursive = true
 # 66775 -> 66816: a restarted run appends the uninterrupted run's history, spectra included, also after a second restart (after merging main).
 # 66775 -> 66954: the mesh never holds a whole state on one device; two processes place and gather their shards.
 # 66816 -> 66907: dt-invariant fit window, halfway k_y tie, jvp = grad through integrate_linear, removed strategy values, OpenBLAS threads per xdist worker.
-baseline = 67086
+# 67086 -> 67227: implicit map on both fit paths, combined-ky equals per-ky, Krylov fallback under auto, combined-ky options, CFL refusal and per-ky equality with the serial scan, probe and run share the collision operator (after merging main).
+baseline = 67227
 target = 35000
 
 [[line_budget_policy.counts]]

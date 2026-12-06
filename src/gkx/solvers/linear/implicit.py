@@ -42,6 +42,7 @@ from gkx.terms.config import FieldState, TermConfig
 from gkx.terms.linear_terms import mu_energy
 
 __all__ = [
+    "ImplicitSolveError",
     "ImplicitSolveStats",
     "ImplicitSolveSummary",
     "_build_field_corrected_shifted_preconditioner",
@@ -151,6 +152,10 @@ def implicit_solve_payload(summary: ImplicitSolveSummary | None) -> dict[str, An
     }
 
 
+class ImplicitSolveError(RuntimeError):
+    """An implicit GMRES solve of a time run did not converge."""
+
+
 def require_converged_implicit_solves(
     stats: ImplicitSolveStats, *, label: str
 ) -> ImplicitSolveSummary:
@@ -163,7 +168,7 @@ def require_converged_implicit_solves(
     summary = ImplicitSolveSummary.from_stats(stats)
     if summary.converged:
         return summary
-    raise RuntimeError(
+    raise ImplicitSolveError(
         f"{label}: {summary.unconverged_solves} of {summary.solves} implicit GMRES "
         "solves did not converge "
         f"(max_relative_residual={summary.max_relative_residual:.6g}, "

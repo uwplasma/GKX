@@ -2261,6 +2261,39 @@ def test_a_beat_of_damped_modes_is_not_reported_as_settled_growth() -> None:
     assert growing.fit_settled is True
 
 
+def test_implicit_map_recovers_one_mode_on_both_fit_paths() -> None:
+    """Backward Euler multiplies a mode by z = 1/(1 - dt lambda) a step; the
+    inverted fit of that trace is lambda to round-off, in the single-run fit and
+    in the combined-ky scan fit, which report the same settled flag."""
+
+    from gkx.workflows.runtime.orchestration_scan import (
+        _BatchDiagnostics,
+        _fit_batch_scan_result,
+    )
+
+    dt, lam, n = 0.5, 0.3 - 0.8j, np.arange(1, 81)
+    phi = ((1.0 - dt * lam) ** -n.astype(float))[:, None, None, None]
+    opts = {**_AUTO_FIT_OPTIONS, "auto_window": False, "window_method": "stationary"}
+    setup = SimpleNamespace(
+        ky_indices=[0], grid=SimpleNamespace(z=np.zeros(1)), params=SimpleNamespace(rho_star=1.0)
+    )  # fmt: skip
+    cfg = SimpleNamespace(normalization=SimpleNamespace(diagnostic_norm="none"))
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", RuntimeWarning)
+        one = fit_runtime_linear_diagnostics(
+            t=dt * n, phi_t=phi, density_t=None,
+            selection=ModeSelection(ky_index=0, kx_index=0, z_index=0),
+            z=np.zeros(1), fit_signal="phi", implicit_dt=dt, **opts,
+        )  # fmt: skip
+        scan = _fit_batch_scan_result(
+            cfg, np.ones(1), setup, _BatchDiagnostics(phi, phi, dt * n, dt),
+            options=SimpleNamespace(**opts, fit_signal="phi"),
+        )  # fmt: skip
+    assert (one.gamma, one.omega) == pytest.approx((0.3, 0.8), abs=1e-9)
+    assert (scan.gamma[0], scan.omega[0]) == pytest.approx((0.3, 0.8), abs=1e-9)
+    assert scan.fit_settled == (one.fit_settled,)
+
+
 def test_saved_physical_cadence_preserves_native_summary_and_result(
     tmp_path, monkeypatch
 ):
