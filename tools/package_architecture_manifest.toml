@@ -173,8 +173,9 @@ path = "config.py"
 # 1259 -> 1276: DECK_CHOICES, every enumerated deck option checked at load from one table; EndDampingReference removed.
 # 1276 -> 1282: the deck's [fit] table kept on the case (Case.fit, FIT_KEYS), read by gkx.solve and gkx run; no version constant.
 # 1282 -> 1286: LINEAR_METHODS and NONLINEAR_METHODS, the steppers each route runs, checked at load.
-# 1286 -> 1289: [output] free_energy_budget.
-baseline_lines = 1289
+# 1286 -> 1302: one open-line refusal check for validate and every runtime route (after merging main).
+# 1302 -> 1305: [output] free_energy_budget (merge of main).
+baseline_lines = 1305
 target_lines = 1200
 reason = "Each deck dataclass checks its own values at construction, so the load-time checks sit beside the fields they check."
 
@@ -191,7 +192,8 @@ reason = "The cache builder resolves the parallel boundary once, so the open-lin
 path = "workflows/runtime/startup.py"
 # 1200 -> 1203: collision_operator = "none" zeroes the species rates and the collision term.
 # 1203 -> 1205: the sheath drop of grid.open_wall = "sheath" passed to LinearParams.
-baseline_lines = 1205
+# 1205 -> 1208: the open-line refusals run on every runtime route, gkx.solve and gkx run included.
+baseline_lines = 1208
 target_lines = 1200
 reason = "The runtime builds LinearParams and LinearTerms from the deck in one place, so every solver path sees the same collision switch."
 
@@ -391,8 +393,9 @@ recursive = true
 # 72789 -> 72792: Boltzmann-ion switch of the ETG deck and its contract test, measured after merging main.
 # 72789 -> 72872: real-row Nyquist sink, its warning, the spectral Laguerre refusal and the two-sided projection, measured after merging main.
 # 72994 -> 72995: the collision rate is measured for the stages too; traced params count as collisional (after merging main).
-# 73074 -> 73255: free-energy budget of the step at diagnostic rows (merge of main).
-baseline = 73255
+# 72994 -> 73013: open-line refusals on every route, one test per refusal (after merging main).
+# 73093 -> 73274: free-energy budget of the step at diagnostic rows (merge of main).
+baseline = 73274
 target = 45000
 
 [[line_budget_policy.counts]]
@@ -511,8 +514,9 @@ recursive = true
 # 66816 -> 66817: Boltzmann-ion switch of the ETG deck and its contract test, measured after merging main.
 # 66816 -> 66920: real-row Nyquist sink, its warning, the spectral Laguerre refusal and the two-sided projection, measured after merging main.
 # 66995 -> 67029: Lenard-Bernstein Hermite decay keeps each explicit stepper's order; adaptive collision cap in the stages and split (after merging main).
-# 67225 -> 67437: free-energy budget tests (merge of main).
-baseline = 67437
+# 66995 -> 67027: open-line refusals on every route, one test per refusal (after merging main).
+# 67257 -> 67469: free-energy budget tests (merge of main).
+baseline = 67469
 target = 35000
 
 [[line_budget_policy.counts]]
