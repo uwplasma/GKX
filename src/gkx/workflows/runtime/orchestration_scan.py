@@ -24,6 +24,7 @@ from gkx.solvers.linear.krylov import KrylovConfig
 from gkx.workflows.linear import (
     _implicit_sampling,
     _normalize_linear_solver_name,
+    _valid_growth,
     implicit_scan_time_step,
     run_runtime_linear,
 )
@@ -749,13 +750,35 @@ def run_runtime_scan(
     if _combined_ky_scan_requested(cfg=cfg, batch_ky=batch_ky, solver_key=solver_key):
         if status_callback is not None:
             status_callback(f"{ky_arr.size} ky values in one batched integration")
-        return _run_combined_ky_scan(
+        result = _run_combined_ky_scan(
             cfg,
             ky_arr,
             Nl=Nl_use,
             Nm=Nm_use,
             options=options,
         )
+        if solver_key != "auto":
+            return result
+        # As a single "auto" run does: a rejected time fit falls back to Krylov.
+        redo = [
+            i
+            for i, (g, o) in enumerate(zip(result.gamma, result.omega))
+            if not _valid_growth(g, o, require_positive=options.require_positive)
+        ]
+        for i in redo:
+            point = run_runtime_linear(
+                cfg, ky_target=float(ky_arr[i]), Nl=Nl_use, Nm=Nm_use, solver="krylov"
+            )
+            result.gamma[i], result.omega[i] = point.gamma, point.omega
+            result.fit_r2[i] = np.nan
+        if redo:
+            result = replace(
+                result,
+                fit_settled=tuple(
+                    None if i in redo else v for i, v in enumerate(result.fit_settled)
+                ),
+            )
+        return result
 
     if (
         (options.method or cfg.time.method) == "implicit"

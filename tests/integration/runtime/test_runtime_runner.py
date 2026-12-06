@@ -585,14 +585,17 @@ def test_a_scan_keeps_each_points_fit_quality_and_refuses_a_zero_signal() -> Non
         run_runtime_linear(dead, ky_target=ky_vals[0], fit_signal="phi", **kw)
 
 
-def test_a_batch_scan_fits_each_ky_as_the_serial_scan_does() -> None:
-    """The combined-k_y scan fits every point with the single-run fit: same window,
-    signal choice, beat check and fit quality. At k_y 0.1 of example 01 (Nl 4,
-    Nm 16, 1500 steps) the trace is a beat of damped modes: the serial scan reports
-    the late-half rate -0.0182, the batch scan reported the rising window, 0.0119."""
+@pytest.mark.parametrize("solver", ["time", "auto"])
+def test_a_batch_scan_fits_each_ky_as_the_serial_scan_does(solver) -> None:
+    """The combined-k_y scan reports every point as the serial scan does: the
+    single-run fit (window, signal choice, beat check, fit quality) and, for
+    ``auto``, the Krylov fallback of a rejected fit. Example 01 at (Nl, Nm) =
+    (4, 16) and 1500 steps (t = 12): at k_y 0.1 the trace is a beat of damped
+    modes; the time fit reports the late-half rate -0.0182 (not settled), "auto"
+    falls back to the eigenvalue 0.0306; the batch scan reported 0.0119 in both."""
 
     cfg, _ = load_runtime_from_toml(REPO_ROOT / "examples/01_linear_tokamak/case.toml")
-    kw = dict(ky_values=[0.1, 0.3], Nl=4, Nm=16, steps=1500, solver="time")
+    kw = dict(ky_values=[0.1, 0.3], Nl=4, Nm=16, steps=1500, solver=solver)
     serial = run_runtime_scan(cfg, **kw)
     batch = run_runtime_scan(cfg, batch_ky=True, **kw)
     np.testing.assert_allclose(batch.gamma, serial.gamma, rtol=1e-6, atol=1e-9)
