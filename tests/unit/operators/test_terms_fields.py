@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import replace
+import warnings
 
 import jax
 import jax.numpy as jnp
@@ -20,6 +21,7 @@ from gkx.core_grid import build_spectral_grid
 from scripts.checks._gates.validation_gates import (
     particle_flux_channel_species,
 )
+from gkx.operators.linear import dissipation
 from gkx.operators.linear.cache_builder import build_linear_cache
 from gkx.operators.linear.moments import build_H, quasineutrality_phi
 from gkx.operators.linear.params import LinearParams, Species, build_linear_params
@@ -2768,7 +2770,9 @@ def test_run_summary_lists_the_species_that_keep_fewer_moments():
 
 
 @pytest.mark.parametrize("boundary", ["periodic", "linked"])
-def test_real_row_z_nyquist_wave_decays_at_the_top_hypercollision_rate(boundary):
+def test_real_row_z_nyquist_wave_decays_at_the_top_hypercollision_rate(
+    boundary, monkeypatch
+):
     """The ky = 0 row is real in (x, z): its z-Nyquist wave (-1)**j has zero parallel
     derivative, so streaming never carries it to the high Hermite moments. The |k_z|
     branch damps it on every moment at the top moment's rate (GX's Eq. 50 at m = Nm - 1),
@@ -2805,3 +2809,38 @@ def test_real_row_z_nyquist_wave_decays_at_the_top_hypercollision_rate(boundary)
         np.testing.assert_allclose(
             rate[3:, 1] / rate[-1, 1], m_pow / m_pow[-1], rtol=1e-6
         )
+    # Only ky = 0 changes: every ky > 0 row, Ny/2 included, keeps its RHS.
+    rng = np.random.default_rng(0)
+    R = jnp.asarray(rng.normal(size=G.shape) + 1j * rng.normal(size=G.shape))
+
+    def hyper():
+        parts = assemble_rhs_terms_cached(R, cache, params, terms=terms)[2]
+        return np.asarray(parts["hypercollisions"])
+
+    with_sink = hyper()
+    monkeypatch.setattr(dissipation, "_real_fft_nyquist_derivative", lambda G, n: G)
+    without = hyper()
+    np.testing.assert_array_equal(with_sink[..., 1:, :, :], without[..., 1:, :, :])
+    assert not np.allclose(with_sink[..., 0, :, :], without[..., 0, :, :])
+
+
+@pytest.mark.parametrize(
+    "change",
+    [{"hypercollisions_kz": 0.0}, {"nu_hyper_m": 0.0}, {"closure": 1.0}, {}],
+)
+def test_a_collisionless_species_without_the_nyquist_sink_warns(change):
+    from gkx.operators.linear.dissipation import warn_unsunk_nyquist
+
+    params = LinearParams(**{"hypercollisions_kz": 1.0, **change})
+    terms = TermConfig(hypercollisions=1.0, collisions=0.0)
+    if not change:
+        with warnings.catch_warnings():
+            warnings.simplefilter("error")
+            warn_unsunk_nyquist(params, terms, 8)
+        return
+    with pytest.warns(UserWarning, match="odd Nz"):
+        warn_unsunk_nyquist(params, terms, 8)
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        warn_unsunk_nyquist(params, terms, 7)  # odd Nz has no Nyquist wave
+        warn_unsunk_nyquist(replace(params, nu=0.1), replace(terms, collisions=1.0), 8)

@@ -259,7 +259,10 @@ Keys in ``[time]`` besides ``t_max``, ``dt`` and ``method``:
   ``"spectral"`` (spectral ``Jl`` without the quadrature transform) for the
   Laguerre handling in nonlinear brackets. ``"spectral"`` advects moment ``l``
   by the gyroaverage's ``l``-th coefficient ``J_l``, which vanishes for
-  ``l >= 1`` as ``k_perp rho -> 0``; nonlinear runs refuse it unless ``Nl = 1``.
+  ``l >= 1`` as ``k_perp rho -> 0``. Runtime nonlinear runs (``gkx.solve``,
+  ``prepare``, the command line and restarts, which all pass through
+  ``run_runtime_nonlinear``) refuse it unless ``Nl = 1``; the operator-level
+  ``integrate_nonlinear`` keeps it for tests.
 - ``nonlinear_dealias`` (default ``true``): 2/3 dealias masking. With masking
   on, nonlinear mode selection is dealias-aware: a requested ``ky`` removed by
   the mask is replaced by the nearest retained ``ky``, and the executable prints
@@ -928,7 +931,11 @@ Notable runtime-only keys:
   is refused too.
 * ``[collisions] hypercollisions_const`` / ``hypercollisions_kz``: defaults are
   ``0.0`` / ``1.0`` (kz-proportional hypercollisions enabled by
-  default, constant hypercollisions off).
+  default, constant hypercollisions off). The ``|k_z|`` branch also carries
+  the sink of the ``k_y = 0`` row's z-Nyquist wave (:doc:`operators`); with it
+  off (or ``nu_hyper_m = 0``, or the reflectionless closure) and no collisions,
+  that wave is undamped and long nonlinear runs can collapse; nonlinear runs
+  warn at setup, and an odd ``Nz`` has no such wave.
   The parallel multiplier is spectral:
   :math:`|\partial_z|G=\mathcal{F}^{-1}(|k_z|\mathcal{F}G)`,
   on each periodic line or linked chain. It is not pointwise multiplication

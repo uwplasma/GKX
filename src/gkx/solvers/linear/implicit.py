@@ -443,7 +443,7 @@ def _hermite_line_solver(
     top = hypercollision_kz_coefficient(cache, params, state.real_dtype, nyquist=True)
     top = jnp.moveaxis(state.dt_val * state.terms.hypercollisions * top, -4, -1)
     alt = jnp.broadcast_to(jnp.asarray((-1.0) ** np.arange(nz)), (ny, 1, nz))
-    real = no_nyq(alt, cache.ny_full)[:, 0, 0] == 0  # rows whose Nyquist wave is real
+    real = (no_nyq(alt, cache.ny_full)[:, 0, 0] == 0).at[1:].set(False)  # ky = 0
 
     def kz_rate(kz, rows, rate, top):  # that wave takes the top rate on every moment
         at = rows & (jnp.arange(kz.shape[0]) == kz.shape[0] // 2)[:, None]

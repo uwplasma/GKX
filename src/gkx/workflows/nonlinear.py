@@ -22,6 +22,7 @@ from gkx.diagnostics_contract import SimulationDiagnostics
 from gkx.diagnostics.saturation import SaturationStopConfig, make_saturation_check
 from gkx.geometry import apply_geometry_grid_defaults
 from gkx.operators.linear.linked import project_to_linked_cover
+from gkx.operators.linear.dissipation import warn_unsunk_nyquist
 from gkx.operators.nonlinear.brackets import refuse_spectral_laguerre
 from gkx.operators.nonlinear.policies import bracket_cfl_rate
 from gkx.solvers.nonlinear.imex import (
@@ -332,6 +333,7 @@ def _prepare_context(
     if getattr(params, "mu_vperp_max", None) is not None:
         raise NotImplementedError("[run] mu_vperp_max is linear only")
     terms = build_runtime_term_config(cfg)
+    warn_unsunk_nyquist(params, terms, int(grid.z.size))
     status(end_damping_status(params, grid, grid.boundary))
     ky_index, kx_index = _select_nonlinear_mode_indices(
         grid,

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import math
+import warnings
 from dataclasses import dataclass, replace
 from typing import Any, NamedTuple
 
@@ -666,7 +667,32 @@ def _hypercollision_kz_source(
         rate, top = (1.0 - c) * rate - c * sink, (1.0 - c) * top
     if ny_full is None:
         return rate * G
-    return rate * G - top * (G - _real_fft_nyquist_derivative(G, ny_full))
+    nyquist = (G - _real_fft_nyquist_derivative(G, ny_full)).at[..., 1:, :, :].set(0.0)
+    return rate * G - top * nyquist  # ky = 0 only: Ny/2 is a reported ky > 0 row
+
+
+def warn_unsunk_nyquist(params: Any, terms: TermConfig, nz: int) -> None:
+    """Warn when a collisionless species' real-row z-Nyquist wave has no sink.
+
+    The sink is part of the ``|k_z|`` hypercollisions (:func:`_hypercollision_kz_source`).
+    """
+    try:
+        nu = np.atleast_1d(np.asarray(params.nu, dtype=float)) * float(terms.collisions)
+        closure = np.broadcast_to(np.asarray(params.closure, dtype=float), nu.shape)
+        kz = (
+            float(terms.hypercollisions) * params.hypercollisions_kz * params.nu_hyper_m
+        )
+    except AttributeError:  # partial parameter stand-ins
+        return
+    if nz % 2 == 0 and np.any((nu == 0.0) & ((float(kz) == 0.0) | (closure == 1.0))):
+        warnings.warn(
+            "A collisionless species has no |k_z| hypercollisions (hypercollisions "
+            "off, hypercollisions_kz = 0, nu_hyper_m = 0 or the reflectionless "
+            "closure), so nothing damps the z-Nyquist wave of the k_y = 0 row and a "
+            "long nonlinear run can lose its flux to it; turn the |k_z| "
+            "hypercollisions on or use an odd Nz.",
+            stacklevel=2,
+        )
 
 
 def _apply_parallel_hypercollision(

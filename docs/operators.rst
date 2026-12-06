@@ -882,6 +882,16 @@ GX streams the wave with :math:`k_{N/2} = +\pi/\Delta z` on every row; GS2 and
 stella difference along the field line with a little upwinding (``bakdif``,
 ``zed_upwind``), which damps the grid-scale wave.
 
+The sink acts on ``k_y = 0`` only; the ``Ny/2`` row is a reported ``k_y > 0`` row and
+keeps the :math:`m^{p}` law. It is part of the :math:`|k_z|` branch: with that branch
+off, ``nu_hyper_m = 0``, only the constant branch on, or a species on the
+reflectionless closure (whose last-moment sink replaces the band and this sink with
+it), a collisionless species' wave is undamped, and nonlinear runs warn at setup. An
+odd ``Nz`` has no such wave. At 4 points per turn the wave also carries resolved
+geodesic content: with the :math:`|k_z|` branch on, the Rosenbluth-Hinton residual of
+example 14 drops by 24% at ``Nz = 4`` per turn, 1% at 8, and not at all at 16. Zonal
+decks with hypercollisions on therefore need ``Nz >= 16`` per turn.
+
 Controls, and the branch each one reaches:
 
 .. list-table::

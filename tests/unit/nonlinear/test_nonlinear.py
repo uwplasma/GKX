@@ -5177,3 +5177,25 @@ def test_collision_operator_none_with_electron_ion_is_refused():
     )
     with pytest.raises(ValueError, match="electron_ion"):
         cfg._electron_ion_rates()
+
+
+def test_full_complex_route_projects_a_two_sided_state_onto_the_reality_condition():
+    """Without the projection the anti-Hermitian part of a two-sided state, an
+    imaginary real-space field, evolves unprojected on the full-complex route."""
+    from gkx.operators.nonlinear.projection import _make_nonlinear_state_projector
+
+    grid = build_spectral_grid(GridConfig(Nx=6, Ny=8, Nz=4, ky_layout="full"))
+    project = _make_nonlinear_state_projector(
+        None,
+        ky_vals=np.asarray(grid.ky),
+        nx=grid.kx.size,
+        compressed_real_fft=False,
+        fixed_mode_ky_index=None,
+        fixed_mode_kx_index=None,
+    )
+    rng = np.random.default_rng(3)
+    shape = (1, 1, 2, grid.ky.size, grid.kx.size, grid.z.size)
+    G = project(jnp.asarray(rng.normal(size=shape) + 1j * rng.normal(size=shape)))
+    flip = np.roll(np.flip(np.asarray(G), axis=(-3, -2)), 1, axis=(-3, -2))
+    np.testing.assert_allclose(np.asarray(G), np.conj(flip), atol=1e-6)
+    np.testing.assert_allclose(np.asarray(project(G)), np.asarray(G), atol=1e-6)
