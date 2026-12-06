@@ -38,7 +38,7 @@ python examples/01_linear_tokamak/run.py
 | [`18_open_mirror/`](18_open_mirror) | an open mirror cell: the trapped fraction kept against the mirror ratio, collisional loss, and electrons the sheath reflects (`absorbing.toml`, `sheath.toml`) |
 
 Steps 02, 04 and 05 (stellarator) need a VMEC `wout` from [`vmec/`](vmec). If
-it is missing, the script solves it once with `vmex` (`pip install vmex`) or stops with a message. The DESC and GVEC rows of step 02 need `pip install "gkx[desc]"` and `"gkx[gvec]"`; without them the script runs the VMEC rows only. `vmec/generate_wouts.sh` builds all
+it is missing, the script solves it once with `vmex` (`pip install vmex`) or stops with a message. `vmec/generate_wouts.sh` builds all
 of them. `common_input.toml` is the deck behind `gkx wout_XXX.nc`; it lists only the keys that differ from the defaults, and the decks here start from it and comment each departure from its stepper and end-damping choice.
 [`reference_inputs/`](reference_inputs) holds a linear, a nonlinear and a
 kinetic-electron electromagnetic deck that set every key at its default, one

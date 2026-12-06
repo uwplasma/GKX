@@ -35,7 +35,7 @@ _KY_TAIL_RATIO_LIMIT = 0.10
 _CSV_HAS_NO_SPECTRA = (
     "{name} needs k-resolved spectra, which only the NetCDF output bundle "
     "(*.out.nc) carries; a *.diagnostics.csv sidecar stores time traces only. "
-    "Re-run with `gkx run-runtime-nonlinear ... --out <case>.out.nc` and point "
+    "Re-run with `gkx run ... --out <case>.out.nc` and point "
     "this figure at the .out.nc file."
 )
 

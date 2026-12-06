@@ -1,5 +1,3 @@
-schema_version = 1
-
 # Kinetic ballooning mode, GX's linear KBM benchmark (benchmarks/linear/KBM/kbm_miller.in):
 # circular Miller Cyclone surface, kinetic electrons, beta = 0.015, collisionless.
 # src/gkx/data/kbm_reference.csv holds GX's output for this input.

@@ -639,11 +639,11 @@ def _rayleigh(apply: Callable, g: jnp.ndarray) -> complex:
 
 
 def banded_fits(shape: tuple[int, ...]) -> bool:
-    """Whether the four complex64 block arrays fit in half the default device's memory."""
+    """Whether the four complex64 block arrays fit in half the memory of a device this process owns."""
 
     nm = shape[-4]
     need = 8 * 4 * (nm // 2 + nm % 2) * (2 * int(np.prod(shape)) // nm) ** 2
-    stats = jax.devices()[0].memory_stats() or {}
+    stats = jax.local_devices()[0].memory_stats() or {}
     limit = stats.get("bytes_limit") or os.sysconf("SC_PAGE_SIZE") * os.sysconf(
         "SC_PHYS_PAGES"
     )

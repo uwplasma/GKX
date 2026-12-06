@@ -11,13 +11,11 @@ tutorial resolution makes the rates qualitative, and ``case_full.toml`` is the
 
 The same script then runs one Landreman-Paul QA equilibrium three ways: a VMEC
 wout (solved with vmex), ``case_desc.toml`` and ``case_gvec.toml``, and prints the
-three growth rates side by side; DESC and GVEC are skipped when ``gkx[desc]`` or
-``gkx[gvec]`` is not installed. Writes ``summary.json``, the scan files and
-``linear_stellarator.png`` to ``outputs/02_linear_stellarator``. About 30 s on a
+three growth rates side by side; GKX reads the DESC and GVEC files itself.
+Writes ``summary.json``, the scan files and ``linear_stellarator.png`` to ``outputs/02_linear_stellarator``. About 30 s on a
 laptop CPU once the wouts exist.
 """
 
-import importlib.util
 import json
 import os
 import subprocess
@@ -67,11 +65,8 @@ for ky, gamma, omega in zip(scan.ky, scan.gamma, scan.omega):
 # ---- One QA equilibrium from VMEC, DESC and GVEC files ----
 desc = gkx.load(CASE.with_name("case_desc.toml"))
 vmec = replace(desc.geometry, model="vmec", vmec_file=str(qa_wout))
-three = {"VMEC": desc.replace(geometry=vmec)}
-if importlib.util.find_spec("desc"):  # pip install 'gkx[desc]'
-    three["DESC"] = desc
-if importlib.util.find_spec("gvec"):  # pip install 'gkx[gvec]'
-    three["GVEC"] = gkx.load(CASE.with_name("case_gvec.toml"))
+three = {"VMEC": desc.replace(geometry=vmec), "DESC": desc}
+three["GVEC"] = gkx.load(CASE.with_name("case_gvec.toml"))
 qa = {name: np.asarray(gkx.scan(c, KY).gamma) for name, c in three.items()}
 print("QA gamma  ky: " + "  ".join(f"{k:8.2f}" for k in KY))
 for name, gamma in qa.items():
@@ -91,7 +86,6 @@ summary = {
 }
 (OUTPUT / "summary.json").write_text(json.dumps(summary, indent=2) + "\n")
 
-gkx.set_plot_style()
 fig, (ax_gamma, ax_mode, ax_qa) = plt.subplots(1, 3, figsize=(13.5, 3.6))
 ax_gamma.plot(scan.ky, scan.gamma, "o-", label=r"$\gamma$")
 ax_gamma.plot(scan.ky, scan.omega, "s--", label=r"$\omega$")

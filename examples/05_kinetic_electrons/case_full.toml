@@ -1,5 +1,3 @@
-schema_version = 1
-
 # Kinetic-electron Cyclone linear case in s-alpha geometry. GX's kinetic-electron
 # output (src/gkx/data/cyclone_reference_kinetic.csv) is circular Miller at beta = 1e-5,
 # so it is not this deck's reference. The effective seed and linked-boundary damping

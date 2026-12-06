@@ -1,5 +1,3 @@
-schema_version = 1
-
 # Conducting-wall mode on an open field line (grid.open_wall = "sheath"): a shear-free
 # slab of length 2 pi a with kinetic electrons (m_i/m_e = 100, T_e = 10 T_i), an electron
 # temperature gradient a/L_Te = 10 and no curvature. A k_par = 0 start grows only with the

@@ -36,7 +36,6 @@ from gkx.solvers.linear.krylov_algorithms import (
     InnerSolveStats,
     _arnoldi,
     _shift_invert_eigenpair_with_inner_stats,
-    _validate_shift_solve_method,
     build_shift_invert_preconditioner,
     _mode_family_sign,
     _omega_scale,
@@ -76,9 +75,6 @@ class KrylovConfig:
     shift_tol: float = 1.0e-4
     shift_maxiter: int = 50
     shift_restart: int = 20
-    # Compatibility alias: "batched", "incremental" and "flexible" are validated
-    # but all run the one SOLVAX FGMRES solve; the label is not a compile key.
-    shift_solve_method: str = "batched"
     shift_preconditioner: str | None = "auto"
     # Only ``pr3-cm`` reads the two fields below. ``shift_precond_alpha`` is its
     # Peaceman-Rachford parameter; None takes the scalar symbol-bound rule
@@ -190,7 +186,6 @@ def _normalized_config(options: Mapping[str, Any]) -> KrylovConfig:
         shift_tol=float(value("shift_tol")),
         shift_maxiter=max(int(value("shift_maxiter")), 1),
         shift_restart=max(int(value("shift_restart")), 1),
-        shift_solve_method=str(value("shift_solve_method")),
         shift_preconditioner=value("shift_preconditioner"),
         shift_precond_alpha=value("shift_precond_alpha"),
         shift_precond_block_solve=str(value("shift_precond_block_solve")),
@@ -571,7 +566,6 @@ def _shift_invert_branch(
     *,
     select_overlap: bool,
 ) -> tuple[jnp.ndarray, jnp.ndarray, EigenSolveStatus]:
-    _validate_shift_solve_method(cfg.shift_solve_method)
     residual_tol = certifiable_residual_tolerance(
         cfg.shift_outer_residual_tol, v0.dtype
     )
@@ -1078,7 +1072,6 @@ def dominant_eigenpair(
     shift_tol: float = 1.0e-4,
     shift_maxiter: int = 50,
     shift_restart: int = 20,
-    shift_solve_method: str = "batched",
     shift_preconditioner: str | None = "auto",
     shift_precond_alpha: float | complex | None = None,
     shift_precond_block_solve: str = "auto",
