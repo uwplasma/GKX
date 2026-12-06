@@ -64,6 +64,16 @@ Hermite neighbours use halo exchanges when that axis is split.
 the named-collective integration path. Named collectives support ``rk2``,
 ``rk3``, ``rk4``, ``sspx3`` and adaptive ``rk4-pi`` with production diagnostics, adaptive chunks, progress and saturation
 checks. Fixed-step diagnostics-off runs use a final-state scan when supported.
+With ``method = "auto"`` a mesh run always takes ``rk4-pi``: the exact-drift
+``lawson-rk4-pi`` transforms the whole Hermite axis at once. A serial ``auto``
+run that picks ``lawson-rk4-pi`` therefore takes other, larger steps (on the
+Cyclone box at 192 x 64, ``Nm = 32``: a first step of 0.073 against 0.014);
+compare routes with an explicit method. With the same method the mesh
+reproduces the serial steps: the CFL-limited ``rk4`` to the last bit over
+``t = 12`` on a 64 x 32 box, ``rk4-pi`` to rounding at first, but its error
+controller amplifies the reordered sum of its error norm (the one reduction it
+adds), by about ten per output sample here, so ``strict_identity`` holds for ``rk4-pi`` only over short
+horizons.
 Diagnosed preparation uses the same backend with ``strict_identity = false``.
 Its fixed-step array interface supports matched model differentiation under the
 prepared topology constraints described in :doc:`api`.

@@ -245,8 +245,9 @@ reason = "One NetCDF schema owner keeps dimensions, geometry, diagnostics, resta
 path = "artifacts/io.py"
 # 1151 -> 1155: open-line wall-flux sidecar.
 # 1155 -> 1160: implicit runs save the fit before the backward-Euler inversion.
-# 1160 -> 1163: free-energy budget columns of the diagnostics CSV (merge of main).
-baseline_lines = 1163
+# 1160 -> 1174: a restarted run appends the uninterrupted run's history, spectra included, also after a second restart (after merging main).
+# 1174 -> 1179: free-energy budget columns of the CSV and NetCDF record (merge of main).
+baseline_lines = 1179
 target_lines = 1000
 reason = "One runtime I/O owner keeps summaries, tables, restart packing, and diagnostic reload consistent; reduce repeated serializers without restoring format-specific modules."
 
@@ -377,8 +378,10 @@ recursive = true
 # 73267 -> 72715: GKX 1.x root names and their table, run_*_case helpers, end-damping migration, deck/file version marker, set_plot_style, shift_solve_method, vmex boundary report, --estimate; deck choices table, per-route method sets and Case.fit added.
 # 73267 -> 73293: chain IMEX end-of-run rule and ars3 refusal, restart clock from the restart file, Nz = 1 refusal (merge of main).
 # 72704 -> 72721: an adaptive leg ends on the step reaching t_max; a step-capped run still lands on steps * dt.
-# 72757 -> 72938: free-energy budget of the step at diagnostic rows (merge of main).
-baseline = 72938
+# 72757 -> 72773: objective omega sign; scan fit quality; zero signal raises (after merging main).
+# 72773 -> 72789: a restarted run appends the uninterrupted run's history, spectra included, also after a second restart (after merging main).
+# 72789 -> 72970: free-energy budget of the step at diagnostic rows (merge of main).
+baseline = 72970
 target = 45000
 
 [[line_budget_policy.counts]]
@@ -490,8 +493,10 @@ recursive = true
 # 66797 -> 66443: tests of those removals; deck-choices, route-method, fit-table and shipped-deck round-trip gates added.
 # 66797 -> 66995: chain IMEX first chunk ends at the first step at or past t_max, refactored factor against a fresh one, the twist-and-shift chain against the ballooning line, a public lowering count for the species-Hermite RHS, resume without the output file (merge of main).
 # 66246 -> 66315: restart legs ended by t_max; Cyclone deck nu against GX's Dougherty vnewk (merge of #618).
-# 66710 -> 66921: free-energy budget tests (merge of main).
-baseline = 72938
+# 66712 -> 66775: objective omega sign; scan fit quality; zero signal raises (after merging main).
+# 66775 -> 66816: a restarted run appends the uninterrupted run's history, spectra included, also after a second restart (after merging main).
+# 66816 -> 67028: free-energy budget tests (merge of main).
+baseline = 67028
 target = 35000
 
 [[line_budget_policy.counts]]
