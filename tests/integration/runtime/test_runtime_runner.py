@@ -625,6 +625,32 @@ def test_runtime_linear_records_fit_window_metadata() -> None:
     assert res.fit_window_tmax == pytest.approx(0.08)
 
 
+def test_a_dt_override_keeps_the_deck_sample_interval_and_fit_window() -> None:
+    """``sample_stride`` counts steps, so a new ``dt`` once moved the samples and the
+    automatic window: an implicit run at 4.8x the step stored 48 samples and fit
+    from t = 2, inside the transient. The deck's interval ``dt * sample_stride`` is
+    kept instead, so halving or doubling ``dt`` fits the same window."""
+
+    cfg = replace(
+        _base_runtime_cfg(),
+        grid=GridConfig(Nx=1, Ny=8, Nz=16, Lx=6.28, Ly=62.8),  # ky rows 0.1 apart
+        species=(RuntimeSpeciesConfig(name="ion", tprim=3.0, fprim=1.0),),
+        normalization=RuntimeNormalizationConfig(contract="cyclone"),
+        time=TimeConfig(t_max=8.0, dt=0.02, method="rk4", sample_stride=5),
+    )
+    runs = [
+        run_runtime_linear(cfg, ky_target=0.3, Nl=2, Nm=4, solver="time", dt=dt)
+        for dt in (0.02, 0.01, 0.05)
+    ]
+    assert runs[0].gamma > 0.05
+    for run in runs[1:]:
+        assert run.t == pytest.approx(runs[0].t)  # samples every 0.1
+        assert (run.fit_window_tmin, run.fit_window_tmax) == pytest.approx(
+            (runs[0].fit_window_tmin, runs[0].fit_window_tmax)
+        )
+        assert run.gamma == pytest.approx(runs[0].gamma, rel=1e-4)
+
+
 def test_runtime_linear_explicit_time_rejects_return_state() -> None:
     cfg = _ion_cfg("none")
     with pytest.raises(ValueError, match="return_state"):
@@ -2322,13 +2348,12 @@ def test_run_runtime_scan_batch_ky_rejects_krylov() -> None:
 # ---- which [parallel] strategies a per-ky worker may inherit ----
 # strategy="batch" once reached the worker's own solve and killed the shipped
 # examples/11_parallel_scan deck with NotImplementedError, because the sharded
-# linear RHS implements only strategy="velocity". device_batch, pmap, pjit and
-# combined_ky (on the axes where it does not route to the combined-ky solver)
-# were then measured failing in that worker with the identical error. These pin
-# the classification that keeps all five out of the inner solve, and that keeps
-# the solver-level strategies in it.
+# linear RHS implements only strategy="velocity". combined_ky (on the axes where
+# it does not route to the combined-ky solver) was then measured failing in that
+# worker with the identical error. These pin the classification that keeps both
+# out of the inner solve, and that keeps the solver-level strategies in it.
 
-_SCAN_LEVEL_STRATEGIES = ("batch", "combined_ky", "device_batch", "pjit", "pmap")
+_SCAN_LEVEL_STRATEGIES = ("batch", "combined_ky")
 _SOLVER_LEVEL_STRATEGIES = ("serial", "shard_map", "state", "velocity")
 
 
@@ -2396,10 +2421,7 @@ def test_an_unclassified_strategy_fails_closed_instead_of_guessing() -> None:
         _worker_parallel_strategy("some_future_strategy")
 
 
-@pytest.mark.parametrize("strategy", ["batch", "device_batch", "pjit", "pmap"])
-def test_scan_level_strategy_solves_every_ky_point_exactly_like_serial(
-    strategy: str,
-) -> None:
+def test_scan_level_strategy_solves_every_ky_point_exactly_like_serial() -> None:
     """The regression gate: a real scan, no mocks, matching the serial answer.
 
     Deliberately the time solver with fit_signal="phi": that is the path whose
@@ -2412,6 +2434,7 @@ def test_scan_level_strategy_solves_every_ky_point_exactly_like_serial(
     Its fall-through axis is covered by the test below.
     """
 
+    strategy = "batch"
     cfg = replace(
         _base_runtime_cfg(),
         species=(RuntimeSpeciesConfig(name="ion", tprim=3.0, fprim=1.0),),

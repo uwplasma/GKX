@@ -81,7 +81,8 @@ name = "tool_python_files"
 path = "tools"
 pattern = "*.py"
 recursive = true
-baseline = 64726
+# 64726 -> 0: tools/ holds no Python; the old value was a copy of a line count.
+baseline = 0
 target = 0
 
 [[topology_policy.counts]]
@@ -107,7 +108,8 @@ name = "flat_tool_python_files"
 path = "tools"
 pattern = "*.py"
 recursive = false
-baseline = 64726
+# 64726 -> 0: tools/ holds no Python; the old value was a copy of a line count.
+baseline = 0
 target = 0
 
 [layer_policy]
@@ -394,11 +396,13 @@ recursive = true
 # 72757 -> 72773: objective omega sign; scan fit quality; zero signal raises (after merging main).
 # 72773 -> 72789: a restarted run appends the uninterrupted run's history, spectra included, also after a second restart (after merging main).
 # 72773 -> 72977: mesh state, Krylov basis and gathers held per process; agreed basis-memory check; CFL report fallback.
+# 72789 -> 72782: field solve rematerialised by jax.checkpoint; removed device_batch/pmap/pjit.
 # 72607 -> 72704: linear imex-ars3/imex-ark3 with exact tangents and a dense GPU chain inverse; nested cached_jit key.
 # 72704 -> 72925: merge of main (#618) with linear imex-ars3.
 # 72789 -> 73053: merge of main (#627-#645) with linear imex-ars3 and its review fixes (loader route, factor checks, collision bound, dense budget).
 # 72994 -> 73258: merge of main (#625) with linear imex-ars3.
-baseline = 73258
+# 72994 -> 73251: merge of main (#631) with linear imex-ars3.
+baseline = 73251
 target = 45000
 
 [[line_budget_policy.counts]]
@@ -513,13 +517,15 @@ recursive = true
 # 66712 -> 66775: objective omega sign; scan fit quality; zero signal raises (after merging main).
 # 66775 -> 66816: a restarted run appends the uninterrupted run's history, spectra included, also after a second restart (after merging main).
 # 66775 -> 66954: the mesh never holds a whole state on one device; two processes place and gather their shards.
+# 66816 -> 66907: dt-invariant fit window, halfway k_y tie, jvp = grad through integrate_linear, removed strategy values, OpenBLAS threads per xdist worker.
 # 65883 -> 66050: merge of main (#601); linear imex-ars3 tests and the nested cached_jit key.
 # 65923 -> 66090: merge of main (#612) with linear imex-ars3.
 # 66151 -> 66318: merge of main (#604) with linear imex-ars3.
 # 66246 -> 66413: merge of main (#618) with linear imex-ars3.
 # 66816 -> 67072: merge of main (#627-#645) with linear imex-ars3 and its review fixes (loader route, factor checks, collision bound, dense budget).
 # 66995 -> 67251: merge of main (#625) with linear imex-ars3.
-baseline = 67251
+# 67086 -> 67342: merge of main (#631) with linear imex-ars3.
+baseline = 67342
 target = 35000
 
 [[line_budget_policy.counts]]
@@ -527,7 +533,8 @@ name = "tool_python_lines"
 path = "tools"
 pattern = "*.py"
 recursive = true
-baseline = 64726
+# 64726 -> 0: tools/ holds no Python; the old value was a copy of the test count.
+baseline = 0
 target = 0
 
 [[line_budget_policy.counts]]
