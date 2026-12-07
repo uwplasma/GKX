@@ -16,6 +16,7 @@ import jax.numpy as jnp
 import numpy as np
 from jax import tree_util
 
+from gkx.callbacks import local_cpu_device
 from gkx.compilation_cache import enable_persistent_compilation_cache
 from gkx.core_grid import SpectralGrid, build_spectral_grid
 from gkx.diagnostics.modes import select_ky_index
@@ -318,13 +319,6 @@ class _DiagnosticPolicy:
         )
 
 
-def _host_device() -> Any:
-    try:
-        return jax.local_devices(backend="cpu")[0]
-    except RuntimeError:  # CPU backend excluded by JAX_PLATFORMS
-        return None
-
-
 def _prepare_context(
     cfg: RuntimeConfig,
     *,
@@ -375,7 +369,7 @@ def _prepare_context(
     # On a mesh the state is built in host memory and each process places only
     # its own shards: no device holds the whole state.
     with (
-        jax.default_device(_host_device())
+        jax.default_device(local_cpu_device())
         if mesh is not None
         else contextlib.nullcontext()
     ):
@@ -1048,15 +1042,9 @@ def _run_final_state(
         laguerre_nonlinear_mode=policy.laguerre_mode,
     )
     request = solve_stats_request(time_cfg.method, kind="nonlinear")
+    options = dict(terms=ctx.terms, show_progress=policy.show_progress, **request)
     G_final, fields, *extra = integrate_nonlinear_from_config(
-        ctx.G0,
-        ctx.grid,
-        ctx.geom,
-        ctx.params,
-        time_cfg,
-        terms=ctx.terms,
-        show_progress=policy.show_progress,
-        **request,
+        ctx.G0, ctx.grid, ctx.geom, ctx.params, time_cfg, **options
     )
     fields = tree_util.tree_map(lambda value: value[-1], fields)
     solve = checked_solve_summary(extra, request, label="nonlinear IMEX run")

@@ -111,6 +111,14 @@ def _emit_progress(
     )
 
 
+def local_cpu_device() -> Any:
+    """Return the host device available for callbacks and staging."""
+    try:
+        return next(iter(jax.local_devices(backend="cpu")), None)
+    except RuntimeError:  # CPU excluded by JAX_PLATFORMS
+        return None
+
+
 def print_callback(
     state: Any,
     idx: Any,
@@ -124,14 +132,7 @@ def print_callback(
     metric_labels: tuple[str, str] = ("Wphi", "Wg"),
 ) -> Any:
     """Emit a host-side progress update when JAX has a local CPU device."""
-
-    # JAX places the callback inputs on a local CPU even on CUDA. Runs that
-    # restrict JAX to CUDA can still report progress from the host chunk loop.
-    try:
-        cpu_devices = jax.local_devices(backend="cpu")
-    except RuntimeError:
-        return state
-    if not cpu_devices:
+    if local_cpu_device() is None:
         return state
 
     def _callback(
