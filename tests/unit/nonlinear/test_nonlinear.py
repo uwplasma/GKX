@@ -4917,7 +4917,6 @@ _FIXED_STEP_NONLINEAR_DECKS = (
     "kbm_nonlinear",
     "kbm_nonlinear_seed",
     "kbm_nonlinear_short",
-    "kbm_nonlinear_short_lockin",
     "kbm_nonlinear_t100",
     "kbm_nonlinear_t100_nx4ny8_dt9e4",
     "cyclone_nonlinear_short",

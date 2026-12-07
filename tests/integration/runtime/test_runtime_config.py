@@ -514,7 +514,6 @@ def test_gx_aligned_kbm_runtime_examples_keep_end_damping_enabled() -> None:
         cfg_dir / "kbm_nonlinear.toml",
         cfg_dir / "kbm_nonlinear_seed.toml",
         cfg_dir / "kbm_nonlinear_short.toml",
-        cfg_dir / "kbm_nonlinear_short_lockin.toml",
         cfg_dir / "kbm_nonlinear_t100.toml",
         cfg_dir / "kbm_nonlinear_t100_nx4ny8_dt9e4.toml",
     ]
