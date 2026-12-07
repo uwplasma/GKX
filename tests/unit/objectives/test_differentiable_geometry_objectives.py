@@ -561,7 +561,7 @@ def test_vmex_boozer_equal_arc_core_profiles_supports_surface_stencil(
     state = types.SimpleNamespace(R_cos=jnp.ones((6, 2), dtype=jnp.float64))
     runtime = object()  # no .resolution: forces the from-inputs constants path
     wout = types.SimpleNamespace(
-        signgs=1, Aminor_p=1.0, phi=np.asarray([0.0, -np.pi]), nfp=4
+        signgs=-1, Aminor_p=1.0, phi=np.asarray([0.0, -np.pi]), nfp=4
     )
     mapping = vmex_boozer_equal_arc_core_profiles_from_state(
         state,
@@ -582,7 +582,7 @@ def test_vmex_boozer_equal_arc_core_profiles_supports_surface_stencil(
         runtime,
         inp=object(),
         wout=types.SimpleNamespace(
-            signgs=1, Aminor_p=1.0, phi=np.asarray([0.0, 0.0]), nfp=4
+            signgs=-1, Aminor_p=1.0, phi=np.asarray([0.0, 0.0]), nfp=4
         ),
         ntheta=8,
         surface_stencil_width=3,

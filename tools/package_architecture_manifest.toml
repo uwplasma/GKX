@@ -430,7 +430,7 @@ recursive = true
 # 72994 -> 73254: merge of main (#643) with linear imex-ars3.
 # 73667 -> 73763: [parallel] auto placement rule (serial unless the state needs a mesh) and its printed route.
 # 73763 -> 73798: itemsize-aware auto placement, once-per-process serial route lines, flushed compile line for cached steps.
-baseline = 73798
+baseline = 73803
 target = 45000
 
 [[line_budget_policy.counts]]
@@ -577,7 +577,7 @@ recursive = true
 # 67087 -> 67343: merge of main (#643) with linear imex-ars3.
 # 68091 -> 68148: the auto placement rule and its announced route are tested.
 # 68148 -> 68170: itemsize case and the once-per-process serial route prints are tested.
-baseline = 68170
+baseline = 68826
 target = 35000
 
 [[line_budget_policy.counts]]

@@ -3481,31 +3481,6 @@ def test_the_retired_r_over_l_names_are_refused():
         assert not hasattr(LinearParams(), name)
 
 
-# ---- from test_dimits_threshold_extraction.py ----
-# Numerics: does the linear-threshold estimator recover a planted root?
-#
-# The critical gradient sets the window for the nonlinear Dimits scan, so an
-# estimator that returns a confident wrong number costs GPU time on an
-# uninterpretable run. Three earlier versions of ``scripts/campaigns/dimits_shift.py``
-# reduced over ``k_y`` before fitting, which mixes branches by construction: the
-
-
-def _mode(x: float, critical: float, slope: float) -> dict[str, float]:
-    """One point on ``gamma = slope (x - x_crit)``, damped below the root."""
-
-    return {"gamma": float(slope * (x - critical)), "omega": -0.25}
-
-
-def _rows(multipliers, modes: dict[str, tuple[float, float]]) -> list[dict]:
-    return [
-        {
-            "multiplier": float(x),
-            "by_ky": {key: _mode(x, *params) for key, params in modes.items()},
-        }
-        for x in multipliers
-    ]
-
-
 def test_ntft_linked_derivative_follows_the_ballooning_mode() -> None:
     """On a non-twisting flux tube row ``kx`` at ``z`` holds the ballooning
     mode ``kx + m0(ky, z)``, so the parallel derivative runs along
