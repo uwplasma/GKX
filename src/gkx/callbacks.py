@@ -130,7 +130,7 @@ def print_callback(
     try:
         cpu_devices = jax.local_devices(backend="cpu")
     except RuntimeError:
-        cpu_devices = ()
+        return state
     if not cpu_devices:
         return state
 
