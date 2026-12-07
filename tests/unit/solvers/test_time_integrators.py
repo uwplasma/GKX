@@ -1196,6 +1196,60 @@ def test_imex_step_status_matches_the_plain_step_and_its_vjp() -> None:
     )
 
 
+def test_imex_streaming_rank_one_complex_transpose() -> None:
+    """Use the band-plus-field structure from GX IMEX eq. 40 (arXiv:2611.00675)."""
+    # I + i k dt L couples adjacent Hermite moments. The field reads m=0
+    # and drives m=1, so the complex matrix need not be normal.
+    n = 8
+    band = 0.35j * np.sqrt(np.arange(1, n))
+    streaming = np.eye(n) + np.diag(band, 1) + np.diag(band, -1)
+    moments = np.eye(n)
+    field = 1.6j * moments[1]
+    approximate = streaming + np.outer(field, moments[0])
+    operator = streaming + np.outer(
+        field, moments[0] + 0.13 * np.exp(-np.arange(n) / 3)
+    )
+    rhs = jnp.asarray(np.arange(n) / n + 1j)
+    cotangent = jnp.asarray(1 - 0.3j * np.arange(n))
+    matrix = jnp.asarray(operator)
+    preconditioner = jnp.asarray(np.linalg.inv(approximate))
+    tolerance = 20 * np.finfo(np.asarray(rhs).real.dtype).eps
+
+    def step(forcing):
+        return solve_imex_step(
+            jnp.zeros_like(rhs),
+            forcing,
+            implicit_iters=0,
+            implicit_relax=1.0,
+            matvec=lambda x: matrix @ x,
+            shape=rhs.shape,
+            implicit_tol=tolerance,
+            implicit_maxiter=n,
+            implicit_restart=n,
+            precond_op=lambda x: preconditioner @ x,
+        )
+
+    solution, pullback = jax.vjp(step, rhs)
+    (dual,) = pullback(cotangent)
+    _, tangent = jax.jvp(step, (rhs,), (jnp.conj(cotangent),))
+    # JAX's complex cotangents pair bilinearly, so the dense oracle uses A.T.
+    np.testing.assert_allclose(
+        solution, np.linalg.solve(operator, rhs), atol=tolerance, rtol=tolerance
+    )
+    np.testing.assert_allclose(
+        dual, np.linalg.solve(operator.T, cotangent), atol=tolerance, rtol=tolerance
+    )
+    np.testing.assert_allclose(
+        operator.T @ dual, cotangent, atol=tolerance, rtol=tolerance
+    )
+    np.testing.assert_allclose(
+        jnp.dot(cotangent, tangent),
+        jnp.dot(dual, jnp.conj(cotangent)),
+        atol=tolerance,
+        rtol=tolerance,
+    )
+
+
 def test_imex_gmres_start_is_the_least_residual_of_zero_the_state_and_sweeps(
     monkeypatch,
 ) -> None:
