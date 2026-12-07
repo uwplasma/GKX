@@ -80,10 +80,10 @@ class KrylovConfig:
     # Peaceman-Rachford parameter; None takes the scalar symbol-bound rule
     # ``alpha = -sqrt(s1 d)``, which that row measured as good as a per-rung scan
     # at Nz=96. ``shift_precond_block_solve`` picks how its z-local block is
-    # inverted: "auto" takes the exact block-Thomas plus Sherman-Morrison solve
-    # when the block really is l-tridiagonal plus rank one and the dense batched
-    # inverse when it is not, "block-thomas" refuses instead of falling back, and
-    # "dense" is the control the fallback measures against.
+    # inverted: "auto" takes block-Thomas plus a Woodbury correction of rank one
+    # per active field unless collisions or the mu grid couple the Laguerre
+    # index (then the dense batched inverse), "block-thomas" refuses instead of
+    # falling back, and "dense" is the control the fallback measures against.
     shift_precond_alpha: float | complex | None = None
     shift_precond_block_solve: str = "auto"
     shift_selection: str = "targeted"
@@ -604,9 +604,8 @@ def _shift_invert_branch(
     for attempt, mode in enumerate(preconditioners):
         precond_factors = None
         if str(mode).strip().lower() in PR3_PRECOND_NAMES:
-            # pr3-cm is the one preconditioner with host-side setup: Nl*Nm probes
-            # of the z-local operator and a factorization, built once per shift
-            # outside the jit and handed in as an operand.
+            # pr3-cm is built once per shift, on the device, and handed to the
+            # jitted Arnoldi as an operand.
             _status(status_callback, "building pr3-cm factors")
             precond_factors, precond_meta = build_pr3_factors(
                 v_init,

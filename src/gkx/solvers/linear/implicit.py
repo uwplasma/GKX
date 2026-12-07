@@ -37,6 +37,7 @@ from gkx.operators.linear.params import (
 )
 from gkx.operators.linear.rhs import linear_rhs_cached
 from gkx.operators.linear.streaming import _scatter_unique_linked_modes
+from gkx.solvers.linear import preconditioner as pr3
 from gkx.terms.assembly import assemble_rhs_cached_with_fields, compute_fields_cached
 from gkx.terms.config import FieldState, TermConfig
 from gkx.terms.linear_terms import mu_energy
@@ -228,6 +229,7 @@ _IMPLICIT_PRECONDITIONER_ALIASES = {
         }
     ),
     "identity": frozenset({"identity", "none", "off"}),
+    "pr3_cm": pr3.PR3_PRECOND_NAMES,
 }
 
 
@@ -420,18 +422,17 @@ def _hermite_line_solver(
     params: LinearParams,
     state: _ImplicitState,
     data: _ImplicitPreconditionerData,
-) -> tuple[Callable[[jnp.ndarray], jnp.ndarray], jnp.ndarray]:
+) -> tuple[Callable[[jnp.ndarray], jnp.ndarray], jnp.ndarray, jnp.ndarray]:
     """Invert the z-averaged diagonal plus Hermite streaming, FFT in z.
 
     Drifts vary along z and therefore couple Fourier modes; their mean keeps
     the separable principal symbol D(l,m,kx,ky) + S(kz,m). On a linked
     boundary each chain group is one longer periodic line and the mean runs
     over the chain. Also returns whether the streaming the line inverts,
-    ``max |dt v_th k_par| lambda_max``, outweighs the largest z-variation of the
-    diagonal it averages away; ``lambda_max`` is the largest root of the
-    probabilists' Hermite polynomial He_Nm, the spectral radius of the
-    streaming ladder (sqrt(m), sqrt(m+1)) (derived here, a heuristic for
-    ``"auto"``).
+    ``max |dt v_th k_par| lambda_max`` (``lambda_max`` the largest root of He_Nm,
+    the spectral radius of the ladder sqrt(m), sqrt(m+1)), outweighs the largest
+    z-variation of the diagonal it averages away, and the larger of the two
+    that the pick leaves out (heuristics for ``"auto"``, derived here).
     """
     from gkx.operators.linear.streaming import _real_fft_nyquist_derivative as no_nyq
 
@@ -465,11 +466,14 @@ def _hermite_line_solver(
             data=data,
         )
         dropped = jnp.max(jnp.abs(local - jnp.mean(local, axis=-1, keepdims=True)))
-        wins = stream * jnp.max(jnp.abs(cache.kz)) > dropped
-        return lambda x: jnp.fft.ifft(
-            jnp.moveaxis(solve(jnp.moveaxis(jnp.fft.fft(x, axis=-1), 2, -1)), -1, 2),
+        streaming = stream * jnp.max(jnp.abs(cache.kz))
+        wins, fft = streaming > dropped, jnp.fft
+        left = jnp.where(wins, dropped, streaming)
+        periodic = lambda x: fft.ifft(  # noqa: E731
+            jnp.moveaxis(solve(jnp.moveaxis(fft.fft(x, axis=-1), 2, -1)), -1, 2),
             axis=-1,
-        ).astype(x.dtype), wins
+        ).astype(x.dtype)
+        return periodic, wins, left
 
     def flat(a: jnp.ndarray) -> jnp.ndarray:
         return jnp.swapaxes(a, -3, -2).reshape(*a.shape[:3], nx * ny, nz)
@@ -481,12 +485,13 @@ def _hermite_line_solver(
         flat(jnp.broadcast_to(a, state.shape)) for a in (diagonal, local)
     )
     groups, wins = [], jnp.asarray(False)
+    left = jnp.zeros((), state.real_dtype)
     for idx_map, kz_link in zip(cache.linked_indices, cache.linked_kz):
         n_chains, n_links = idx_map.shape
         idx = idx_map.reshape(-1)
         d = jnp.mean(chains(diagonal_flat, idx, n_chains), axis=-1)
         d = jnp.moveaxis(d, 2, -1)[..., None, :]
-        rows = real[np.asarray(idx_map)[:, 0] % ny, None, None] & (n_links == 1)
+        rows = real[idx_map[:, 0] % ny, None, None] & (n_links == 1)
         solve = _streaming_line_solver(
             kz_link,
             d + kz_rate(kz_link, rows, hyper.reshape(ns, 1, 1, 1, nm), top[:, 0]),
@@ -498,7 +503,9 @@ def _hermite_line_solver(
         groups.append((idx, n_chains, n_links, solve))
         c = chains(local_flat, idx, n_chains)
         dropped = jnp.max(jnp.abs(c - jnp.mean(c, axis=-1, keepdims=True)))
-        wins = wins | (stream * jnp.max(jnp.abs(kz_link)) > dropped)
+        streaming = stream * jnp.max(jnp.abs(kz_link))
+        wins = wins | (streaming > dropped)
+        left = jnp.maximum(left, jnp.where(streaming > dropped, dropped, streaming))
 
     # Identity on (kx, ky) rows no chain covers; a sum, not a scatter onto x,
     # keeps the apply transposable.
@@ -518,7 +525,7 @@ def _hermite_line_solver(
         y_flat = y_flat + jnp.where(uncovered[:, None], x_flat, 0.0)
         return jnp.swapaxes(y_flat.reshape(ns, nl, nm, nx, ny, nz), -3, -2)
 
-    return apply, wins
+    return apply, wins, left
 
 
 def _project_kx_coarse(x: jnp.ndarray, cache: LinearCache) -> jnp.ndarray:
@@ -591,7 +598,7 @@ def _hermite_line_coarse_solver(
     state: _ImplicitState,
     data: _ImplicitPreconditionerData,
 ) -> Callable[[jnp.ndarray], jnp.ndarray]:
-    line, _ = _hermite_line_solver(cache=cache, params=params, state=state, data=data)
+    line = _hermite_line_solver(cache=cache, params=params, state=state, data=data)[0]
 
     def apply(x: jnp.ndarray) -> jnp.ndarray:
         x_line = line(x)
@@ -611,19 +618,17 @@ def _build_implicit_preconditioner_callable(
 ) -> Callable[[jnp.ndarray], jnp.ndarray]:
     if canonical == "auto":
         # The line when the streaming it inverts outweighs the z-variation of
-        # the diagonal it averages away, the diagonal otherwise.
-        solver, wins = _hermite_line_solver(
-            cache=cache, params=params, state=state, data=data
-        )
-        full = _build_implicit_preconditioner_callable(
-            "full", cache=cache, params=params, state=state, data=data
-        )
-        return lambda x_flat: jax.lax.cond(
+        # the diagonal it averages away, else the diagonal; pr3_or may override.
+        kw: dict[str, Any] = dict(cache=cache, params=params, state=state, data=data)
+        solver, wins, left_out = _hermite_line_solver(**kw)
+        full = _build_implicit_preconditioner_callable("full", **kw)
+        cheap = lambda x_flat: jax.lax.cond(  # noqa: E731
             wins,
             lambda x: solver(x.reshape(state.shape)).reshape(state.size),
             full,
             x_flat,
         )
+        return pr3.pr3_or(cheap, wins, left_out, state, cache, params)
     if canonical == "full":
         return lambda x_flat: _apply_factor_preconditioner(
             x_flat, state=state, factor=data.precond_full
@@ -651,6 +656,8 @@ def _build_implicit_preconditioner_callable(
         return lambda x_flat: solver(x_flat.reshape(state.shape)).reshape(state.size)
     if canonical == "identity":
         return lambda x_flat: x_flat
+    if canonical == "pr3_cm":
+        return pr3.pr3_implicit_preconditioner(state, cache, params)
     raise ValueError(f"Unknown canonical implicit_preconditioner '{canonical}'")
 
 
@@ -733,6 +740,7 @@ def _build_field_corrected_shifted_preconditioner(
     sigma: jnp.ndarray,
     *,
     coarse: bool = False,
+    response_terms: TermConfig | None = None,
 ) -> Callable[[jnp.ndarray], jnp.ndarray]:
     r"""Add the exact low-moment field coupling to the Hermite-line inverse.
 
@@ -793,11 +801,7 @@ def _build_field_corrected_shifted_preconditioner(
     def field_response(field_vector: jnp.ndarray) -> jnp.ndarray:
         fields = _unpack_field_state(field_vector, field_template)
         response = assemble_rhs_cached_with_fields(
-            zero_state,
-            cache,
-            params,
-            fields,
-            terms=term_cfg,
+            zero_state, cache, params, fields, terms=response_terms or term_cfg
         )
         return (response - zero_rhs).astype(G0.dtype)
 

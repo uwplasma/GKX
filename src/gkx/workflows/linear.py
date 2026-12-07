@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import functools
 import math
 import warnings
 from dataclasses import dataclass, replace
@@ -398,20 +399,29 @@ def _warn_if_linear_dt_exceeds_cfl(
     )
 
 
+# Relative error of the mapped gamma and omega a probed implicit step may carry.
+IMPLICIT_RATE_TOL = 3.0e-3
+
+
 def _implicit_probe_dt(
     ctx: _LinearRuntimeContext, tcfg: Any, dt_cfl: float, dt_cap: float
 ) -> float:
-    """Largest ``dt_cfl * 2**k`` at which three implicit steps from the initial state converge.
+    """Largest ``dt_cfl * 2**k`` that converges and keeps the rate accurate.
 
     Each doubled step runs three backward-Euler steps (one compile, ``dt``
     traced) and stops at the first solve that fails or takes more than half the
-    GMRES budget of 200; ``dt_cap`` keeps the samples the fit needs. Only the
-    convergence of the configured preconditioner is read, so the rule holds for
-    any preconditioner, and it is deterministic for a given deck and platform.
+    GMRES budget of 200; ``dt_cap`` keeps the samples the fit needs. The step is
+    then halved while the mapped rate fitted over the second half of ``t_max``
+    moves by more than ``IMPLICIT_RATE_TOL / 2`` between ``dt`` and ``dt / 2``:
+    backward Euler's mapped rate is first order in ``dt`` for a mode mixture,
+    so twice that change estimates its error. A better preconditioner therefore
+    never buys a less accurate default step. Deterministic for a given deck and
+    platform.
     """
 
     import jax
 
+    from gkx.diagnostics.growth_rates import invert_backward_euler
     from gkx.operators.linear.params import params_for_collision_operator
     from gkx.solvers.linear.implicit import ImplicitSolveSummary
     from gkx.solvers.linear.integrators import integrate_linear
@@ -437,6 +447,32 @@ def _implicit_probe_dt(
         if not stats.converged or stats.max_iterations > 100:
             break
         step *= 2.0
+
+    @functools.partial(jax.jit, static_argnums=1)
+    def trace(dt: Any, steps: int) -> Any:
+        return integrate_linear(
+            ctx.initial_state, ctx.grid, ctx.geom, params, dt, steps,
+            method="implicit", cache=cache, terms=ctx.terms, implicit_maxiter=200,
+            implicit_restart=int(tcfg.implicit_restart),
+            implicit_preconditioner=tcfg.implicit_preconditioner,
+        )[1]  # fmt: skip
+
+    @functools.lru_cache(maxsize=None)
+    def rate(dt: float) -> np.ndarray:
+        n, sel = max(4, round(float(tcfg.t_max) / dt)), ctx.selection
+        phi = np.asarray(trace(dt, n))
+        sig = phi.reshape((n, *phi.shape[-3:]))[n // 2 :, sel.ky_index, sel.kx_index]
+        t = dt * np.arange(n // 2 + 1, n + 1)
+        g = np.polyfit(t, np.log(np.linalg.norm(sig, axis=-1)), 1)[0]
+        w = -np.polyfit(t, np.unwrap(np.angle(sig[:, sel.z_index])), 1)[0]
+        return np.asarray(invert_backward_euler(g, w, dt, dt)[:2])
+
+    while step > dt_cfl:
+        coarse, fine = rate(step), rate(step / 2.0)
+        scale = np.maximum(np.abs(fine), 0.1 * np.hypot(*fine))
+        if np.all(2.0 * np.abs(coarse - fine) <= IMPLICIT_RATE_TOL * scale):
+            break
+        step /= 2.0
     return step
 
 

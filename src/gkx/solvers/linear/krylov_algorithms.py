@@ -20,14 +20,30 @@ from gkx.operators.linear.linked import (
     project_to_linked_cover,
 )
 from gkx.operators.linear.params import LinearParams
-from gkx.solvers.linear.preconditioner import (
-    PR3_PRECOND_NAMES,
-    Pr3Factors,
-    _apply_operator,
-    _assemble_rhs_cached_novjp,
-)
+from gkx.solvers.linear.preconditioner import PR3_PRECOND_NAMES, Pr3Factors
 from gkx.solvers.time_explicit import _linear_native_step
+from gkx.terms.assembly import assemble_rhs_cached
 from gkx.terms.config import TermConfig
+
+
+@jax.jit
+def _assemble_rhs_cached_novjp(
+    G: jnp.ndarray,
+    cache: LinearCache,
+    params: LinearParams,
+    term_cfg: TermConfig,
+) -> tuple[jnp.ndarray, object]:
+    return assemble_rhs_cached(G, cache, params, terms=term_cfg, use_custom_vjp=False)
+
+
+def _apply_operator(
+    v: jnp.ndarray,
+    cache: LinearCache,
+    params: LinearParams,
+    term_cfg: TermConfig,
+) -> jnp.ndarray:
+    dG, _fields = _assemble_rhs_cached_novjp(v, cache, params, term_cfg)
+    return dG
 
 
 def _normalize(v: jnp.ndarray) -> jnp.ndarray:
@@ -239,10 +255,9 @@ def build_shift_invert_preconditioner(
     mapping it to ``"damping"`` would hand a damping diagonal to a caller that
     asked for a physics-aware line solve.
 
-    ``pr3-cm`` is the one mode with host-side setup: its z-local blocks cost
-    ``Nl * Nm`` operator probes and a factorization, built once per shift by
-    :func:`gkx.solvers.linear.preconditioner.build_pr3_factors` and passed in as
-    ``factors`` rather than traced. Asking for it without them raises.
+    ``pr3-cm`` takes its factors from
+    :func:`gkx.solvers.linear.preconditioner.build_pr3_factors`, built once per
+    shift and passed in as ``factors``. Asking for it without them raises.
     """
 
     mode_key = "none" if mode is None else mode.strip().lower()
@@ -251,7 +266,7 @@ def build_shift_invert_preconditioner(
     if mode_key in PR3_PRECOND_NAMES:
         if factors is None:
             raise ValueError(
-                "the pr3-cm shift-invert preconditioner needs the host-built "
+                "the pr3-cm shift-invert preconditioner needs the "
                 "factors from build_pr3_factors; reaching here without them "
                 "means the caller bypassed _shift_invert_branch"
             )
@@ -932,7 +947,7 @@ def _shift_invert_eigenpair_with_inner_stats(
     """Restarted shift-invert Arnoldi; also folds every inner GMRES solve.
 
     ``precond_factors`` is a traced argument, not a captured constant: the
-    ``pr3-cm`` factors are built on the host once per shift and handed in, so
+    ``pr3-cm`` factors are built once per shift and handed in, so
     the compiled graph carries them as operands rather than as literals.
     """
 

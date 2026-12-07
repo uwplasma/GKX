@@ -1007,7 +1007,8 @@ Linear solver options
 - Implicit preconditioners (``implicit_preconditioner``): ``"auto"``,
   ``"diag"``/``"physics"``/``"block"``, ``"damping"``, ``"pas"``,
   ``"pas-coarse"``, ``"hermite-line"``, ``"hermite-line-coarse"``,
-  ``"identity"``. The diagonal inverts collisions and the *z*-local drift;
+  ``"pr3-cm"``, ``"identity"``. The diagonal inverts collisions and the
+  *z*-local drift;
   ``"hermite-line"`` inverts streaming exactly but the rest of the diagonal
   (drift, collisions) only through its mean along the line, the whole chain on
   a linked boundary. ``"auto"`` is a heuristic: it takes the line when
@@ -1032,6 +1033,35 @@ Linear solver options
   replaces the sweep's :math:`2 N_m` sequential kernels: 26-91 µs for 1.5k-6k
   lines of :math:`N_m` = 32-128 on an A100, where a whole sequential apply
   took 300-1750 µs.
+- ``"pr3-cm"`` in the implicit step is :math:`-\tfrac{1}{dt}` times the
+  shift-invert ``pr3-cm`` at :math:`\sigma = 1/dt` (below): the line and the
+  exact *z*-local block, so it inverts streaming and the *z*-dependent drift
+  together. On an A100 one of its GMRES iterations costs 2-12 times a
+  diagonal-preconditioned one, and it cuts the iterations 1.1-16x against the
+  better of the line and the diagonal, including the large steps where
+  neither converges (Cyclone at dt 0.2-0.5, collisional and mirror decks).
+  With :math:`A_\parallel` on, the line also carries the field coupling of
+  streaming (a Woodbury correction over its field points, as in the GX IMEX
+  scheme, arXiv:2611.00675 App. C); the electromagnetic KBM production deck
+  (:math:`\beta` = 0.015, two species, :math:`(N_l, N_m, N_z)` = (16, 48, 96))
+  then converges every step at dt 0.05-0.2 (at most 45-197 iterations), where
+  the line and the diagonal fail, at about twice the wall time of ``rk4``.
+- ``"auto"`` keeps the line/diagonal pick above and takes ``pr3-cm`` instead
+  where that pick leaves out too much stiffness, dt-scaled: the streaming the
+  diagonal omits above 1.5, or the drift spread the line averages away above
+  4.3, on a grid with one :math:`k_x` (no zonal rows to couple *z*). This is a
+  heuristic, set on examples 01, 02, 05, 06, 07, 15 and the TEM benchmark at
+  production size (A100, float64). The line bound sits 10% above the TEM deck
+  at dt 0.01 (3.9; the line is 4x faster) and 11% below example 05 at dt 0.05
+  (4.8; the line leaves steps unconverged). The diagonal bound sits 12% below
+  example 06 at dt 0.2 (1.71; ``pr3-cm`` 1.2x faster) and 35% above Cyclone at
+  dt 0.05 (0.98). Three measured misses: Cyclone production at dt 0.05 (2.6;
+  the diagonal is 1.14x faster), the stellarator production deck at dt 0.5
+  (3.3; ``pr3-cm`` 1.3x faster) and the kinetic-electron production deck at
+  dt 0.01 (8.5; the line 1.34x faster). With a traced ``dt`` (the probed step)
+  the choice is a ``lax.cond`` and the ``pr3-cm`` factors are built inside it,
+  so an untaken ``pr3-cm`` costs no setup; under ``vmap`` with a batched pick
+  both branches run.
 - Shift-invert preconditioners (``KrylovConfig.shift_preconditioner``):
   ``"damping"``; ``"hermite-line"`` (FFT in :math:`z` plus a tridiagonal
   Hermite solve of the diagonal-plus-streaming symbol, :math:`O(n)`);
@@ -1062,17 +1092,41 @@ iterations), so raise ``shift_restart`` and ``shift_maxiter`` together.
 halves, each invertible in closed form, and sweeps between them. The Hermite
 line solve inverts streaming, hypercollisions and the *z*-mean of the drift.
 The rest (exact :math:`\omega_d(z)`, mirror, drive, end damping, collisions,
-local field response) is *z*-local: dense :math:`(l, m)` blocks per
-``(species, ky, kx, z)``. One Peaceman--Rachford double sweep costs one solve of
-each and no operator application; ``pr3-cm`` is three sweeps from zero, with
-:math:`\alpha = -\sqrt{s_1 d}` unless ``shift_precond_alpha`` is set. The
-*z*-local block is solved by block-Thomas elimination in the Laguerre index plus
-a Sherman--Morrison correction for the rank-one field part
-(``solvax.block_thomas_factor_ops``), 1.5x to 2.7x smaller than a dense-band
-factor. If the block is not *l*-tridiagonal, ``shift_precond_block_solve =
-"auto"`` falls back to the dense batched inverse and records why; the build
-also checks that the non-streaming operator is *z*-local and refuses otherwise
-(zonal rows under adiabatic electrons fail it).
+local field response) is *z*-local: one :math:`(s, l, m)` block per
+``(ky, kx, z)``. One Peaceman--Rachford double sweep costs one solve of each
+and no operator application; ``pr3-cm`` is three sweeps from zero, with
+:math:`\alpha = -\sqrt{s_1 d}` unless ``shift_precond_alpha`` is set
+(:math:`s_1` the line's symbol at the smallest non-zero :math:`|k_z|`,
+:math:`d` the spectral radius of the blocks). Without collisions the
+field-free block is tridiagonal in the species-folded Laguerre index and the
+field part is :math:`RF`, rank one per active field, so the block is solved by
+block-Thomas elimination (Schur inverses stored, so a solve is batched
+products only) plus a Woodbury correction; collisions (whose conserving
+terms couple every Laguerre index) or the nodal mu grid take the dense batched
+inverse. The setup is one jitted function on the device (see "Setup cost"
+below). An eager build checks the block model against the operator: a
+structured model is held to 10 times the dense model's defect at the working
+precision (the round-off floor), and an operator the dense blocks do not
+reproduce is refused as not *z*-local (zonal rows under adiabatic electrons).
+A traced build cannot measure the model; it refuses a state with several
+:math:`k_y` and :math:`k_x` by shape. With the parameters traced (``jit``
+over them), the collisional and magnetic structure is the one the cache
+recorded when it was built.
+
+Setup cost. The blocks come from ``3 Nm`` probes of the field-free *z*-local
+operator (``Nl Nm`` for dense blocks), batched in one ``lax.map``; the field
+part from one response and one transposed field solve; the factorization from
+``s1 = sigma/2 - alpha``, the only shift-dependent piece. The factors carry
+``stop_gradient``, so differentiating a preconditioned solve never
+differentiates them. At production size (Cyclone, :math:`(N_l, N_m, N_z)` =
+(16, 48, 96)) the setup is 0.4-2.8 s on an A100 including compilation and
+20 ms once compiled (2-41 ms across the decks; a new ``dt`` reuses the
+compiled setup), against 32-35 s for the former host build (15.6 s of it a
+batched SVD that only checked the field part was rank one, 6.5 s of operator
+probes, 4 s of power iteration) and 123 s for the two-species electromagnetic deck. The
+block-Thomas substitution runs as ``lax.scan`` on CPU and unrolled on GPU,
+where the scan is launch bound (3.4-4.1x slower on an A100; unrolled is 3.4x
+slower on CPU).
 
 Automatic solver and fit-signal selection
 -----------------------------------------

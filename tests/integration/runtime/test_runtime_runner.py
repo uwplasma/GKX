@@ -3856,7 +3856,8 @@ def test_runtime_linear_kinetic_electron_time_route_step_limits() -> None:
     implicit = run_runtime_linear(
         replace(cfg, time=replace(big, method="implicit")), **kw
     )
-    # Without dt, implicit doubles the CFL step while GMRES converges: 16x here.
+    # Without dt, implicit doubles the CFL step while GMRES converges, then
+    # halves it while the mapped rate moves by more than 0.15% at dt / 2.
     auto = run_runtime_linear(
         replace(cfg, time=replace(cfg.time, method="implicit")), **kw
     )
