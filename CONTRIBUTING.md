@@ -39,12 +39,14 @@ Two consequences that have each cost real time:
 
 - **`--maxfail=1` stops at the first failure.** A run that reports one failure
   has not measured the others. Pass `--maxfail=0` when you want a blast radius.
-- **`slow` tests run only nightly.** Every pull-request lane passes
-  `-m "not slow"`; the `slow-tests` job in `ci.yml` runs `-m slow` on the
-  nightly schedule (or a dispatch with `run_nightly`). A gate marked `slow`
-  cannot block a merge, so a regression it catches lands first and is found the
-  next morning. If a gate should block, make it fast enough to run on every
-  pull request.
+- **`slow` tests run only nightly.** The pull-request lanes pass
+  `-m "not slow"`; the `slow-tests` job runs `-m slow` in four groups on the
+  nightly schedule, and `nightly-required` fails when a group fails or is
+  cancelled at its time limit. A gate marked `slow` gives no signal on a pull
+  request, so make a gate fast enough for the pull-request lanes when it can be.
+  The same schedule runs the `-m gpu` parity test on the self-hosted GPU runner;
+  once a week `weekly-platforms` runs a not-slow subset on macOS arm64 and on
+  Python 3.13 with the newest JAX.
 
 ## What a change needs
 
