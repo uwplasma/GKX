@@ -2638,6 +2638,64 @@ def _kept(moments, G):
     return G
 
 
+def test_free_energy_budget_of_a_step_closes_at_the_midpoint_order():
+    """``W(G1) - W(G0) = dt Re<H(Gbar), (G1 - G0)/dt>`` at ``Gbar = (G0 + G1)/2``.
+
+    Kinetic ions and electrons at their own moment counts, electromagnetic,
+    Dougherty collisions, every hypercollision branch, hyperdiffusion, end
+    damping and the nonlinear bracket. The columns are the terms' rates at
+    ``Gbar``; the residual is the stepper's departure from the midpoint rule,
+    first order for forward Euler and second order for RK4 (residual ratios at
+    ``dt = 2e-3 -> 1e-3``: 2.0 and 4.0).
+    """
+
+    from gkx.diagnostics_contract import FREE_ENERGY_BUDGET_LABELS
+    from gkx.operators.nonlinear.rhs import (
+        free_energy_budget,
+        nonlinear_rhs_cached_impl,
+    )
+
+    moments = ((None, None, MOMENTS_P_HYPER_M), (2, 6, MOMENTS_P_HYPER_M))
+    cache, params, G = _moments_case(3, 8, moments=moments)
+    params, G = replace(params, D_hyper=0.05), 1e-2 * _kept(moments, G)
+    terms = TermConfig(hyperdiffusion=1.0, nonlinear=1.0)
+    vol = cache.jacobian / jnp.sum(cache.jacobian)
+    linear = replace(terms, nonlinear=0.0)  # the per-term route of the groups
+    np.testing.assert_allclose(
+        assemble_rhs_terms_cached(G, cache, params, terms=linear)[0],
+        _moments_rhs_terms(G, cache, params, linear),
+        rtol=1e-12,
+        atol=1e-12 * float(jnp.abs(_moments_rhs_terms(G, cache, params, linear)).max()),
+    )
+
+    def rhs(g):
+        return nonlinear_rhs_cached_impl(g, cache, params, terms)[0]
+
+    def rk4(g, dt):
+        k1 = rhs(g)
+        k2 = rhs(g + 0.5 * dt * k1)
+        k3 = rhs(g + 0.5 * dt * k2)
+        return g + dt / 6.0 * (k1 + 2.0 * k2 + 2.0 * k3 + rhs(g + dt * k3))
+
+    budget = jax.jit(
+        lambda g1, g0, dt: free_energy_budget(g1, g0, dt, cache, params, terms, vol)
+    )
+    for step, order in ((lambda g, dt: g + dt * rhs(g), 1), (rk4, 2)):
+        residuals = []
+        for dt in (2e-3, 1e-3):
+            b = dict(
+                zip(FREE_ENERGY_BUDGET_LABELS, np.asarray(budget(step(G, dt), G, dt)))
+            )
+            scale = sum(abs(b[k]) for k in FREE_ENERGY_BUDGET_LABELS[2:-1])
+            residuals.append(abs(b["residual"]) / scale)
+            for k in ("streaming", "mirror", "curvature", "gradb"):
+                assert abs(b[k]) < 1e-12 * scale
+            for k in ("collisions", "hypercollisions", "hyperdiffusion", "end_damping"):
+                assert b[k] < 0.0
+        assert abs(residuals[0] / residuals[1] / 2**order - 1.0) < 0.1
+    assert np.isnan(np.asarray(budget(G, G, 0.0))[[1, -1]]).all()
+
+
 def test_species_that_keep_everything_are_the_uniform_operator_bitwise():
     cache, params, G = _moments_case(3, 8)
     same, params_same, _ = _moments_case(
@@ -2723,8 +2781,6 @@ def test_routes_that_need_one_moment_count_refuse_unequal_counts():
     window = HermiteWindow(jnp.arange(4), 4)
     with pytest.raises(NotImplementedError, match="one moment count"):
         assemble_rhs_cached_with_fields(G, cache, params, fields, hermite_window=window)
-    with pytest.raises(NotImplementedError, match="one moment count"):
-        assemble_rhs_terms_cached(G, cache, params)
     with pytest.raises(NotImplementedError, match="one moment count"):
         assemble_linear_rhs_cached(G, cache, params, collision_operator=object())
 

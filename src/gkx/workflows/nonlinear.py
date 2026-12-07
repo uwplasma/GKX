@@ -145,6 +145,7 @@ def build_runtime_nonlinear_diagnostics_kwargs(
         fixed_mode_ky_index=fixed_mode_ky_index,
         fixed_mode_kx_index=fixed_mode_kx_index,
         external_phi=external_phi,
+        free_energy_budget=bool(cfg.output.free_energy_budget),
         resolved_diagnostics=resolved_diagnostics,
         show_progress=show_progress,
     )
