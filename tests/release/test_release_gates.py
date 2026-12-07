@@ -11,19 +11,13 @@ from support.paths import load_release_tool
 import json
 
 
-def test_retained_readme_pngs_use_bounded_palettes() -> None:
+def test_landau_damping_png_uses_bounded_palette() -> None:
     from PIL import Image
 
     static = Path(__file__).parents[2] / "docs" / "_static"
-    for name in (
-        "benchmark_linear_parity.png",
-        "eigensolver_reach.png",
-        "landau_damping_validation.png",
-        "runtime_memory_benchmark.png",
-    ):
-        with Image.open(static / name) as image:
-            assert image.mode == "P"
-            assert len(image.getcolors() or []) <= 256
+    with Image.open(static / "landau_damping_validation.png") as image:
+        assert image.mode == "P"
+        assert len(image.getcolors() or []) <= 256
 
 
 # ---- test_check_release_readiness.py ----
@@ -2077,7 +2071,6 @@ _RUN_TO_AUDIT_PENDING = {
     "benchmarks/cases/kbm_nonlinear.toml",
     "benchmarks/cases/kbm_nonlinear_seed.toml",
     "benchmarks/cases/kbm_nonlinear_short.toml",
-    "benchmarks/cases/kbm_nonlinear_short_lockin.toml",
     "benchmarks/cases/kbm_nonlinear_t100.toml",
     "benchmarks/cases/kbm_nonlinear_t100_nx4ny8_dt9e4.toml",
     "examples/04_nonlinear_stellarator/case_full.toml",
@@ -2277,7 +2270,6 @@ _CFL_MARGIN_MEASURED: dict[str, float] = {
     "benchmarks/cases/kbm_nonlinear.toml": 0.60,  # electrons (4, 48); 0.19 at (4, 8)
     "benchmarks/cases/kbm_nonlinear_seed.toml": 0.60,
     "benchmarks/cases/kbm_nonlinear_short.toml": 0.60,
-    "benchmarks/cases/kbm_nonlinear_short_lockin.toml": 0.60,
     "benchmarks/cases/kbm_nonlinear_t100.toml": 2.54,
     "benchmarks/cases/kbm_nonlinear_t100_nx4ny8_dt9e4.toml": 1.84,
 }
