@@ -165,7 +165,8 @@ public_facades = [
 [[complexity_policy.exceptions]]
 path = "solvers/linear/implicit.py"
 # 1200 -> 1204: the pr3-cm preconditioner and its auto rule (merge of main).
-baseline_lines = 1204
+# 1204 -> 1223: record the two rate-fit signals over a dynamic number of steps.
+baseline_lines = 1223
 target_lines = 1200
 reason = "The backward-Euler inversion, its preconditioner choice and the GMRES refusal share one module so every implicit route reports the same convergence status."
 
