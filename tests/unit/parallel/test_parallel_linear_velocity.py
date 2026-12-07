@@ -2851,6 +2851,7 @@ def test_species_hermite_keeps_the_bracket_in_its_own_kernel():
     """
 
     import jax
+    from jax.extend.core import Jaxpr
 
     from gkx.parallel.velocity_plan import build_species_hermite_mesh_plan
     from gkx.terms.config import TermConfig
@@ -2891,7 +2892,7 @@ def test_species_hermite_keeps_the_bracket_in_its_own_kernel():
             for value in eqn.params.values():
                 for item in value if isinstance(value, (list, tuple)) else (value,):
                     inner = getattr(item, "jaxpr", item)
-                    if isinstance(inner, jax.extend.core.Jaxpr):
+                    if isinstance(inner, Jaxpr):
                         yield from equations(inner)
 
     eqns = list(equations(jax.make_jaxpr(mapped)(state, *leaves).jaxpr))
