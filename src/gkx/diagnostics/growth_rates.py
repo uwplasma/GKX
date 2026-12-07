@@ -15,7 +15,7 @@ from gkx.diagnostics.modes import ModeSelection, extract_mode_time_series
 
 
 def _log_amp_phase(signal: np.ndarray) -> Tuple[np.ndarray, np.ndarray]:
-    """Return ``(log|signal|, unwrapped phase)`` with robust scaling."""
+    """Return ``(log|signal|, unwrapped phase)`` after scaling by the largest finite amplitude (NaN and Inf become zero)."""
 
     if signal.size == 0:
         raise ValueError("signal must be non-empty")

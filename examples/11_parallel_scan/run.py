@@ -23,6 +23,8 @@ import numpy as np
 
 import gkx
 
+print(f"GKX {gkx.__version__} on {jax.devices()}", flush=True)
+
 CASE = Path(__file__).with_name("case.toml")
 OUTPUT = Path("outputs/11_parallel_scan")
 KY = [0.1, 0.2, 0.3, 0.4]  # k_y rho_i points, one worker task each
@@ -32,10 +34,11 @@ case = gkx.load(CASE)
 parallel = gkx.scan(case, KY, show_progress=True)
 info = parallel.parallel or {}
 for ky, gamma, omega in zip(parallel.ky, parallel.gamma, parallel.omega):
-    print(f"ky = {ky:.2f}: gamma = {gamma:+.5f}, omega = {omega:+.5f}")
+    print(f"ky = {ky:.2f}: gamma = {gamma:+.5f}, omega = {omega:+.5f}", flush=True)
 print(
     f"strategy = {info.get('strategy')}, executor = {info.get('executor')}, "
-    f"workers = {info.get('effective_workers')}"
+    f"workers = {info.get('effective_workers')}",
+    flush=True,
 )
 
 # ---- Research path: the serial scan as a reference ----
@@ -44,7 +47,7 @@ identical = bool(
     np.array_equal(parallel.gamma, serial.gamma)
     and np.array_equal(parallel.omega, serial.omega)
 )
-print(f"parallel scan identical to serial scan: {identical}")
+print(f"parallel scan identical to serial scan: {identical}", flush=True)
 
 # ---- Device path: one k_y per device, threads pinned with jax.default_device ----
 devices = jax.devices()
@@ -60,7 +63,8 @@ if len(devices) > 1:
     gamma = np.concatenate([np.asarray(r.gamma) for r in per_device])
     spread = float(np.max(np.abs(gamma - np.asarray(serial.gamma))))
     print(
-        f"one k_y per device on {len(devices)} devices: max |gamma - serial| = {spread:.1e}"
+        f"one k_y per device on {len(devices)} devices: max |gamma - serial| = {spread:.1e}",
+        flush=True,
     )
 
 # ---- Outputs ----
@@ -75,4 +79,4 @@ summary = {
 (OUTPUT / "summary.json").write_text(json.dumps(summary, indent=2, default=str) + "\n")
 fig, _ = gkx.plot(parallel)
 fig.savefig(OUTPUT / "parallel_scan.png", dpi=150)
-print(f"wrote {OUTPUT}/summary.json and {OUTPUT}/parallel_scan.png")
+print(f"wrote {OUTPUT}/summary.json and {OUTPUT}/parallel_scan.png", flush=True)

@@ -490,7 +490,7 @@ def observed_order_gate_report(
     """Gate an observed-order convergence study.
 
     ``min_asymptotic_order`` encodes the expected method/order floor for the
-    finest refinement pair. ``min_pairwise_order`` can additionally require the
+    finest refinement pair. ``min_pairwise_order`` can also require the
     whole table to be monotone enough for publication use. ``max_final_error``
     can be used when both rate and absolute accuracy matter.
     """

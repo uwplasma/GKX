@@ -893,7 +893,7 @@ class RuntimeQuasilinearConfig:
 
 
 # Every strategy a deck may name. Named rather than inlined because consumers
-# have to classify the whole set, not just the value in front of them: the ky
+# have to classify the whole set, beyond the value in front of them: the ky
 # scan decides per strategy whether it describes the scan or the solve, and it
 # checks that decision against this set so a strategy added here cannot reach a
 # worker unclassified.

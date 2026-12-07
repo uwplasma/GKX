@@ -43,14 +43,88 @@ Request the nonlinear mesh explicitly:
    num_devices = 2
    strict_identity = true
 
-Alternatively, ``[parallel] auto = true`` selects the species--Hermite mesh
-from visible devices. The default ``auto`` is false. Conflicting explicit
+Alternatively, ``[parallel] auto = true`` picks the route: serial on the
+default device, or the species--Hermite mesh when the state does not fit one
+device (:ref:`placement`). The default ``auto`` is false. Conflicting explicit
 strategy or axis settings raise a configuration error.
 
 ``gkx doctor case.toml`` prints the machine, the packages, the devices, the
 relevant environment, the deck's ``[parallel]`` settings and a seconds-long
 solve-and-gradient check on every device; its output is what a support
 request needs.
+
+.. _placement:
+
+Automatic placement
+-------------------
+
+With ``auto = true`` the run prints its route before compiling, for example::
+
+   gkx placement: serial on cuda:0 (NVIDIA A100-SXM4-40GB): 2.6e+07 state elements fit one device. Override with [parallel] num_devices (1 is serial, N an N-device mesh).
+
+Auto placement applies to nonlinear runs. Linear and scan runs are serial on the
+default JAX device and print that route (choose the platform with
+``JAX_PLATFORMS``).
+
+The memory estimate assumes a complex128 state under x64 and complex64 otherwise.
+The rule is the measured one in the table below: serial while the step's
+working set (14 times the state size, measured 12.5 to 12.7) fits 90% of one
+device, and a species--Hermite mesh over the largest device count that divides
+the grid and holds the working set otherwise. CPU devices and a single visible
+device run serial. ``[parallel] num_devices`` is the one manual override and
+skips the rule: ``num_devices = 1`` forces serial, ``num_devices = N`` forces an
+N-device mesh. ``benchmarks/placement.py`` reproduces the table on any machine.
+
+Warm time per step in milliseconds of one nonlinear Cyclone box (rk4, fixed
+step, float64, ``(Nx, Ny)`` = 16, 32, 64 with ``(Nl, Nm)`` = (2, 4), (4, 8),
+(8, 16), the same moment counts on every species, kinetic electrons at the ion
+count). The A100 and EPYC columns come from one Perlmutter GPU node (the EPYC
+7763 run uses 32 cores); the M3 Max shared its cores with other work.
+
+.. csv-table::
+   :header: "Regime", "Size", "A100", "EPYC 32 cores", "M3 Max"
+   :widths: 24, 8, 12, 16, 12
+
+   "electrostatic, adiabatic e","low",43,43,19
+   "","medium",56,193,71
+   "","high",212,4214,1289
+   "electrostatic, kinetic e","low",50,55,43
+   "","medium",74,387,173
+   "","high",409,"",5046
+   "electromagnetic, adiabatic e","low",74,95,47
+   "","medium",87,253,114
+   "","high",263,"",1673
+   "electromagnetic, kinetic e","low",81,86,53
+   "","medium",142,468,283
+   "","high",478,9479,4242
+
+The A100 beats 32 EPYC cores from the medium box on (3.5 to 4.5 times) and
+ties at the low one, where launch latency sets the time. A consumer card
+is different: on a 36-core x86 host (loaded by other jobs) the RTX A4000, whose
+float64 rate is 1/64 of its float32 rate, takes 1.25 s per step for the
+adiabatic electrostatic high box against 5.4 s on the cores, but 211 and
+449 ms at the low and medium boxes against 74 and 265 ms. Auto does not move a
+run between a GPU and the CPU; set ``JAX_PLATFORMS=cpu`` to run on the cores. The cold first solve takes
+6 to 27 s on the A100 and 3 to 102 s on the EPYC cores. A species--Hermite mesh does not
+beat one A100 while the state fits it:
+
+.. csv-table::
+   :header: "Box", "1 GPU", "2 GPUs", "4 GPUs", "8 GPUs, 2 nodes"
+   :widths: 30, 14, 14, 14, 18
+
+   "ES adiabatic, medium: ms/step",55,97,96,""
+   "ES adiabatic, high: ms/step",208,264,237,436
+   "ES adiabatic, high: peak GiB per GPU",5.2,3.5,1.9,1.4
+   "EM kinetic, high: ms/step",469,481,452,779
+   "EM kinetic, high: peak GiB per GPU",10.5,5.9,4.6,2.9
+
+The mesh buys memory: the peak per GPU falls with the device count, and a box
+of 204 million state elements (``Nx = Ny = 128``, ``(Nl, Nm) = (8, 32)``), which
+needs about 41 GiB on one 40 GB device, runs on 8 GPUs at 7.3 GiB each and
+1.55 s per step. Four GPUs of a node beat two; eight GPUs over two nodes lose
+to one. The rule therefore stays serial while the working set fits, and
+otherwise takes the widest mesh in one process or the narrowest that fits
+across processes.
 
 The mesh factors devices across species first, then Hermite moments. The
 Hermite block count must divide the Hermite extent exactly, and each block
