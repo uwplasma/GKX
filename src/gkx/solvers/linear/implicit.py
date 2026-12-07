@@ -43,6 +43,7 @@ from gkx.terms.config import FieldState, TermConfig
 from gkx.terms.linear_terms import mu_energy
 
 __all__ = [
+    "ImplicitSolveError",
     "ImplicitSolveStats",
     "ImplicitSolveSummary",
     "_build_field_corrected_shifted_preconditioner",
@@ -132,13 +133,7 @@ class ImplicitSolveSummary:
 
 
 def implicit_solve_payload(summary: ImplicitSolveSummary | None) -> dict[str, Any]:
-    """Flatten an implicit-solve summary into scalar keys; ``None`` when none ran.
-
-    This is the one spelling of those keys. A runtime result's ``summary()``
-    and the saved ``*.summary.json`` both read it, so a run held in memory and
-    the same run read back from disk report the same status under the same
-    names.
-    """
+    """Share scalar status keys between runtime results and saved JSON."""
 
     return {
         "implicit_converged": None if summary is None else summary.converged,
@@ -150,6 +145,10 @@ def implicit_solve_payload(summary: ImplicitSolveSummary | None) -> dict[str, An
             None if summary is None else summary.unconverged_solves
         ),
     }
+
+
+class ImplicitSolveError(RuntimeError):
+    """An implicit GMRES solve of a time run did not converge."""
 
 
 def require_converged_implicit_solves(
@@ -164,7 +163,7 @@ def require_converged_implicit_solves(
     summary = ImplicitSolveSummary.from_stats(stats)
     if summary.converged:
         return summary
-    raise RuntimeError(
+    raise ImplicitSolveError(
         f"{label}: {summary.unconverged_solves} of {summary.solves} implicit GMRES "
         "solves did not converge "
         f"(max_relative_residual={summary.max_relative_residual:.6g}, "

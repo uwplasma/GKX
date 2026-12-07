@@ -273,7 +273,8 @@ path = "artifacts/io.py"
 # 1155 -> 1160: implicit runs save the fit before the backward-Euler inversion.
 # 1160 -> 1174: a restarted run appends the uninterrupted run's history, spectra included, also after a second restart (after merging main).
 # 1174 -> 1195: restart files in GX's kx order, stored kx and ky checked against the run grid (merge of main).
-baseline_lines = 1195
+# 1195 -> 1202: record the per-ky fit status in scan summaries and tables.
+baseline_lines = 1202
 target_lines = 1000
 reason = "One runtime I/O owner keeps summaries, tables, restart packing, and diagnostic reload consistent; reduce repeated serializers without restoring format-specific modules."
 

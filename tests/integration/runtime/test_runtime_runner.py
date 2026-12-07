@@ -585,6 +585,30 @@ def test_a_scan_keeps_each_points_fit_quality_and_refuses_a_zero_signal() -> Non
         run_runtime_linear(dead, ky_target=ky_vals[0], fit_signal="phi", **kw)
 
 
+@pytest.mark.parametrize("solver", ["time", "auto"])
+def test_a_batch_scan_fits_each_ky_as_the_serial_scan_does(solver) -> None:
+    """The combined-k_y scan reports every point as the serial scan does: the
+    single-run fit (window, signal choice, beat check, fit quality) and, for
+    ``auto``, the Krylov fallback of a rejected fit. Example 01 at (Nl, Nm) =
+    (4, 16) and 1500 steps (t = 12): at k_y 0.1 the trace is a beat of damped
+    modes; the time fit reports the late-half rate -0.0182, not settled, and
+    "auto" falls back to the eigenvalue 0.0306 (the batch fit was 0.0119)."""
+
+    cfg, _ = load_runtime_from_toml(REPO_ROOT / "examples/01_linear_tokamak/case.toml")
+    kw = dict(ky_values=[0.1, 0.3], Nl=4, Nm=16, steps=1500, solver=solver)
+    serial = run_runtime_scan(cfg, **kw)
+    batch = run_runtime_scan(cfg, batch_ky=True, **kw)
+    np.testing.assert_allclose(batch.gamma, serial.gamma, rtol=1e-6, atol=1e-9)
+    np.testing.assert_allclose(batch.omega, serial.omega, rtol=1e-6, atol=1e-9)
+    assert batch.fit_settled == serial.fit_settled
+    np.testing.assert_allclose(batch.fit_r2, serial.fit_r2, rtol=1e-6)
+    if solver == "time":
+        assert batch.gamma[0] == pytest.approx(-0.0182, abs=5e-4)
+        assert batch.fit_settled[0] is False
+    else:
+        assert batch.gamma[0] == pytest.approx(0.0306, abs=5e-4)
+
+
 def test_runtime_linear_time_solver_can_return_state() -> None:
     cfg = _ion_cfg("none")
     res = run_runtime_linear(
@@ -3895,7 +3919,8 @@ def test_implicit_cyclone_rate_is_the_inverted_fit_in_runs_scans_and_files(
     """Cyclone ITG at 40x its explicit step: backward Euler shifts the fit by
     1/(1 - dt lambda) (gamma -12%, numerics.rst); the reported rate is the
     inverted fit, within 0.3% of rk4, and the raw fit stays in the outputs. A
-    scan without dt probes one step and inverts each point."""
+    scan without dt probes one step and inverts each point; at a fixed dt the
+    combined-ky scan reports what the per-ky scan does."""
 
     from gkx.artifacts.io import write_runtime_linear_scan_artifacts
     from gkx.workflows.runtime.orchestration_scan import run_runtime_scan
@@ -3918,7 +3943,92 @@ def test_implicit_cyclone_rate_is_the_inverted_fit_in_runs_scans_and_files(
     assert np.all(scan.gamma_uncorrected < scan.gamma)
     paths = write_runtime_linear_scan_artifacts(tmp_path / "scan", scan)
     header = Path(paths["scan"]).read_text().splitlines()[0]
-    assert header == "ky,gamma,omega,gamma_uncorrected,omega_uncorrected"
+    assert header == "ky,gamma,omega,gamma_uncorrected,omega_uncorrected,fit_settled"
+    assert scan.to_dataset()["data_vars"]["fit_settled"][0] == "ky"
+    # One GMRES over both ky against one per ky: equal to the solve tolerance.
+    per = run_runtime_scan(replace(cfg, time=big), [0.2, 0.3], **kw)
+    both = run_runtime_scan(replace(cfg, time=big), [0.2, 0.3], batch_ky=True, **kw)
+    for name in ("gamma", "omega", "gamma_uncorrected", "omega_uncorrected"):
+        np.testing.assert_allclose(getattr(both, name), getattr(per, name), rtol=1e-6)
+    assert both.fit_settled == per.fit_settled
+
+
+def test_implicit_auto_falls_back_to_krylov_and_probes_the_run_operator() -> None:
+    """Diagonal GMRES fails at dt 8 on Cyclone, about 1000x the explicit step,
+    so solver = "time" refuses and solver = "auto" returns the Krylov eigenpair,
+    in a single run and in a combined-ky scan.
+    The probe's params_for_collision_operator is the identity on the runtime
+    params for every built-in operator (the Sugama model and the zero rates of
+    "none" are set at startup), so the probe and the run share one operator."""
+
+    from jax.tree_util import tree_leaves, tree_structure
+
+    from gkx.operators.linear.params import params_for_collision_operator
+    from gkx.solvers.linear.implicit import ImplicitSolveError
+
+    cfg, _ = load_runtime_from_toml(REPO_ROOT / "examples/01_linear_tokamak/case.toml")
+    big = TimeConfig(
+        t_max=48.0, dt=8.0, method="implicit", implicit_preconditioner="diagonal"
+    )
+    cfg = replace(cfg, grid=replace(cfg.grid, ntheta=8), time=big)
+    kw = dict(Nl=4, Nm=8, ky_target=0.3)
+    with pytest.raises(ImplicitSolveError, match="did not converge"):
+        run_runtime_linear(cfg, solver="time", **kw)
+    auto = run_runtime_linear(cfg, solver="auto", **kw)
+    eig = run_runtime_linear(cfg, solver="krylov", **kw)
+    assert auto.eigen_status is not None and auto.implicit_dt is None
+    assert (auto.gamma, auto.omega) == pytest.approx((eig.gamma, eig.omega), rel=1e-9)
+    # The combined-ky scan solves every ky in one GMRES: refused, or under "auto"
+    # scanned ky by ky, each falling back to Krylov.
+    scan_kw = dict(Nl=4, Nm=8, batch_ky=True)
+    with pytest.raises(ImplicitSolveError, match="combined-ky"):
+        run_runtime_scan(cfg, [0.3], solver="time", **scan_kw)
+    scan = run_runtime_scan(cfg, [0.3], solver="auto", **scan_kw)
+    assert scan.gamma[0] == pytest.approx(eig.gamma, rel=1e-9)
+    cfg = replace(cfg, species=[replace(sp, nu=0.01) for sp in cfg.species])
+    for op in ("none", "sugama", "improved_sugama", "landau"):
+        deck = replace(cfg, time=replace(big, collision_operator=op))
+        params = build_runtime_linear_params(deck, Nm=8)
+        probe = params_for_collision_operator(params, op)
+        assert tree_structure(probe) == tree_structure(params)
+        for a, b in zip(tree_leaves(probe), tree_leaves(params)):
+            np.testing.assert_array_equal(np.asarray(a), np.asarray(b))
+
+
+def test_combined_ky_scan_refuses_a_fixed_dt_over_the_cfl_step() -> None:
+    """rk4 at dt 1 on Cyclone is far over the explicit CFL estimate: the per-ky
+    scan refuses it at startup, and the combined-ky scan now does too."""
+
+    cfg, _ = load_runtime_from_toml(REPO_ROOT / "examples/01_linear_tokamak/case.toml")
+    time = TimeConfig(t_max=2.0, dt=1.0, method="rk4")
+    cfg = replace(cfg, grid=replace(cfg.grid, ntheta=8), time=time)
+    for batch_ky in (False, True):
+        with pytest.raises(ValueError, match="CFL-stable step"):
+            run_runtime_scan(cfg, [0.3], Nl=2, Nm=4, solver="time", batch_ky=batch_ky)
+
+
+def test_combined_ky_scan_passes_the_deck_implicit_options(monkeypatch) -> None:
+    """[time] implicit_restart and implicit_preconditioner reach the combined-ky
+    integrator, as they reach the single-run one (TimeConfig carries no other
+    implicit option)."""
+
+    import gkx.workflows.runtime.orchestration_scan as scan_mod
+
+    seen: dict = {}
+
+    def capture(*args, **kwargs):
+        seen.update(kwargs)
+        raise LookupError("captured")
+
+    monkeypatch.setattr(scan_mod, "integrate_linear_diagnostics", capture)
+    cfg, _ = load_runtime_from_toml(REPO_ROOT / "examples/01_linear_tokamak/case.toml")
+    time = TimeConfig(t_max=1.0, dt=0.5, method="implicit", implicit_restart=7)
+    time = replace(time, implicit_preconditioner="hermite-line")
+    cfg = replace(cfg, grid=replace(cfg.grid, ntheta=8), time=time)
+    with pytest.raises(LookupError, match="captured"):
+        run_runtime_scan(cfg, [0.3], Nl=2, Nm=4, solver="time", batch_ky=True)
+    assert seen["implicit_restart"] == 7
+    assert seen["implicit_preconditioner"] == "hermite-line"
 
 
 def test_runtime_imex_chunks_share_one_scan_and_end_past_t_max() -> None:
