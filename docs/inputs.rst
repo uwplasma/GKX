@@ -805,7 +805,7 @@ rates and departures from the stepper carry a comment (:ref:`common-deck`).
    "``num_devices``","int","unset","Workers or devices to use."
    "``strict_identity``","bool","``true``","Check the parallel result against the serial one."
    "``backend``","str","``""auto""``","Worker kind (``thread``, ``process``) or velocity route; ``auto`` picks."
-   "``auto``","bool","``false``","Resolve to ``shard_map`` over ``species_hermite`` from the visible devices."
+   "``auto``","bool","``false``","Choose the nonlinear route and print it: serial while the state fits one device, a ``species_hermite`` mesh when it does not. ``num_devices = 1`` forces serial, ``num_devices = N`` an N-device mesh."
 
 ``[run]``
 ^^^^^^^^^
@@ -1145,7 +1145,9 @@ Accepted strategies are ``"serial"``, ``"batch"``, ``"combined_ky"``,
 for ``"combined_ky"`` (the combined-``k_y`` time-integration scan path), and
 ``"none"``/``"off"`` are aliases for ``"serial"``. Quasilinear scan artifacts
 require per-``k_y`` evaluation. ``auto = true`` resolves to
-``strategy = "shard_map"`` with ``axis = "species_hermite"``.
+``strategy = "shard_map"`` with ``axis = "species_hermite"`` and then chooses
+between serial and the mesh by the measured rule of :ref:`placement`; the run
+prints its choice before it compiles, and ``num_devices`` overrides it.
 
 For runtime ``k_y`` scans, ``strategy = "batch"`` with ``axis = "ky"`` selects
 the production independent-worker path. ``num_devices`` is interpreted as the

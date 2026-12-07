@@ -158,6 +158,14 @@ nonlinear Cyclone run to t = 400 (54 s with compilation); GX takes 15 s and
 [validation](docs/validation.rst), multi-device runs in
 [parallelization](docs/parallelization.rst).
 
+`[parallel] auto = true` chooses the device route for one nonlinear run (auto
+placement applies to nonlinear runs only): serial while the state fits one
+device, a multi-device mesh when it does not. The run prints the route it chose
+before it compiles; `num_devices = 1` forces serial and `num_devices = N` forces
+an N-device mesh ([placement](docs/parallelization.rst)). Without `auto`, and for
+linear and scan runs, the run is serial on the default device and prints that
+route.
+
 ## Geometry
 
 | Input | Selected by | Install |

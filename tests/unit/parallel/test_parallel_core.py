@@ -1931,3 +1931,82 @@ def test_scan_workers_are_processes_only_where_they_can_be_pinned() -> None:
         "workers": 4,
         "parallel_executor": "process" if pinnable else "thread",
     }
+
+
+def _fake_gpus(count: int, limit_gib: float = 40.0, platform: str = "gpu"):
+    stats = {"bytes_limit": int(limit_gib * 2**30)}
+    return tuple(
+        SimpleNamespace(
+            platform=platform, id=i, device_kind="A100", memory_stats=lambda: stats
+        )
+        for i in range(count)
+    )
+
+
+def test_auto_placement_picks_the_fastest_route_that_fits(monkeypatch) -> None:
+    """Serial when one device is enough, a mesh only when it repays its exchange."""
+
+    from gkx.workflows.runtime.parallel_nonlinear import choose_auto_placement
+
+    def route(devices, shape, itemsize=16, **plan):
+        monkeypatch.setattr(jax, "local_devices", lambda *a, **k: devices)
+        found, why = choose_auto_placement(
+            NonlinearParallelPlan(
+                axis="species_hermite",
+                devices=devices,
+                strict_identity=False,
+                auto=True,
+                **plan,
+            ),
+            shape,
+            itemsize,
+        )
+        return (None if found is None else len(found.devices)), why
+
+    small, large = (1, 4, 8, 33, 64, 48), (2, 4, 16, 33, 64, 48)
+    assert route(_fake_gpus(1), large)[0] is None
+    assert route(_fake_gpus(4, platform="cpu"), large)[0] is None
+    assert route(_fake_gpus(4), large)[0] is None  # fits one device: serial is fastest
+    count, why = route(_fake_gpus(4, limit_gib=1.2), large)
+    assert count == 4 and "more than one" in why
+    assert route(_fake_gpus(4, limit_gib=0.01), (1, 4, 3, 33, 64, 48))[0] is None
+    assert (
+        route(_fake_gpus(4), small, forced=True)[0] == 4
+    )  # num_devices is the override
+    assert route(_fake_gpus(1), small, forced=True)[0] is None
+    # complex64 state (8 B) fits where complex128 (16 B) needs a mesh
+    gpus = _fake_gpus(4, limit_gib=2)
+    assert route(gpus, large, itemsize=16)[0] == 4
+    assert route(gpus, large, itemsize=8)[0] is None
+
+
+def test_auto_placement_announces_its_route_and_falls_back_to_serial(capsys) -> None:
+    """``auto`` on one device runs serial and says how to override the choice."""
+
+    case = gkx.load(
+        Path(__file__).parents[3] / "examples/03_nonlinear_tokamak/case.toml"
+    )
+    case = case.replace(
+        parallel=RuntimeParallelConfig(auto=True),
+        time=replace(case.time, t_max=0.05),
+    )
+    assert np.isfinite(float(gkx.solve(case).diagnostics.Wg_t[-1]))
+    out = capsys.readouterr().out
+    assert "gkx placement: serial on " in out and "num_devices" in out
+    from gkx.workflows.runtime import parallel_nonlinear as pn
+
+    pn._ROUTES_PRINTED.clear()
+    gkx.solve(case.replace(parallel=RuntimeParallelConfig()))
+    assert "nonlinear runs use one device" in capsys.readouterr().out
+
+
+def test_linear_route_is_printed_serial(capsys) -> None:
+    """Linear runs print their route: serial on the default device."""
+
+    from gkx.workflows.runtime import parallel_nonlinear as pn
+
+    pn._ROUTES_PRINTED.clear()
+    pn.print_serial_route("linear")
+    pn.print_serial_route("linear")  # once per process
+    out = capsys.readouterr().out
+    assert out.count("gkx placement: serial on ") == 1 and "linear runs" in out

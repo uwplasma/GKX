@@ -297,7 +297,9 @@ path = "workflows/nonlinear.py"
 # 1520 -> 1521: a step-capped chunk asks the scan to land on its budget.
 # 1528 -> 1577: mesh start, restart and returned state placed per process; the fixed-step CFL report falls back to the analytic bound when the streaming estimate cannot run.
 # 1528 -> 1530: real-row Nyquist sink, its warning, the spectral Laguerre refusal and the two-sided projection, measured after merging main.
-baseline_lines = 1580
+# 1580 -> 1591: [parallel] auto chooses serial or the mesh and prints its route.
+# 1591 -> 1594: serial nonlinear runs print their route.
+baseline_lines = 1594
 target_lines = 1000
 reason = "One nonlinear-runtime dispatcher keeps the solver branches reporting the same result contract; reduce the per-branch duplication rather than splitting the dispatcher."
 
@@ -426,7 +428,9 @@ recursive = true
 # 72994 -> 73258: merge of main (#625) with linear imex-ars3.
 # 72994 -> 73251: merge of main (#631) with linear imex-ars3.
 # 72994 -> 73254: merge of main (#643) with linear imex-ars3.
-baseline = 73667
+# 73667 -> 73763: [parallel] auto placement rule (serial unless the state needs a mesh) and its printed route.
+# 73763 -> 73798: itemsize-aware auto placement, once-per-process serial route lines, flushed compile line for cached steps.
+baseline = 73798
 target = 45000
 
 [[line_budget_policy.counts]]
@@ -571,7 +575,9 @@ recursive = true
 # 66995 -> 67251: merge of main (#625) with linear imex-ars3.
 # 67086 -> 67342: merge of main (#631) with linear imex-ars3.
 # 67087 -> 67343: merge of main (#643) with linear imex-ars3.
-baseline = 68091
+# 68091 -> 68148: the auto placement rule and its announced route are tested.
+# 68148 -> 68170: itemsize case and the once-per-process serial route prints are tested.
+baseline = 68170
 target = 35000
 
 [[line_budget_policy.counts]]
