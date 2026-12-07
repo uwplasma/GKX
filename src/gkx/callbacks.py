@@ -123,7 +123,16 @@ def print_callback(
     sim_total: Any = None,
     metric_labels: tuple[str, str] = ("Wphi", "Wg"),
 ) -> Any:
-    """Emit a host-side progress update and return ``state`` unchanged."""
+    """Emit a host-side progress update when JAX has a local CPU device."""
+
+    # JAX places the callback inputs on a local CPU even on CUDA. Runs that
+    # restrict JAX to CUDA can still report progress from the host chunk loop.
+    try:
+        cpu_devices = jax.local_devices(backend="cpu")
+    except RuntimeError:
+        cpu_devices = ()
+    if not cpu_devices:
+        return state
 
     def _callback(
         cb_idx: Any,

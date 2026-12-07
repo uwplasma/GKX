@@ -734,7 +734,7 @@ def run_runtime_nonlinear_command(args: Any) -> int:
         laguerre_mode=opts.laguerre_mode,
         diagnostics=opts.diagnostics,
         show_progress=opts.show_progress,
-        status_callback=reporter or status,
+        status_callback=reporter,
     )
     if not print_nonlinear_run_summary(result):
         return 0

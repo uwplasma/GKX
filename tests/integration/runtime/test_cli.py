@@ -621,7 +621,10 @@ def test_cpu_scan_defaults_to_one_pinned_process_per_cache_domain(
     assert out.stdout.strip() == "False", out.stderr[-2000:]
 
 
-def test_nonlinear_run_command_branches(monkeypatch, capsys, tmp_path: Path) -> None:
+@pytest.mark.parametrize("no_progress", [False, True])
+def test_nonlinear_run_command_branches(
+    monkeypatch, capsys, tmp_path: Path, no_progress: bool
+) -> None:
     cfg = RuntimeConfig()
     diag = simple_diag(
         t=(0.1, 0.2),
@@ -646,19 +649,24 @@ def test_nonlinear_run_command_branches(monkeypatch, capsys, tmp_path: Path) -> 
         "load_runtime_from_toml",
         lambda _path: (cfg, {"run": {"steps": 5}}),
     )
-    patch_runtime(
-        monkeypatch,
-        "run_runtime_nonlinear_with_artifacts",
-        lambda *args, **kwargs: (result, paths),
-    )
+
+    def run(*_args, show_progress, status_callback, **_kwargs):
+        assert show_progress is not no_progress
+        if status_callback is not None:
+            status_callback("building runtime geometry")
+        return result, paths
+
+    patch_runtime(monkeypatch, "run_runtime_nonlinear_with_artifacts", run)
     args = argparse.Namespace(
         config="case.toml",
         init_file=str(tmp_path / "seed.bin"),
         out=str(tmp_path / "out.nc"),
+        no_progress=no_progress,
     )
     assert run_runtime_nonlinear_command(args) == 0
     out = capsys.readouterr().out
     assert "starting runtime nonlinear run" in out
+    assert ("runtime: building runtime geometry" in out) is not no_progress
     assert "saved a" in out and "saved f" in out
 
     no_diag_result = nonlinear_result()
@@ -1904,12 +1912,11 @@ def _stub_nonlinear_startup(monkeypatch, cfg):
 def test_run_runtime_nonlinear_final_state_contract(
     monkeypatch: pytest.MonkeyPatch, show_progress: bool
 ) -> None:
-    cfg = _nonlinear_cfg()
+    cfg = _nonlinear_cfg(time=replace(_base_cfg().time, progress_bar=True))
     grid = _stub_nonlinear_startup(monkeypatch, cfg)
     captured: dict[str, object] = {}
 
     def _fake_final_state(*args, **kwargs):
-        captured["n_args"] = len(args)
         captured["show_progress"] = kwargs.get("show_progress", None)
         return state_and_fields(grid)
 
@@ -1919,12 +1926,8 @@ def test_run_runtime_nonlinear_final_state_contract(
         cfg, ky_target=0.2, Nl=3, Nm=4, diagnostics=False, show_progress=show_progress
     )
 
-    if show_progress:
-        assert captured["show_progress"] is True
-        assert out.state is None
-    else:
-        assert captured["n_args"] == 5
-        assert captured["show_progress"] is None
+    assert captured["show_progress"] is show_progress
+    assert out.state is None
     assert out.diagnostics is None
     assert out.phi2 is not None
 

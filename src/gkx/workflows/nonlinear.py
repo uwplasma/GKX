@@ -1045,11 +1045,15 @@ def _run_final_state(
         laguerre_nonlinear_mode=policy.laguerre_mode,
     )
     request = solve_stats_request(time_cfg.method, kind="nonlinear")
-    kwargs = {"terms": ctx.terms, **request}
-    if policy.show_progress:
-        kwargs["show_progress"] = True
     G_final, fields, *extra = integrate_nonlinear_from_config(
-        ctx.G0, ctx.grid, ctx.geom, ctx.params, time_cfg, **kwargs
+        ctx.G0,
+        ctx.grid,
+        ctx.geom,
+        ctx.params,
+        time_cfg,
+        terms=ctx.terms,
+        show_progress=policy.show_progress,
+        **request,
     )
     fields = tree_util.tree_map(lambda value: value[-1], fields)
     solve = checked_solve_summary(extra, request, label="nonlinear IMEX run")
