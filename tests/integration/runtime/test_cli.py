@@ -518,6 +518,7 @@ def test_cmd_run_honours_fit_signal_from_the_fit_table(monkeypatch, tmp_path) ->
     decks.append({"run": {"ky": 0.2}, "fit": {"fit_signal": "phi", "tmin": 1.0}})
     assert _cmd_run(args) == 0
     assert captured["fit_signal"] == "phi"
+    assert captured["status_callback"] is None
     assert captured["tmin"] == pytest.approx(1.0)
 
     decks.append({"run": {"ky": 0.2, "fit_signal": "density"}, "fit": {}})
@@ -1922,10 +1923,18 @@ def test_run_runtime_nonlinear_final_state_contract(
 
     patch_runtime(monkeypatch, "integrate_nonlinear_from_config", _fake_final_state)
 
+    status = []
     out = run_runtime_nonlinear(
-        cfg, ky_target=0.2, Nl=3, Nm=4, diagnostics=False, show_progress=show_progress
+        cfg,
+        ky_target=0.2,
+        Nl=3,
+        Nm=4,
+        diagnostics=False,
+        show_progress=show_progress,
+        status_callback=status.append,
     )
 
+    assert "building runtime geometry" in status
     assert captured["show_progress"] is show_progress
     assert out.state is None
     assert out.diagnostics is None

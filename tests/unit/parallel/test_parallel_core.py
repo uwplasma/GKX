@@ -1646,6 +1646,7 @@ def test_two_device_run_is_refused_when_the_step_exceeds_the_device_budget() -> 
     assert result.returncode == 0, result.stderr[-2000:]
     assert "REFUSED" in result.stdout
     assert "bytes free" in result.stdout
+    assert "sharded step" not in result.stdout
 
 
 def test_check_device_memory_skips_backends_that_report_nothing() -> None:
@@ -1993,13 +1994,19 @@ def test_auto_placement_announces_its_route_and_falls_back_to_serial(capsys) -> 
         parallel=RuntimeParallelConfig(auto=True),
         time=replace(case.time, t_max=0.05),
     )
-    assert np.isfinite(float(gkx.solve(case).diagnostics.Wg_t[-1]))
+    quiet = gkx.solve(case, show_progress=False)
+    assert np.isfinite(float(quiet.diagnostics.Wg_t[-1]))
+    assert "gkx placement:" not in capsys.readouterr().out
+    gkx.solve(case, show_progress=True)
     out = capsys.readouterr().out
     assert "gkx placement: serial on " in out and "num_devices" in out
     from gkx.workflows.runtime import parallel_nonlinear as pn
 
     pn._ROUTES_PRINTED.clear()
-    gkx.solve(case.replace(parallel=RuntimeParallelConfig()))
+    serial = case.replace(parallel=RuntimeParallelConfig())
+    gkx.solve(serial, show_progress=False)
+    assert "gkx placement:" not in capsys.readouterr().out
+    gkx.solve(serial, show_progress=True)
     assert "nonlinear runs use one device" in capsys.readouterr().out
 
 

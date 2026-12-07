@@ -592,7 +592,7 @@ def run_runtime_linear_command(args: Any) -> int:
         sample_stride=opts.sample_stride,
         fit_signal=opts.fit_signal,
         show_progress=opts.show_progress,
-        status_callback=reporter or status,
+        status_callback=reporter,
         **fit_cfg,
     )
     if reporter is not None:

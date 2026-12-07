@@ -326,17 +326,20 @@ def print_serial_route(kind: str) -> None:
     )
 
 
-def place_auto(plan: NonlinearParallelPlan, shape: tuple[int, ...]) -> Any:
-    """Apply :func:`choose_auto_placement` and print the route before compiling."""
+def place_auto(
+    plan: NonlinearParallelPlan, shape: tuple[int, ...], *, show_progress: bool
+) -> Any:
+    """Apply :func:`choose_auto_placement` and optionally print the route."""
 
     # The state does not exist yet: assume complex128 under x64, complex64 otherwise.
     itemsize = np.dtype(jax.dtypes.canonicalize_dtype(np.complex128)).itemsize
     chosen, why = choose_auto_placement(plan, shape, itemsize)
-    print(
-        f"gkx placement: {why}. Override with [parallel] num_devices "
-        "(1 is serial, N an N-device mesh).",
-        flush=True,
-    )
+    if show_progress:
+        print(
+            f"gkx placement: {why}. Override with [parallel] num_devices "
+            "(1 is serial, N an N-device mesh).",
+            flush=True,
+        )
     return chosen
 
 
@@ -571,7 +574,6 @@ def _integrate_species_hermite_final_state(
         or (method or cfg.time.method) == "rk4-pi"
         or str(cfg.time.run_to).strip().lower() != "t_max"
         or policy.show_progress
-        or cfg.time.progress_bar
         or (prepare is not None and plan.strict_identity)
         or not _supports_species_hermite_policy(
             cfg, ctx, policy, method=method, plan=plan
@@ -603,6 +605,7 @@ def _integrate_species_hermite_final_state(
         devices=plan.devices,
         compressed_real_fft=cfg.time.compressed_real_fft,
         laguerre_mode=policy.laguerre_mode,
+        status_callback=status,
     )
 
     if prepared is not None:

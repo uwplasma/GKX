@@ -335,6 +335,7 @@ def _prepare_context(
     dt: float | None,
     steps: int | None,
     status: Callable[[str], None],
+    show_progress: bool = False,
     sharded: bool = False,
     mesh: NonlinearParallelPlan | None = None,
 ) -> tuple[_RunContext, RuntimeConfig]:
@@ -344,10 +345,12 @@ def _prepare_context(
     if mesh is not None and mesh.auto:
         shape = (len(_species_to_linear(cfg.species)), Nl, Nm)
         mesh = place_auto(
-            mesh, shape + tuple(np.size(a) for a in (grid.ky, grid.kx, grid.z))
+            mesh,
+            shape + tuple(np.size(a) for a in (grid.ky, grid.kx, grid.z)),
+            show_progress=show_progress,
         )
         sharded = mesh is not None or cfg.time.state_sharding is not None
-    elif mesh is None:
+    elif mesh is None and show_progress:
         print_serial_route("nonlinear")
     status("building runtime nonlinear parameters")
     params = build_runtime_linear_params(cfg, Nm=Nm, geom=geom, nonlinear=True)
@@ -1415,6 +1418,7 @@ def run_runtime_nonlinear(
         dt=dt,
         steps=steps,
         status=status,
+        show_progress=show_progress,
         sharded=plan is not None or cfg.time.state_sharding is not None,
         mesh=mesh,
     )

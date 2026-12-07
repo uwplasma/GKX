@@ -984,7 +984,8 @@ def run_runtime_linear(
         )
 
     cfg, Nl, Nm = _resolve_runtime_hl_dims(cfg, Nl=Nl, Nm=Nm)
-    print_serial_route("linear")
+    if show_progress:
+        print_serial_route("linear")
     _status(status_callback, "building runtime geometry")
 
     ctx = _prepare_linear_runtime_context(
