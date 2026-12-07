@@ -23,6 +23,7 @@ from gkx.diagnostics.modes import select_ky_index
 from gkx.diagnostics.normalization import apply_diagnostic_normalization
 from gkx.geometry import apply_geometry_grid_defaults
 from gkx.operators.linear.cache_builder import build_linear_cache
+from gkx.solvers.linear.implicit import ImplicitSolveError
 from gkx.solvers.linear.integrators import integrate_linear_diagnostics
 from gkx.solvers.linear.krylov import KrylovConfig, dominant_eigenpair
 from gkx.solvers.time_runners import integrate_linear_from_config
@@ -759,11 +760,6 @@ def _fit_linear_time_series(
             diagnostic_norm=ctx.cfg.normalization.diagnostic_norm,
         )
     note = " (fit not settled)" if fit_result.fit_settled is False else ""
-    if note and implicit_dt is not None:
-        # The map is exact for one eigenmode; on a mixture of modes it can move
-        # the rate further from the eigenvalue than the raw fit is.
-        note = " (fit not settled; the backward-Euler inversion assumes one eigenmode)"
-        warnings.warn(f"implicit run{note}; compare gamma_uncorrected", stacklevel=2)
     _status(status_callback, f"fit complete: gamma={gamma:.6f} omega={omega:.6f}{note}")
     return RuntimeLinearResult(
         ky=float(ctx.grid.ky[ctx.selection.ky_index]),
@@ -882,12 +878,20 @@ def _run_linear_runtime_branch(
     elif ctx.solver_key != "explicit_time" or fixed:
         _warn_if_linear_dt_exceeds_cfl(ctx, time_config)
     time_config = _implicit_sampling(time_config)
-    trajectory = _integrate_linear_time_series(
-        ctx,
-        tcfg=time_config,
-        show_progress=show_progress,
-        status_callback=status_callback,
-    )
+    try:
+        trajectory = _integrate_linear_time_series(
+            ctx,
+            tcfg=time_config,
+            show_progress=show_progress,
+            status_callback=status_callback,
+        )
+    except ImplicitSolveError as exc:
+        if ctx.solver_key != "auto":
+            raise
+        _status(status_callback, f"{exc}; falling back to Krylov solve")
+        return _run_krylov_linear_runtime(
+            ctx, krylov_cfg=krylov_cfg, status_callback=status_callback
+        )
     result = _fit_linear_time_series(
         ctx,
         fit_policy=fit_policy,
