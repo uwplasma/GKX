@@ -90,7 +90,10 @@ before that map is kept as ``gamma_uncorrected`` and ``omega_uncorrected``,
 with the step as ``implicit_dt``: in ``*.summary.json`` and
 ``RuntimeLinearResult``, and for a scan as two more ``*.scan.csv`` columns and
 the ``RuntimeLinearScanResult`` arrays. They are ``null`` (absent from the CSV)
-for every other method.
+for every other method. A time-fit scan records per ky whether its fit settled,
+as a single run's ``fit_settled`` does: the ``fit_settled`` tuple, the summary
+list and a ``*.scan.csv`` column (1, 0, or ``nan`` where the fit could not be
+checked).
 
 On an open line (``grid.boundary = "open"``) the linear diagnostics record, every
 sample, the particle, energy and free-energy flux out through each wall

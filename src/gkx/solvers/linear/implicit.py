@@ -43,6 +43,7 @@ from gkx.terms.config import FieldState, TermConfig
 from gkx.terms.linear_terms import mu_energy
 
 __all__ = [
+    "ImplicitSolveError",
     "ImplicitSolveStats",
     "ImplicitSolveSummary",
     "_build_field_corrected_shifted_preconditioner",
@@ -132,13 +133,7 @@ class ImplicitSolveSummary:
 
 
 def implicit_solve_payload(summary: ImplicitSolveSummary | None) -> dict[str, Any]:
-    """Flatten an implicit-solve summary into scalar keys; ``None`` when none ran.
-
-    This is the one spelling of those keys. A runtime result's ``summary()``
-    and the saved ``*.summary.json`` both read it, so a run held in memory and
-    the same run read back from disk report the same status under the same
-    names.
-    """
+    """Share scalar status keys between runtime results and saved JSON."""
 
     return {
         "implicit_converged": None if summary is None else summary.converged,
@@ -150,6 +145,10 @@ def implicit_solve_payload(summary: ImplicitSolveSummary | None) -> dict[str, An
             None if summary is None else summary.unconverged_solves
         ),
     }
+
+
+class ImplicitSolveError(RuntimeError):
+    """An implicit GMRES solve of a time run did not converge."""
 
 
 def require_converged_implicit_solves(
@@ -164,7 +163,7 @@ def require_converged_implicit_solves(
     summary = ImplicitSolveSummary.from_stats(stats)
     if summary.converged:
         return summary
-    raise RuntimeError(
+    raise ImplicitSolveError(
         f"{label}: {summary.unconverged_solves} of {summary.solves} implicit GMRES "
         "solves did not converge "
         f"(max_relative_residual={summary.max_relative_residual:.6g}, "
@@ -1105,6 +1104,7 @@ def _scan_implicit_outputs(
     steps: int,
     sample_stride: int,
     checkpoint: bool,
+    rate_probe: tuple[jax.Array, tuple[int, int, int]] | None = None,
 ) -> tuple[tuple[jnp.ndarray, ImplicitSolveStats], jnp.ndarray]:
     """Integrate implicit steps, carrying solve status, and save field diagnostics."""
 
@@ -1120,6 +1120,19 @@ def _scan_implicit_outputs(
             dt_val=dt_val,
         )
         return (G_new, stats), phi_new
+
+    if rate_probe is not None:
+        active_steps, (ky, kx, z) = rate_probe
+        samples = jnp.zeros((steps, 2), dtype=G.real.dtype)
+
+        def record(i, carry):
+            state, samples = carry
+            state, phi = step(state, None)
+            line = phi.reshape(phi.shape[-3:])[ky, kx]
+            sample = jnp.stack((jnp.linalg.norm(line), jnp.angle(line[z])))
+            return state, samples.at[i].set(sample)
+
+        return jax.lax.fori_loop(0, active_steps, record, (carry0, samples))
 
     step_fn = jax.checkpoint(step) if checkpoint else step
     if sample_stride <= 1:
@@ -1159,6 +1172,7 @@ def _integrate_linear_implicit_cached(
     checkpoint: bool = False,
     sample_stride: int = 1,
     return_solve_stats: bool = False,
+    rate_probe: tuple[jax.Array, tuple[int, int, int]] | None = None,
 ) -> tuple[Any, ...]:
     """Implicit linear integrator: GMRES preconditioned per ``implicit_preconditioner``.
 
@@ -1166,6 +1180,9 @@ def _integrate_linear_implicit_cached(
     ``return_solve_stats=True``. The traced scan cannot raise on an unconverged
     solve, so ``stats`` (:class:`ImplicitSolveStats`) is the convergence channel;
     the runtime checks it with :func:`require_converged_implicit_solves`.
+
+    A rate probe takes a traced step count and field indices ``(ky, kx, z)``.
+    It saves the line norm and phase at ``z``, padded to the static capacity ``steps``.
     """
     terms = LinearTerms() if terms is None else terms
     _validate_implicit_sample_policy(steps=steps, sample_stride=sample_stride)
@@ -1196,6 +1213,7 @@ def _integrate_linear_implicit_cached(
         steps=steps,
         sample_stride=sample_stride,
         checkpoint=checkpoint,
+        rate_probe=rate_probe,
     )
 
     G_out = G_out[0] if squeeze_species else G_out

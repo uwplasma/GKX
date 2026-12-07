@@ -249,13 +249,17 @@ class RuntimeLinearScanResult(_ResultArtifacts):
         }
 
     def to_dataset(self) -> dict[str, Any]:
-        """Return growth and frequency against k_y."""
+        """Return growth, frequency and fit_settled (1, 0, NaN) against k_y."""
 
+        settled = self.fit_settled
         return _dataset_payload(
             coords={"ky": np.asarray(self.ky)},
             data_vars={
                 "gamma": ("ky", self.gamma),
                 "omega": ("ky", self.omega),
+                "fit_settled": None
+                if settled is None
+                else ("ky", np.array(settled, dtype=float)),
             },
             attrs=self.summary(),
         )

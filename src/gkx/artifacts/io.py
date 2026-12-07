@@ -198,7 +198,8 @@ def _write_json(path: Path, payload: dict[str, Any]) -> None:
 def _write_csv(path: Path, headers: list[str], cols: list[np.ndarray]) -> None:
     _ensure_parent(path)
     data_out = np.column_stack(cols)
-    np.savetxt(path, data_out, delimiter=",", header=",".join(headers), comments="")
+    fmt = ["%g" if name == "fit_settled" else "%.18e" for name in headers]
+    np.savetxt(path, data_out, fmt, ",", "\n", ",".join(headers), "", "")
 
 
 def _write_state(base: Path, state: np.ndarray | None) -> Path | None:
@@ -370,6 +371,8 @@ def _runtime_linear_scan_summary(
     if isinstance(warm_start, dict):
         summary["warm_start"] = warm_start
     summary["implicit_dt"] = getattr(result, "implicit_dt", None)
+    settled = getattr(result, "fit_settled", None)
+    summary["fit_settled"] = None if settled is None else list(settled)
     return summary
 
 
@@ -662,7 +665,11 @@ def write_runtime_linear_scan_artifacts(out: str | Path, result: Any) -> dict[st
     raw = [getattr(result, name, None) for name in names[3:]]
     cols = [arrays.ky, arrays.gamma, arrays.omega]
     cols += [] if raw[0] is None else [np.asarray(r, dtype=float) for r in raw]
-    _write_csv(targets.scan_path, names[: len(cols)], cols)
+    names = names[: len(cols)]
+    settled = getattr(result, "fit_settled", None)
+    if settled is not None and any(v is not None for v in settled):  # 1, 0, nan
+        names, cols = [*names, "fit_settled"], [*cols, np.array(settled, dtype=float)]
+    _write_csv(targets.scan_path, names, cols)
     paths = {"summary": str(targets.summary_path), "scan": str(targets.scan_path)}
     ql_spectrum = _write_quasilinear_scan_spectrum(
         base=targets.base,

@@ -50,6 +50,7 @@ from gkx.terms.linear_terms import (
     conservative_full_f_dougherty_cross_moments,
     multispecies_collision_invariant_rates,
 )
+from support.helpers import by_precision
 from support.reference_physics import drift_kinetic_sugama_six_moment_contribution
 from scripts.checks._gates.validation_gates import (
     drift_kinetic_dougherty_contribution,
@@ -1271,7 +1272,7 @@ def test_streaming_zero_for_constant_z(cyclone_world, only_terms):
     G = G.at[:, 1:, ...].set(jnp.sqrt(geom.bmag(grid.z)))
     terms = only_terms(streaming=1.0)
     dG, _phi = linear_rhs(G, grid, geom, params, terms=terms)
-    assert jnp.allclose(dG, 0.0)
+    assert jnp.allclose(dG, 0.0, atol=by_precision(1e-8, 1e-6))  # float32: ~10 ulp
 
 
 def test_linear_rhs_shapes(cyclone_world):
@@ -2184,6 +2185,32 @@ def test_implicit_standard_and_diagnostic_routes_match(cyclone_world, only_terms
     np.testing.assert_array_equal(np.asarray(diagnostic), np.asarray(standard))
     np.testing.assert_allclose(np.asarray(phi), np.asarray(fields))
     assert density.shape[0] == 2
+
+
+def test_implicit_rate_probe_reuses_one_compile_for_different_steps(cyclone_world):
+    cfg, grid, geom = cyclone_world(Nx=3, Ny=2, Nz=4, Lx=6.0, Ly=6.0)
+    params = LinearParams(nu=0.1)
+    cache = build_linear_cache(grid, geom, params, 2, 4)
+    shape = (2, 4, grid.ky.size, cfg.grid.Nx, cfg.grid.Nz)
+    state = jnp.zeros(shape, dtype=complex).at[0, 0, 1, 0].set(1.0j)
+    ky, kx, z = 1, 0, 2
+
+    @jax.jit
+    def probe(dt, steps):
+        return _integrate_linear_implicit_cached(
+            state, cache, params, dt, 8, rate_probe=(steps, (ky, kx, z))
+        )[1]
+
+    for dt, steps in ((0.1, 5), (0.05, 8)):
+        _, phi = _integrate_linear_implicit_cached(state, cache, params, dt, steps)
+        line = np.asarray(phi).reshape((steps, *phi.shape[-3:]))[:, ky, kx]
+        expected = np.stack(
+            (np.linalg.norm(line, axis=-1), np.angle(line[:, z])), axis=-1
+        )
+        samples = np.asarray(probe(dt, steps))
+        np.testing.assert_allclose(samples[:steps], expected, rtol=2e-6)
+        np.testing.assert_array_equal(samples[steps:], 0.0)
+        assert probe._cache_size() == 1
 
 
 def test_apply_hermite_v_simple():

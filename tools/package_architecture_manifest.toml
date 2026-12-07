@@ -165,7 +165,8 @@ public_facades = [
 [[complexity_policy.exceptions]]
 path = "solvers/linear/implicit.py"
 # 1200 -> 1204: the pr3-cm preconditioner and its auto rule (merge of main).
-baseline_lines = 1204
+# 1204 -> 1223: record the two rate-fit signals over a dynamic number of steps.
+baseline_lines = 1223
 target_lines = 1200
 reason = "The backward-Euler inversion, its preconditioner choice and the GMRES refusal share one module so every implicit route reports the same convergence status."
 
@@ -276,8 +277,9 @@ path = "artifacts/io.py"
 # 1155 -> 1160: implicit runs save the fit before the backward-Euler inversion.
 # 1160 -> 1174: a restarted run appends the uninterrupted run's history, spectra included, also after a second restart (after merging main).
 # 1174 -> 1195: restart files in GX's kx order, stored kx and ky checked against the run grid (merge of main).
-# 1195 -> 1200: free-energy budget at diagnostic rows.
-baseline_lines = 1200
+# 1195 -> 1202: record the per-ky fit status in scan summaries and tables.
+# 1202 -> 1207: free-energy budget at diagnostic rows.
+baseline_lines = 1207
 target_lines = 1000
 reason = "One runtime I/O owner keeps summaries, tables, restart packing, and diagnostic reload consistent; reduce repeated serializers without restoring format-specific modules."
 
@@ -590,7 +592,7 @@ recursive = true
 # 67087 -> 67343: merge of main (#643) with linear imex-ars3.
 # 68091 -> 68148: the auto placement rule and its announced route are tested.
 # 68148 -> 68170: itemsize case and the once-per-process serial route prints are tested.
-baseline = 68871
+baseline = 69214
 target = 35000
 
 [[line_budget_policy.counts]]

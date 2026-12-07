@@ -12,8 +12,11 @@ def _import_vmex_turbulence() -> Any:
 
 
 def _import_vmex(name: str) -> Any:
+    from gkx.geometry.backend_discovery import geometry_precision
+
     try:
-        return importlib.import_module(name)
+        with geometry_precision():  # vmex sets x64 on import
+            return importlib.import_module(name)
     except ImportError as exc:
         if exc.name == "vmex":
             raise ImportError(

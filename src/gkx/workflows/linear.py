@@ -23,6 +23,7 @@ from gkx.diagnostics.modes import select_ky_index
 from gkx.diagnostics.normalization import apply_diagnostic_normalization
 from gkx.geometry import apply_geometry_grid_defaults
 from gkx.operators.linear.cache_builder import build_linear_cache
+from gkx.solvers.linear.implicit import ImplicitSolveError
 from gkx.solvers.linear.integrators import integrate_linear_diagnostics
 from gkx.solvers.linear.krylov import KrylovConfig, dominant_eigenpair
 from gkx.solvers.time_runners import integrate_linear_from_config
@@ -423,7 +424,10 @@ def _implicit_probe_dt(
 
     from gkx.diagnostics.growth_rates import invert_backward_euler
     from gkx.operators.linear.params import params_for_collision_operator
-    from gkx.solvers.linear.implicit import ImplicitSolveSummary
+    from gkx.solvers.linear.implicit import (
+        ImplicitSolveSummary,
+        _integrate_linear_implicit_cached,
+    )
     from gkx.solvers.linear.integrators import integrate_linear
 
     params = params_for_collision_operator(ctx.params, tcfg.collision_operator)
@@ -448,23 +452,26 @@ def _implicit_probe_dt(
             break
         step *= 2.0
 
-    @functools.partial(jax.jit, static_argnums=1)
+    capacity = max(4, round(float(tcfg.t_max) / dt_cfl))
+    sel = ctx.selection
+
+    @jax.jit
     def trace(dt: Any, steps: int) -> Any:
-        return integrate_linear(
-            ctx.initial_state, ctx.grid, ctx.geom, params, dt, steps,
-            method="implicit", cache=cache, terms=ctx.terms, implicit_maxiter=200,
+        return _integrate_linear_implicit_cached(
+            ctx.initial_state, cache, params, dt, capacity,
+            terms=ctx.terms, implicit_maxiter=200,
             implicit_restart=int(tcfg.implicit_restart),
             implicit_preconditioner=tcfg.implicit_preconditioner,
+            rate_probe=(jnp.asarray(steps), (sel.ky_index, sel.kx_index, sel.z_index)),
         )[1]  # fmt: skip
 
     @functools.lru_cache(maxsize=None)
     def rate(dt: float) -> np.ndarray:
-        n, sel = max(4, round(float(tcfg.t_max) / dt)), ctx.selection
-        phi = np.asarray(trace(dt, n))
-        sig = phi.reshape((n, *phi.shape[-3:]))[n // 2 :, sel.ky_index, sel.kx_index]
+        n = max(4, round(float(tcfg.t_max) / dt))
+        norm, phase = np.asarray(trace(dt, n))[n // 2 : n].T
         t = dt * np.arange(n // 2 + 1, n + 1)
-        g = np.polyfit(t, np.log(np.linalg.norm(sig, axis=-1)), 1)[0]
-        w = -np.polyfit(t, np.unwrap(np.angle(sig[:, sel.z_index])), 1)[0]
+        g = np.polyfit(t, np.log(norm), 1)[0]
+        w = -np.polyfit(t, np.unwrap(phase), 1)[0]
         return np.asarray(invert_backward_euler(g, w, dt, dt)[:2])
 
     while step > dt_cfl:
@@ -753,11 +760,6 @@ def _fit_linear_time_series(
             diagnostic_norm=ctx.cfg.normalization.diagnostic_norm,
         )
     note = " (fit not settled)" if fit_result.fit_settled is False else ""
-    if note and implicit_dt is not None:
-        # The map is exact for one eigenmode; on a mixture of modes it can move
-        # the rate further from the eigenvalue than the raw fit is.
-        note = " (fit not settled; the backward-Euler inversion assumes one eigenmode)"
-        warnings.warn(f"implicit run{note}; compare gamma_uncorrected", stacklevel=2)
     _status(status_callback, f"fit complete: gamma={gamma:.6f} omega={omega:.6f}{note}")
     return RuntimeLinearResult(
         ky=float(ctx.grid.ky[ctx.selection.ky_index]),
@@ -876,12 +878,20 @@ def _run_linear_runtime_branch(
     elif ctx.solver_key != "explicit_time" or fixed:
         _warn_if_linear_dt_exceeds_cfl(ctx, time_config)
     time_config = _implicit_sampling(time_config)
-    trajectory = _integrate_linear_time_series(
-        ctx,
-        tcfg=time_config,
-        show_progress=show_progress,
-        status_callback=status_callback,
-    )
+    try:
+        trajectory = _integrate_linear_time_series(
+            ctx,
+            tcfg=time_config,
+            show_progress=show_progress,
+            status_callback=status_callback,
+        )
+    except ImplicitSolveError as exc:
+        if ctx.solver_key != "auto":
+            raise
+        _status(status_callback, f"{exc}; falling back to Krylov solve")
+        return _run_krylov_linear_runtime(
+            ctx, krylov_cfg=krylov_cfg, status_callback=status_callback
+        )
     result = _fit_linear_time_series(
         ctx,
         fit_policy=fit_policy,
