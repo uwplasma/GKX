@@ -226,3 +226,16 @@ def pytest_configure(config) -> None:
         "      MPLBACKEND=Agg JAX_ENABLE_X64=true GKX_X64=1 pytest\n"
         "\n"
     )
+
+
+@pytest.fixture(autouse=True)
+def _x64_unchanged():
+    """Fail a test that leaves ``jax_enable_x64`` changed (an unguarded vmex or
+    booz_xform_jax import does), and restore it so later tests keep theirs."""
+
+    before = bool(jax.config.read("jax_enable_x64"))
+    yield
+    after = bool(jax.config.read("jax_enable_x64"))
+    if after != before:
+        jax.config.update("jax_enable_x64", before)
+        pytest.fail(f"jax_enable_x64 changed {before} -> {after} during the test")

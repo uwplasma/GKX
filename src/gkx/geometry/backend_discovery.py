@@ -97,7 +97,8 @@ def _find_importable_module(name: str, paths: Sequence[Path]) -> Any | None:
                 sys.modules.pop(module_name, None)
 
     try:
-        return importlib.import_module(name)
+        with geometry_precision():  # vmex and booz_xform_jax set x64 on import
+            return importlib.import_module(name)
     except Exception:
         pass
     return None
@@ -196,26 +197,27 @@ def _import_module_with_search_paths(
     def _valid(module: Any) -> bool:
         return required_attr is None or hasattr(module, required_attr)
 
-    try:
-        module = importlib.import_module(name)
-        if _valid(module):
-            return module
-    except Exception:
-        pass
-
-    for path in search_paths:
-        path_str = str(path)
-        if path_str not in sys.path:
-            sys.path.insert(0, path_str)
-        cached = sys.modules.get(name)
-        if cached is not None and not _valid(cached):
-            del sys.modules[name]
+    with geometry_precision():  # vmex and booz_xform_jax set x64 on import
         try:
             module = importlib.import_module(name)
             if _valid(module):
                 return module
         except Exception:
-            continue
+            pass
+
+        for path in search_paths:
+            path_str = str(path)
+            if path_str not in sys.path:
+                sys.path.insert(0, path_str)
+            cached = sys.modules.get(name)
+            if cached is not None and not _valid(cached):
+                del sys.modules[name]
+            try:
+                module = importlib.import_module(name)
+                if _valid(module):
+                    return module
+            except Exception:
+                continue
     raise ImportError(name)
 
 

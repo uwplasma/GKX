@@ -6,6 +6,7 @@ from dataclasses import replace
 import warnings
 
 import jax
+from support.helpers import by_precision
 import jax.numpy as jnp
 import numpy as np
 import pytest
@@ -205,6 +206,9 @@ def test_three_field_dense_system_independent_moments(
 ):
     """GX Eqs. 32--34 at B=1; variable B tests GKX's implementation convention."""
     from gkx.core_velocity import J_l_all
+
+    if dtype == jnp.float64 and not jax.config.x64_enabled:
+        pytest.skip("float64 requires x64; the float32 case runs")
 
     cache, params, *_ = _build_case(beta=beta, fapar=1.0)
     b = np.array([[0.2, 0.5, 0.8], [0.04, 0.1, 0.16]])
@@ -2654,7 +2658,8 @@ def test_species_with_equal_counts_match_a_state_of_that_size():
     G = _kept(moments, G)
     out = jax.jit(_moments_rhs)(G, cache, params)  # ``moments`` is static pytree data
     ref = _moments_rhs(G[:, :2, :5], ref_cache, ref_params)
-    np.testing.assert_allclose(out[:, :2, :5], ref, rtol=1e-12, atol=1e-11)
+    rtol, atol = by_precision(1e-12, 1e-5), by_precision(1e-11, 1e-5)  # |ref| > 1
+    np.testing.assert_allclose(out[:, :2, :5], ref, rtol=rtol, atol=atol)
     assert float(jnp.abs(ref).max()) > 1.0
     assert float(jnp.abs(out.at[:, :2, :5].set(0)).max()) == 0.0
 
@@ -2754,7 +2759,8 @@ def test_reflectionless_closure_sits_on_each_species_own_last_moment():
     G = _kept(moments, G)
     out = jax.jit(_moments_rhs)(G, cache, params)
     ref = _moments_rhs(G[:, :2, :5], ref_cache, ref_params)
-    np.testing.assert_allclose(out[:, :2, :5], ref, rtol=1e-12, atol=1e-11)
+    rtol, atol = by_precision(1e-12, 1e-5), by_precision(1e-11, 1e-5)  # |ref| > 1
+    np.testing.assert_allclose(out[:, :2, :5], ref, rtol=rtol, atol=atol)
     open_ref = _moments_rhs(G[:, :2, :5], *_moments_case(2, 5)[:2])
     assert float(jnp.abs(ref[1] - open_ref[1]).max()) > 1e-3  # the closure acts
 

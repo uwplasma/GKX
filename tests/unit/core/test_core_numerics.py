@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from support.helpers import patch_runtime, uniform_moments
+from support.helpers import by_precision, patch_runtime, uniform_moments
 
 import io
 import math
@@ -1671,9 +1671,9 @@ def test_describe_reports_the_contract_numbers_for_one_grid() -> None:
 
 @pytest.mark.parametrize("ny", (8, 9))
 def test_jax_and_numpy_widening_agree_and_widening_traces(ny: int) -> None:
-    half_np = to_half(_batched(_real_field(ny, 4, 2, seed=ny + 3)))
-    half_jax = jnp.asarray(half_np)
-    from_numpy = to_full(half_np, ny_full=ny)
+    half_jax = jnp.asarray(to_half(_batched(_real_field(ny, 4, 2, seed=ny + 3))))
+    # The same values on both paths: float32 runs narrow the JAX array.
+    from_numpy = to_full(np.asarray(half_jax), ny_full=ny)
     from_jax = to_full(half_jax, ny_full=ny)
     assert isinstance(from_jax, jax.Array)
     np.testing.assert_allclose(np.asarray(from_jax), from_numpy, rtol=0, atol=1e-12)
@@ -2773,8 +2773,9 @@ def test_spectral_bpar_kernel_is_the_quadrature_j1_over_alpha_kernel() -> None:
     coeff = np.asarray(jlb).reshape(nl) * (-1.0) ** np.arange(nl)
     x = np.asarray([0.3, 1.0, 2.5])
     alpha = np.sqrt(2.0 * b * x)
+    # float32: 40 alternating Laguerre terms cancel to about 1e-5.
     np.testing.assert_allclose(
-        lagval(x, coeff), 2.0 * x * jv(1, alpha) / alpha, rtol=1e-10
+        lagval(x, coeff), 2.0 * x * jv(1, alpha) / alpha, rtol=by_precision(1e-10, 1e-4)
     )
 
 
