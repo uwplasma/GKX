@@ -14,6 +14,7 @@ import jax.numpy as jnp
 import numpy as np
 from dataclasses import asdict
 
+from gkx.geometry.backend_discovery import geometry_precision
 from gkx.geometry.vmec_boozer_core import (
     flux_tube_geometry_from_vmec_boozer_state,
 )
@@ -417,7 +418,8 @@ def _module_search_root(module_name: str) -> Path | None:
     """Return the import root for an already importable optional backend."""
 
     try:
-        module = importlib.import_module(module_name)
+        with geometry_precision():  # importing vmex or booz_xform_jax sets x64
+            module = importlib.import_module(module_name)
     except Exception:
         return None
     raw_file = getattr(module, "__file__", None)

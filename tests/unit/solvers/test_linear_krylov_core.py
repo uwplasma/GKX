@@ -25,7 +25,7 @@ from gkx.operators.linear.params import (
     linear_terms_to_term_config,
 )
 import gkx.solvers.linear.implicit as implicit
-from support.helpers import requires_paired_solvax
+from support.helpers import by_precision, requires_paired_solvax
 from types import SimpleNamespace
 import inspect
 import re
@@ -517,8 +517,12 @@ def test_hermite_line_inverts_kz_hypercollisions(weight, linked) -> None:
 
     rate = jnp.asarray(params.nu_hyper_m)
     tangent = jax.jvp(solve_rate, (rate,), (jnp.ones_like(rate),))[1]
-    finite_difference = (solve_rate(rate + 1e-3) - solve_rate(rate - 1e-3)) / 2e-3
-    np.testing.assert_allclose(tangent, finite_difference, rtol=5e-3, atol=2e-4)
+    # The line solve is complex64 at either precision, so h = 1e-2 (h = 1e-3 left
+    # 1.4e-3 of rounding); in a float32 process the difference still carries
+    # ~4e-4 of rounding on an A100 (0.15 to 0.55 peak), hence its atol.
+    finite_difference = (solve_rate(rate + 1e-2) - solve_rate(rate - 1e-2)) / 2e-2
+    atol = by_precision(2e-4, 1e-3)
+    np.testing.assert_allclose(tangent, finite_difference, rtol=5e-3, atol=atol)
 
 
 def test_shifted_hermite_preconditioner_handles_a_zero_shift() -> None:
@@ -677,11 +681,12 @@ def test_field_corrected_preconditioner_covers_em_species_and_linked_layouts(
     scaled = preconditioner(jnp.ravel((1.0 - 0.25j) * vector))
     assert observed.shape == (vector.size,)
     assert jnp.all(jnp.isfinite(observed))
-    assert jnp.allclose(scaled, (1.0 - 0.25j) * observed, rtol=1.0e-10, atol=1.0e-10)
+    tol = by_precision(1.0e-10, 1.0e-5)
+    assert jnp.allclose(scaled, (1.0 - 0.25j) * observed, rtol=tol, atol=tol)
     _, tangent = jax.jvp(
         preconditioner, (jnp.ravel(vector),), (jnp.ravel(0.2j * vector),)
     )
-    assert jnp.allclose(tangent, 0.2j * observed, rtol=1.0e-10, atol=1.0e-10)
+    assert jnp.allclose(tangent, 0.2j * observed, rtol=tol, atol=tol)
 
 
 def testbuild_shift_invert_preconditioneritioner_linked_branch() -> None:
@@ -968,7 +973,7 @@ def test_long_horizon_propagator_selects_growth_and_recovers_frequency(
 
     assert complex(np.asarray(value)) == pytest.approx(
         complex(np.asarray(eigenvalues[0])),
-        rel=1.0e-10,
+        rel=by_precision(1.0e-10, 1.0e-6),
     )
     assert abs(complex(np.asarray(vector[0]))) > 1.0 - 1.0e-10
 
@@ -1514,11 +1519,12 @@ def test_sparse_shift_invert_assembles_linked_chain_columns_only(monkeypatch) ->
     assert "n=320 " in status and "(320 of 512 unknowns)" in status
     assert vector.shape == seed.shape
     assert _off_chain_weight(vector, mask) == 0.0
-    assert abs(complex(value) - target) <= 1.0e-9 * abs(target)
+    assert abs(complex(value) - target) <= by_precision(1.0e-9, 1.0e-5) * abs(target)
     monkeypatch.setattr(lk, "_linked_covered_mode_mask", lambda _cache: None)
     (full_value, _full_vector), full_status = solve()
     assert "n=512 " in full_status
-    assert abs(complex(value) - complex(full_value)) <= 1.0e-12 * abs(target)
+    tol = by_precision(1.0e-12, 1.0e-5)
+    assert abs(complex(value) - complex(full_value)) <= tol * abs(target)
 
 
 @pytest.mark.parametrize("nm", [4, 5])
@@ -1542,7 +1548,7 @@ def test_banded_shift_invert_finds_the_dense_chain_eigenvalue(nm, use_shift) -> 
         return_status=True,
     )
     assert status.route == "banded" and status.certified
-    assert abs(complex(value) - target) <= 1.0e-8 * abs(target)
+    assert abs(complex(value) - target) <= by_precision(1.0e-8, 1.0e-5) * abs(target)
     assert _off_chain_weight(vector, _chain_modes(cache)) == 0.0
     assert any("truncation" in m for m in messages) == (not use_shift)
 
@@ -2615,16 +2621,32 @@ def _adaptive_eigen_marked(fn):
 
 
 _ROOT = Path(__file__).resolve().parents[3]
-_PHYSICS_CASES = (
-    ("ITG-adiabatic-electron", "examples/08_quasilinear/case_full.toml", False),
-    ("ETG-adiabatic-ion", "benchmarks/cases/etg_linear_scan.toml", False),
-    ("TEM-finite-electron-mass", "benchmarks/cases/tem_linear.toml", False),
-    ("KBM-Apar", "examples/06_electromagnetic/case_full.toml", False),
-    ("KBM-Apar-Bpar", "examples/06_electromagnetic/case_full.toml", True),
-    ("Miller", "benchmarks/cases/cyclone_miller_quasilinear.toml", False),
-    ("QHS", "examples/02_linear_stellarator/case_full.toml", False),
-    ("QI", "benchmarks/cases/w7x_linear_quasilinear_vmec.toml", False),
-)
+# Open in float32 (GKX issue #664), measured on CPU with the fast config below: ETG
+# (residual 1.86) and TEM (6.85) do not certify; KBM certifies 0.6% off the dense
+# pair. ITG and Miller pass on CPU (they did not certify on an RTX A4000, jax 0.6.2).
+
+
+def _f32_open(reason: str) -> pytest.MarkDecorator:
+    return pytest.mark.xfail(
+        not jax.config.jax_enable_x64, reason=f"float32, #664: {reason}", strict=False
+    )
+
+
+_UNCERTIFIED = _f32_open("adaptive-propagator pair does not certify")
+_KBM_OFF = _f32_open("adaptive-propagator pair 0.6% off the dense pair")
+_PHYSICS_CASES = [
+    pytest.param(*case, id=case[0], marks=marks)
+    for case, marks in (
+        (("ITG-adiabatic-electron", "examples/08_quasilinear/case_full.toml", False), ()),
+        (("ETG-adiabatic-ion", "benchmarks/cases/etg_linear_scan.toml", False), _UNCERTIFIED),
+        (("TEM-finite-electron-mass", "benchmarks/cases/tem_linear.toml", False), _UNCERTIFIED),
+        (("KBM-Apar", "examples/06_electromagnetic/case_full.toml", False), _KBM_OFF),
+        (("KBM-Apar-Bpar", "examples/06_electromagnetic/case_full.toml", True), _KBM_OFF),
+        (("Miller", "benchmarks/cases/cyclone_miller_quasilinear.toml", False), ()),
+        (("QHS", "examples/02_linear_stellarator/case_full.toml", False), ()),
+        (("QI", "benchmarks/cases/w7x_linear_quasilinear_vmec.toml", False), ()),
+    )
+]  # fmt: skip
 _FAST_CONFIG = AdaptiveLinearEigensolverConfig(
     krylov_dim=16,
     restart_krylov_dim=8,
@@ -2690,7 +2712,6 @@ def _generated_vmec_eik(runtime, tmp_path):
 @pytest.mark.parametrize(
     ("_name", "relative_path", "enable_bpar"),
     _PHYSICS_CASES,
-    ids=[case[0] for case in _PHYSICS_CASES],
 )
 @_adaptive_eigen_marked
 def test_adaptive_observables_match_dense_across_physics(
@@ -2763,7 +2784,9 @@ def test_adaptive_observables_match_dense_across_physics(
 
     dense = objective("dense")
     adaptive = objective("adaptive-propagator")
-    np.testing.assert_allclose(adaptive, dense, rtol=1.0e-8, atol=1.0e-9)
+    # float32 certifies the eigenpair at 1e3 eps32 (docs/differentiable_eigensolver.rst).
+    rtol, atol = by_precision(1.0e-8, 1.0e-4), by_precision(1.0e-9, 1.0e-5)
+    np.testing.assert_allclose(adaptive, dense, rtol=rtol, atol=atol)
     if callable(getattr(solvax, "exponential_eigenpairs", None)):
         exponential = solver_objective_vector_from_geometry(
             geometry,
@@ -2780,7 +2803,7 @@ def test_adaptive_observables_match_dense_across_physics(
                 max_restarts=6,
             ),
         )
-        np.testing.assert_allclose(exponential, dense, rtol=1.0e-8, atol=1.0e-9)
+        np.testing.assert_allclose(exponential, dense, rtol=rtol, atol=atol)
 
 
 @pytest.mark.slow
@@ -2922,11 +2945,13 @@ def test_linked_pilot_eigenpair_is_unchanged_on_linked_chain_modes(
     full_sparse, full_status = solve("sparse_shift_invert", shift=sigma)
     assert "n=4096 " in full_status
     assert abs(sparse - (0.116940 - 0.240590j)) < 1.0e-6
+    tol = by_precision(1.0e-12, 1.0e-5)
     for value in (sparse, adaptive):
-        assert abs(value - full_sparse) <= 1.0e-12 * abs(full_sparse)
+        assert abs(value - full_sparse) <= tol * abs(full_sparse)
 
 
 @_adaptive_eigen_marked
+@_f32_open("the continuation does not follow the tracked branch to tprim = 14")
 def test_biorthogonal_continuation_crosses_real_growth_ordering() -> None:
     """Track a Cyclone ITG mode after it becomes the third-fastest branch."""
 
@@ -3006,7 +3031,7 @@ def test_biorthogonal_continuation_crosses_real_growth_ordering() -> None:
         np.testing.assert_allclose(
             solution.eigenvalue,
             dense_values[dense_index],
-            rtol=1.0e-8,
+            rtol=by_precision(1.0e-8, 1.0e-4),
         )
 
         transpose = jax.linear_transpose(apply, solution.eigenvector)

@@ -17,6 +17,7 @@ from dataclasses import replace
 import jax
 import numpy as np
 import pytest
+from support.helpers import by_precision
 
 from gkx.config import GeometryConfig, GridConfig
 from gkx.geometry import (
@@ -57,7 +58,9 @@ def test_mirror_coefficients_follow_the_flux_conserving_field_line() -> None:
     np.testing.assert_allclose(p["gds2"], b)
     np.testing.assert_allclose(p["gds22"], b)
     assert not np.any(p["gds21"]) and not np.any(p["cv0"])
-    np.testing.assert_allclose(p["jacobian"] * b / Z0, 1.0)
+    # float32: a product of two rounded profiles, 1-2 ulp from one.
+    rtol = by_precision(1e-7, 1e-6)
+    np.testing.assert_allclose(p["jacobian"] * b / Z0, 1.0, rtol=rtol)
     # Curvature of the line r(z) by finite differences: (b x kappa).grad y / b.
     z = np.linspace(-np.pi, np.pi, 20001) * Z0
     r = RHOC / np.sqrt(1.0 + (R - 1.0) * np.sin(z / (2 * Z0)) ** 2)
