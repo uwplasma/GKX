@@ -114,8 +114,9 @@ within 5% with kinetic electrons and GS2 within 7% at finite beta ([validation](
 <img src="docs/_static/zonal_flows.webp" width="760" alt="Flux-surface-averaged potential of a zonal flow against time: the geodesic acoustic mode oscillation and the Rosenbluth-Hinton residual, collisionless and with collisions">
 
 A zonal flow rings at the geodesic acoustic mode and settles to the
-Rosenbluth-Hinton residual [Rosenbluth and Hinton 1998], 0.093 against 0.0916
-from theory (`python examples/14_zonal_flows/run.py`, [validation](docs/validation.rst)).
+Rosenbluth-Hinton residual [Rosenbluth and Hinton 1998]: 0.096 at
+(Nl, Nm) = (6, 16) (`python examples/14_zonal_flows/run.py`) and 0.093 at (12, 36)
+([validation](docs/validation.rst)), against 0.0916 from theory.
 
 ### Collisions
 
@@ -157,6 +158,14 @@ nonlinear Cyclone run to t = 400 (54 s with compilation); GX takes 15 s and
 136 s on the same GPU. Hardware and the timing basis are in
 [validation](docs/validation.rst), multi-device runs in
 [parallelization](docs/parallelization.rst).
+
+`[parallel] auto = true` chooses the device route for one nonlinear run (auto
+placement applies to nonlinear runs only): serial while the state fits one
+device, a multi-device mesh when it does not. The run prints the route it chose
+before it compiles; `num_devices = 1` forces serial and `num_devices = N` forces
+an N-device mesh ([placement](docs/parallelization.rst)). Without `auto`, and for
+linear and scan runs, the run is serial on the default device and prints that
+route.
 
 ## Geometry
 

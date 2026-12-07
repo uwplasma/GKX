@@ -129,8 +129,8 @@ def _drop_format_marker(data: dict[str, Any]) -> None:
     marker = data.pop("schema_version", 1)
     if isinstance(marker, bool) or marker != 1:
         raise ValueError(
-            "this deck was written for a different GKX version: delete its "
-            "schema_version line and check the keys against docs/inputs.rst"
+            "this deck uses a different input format from this GKX version: "
+            "remove its version line and check the keys against docs/inputs.rst"
         )
 
 

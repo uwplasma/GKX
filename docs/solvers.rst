@@ -468,9 +468,7 @@ deck at 32x32x24, Nl=2, Nm=4, against a scan compiled outside ``jit``: RK3
 concatenates rise 0.47%; the graph carries its cache, parameter and policy
 arrays as module literals (6,553,260 bytes).  One jit replaces about sixty
 small modules, so eight successive chunked calls at 16x16x24 peak at 826 MB
-resident instead of 1,200 MB.  ``profile_runtime_kernels.py
-nonlinear-step-hlo`` reports ``--route diagnostics`` and ``--route runtime`` as
-that one graph and keeps the out-of-jit placement under ``--route eager-scan``.
+resident instead of 1,200 MB.
 
 One adjoint window graph
 ------------------------

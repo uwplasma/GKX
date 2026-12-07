@@ -23,10 +23,13 @@ import sys
 from dataclasses import replace
 from pathlib import Path
 
+import jax
 import matplotlib.pyplot as plt
 import numpy as np
 
 import gkx
+
+print(f"GKX {gkx.__version__} on {jax.devices()}", flush=True)
 
 CASE = Path(__file__).with_name("case.toml")
 VMEC_INPUT = Path(__file__).parents[1] / "vmec" / "input.NuhrenbergZille_1988_QHS"
@@ -42,7 +45,7 @@ qa_wout = QA_INPUT.with_name("wout_" + QA_INPUT.name.removeprefix("input.") + ".
 for source, target in ((VMEC_INPUT, wout), (QA_INPUT, qa_wout)):
     # vmex exits with status 2 on a loose tolerance but still writes the wout
     if not target.exists():
-        print(f"solving {source.name} with vmex to create {target.name}")
+        print(f"solving {source.name} with vmex to create {target.name}", flush=True)
         subprocess.run(
             [sys.executable, "-m", "vmex", source.name],
             cwd=source.parent,
@@ -60,7 +63,7 @@ peak = gkx.solve(
     show_progress=True,
 )
 for ky, gamma, omega in zip(scan.ky, scan.gamma, scan.omega):
-    print(f"ky = {ky:.2f}: gamma = {gamma:+.5f}, omega = {omega:+.5f}")
+    print(f"ky = {ky:.2f}: gamma = {gamma:+.5f}, omega = {omega:+.5f}", flush=True)
 
 # ---- One QA equilibrium from VMEC, DESC and GVEC files ----
 desc = gkx.load(CASE.with_name("case_desc.toml"))
@@ -68,9 +71,9 @@ vmec = replace(desc.geometry, model="vmec", vmec_file=str(qa_wout))
 three = {"VMEC": desc.replace(geometry=vmec), "DESC": desc}
 three["GVEC"] = gkx.load(CASE.with_name("case_gvec.toml"))
 qa = {name: np.asarray(gkx.scan(c, KY).gamma) for name, c in three.items()}
-print("QA gamma  ky: " + "  ".join(f"{k:8.2f}" for k in KY))
+print("QA gamma  ky: " + "  ".join(f"{k:8.2f}" for k in KY), flush=True)
 for name, gamma in qa.items():
-    print(f"{name:>13}: " + "  ".join(f"{g:8.5f}" for g in gamma))
+    print(f"{name:>13}: " + "  ".join(f"{g:8.5f}" for g in gamma), flush=True)
 
 # ---- Outputs ----
 OUTPUT.mkdir(parents=True, exist_ok=True)
@@ -110,4 +113,4 @@ ax_qa.set(
 ax_qa.legend(frameon=False)
 fig.tight_layout()
 fig.savefig(OUTPUT / "linear_stellarator.png", dpi=150)
-print(f"wrote {OUTPUT}/summary.json and {OUTPUT}/linear_stellarator.png")
+print(f"wrote {OUTPUT}/summary.json and {OUTPUT}/linear_stellarator.png", flush=True)

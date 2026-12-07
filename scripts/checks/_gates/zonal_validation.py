@@ -760,7 +760,7 @@ def zonal_flow_response_metrics(
     potential or a normalized zonal-energy proxy on a uniform time trace.
     ``initial_policy="first_abs"`` follows Rosenbluth-Hinton/GAM convention by
     normalizing to the initial potential magnitude; ``"window_abs_mean"`` keeps
-    the older robust behavior for generic noisy traces. ``initial_level_override``
+    the older, noise-tolerant behavior for generic noisy traces. ``initial_level_override``
     supports benchmarks whose published normalization is an external initial
     amplitude, for example a Gaussian potential maximum rather than the first
     line-averaged sample.

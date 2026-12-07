@@ -162,7 +162,7 @@ flux spectra and every ``*_t``/``*_st`` total already include both partners.
 ``Wg + Wphi`` (plus ``Wapar`` when electromagnetic) is not a discretely
 conserved functional of the dissipation-free discretization: the
 curvature/grad-B measure weights drive bounded transient excursions of order
-30--40 per cent, with no secular production — a zero-drive configuration has
+30--40 per cent, with no secular production; a zero-drive configuration has
 exactly ``gamma = 0``. Drift in ``Wg + Wphi`` is therefore not a solver-error
 meter.
 

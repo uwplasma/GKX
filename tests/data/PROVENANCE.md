@@ -37,6 +37,27 @@ supplement carries no terms of use. The owner decides (open point in the pull re
 data in the paper's units (v_th = sqrt(2T/m)) with a `units` field, and the test applies the factors of section 6.2.
 `test_gonzalez_jerez_file_has_units` skips while the file is absent.
 
+### `wout_w7x_m8n8s16.nc` (not added)
+
+- Source: a local VMEC solve of `input.w7x_m8n8s16` (`MPOL = 8`, `NTOR = 8`, `NFP = 5`, `NS_ARRAY = 16`, `FTOL_ARRAY = 1e-14`,
+  fixed boundary, `PHIEDGE = 2`, `AM = 179370.0 -179370.0`). The file is 352,176 bytes (sha256
+  `c5373b7a063d0a3725ae8a1b16b3b8846fd54aad095671d0c4c4e447344cfa2f`); the input is 2,066 bytes (sha256
+  `48bda7ca5deaacfaedf9ba043d093c8139818f23f2e5a108ec5ed3bda9989d98`). Neither is stored in the repository.
+- Boundary: its 82 `RBC` and `ZBS` coefficients are equal, value by value, to those of `examples/vmec/input.W7X_high_mirror`,
+  the high-mirror `<beta> ~ 3%` equilibrium of Gonzalez-Jerez et al., J. Plasma Phys. 88, 905880310 (2022),
+  doi:10.1017/S0022377822000393, Appendix A. Only the resolution differs (`MPOL = NTOR = 8` and one radial grid of 16
+  surfaces here, `MPOL = NTOR = 12` and 9, 28, 99 surfaces there).
+- Check against GX: the `wout_w7x.nc` that GX ships for this benchmark (`benchmarks/nonlinear/w7x/`, MIT licence of GX)
+  has the same iota and beta to the digits recorded (iota 0.8531 on the axis and 0.9397 at the edge; beta 0.029981 here
+  and 0.029982 there). For the W7-X ITG flux tube (adiabatic electrons, `a/L_T = 3`, `a/L_n = 1`, torflux 0.64), GKX on the
+  GX file reproduces the GX growth rates to 0.01% for `k_y >= 1.0`, and on this 352 kB file to within 0.64% for the same
+  `k_y`. The branches at `k_y = 0.3` and `0.6` are near-degenerate and are not used as a gate.
+- Licence: MIT for the solve and the input (the numbers are the owner's own run). The boundary coefficients are the
+  published ones; the article itself is copyrighted by its authors and Cambridge University Press and is cited, not copied.
+- Date: recorded 2026-12-06.
+- Use: the W7-X rows test cannot run in CI while the equilibrium is absent (issue #656). A file this size fits the
+  limit of 1 MB per equilibrium; adding it is the owner's decision.
+
 ## Reference data outside `tests/data` today
 
 These files are not moved by this change (the move is step F.3). Their provenance is recorded here so that F.3 can

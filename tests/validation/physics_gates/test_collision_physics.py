@@ -1265,7 +1265,7 @@ def _growth(geometry, *, n_hermite: int, drive: float) -> tuple[float, float]:
 
 @pytest.mark.parametrize("n_hermite", HERMITE_LADDER)
 def test_zero_drive_is_damped_at_every_hermite_truncation(cyclone_geometry, n_hermite):
-    """No free energy, so no growth -- at every truncation, not just coarse ones."""
+    """No free energy, so no growth -- at every truncation, coarse or fine."""
 
     growth, _ = _growth(cyclone_geometry, n_hermite=n_hermite, drive=0.0)
 

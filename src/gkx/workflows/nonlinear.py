@@ -68,6 +68,8 @@ from gkx.workflows.runtime.parallel_nonlinear import (
     _supports_species_hermite_policy,
     _species_hermite_diagnostic_rhs,
     assert_nonlinear_parallel_identity,
+    place_auto,
+    print_serial_route,
     resolve_nonlinear_parallel_plan,
     resolve_species_hermite_mesh,
     shard_nonlinear_state,
@@ -284,6 +286,7 @@ class _RunContext:
     # The controller's next step read from a restart file; None without one.
     dt_restart: float | None = None
     gamma_max: float | None = None  # analytic CFL frequency of a fixed-step run
+    placement: Any = None  # the device plan the run uses; None is serial
 
 
 @dataclass(frozen=True)
@@ -337,6 +340,14 @@ def _prepare_context(
     geom = build_runtime_geometry(cfg)
     status("building spectral grid")
     grid = build_spectral_grid(apply_geometry_grid_defaults(geom, cfg.grid))
+    if mesh is not None and mesh.auto:
+        shape = (len(_species_to_linear(cfg.species)), Nl, Nm)
+        mesh = place_auto(
+            mesh, shape + tuple(np.size(a) for a in (grid.ky, grid.kx, grid.z))
+        )
+        sharded = mesh is not None or cfg.time.state_sharding is not None
+    elif mesh is None:
+        print_serial_route("nonlinear")
     status("building runtime nonlinear parameters")
     params = build_runtime_linear_params(cfg, Nm=Nm, geom=geom, nonlinear=True)
     if (zonal := zonal_flow_modes(cfg.physics.zonal_flow, grid)) is not None:
@@ -390,6 +401,7 @@ def _prepare_context(
         dt=dt_val,
         steps=int(_infer_runtime_nonlinear_steps(cfg, dt=dt_val, steps=steps)),
         adaptive_chunked=steps is None and not bool(cfg.time.fixed_dt),
+        placement=mesh,
         dt_restart=(
             None
             if cfg.init.init_file is None
@@ -1401,6 +1413,8 @@ def run_runtime_nonlinear(
         sharded=plan is not None or cfg.time.state_sharding is not None,
         mesh=mesh,
     )
+    if plan is not None and plan.auto:  # the rule may have chosen serial
+        plan = mesh = ctx.placement
     if warn_resolution:
         warn_below_minimum_resolution(
             Nl=Nl,
