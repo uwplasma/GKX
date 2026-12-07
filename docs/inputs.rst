@@ -769,6 +769,7 @@ rates and departures from the stepper carry a comment (:ref:`common-deck`).
    "``append_on_restart``","bool","``true``","Append the continued history to the existing ``*.out.nc``."
    "``warm_start``","bool","``false``","Seed each point of a scan from the previous one."
    "``resolved_diagnostics``","bool","``true``","Keep mode-resolved spectra in the nonlinear history."
+   "``free_energy_budget``","bool","``false``","Record the free-energy budget of each diagnostic step (:doc:`outputs`)."
    "``plots``","bool","``true``","Draw the run's figures beside its output."
    "``restart_scale``","float","``1.0``","Factor applied to the loaded restart state."
    "``nsave``","int","``10000``","Checkpoint cadence in steps when ``nstep_restart`` is unset."

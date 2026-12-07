@@ -1314,6 +1314,95 @@ at ``Nm`` 16 the growth rate is still 25 to 37 % below its ``Nm`` 96 value with 
 extra but cannot be tuned: a deck that needs more damping of the top moments
 has to keep the hypercollision band.
 
+.. _free-energy-budget:
+
+Free-energy budget
+------------------
+
+The free energy of :math:`\delta f` gyrokinetics (Mandell, Dorland and
+Landreman, *J. Plasma Phys.* **84**, 905840108 (2018), Eqs. 4.1--4.2; Bañón
+Navarro et al., arXiv:1008.3974, Eqs. 5--8) is, in the moment variables,
+
+.. math::
+
+   W=\tfrac12\sum_s n_sT_s\,\big\langle\mathrm{Re}\,\bar H_s G_s\big\rangle ,
+   \qquad
+   \frac{dW}{dt}=\sum_s n_sT_s\,\big\langle\mathrm{Re}\,\bar H_s\,\partial_tG_s\big\rangle ,
+
+with :math:`\langle\cdot\rangle` the sum over moments and the Hermitian
+:math:`(k_y,k_x)` and field-line volume weights of ``Wg``. :math:`H-G` is the
+field part of :math:`H` (:math:`\phi` on :math:`m=0`, :math:`A_\parallel` on
+:math:`m=1`, :math:`B_\parallel` on :math:`m=0`); the map :math:`G\mapsto H-G`
+through the field solve is self-adjoint in this inner product, which gives the
+derivative above and makes :math:`W` = ``Wg`` plus the field energy the field
+solve implies (with Boltzmann electrons this includes
+:math:`\tfrac12\tau^{-1}|\phi-\langle\phi\rangle_\psi|^2`, which ``Wphi``
+omits). Splitting :math:`\partial_t G` into the right-hand-side terms gives
+
+.. math::
+
+   \frac{dW}{dt} = D + S + M + C_\kappa + C_{\nabla B} + N
+                 - \mathcal D_{\rm coll} - \mathcal D_{\rm hc} - \mathcal D_{\rm hd}
+                 - \mathcal D_{\rm end},
+
+where the drive :math:`D=\sum_s(a/L_{Ts}\,Q_s+a/L_{ns}T_s\Gamma_s)` in the
+volume average, :math:`S, M, C_\kappa, C_{\nabla B}` (streaming, mirror,
+curvature and :math:`\nabla B` drifts) vanish (the skew-symmetric streaming
+derivative and the truncated, symmetric Hermite and Laguerre ladders; Mandell et
+al. Eqs. 4.5--4.7 with closure by truncation), :math:`N` is the
+:math:`E\times B` bracket, and the dissipations are non-negative. On an open
+line :math:`S` is minus the free energy streamed out through the walls.
+
+Discrete statement. Over a step :math:`G_n\to G_{n+1}` of length
+:math:`\Delta t`, self-adjointness gives exactly
+
+.. math::
+
+   \frac{W_{n+1}-W_n}{\Delta t}
+   = \mathrm{Re}\Big\langle H(\bar G),\frac{G_{n+1}-G_n}{\Delta t}\Big\rangle
+   = \sum_k \mathrm{Re}\big\langle H(\bar G),\,\mathrm{RHS}_k(\bar G)\big\rangle
+     + R,\qquad \bar G=\tfrac12(G_n+G_{n+1}),
+
+and :math:`R` is the residual: how far the stepper is from the midpoint rule,
+plus anything that changes the state outside the right-hand side (projection,
+split collision steps). It is :math:`O(\Delta t^2)` for any stepper of second or
+higher order (first order for forward Euler); a Simpson sum of the rates along
+an RK4 trajectory closes :math:`W(T)-W(0)` at fourth order. Each
+:math:`\mathrm{RHS}_k` is the term the solver itself evaluates
+(``gkx.terms.assemble_rhs_terms_cached``); the budget has no operator of its
+own. ``[output] free_energy_budget`` records it (:doc:`outputs`).
+
+What it shows (tests in ``tests/unit/operators``):
+
+- Streaming, mirror and the drifts contribute round-off on periodic and linked
+  lines, electrostatic or electromagnetic.
+- The spectral Laguerre bracket conserves :math:`W` to round-off; the default
+  Laguerre-grid bracket multiplies by :math:`J_0` on the quadrature nodes and
+  conserves it only to that truncation (``budget_nonlinear``).
+- An ion acoustic wave (:math:`\tau_e=1`, ``Nm`` 32) decays at the Landau rate
+  of the plasma dispersion function to 1.2e-4, and the budget puts all of
+  :math:`2\gamma W` in the hypercollisions: phase mixing carries the free
+  energy up the Hermite ladder to the closure at the Landau rate.
+- On an open line the streaming column equals the recorded wall outflow
+  (``wall_fluxes``) to second order in ``dz``; the third-order upwind stencil
+  dissipates the rest.
+
+Cyclone. On the documented nonlinear deck
+(``benchmarks/cases/cyclone_nonlinear_miller.toml``, 192x64x24, ``(Nl, Nm) =
+(4, 8)``, Dougherty collisions :math:`\nu_{ii}=0.01`, float32, ``t = 100 .. 400``,
+seeds 22 and 1, one A100) the drive is :math:`17.6` and :math:`18.1`
+(:math:`a/L_T\,Q` with ``Q`` = 7.07 and 7.27). It leaves through collisions
+(40 %), the hypercollisions (47 %), the end layers (11 %) and hyperdiffusion
+(2 %): physical dissipation removes 40 % of the injected free energy and
+numerical regularization 60 %. Without collisions (the same deck at
+:math:`\nu=0`, ``Q`` = 6.92 and 6.83) the hypercollisions take 77 %, the end
+layers 19 % and hyperdiffusion 3.4 %. The residual averages
+:math:`4\times10^{-4}` of the drive (it was :math:`5\times10^{-3}` while the
+explicit steppers applied collisions as a split step outside the right-hand
+side) and the Laguerre-grid bracket :math:`-9\times10^{-5}`. The heat flux is
+therefore as converged as its dependence on ``nu_hyper_m``, ``p_hyper_m`` and the
+end-layer rate, which a resolution or collisionality scan has to show.
+
 Operator assembly
 -----------------
 

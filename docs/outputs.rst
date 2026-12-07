@@ -110,6 +110,40 @@ species.
    "``energy_q_si``", ":math:`n_s T_s v_{ti}/a`, per unit of :math:`z`"
    "``free_energy_q_si``", ":math:`\sum |W|^2/2` times :math:`v_{ti}/a`, per unit of :math:`z`"
 
+Free-energy budget
+------------------
+
+``[output] free_energy_budget = true`` adds, at every diagnostic row of a
+nonlinear run, the budget of the step that ends on that row
+(``SimulationDiagnostics.free_energy_budget``, laid out as
+``gkx.diagnostics_contract.FREE_ENERGY_BUDGET_LABELS``) as ``budget_*`` columns
+of ``*.diagnostics.csv``. The equation and its discrete form are in
+:ref:`free-energy-budget`.
+
+.. csv-table:: ``budget_*`` columns
+   :header: "column", "meaning"
+
+   "``budget_W``", ":math:`W`, the free energy (``Wg`` plus the field energy of the field solve)"
+   "``budget_dWdt``", ":math:`(W_{n+1}-W_n)/\Delta t` over the step"
+   "``budget_drive``", "gradient drive, :math:`\sum_s (a/L_{Ts} Q_s + a/L_{ns} T_s\Gamma_s)` in the volume average"
+   "``budget_streaming``", "zero on periodic and linked lines; minus the wall outflow on open lines"
+   "``budget_mirror``, ``budget_curvature``, ``budget_gradb``", "zero (round-off)"
+   "``budget_collisions``", "collisional dissipation, :math:`\le 0`"
+   "``budget_hypercollisions``", "Hermite/Laguerre hypercollisions and the reflectionless closure, :math:`\le 0`"
+   "``budget_hyperdiffusion``", "perpendicular hyperdiffusion, :math:`\le 0`"
+   "``budget_end_damping``", "linked-chain end layers, :math:`\le 0`"
+   "``budget_nonlinear``", "zero up to the Laguerre-grid truncation of the bracket"
+   "``budget_residual``", "``dWdt`` minus the sum of the terms"
+
+All rates are in :math:`W\,v_{ti}/a`. The residual is what the stepper does
+differently from the midpoint rule, plus anything that changes the state outside
+the right-hand side (state projection, split collision steps, a restart); it is
+second order in ``dt`` for any stepper of order two or more. A rejected step
+(``dt = 0``) leaves ``dWdt`` and ``residual`` NaN. A restart appends to the
+NetCDF record; rows from a leg that ran without the budget are NaN. The cost is one more
+right-hand side per diagnostic row, which is why it is off by default; an
+adaptive run diagnoses every step (see "Physical-time" above).
+
 Nonlinear NetCDF bundle
 -----------------------
 
@@ -149,6 +183,8 @@ The diagnostic group includes the main history series:
 - ``HeatFlux_st``
 - ``ParticleFlux_st``
 - ``TurbulentHeating_st`` when available
+- ``FreeEnergyBudget_t`` (``time``, ``budget``) with ``[output] free_energy_budget``,
+  columns in the order of the ``budget_*`` CSV columns
 
 It also carries resolved reductions used by the parity tooling, including
 ``*_kxst``, ``*_kyst``, ``*_kxkyst``, ``*_zst``, and ``Wg_lmst``.
@@ -159,12 +195,12 @@ publishes the pair sum, twice these values for ``ky > 0``), so their totals
 are the sum with weight 2 on every ``ky > 0`` row; the ``kx`` spectra, the
 flux spectra and every ``*_t``/``*_st`` total already include both partners.
 
-``Wg + Wphi`` (plus ``Wapar`` when electromagnetic) is not a discretely
-conserved functional of the dissipation-free discretization: the
-curvature/grad-B measure weights drive bounded transient excursions of order
-30--40 per cent, with no secular production; a zero-drive configuration has
-exactly ``gamma = 0``. Drift in ``Wg + Wphi`` is therefore not a solver-error
-meter.
+``Wg + Wphi`` (plus ``Wapar`` when electromagnetic) is not a conserved
+functional: ``Wphi`` weights :math:`|\phi|^2` by :math:`1-\Gamma_0` only and
+leaves out the Boltzmann-electron energy, so the drifts move free energy in and
+out of the sum (bounded excursions of 30--40 per cent with no secular
+production). A zero-drive configuration has exactly ``gamma = 0``. The
+:ref:`free-energy-budget` tracks the discrete balance.
 
 ``*.big.nc``
 ^^^^^^^^^^^^
@@ -220,6 +256,7 @@ the restart file are unchanged. The table below is the source
    "``y``","``rho_i``"
    "``theta``","``1``"
    "``dt_t``","``a/v_ti``"
+   "``FreeEnergyBudget_t``","``W_gB (W), W_gB v_ti/a (rates)``"
    "``bmag``","``1``"
    "``bgrad``","``1``"
    "``gbdrift``","``1``"

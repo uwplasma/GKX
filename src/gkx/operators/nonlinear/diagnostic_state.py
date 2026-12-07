@@ -646,9 +646,15 @@ def compute_nonlinear_diagnostic_tuple(
     wphi_scale: float,
     resolved_diagnostics: bool,
     kernels: NonlinearDiagnosticKernels,
+    budget_fn: Callable[..., Any] | None = None,
 ) -> tuple[Any, ...]:
-    """Build the nonlinear scan diagnostic tuple for one state."""
+    """Build the nonlinear scan diagnostic tuple for one state.
 
+    The last entry is ``budget_fn(G_state, G_prev_step, dt_step)`` (the
+    free-energy budget of the step) or ``()`` without one.
+    """
+
+    budget = () if budget_fn is None else budget_fn(G_state, G_prev_step, dt_step)
     fields = _diagnostic_field_pair(fields_state, fields_prev_step)
     gamma, omega, phi_mode = _mode_growth_frequency(
         fields,
@@ -661,7 +667,7 @@ def compute_nonlinear_diagnostic_tuple(
         kernels=kernels,
     )
     if not resolved_diagnostics:
-        return _compute_unresolved_diagnostic_tuple(
+        return *_compute_unresolved_diagnostic_tuple(
             G_state,
             fields,
             G_prev_step,
@@ -678,9 +684,9 @@ def compute_nonlinear_diagnostic_tuple(
             flux_scale=flux_scale,
             wphi_scale=wphi_scale,
             kernels=kernels,
-        )
+        ), budget
     nspecies = int(G_state.shape[0]) if G_state.ndim == 6 else 1
-    return _compute_resolved_diagnostic_tuple(
+    return *_compute_resolved_diagnostic_tuple(
         G_state,
         fields,
         G_prev_step,
@@ -698,7 +704,7 @@ def compute_nonlinear_diagnostic_tuple(
         flux_scale=flux_scale,
         wphi_scale=wphi_scale,
         kernels=kernels,
-    )
+    ), budget
 
 
 def make_nonlinear_diagnostic_tuple_fn(
@@ -718,6 +724,7 @@ def make_nonlinear_diagnostic_tuple_fn(
     wphi_scale: float,
     resolved_diagnostics: bool,
     kernels: NonlinearDiagnosticKernels,
+    budget_fn: Callable[..., Any] | None = None,
 ) -> Callable[
     [jnp.ndarray, FieldState, jnp.ndarray, FieldState, jnp.ndarray], tuple[Any, ...]
 ]:
@@ -751,6 +758,7 @@ def make_nonlinear_diagnostic_tuple_fn(
             wphi_scale=wphi_scale,
             resolved_diagnostics=resolved_diagnostics,
             kernels=kernels,
+            budget_fn=budget_fn,
         )
 
     return compute_diag_from_state

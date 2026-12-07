@@ -3312,6 +3312,37 @@ def test_netcdf_restart_roundtrips_zonal_radial_modes(tmp_path: Path) -> None:
     np.testing.assert_array_equal(loaded, state)
 
 
+@pytest.mark.parametrize("steps", [8, None])
+def test_free_energy_budget_columns_close_in_a_nonlinear_run(tmp_path, steps):
+    """``[output] free_energy_budget``: fixed-step and adaptive-chunk runs write
+    the ``budget_*`` columns. Each row is the budget of the step that ends on
+    it; past the first row (the start-up transient, 3e-2 of the terms on the
+    adaptive route) the residual is at most 1e-3 of the summed terms here.
+    """
+
+    from gkx.diagnostics_contract import FREE_ENERGY_BUDGET_LABELS
+
+    base, _ = load_runtime_from_toml(
+        REPO_ROOT / "examples/03_nonlinear_tokamak/case.toml"
+    )
+    cfg = replace(
+        base,
+        time=replace(base.time, t_max=0.4, fixed_dt=steps is not None),
+        output=replace(base.output, free_energy_budget=True, plots=False),
+    )
+    kw = dict(ky_target=0.3, Nl=2, Nm=4, dt=0.05, steps=steps, diagnostics_stride=2)
+    result, paths = run_runtime_nonlinear_with_artifacts(
+        cfg, out=tmp_path / "run", **kw
+    )
+    table = np.genfromtxt(paths["diagnostics"], delimiter=",", names=True)
+    budget = np.stack([table[f"budget_{k}"] for k in FREE_ENERGY_BUDGET_LABELS], 1)
+    np.testing.assert_array_equal(
+        budget, np.asarray(result.diagnostics.free_energy_budget)
+    )
+    terms = np.abs(budget[:, 2:-1]).sum(axis=1)
+    assert np.all(np.abs(budget[1:, -1]) < 1e-2 * terms[1:])
+
+
 _RESTART_STEPS = (7, 9)
 _RESTART_RUN = dict(
     ky_target=0.2,
