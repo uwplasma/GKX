@@ -3273,6 +3273,8 @@ def test_sheared_circular_vmec_tube_reduces_to_s_alpha(tmp_path: Path) -> None:
         ):
             have, want = np.asarray(have), np.asarray(want)
             assert np.max(np.abs(have - want)) <= 5e-3 * np.max(np.abs(want))
+
+
 def test_conversion_is_cached_by_file_content(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
