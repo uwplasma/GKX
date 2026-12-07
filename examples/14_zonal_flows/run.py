@@ -23,6 +23,7 @@ import json
 from dataclasses import replace
 from pathlib import Path
 
+import jax
 import jax.numpy as jnp
 import matplotlib.pyplot as plt
 import numpy as np
@@ -31,6 +32,8 @@ import gkx
 from gkx.diagnostics.modes import zonal_response
 from gkx.geometry import ensure_flux_tube_geometry_data
 from gkx.runtime import build_runtime_geometry
+
+print(f"GKX {gkx.__version__} on {jax.devices()}", flush=True)
 
 CASE = Path(__file__).with_name("case.toml")
 OUTPUT = Path("outputs/14_zonal_flows")
@@ -69,8 +72,10 @@ t, collisionless = zonal_trace(case)
 omega_gam, residual = gam_average(t, collisionless, t_min=T_MAX / 3)
 q, eps = case.geometry.q, case.geometry.epsilon
 formula = 1.0 / (1.0 + 1.6 * q**2 / np.sqrt(eps))
-print(f"GAM frequency = {omega_gam:.3f} v_ti/a")
-print(f"residual = {residual:.4f} (Rosenbluth-Hinton formula {formula:.4f})")
+print(f"GAM frequency = {omega_gam:.3f} v_ti/a", flush=True)
+print(
+    f"residual = {residual:.4f} (Rosenbluth-Hinton formula {formula:.4f})", flush=True
+)
 
 # ---- Research path: collisional damping ----
 collisional = {}
@@ -83,7 +88,8 @@ for operator in OPERATORS:
     _, response = zonal_trace(local)
     collisional[operator] = response
     print(
-        f"{operator}: <phi>/<phi>(0) over the last third = {response[t > 2 * T_MAX / 3].mean():.4f}"
+        f"{operator}: <phi>/<phi>(0) over the last third = {response[t > 2 * T_MAX / 3].mean():.4f}",
+        flush=True,
     )
 
 # ---- Outputs ----
@@ -118,4 +124,4 @@ ax_free.legend(frameon=False, fontsize="small")
 ax_coll.legend(frameon=False, fontsize="small")
 fig.tight_layout()
 fig.savefig(OUTPUT / "zonal_flows.png", dpi=150)
-print(f"wrote {OUTPUT}/summary.json and {OUTPUT}/zonal_flows.png")
+print(f"wrote {OUTPUT}/summary.json and {OUTPUT}/zonal_flows.png", flush=True)
