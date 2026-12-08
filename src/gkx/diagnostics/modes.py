@@ -57,8 +57,8 @@ def select_ky_index(ky: np.ndarray, ky_target: float) -> int:
     pick = int(np.lexsort(keys)[0])
     if np.ptp(np.abs(ky_arr[tied])) > tol:
         warnings.warn(
-            f"ky={ky_target:g} is halfway between grid rows; the larger row is "
-            f"taken, ky={abs(ky_arr[pick]):.6g}",
+            f"ky={ky_target:g} is halfway between grid rows; using the larger, "
+            f"ky={abs(ky_arr[pick]):.6g}",
             RuntimeWarning,
             stacklevel=2,
         )

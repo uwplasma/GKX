@@ -444,7 +444,7 @@ coverage_priority = "high"
 coverage_target_percent = 98.0
 fast_tests = [
   "tests/unit/objectives/test_autodiff_solver_objectives.py",
-  "tests/integration/example_scripts/test_examples.py",
+  "tests/integration/examples/test_examples.py",
 ]
 artifact_paths = ["docs/_static/autodiff_inverse_growth.png", "docs/_static/autodiff_inverse_twomode.png", "docs/_static/differentiable_geometry_bridge.png"]
 
@@ -673,6 +673,6 @@ coverage_priority = "medium"
 coverage_target_percent = 95.0
 fast_tests = [
   "tests/unit/diagnostics/test_analysis.py",
-  "tests/integration/example_scripts/test_examples.py",
+  "tests/integration/examples/test_examples.py",
 ]
 artifact_paths = ["docs/_static/comparison/reference_publication_panel.png"]

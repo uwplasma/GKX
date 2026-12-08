@@ -63,5 +63,5 @@ do the same through `gkx.solve` and `gkx.scan`.
 
 Validation decks (GX parity, convergence ladders) live in
 [`benchmarks/cases/`](../benchmarks/cases). Every script is run at tutorial
-resolution by `tests/integration/example_scripts/test_examples.py`; scripts that need
+resolution by `tests/integration/examples/test_examples.py`; scripts that need
 `vmex` or a long campaign are skipped there with the reason stated.

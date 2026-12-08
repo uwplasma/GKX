@@ -10,7 +10,7 @@ repository root, after this script.
 The deck's Krylov eigensolver runs over a few ``k_y``. With no density or
 temperature gradient the full spectrum of the same operator has no growing mode:
 its largest real part is -1.4e-5, -2.9e-4, -1.2e-3 and -2.1e-3 v_ti/a at these
-``k_y``, below 1% of gamma (``tests/integration/example_scripts/test_examples.py``).
+``k_y``, below 1% of gamma (``tests/integration/examples/test_examples.py``).
 
 The line closes after one circuit, so the domain is one periodic circuit with
 ``s_hat = 0``: no ends, loss cone or sheath. Its curvature drift is favourable all
