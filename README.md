@@ -241,9 +241,9 @@ nonlinear Cyclone run to t = 400 (54 s with compilation); GX takes 15 s and
 [parallelization](docs/parallelization.rst).
 
 On a cluster, launch one process per GPU as one step and `gkx` joins it:
-`srun -N 2 -n 8 --gpus-per-node=4 --gpu-bind=none gkx case.toml`, with `gkx`
-installed in the environment the step runs in (the container form is in the
-docs). The first task writes the outputs. The tasks share the kinetic-electron
+`srun -N 2 -n 8 --gpus-per-node=4 --gpu-bind=none gkx case.toml`, with a `gkx`
+newer than 2.10.0 installed in the environment the step runs in (the container
+form is in the docs). The first task writes the outputs. The tasks share the kinetic-electron
 IMEX chain solve: a whole step of the 48 x 48 x 48 Cyclone box runs 1.7 times
 faster on 4 A100s (40 GB) than on one, and 2.0 times faster on 16. The
 species-Hermite mesh of `[parallel]` lowers the memory per GPU of explicit
