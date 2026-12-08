@@ -79,8 +79,8 @@ N-device mesh. ``benchmarks/placement.py`` reproduces the table on any machine.
 Warm time per step in milliseconds of one nonlinear Cyclone box (rk4, fixed
 step, float64, ``(Nx, Ny)`` = 16, 32, 64 with ``(Nl, Nm)`` = (2, 4), (4, 8),
 (8, 16), the same moment counts on every species, kinetic electrons at the ion
-count). The A100 and EPYC columns come from one Perlmutter GPU node (the EPYC
-7763 run uses 32 cores); the M3 Max shared its cores with other work.
+count). The A100 and EPYC columns come from one Perlmutter GPU node (A100
+memory size not recorded; the EPYC 7763 run uses 32 cores); the M3 Max shared its cores with other work.
 
 .. csv-table::
    :header: "Regime", "Size", "A100", "EPYC 32 cores", "M3 Max"
@@ -107,7 +107,8 @@ adiabatic electrostatic high box against 5.4 s on the cores, but 211 and
 449 ms at the low and medium boxes against 74 and 265 ms. Auto does not move a
 run between a GPU and the CPU; set ``JAX_PLATFORMS=cpu`` to run on the cores. The cold first solve takes
 6 to 27 s on the A100 and 3 to 102 s on the EPYC cores. A species--Hermite mesh does not
-beat one A100 while the state fits it:
+beat one A100 while the state fits it (Perlmutter A100, memory size not
+recorded):
 
 .. csv-table::
    :header: "Box", "1 GPU", "2 GPUs", "4 GPUs", "8 GPUs, 2 nodes"
@@ -200,8 +201,8 @@ on one process. ``GKX_DISTRIBUTED=0`` opts out. A Python script calls
 task.
 
 The JAX image has no GKX: install it once into the user base, on a login node.
-The multi-task start-up and ``python -m gkx`` need the next GKX release (2.10.0
-on PyPI has neither); until it is out, install from the repository:
+The multi-task start-up and ``python -m gkx`` need a GKX newer than 2.10.0,
+which the repository provides:
 ``shifter --image=nvcr.io/nvidia/jax:26.10-py3 python -m pip install --user
 "gkx @ git+https://github.com/uwplasma/GKX"``. Give each job its own compile
 cache: tasks that share the default ``~/.cache/gkx/jax`` with each other and
@@ -231,7 +232,7 @@ still factors all the chains first, so the peak memory per GPU is that of a
 one-GPU run, while the factors held afterwards fall with the number of GPUs.
 The explicit right-hand
 side still runs whole on every task, unless ``[parallel]`` selects the
-species--Hermite mesh above. Measured on Perlmutter (A100, complex64, example
+species--Hermite mesh above. Measured on Perlmutter (A100, memory size not recorded, complex64, example
 05 geometry, uniform (4, 16) moments), time of one chain solve:
 
 .. list-table::
@@ -261,9 +262,11 @@ tutorial size a whole run is bound by compilation, and the eight-task run of
 example 05 takes as long as the one-GPU run; its energies agree with it to
 :math:`5\times10^{-6}`.
 
-Kinetic-electron steps at production size (Perlmutter, A100 40 GB, complex64,
-warm compilation cache): Cyclone 48 x 48 x 48, (4, 16), ``imex-ark3`` at fixed
-dt 0.02, one task per GPU. Time per step:
+Kinetic-electron steps at production size, measured 3 to 5 December 2026 on
+Perlmutter A100 40 GB nodes (``nvcr.io/nvidia/jax:26.10-py3`` with
+``nccl-cu13-plugin``, complex64, warm compilation cache): Cyclone 48 x 48 x 48,
+(4, 16), ``imex-ark3`` at fixed dt 0.02, 128 steps, one task per GPU, time per
+step from the progress lines. Time per step:
 
 .. list-table::
    :header-rows: 1
@@ -287,7 +290,8 @@ of explicit runs is measured under "Measured on NERSC Perlmutter" below. Decks w
 take the mesh's named route and run on whole-state placement. Between nodes the
 tasks need NCCL over Slingshot (Perlmutter's ``nccl-cu13-plugin`` module): a
 pip-installed JAX without it takes 19.3 ms per chain solve on eight tasks
-against 8.6 ms.
+against 8.6 ms with it (A100 80 GB nodes; the node type of the 19.3 ms run is
+not recorded).
 
 On a workstation one process does not spread the chain solve over the cores
 (M3 Max, 14 cores: 139 ms with the default thread pool, 138 ms on one thread,
