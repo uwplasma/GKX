@@ -352,7 +352,7 @@ def apply_collision_moment_matrix(
     matrix: jnp.ndarray,
     *,
     nu: jnp.ndarray,
-    weight: jnp.ndarray = jnp.asarray(1.0),
+    weight: jnp.ndarray | float = 1.0,
 ) -> jnp.ndarray:
     """Apply a dense drift-kinetic matrix in Hermite-major moment ordering."""
 
@@ -394,7 +394,7 @@ def apply_multispecies_collision_moment_matrix(
     state: jnp.ndarray,
     matrix: jnp.ndarray,
     *,
-    weight: jnp.ndarray = jnp.asarray(1.0),
+    weight: jnp.ndarray | float = 1.0,
 ) -> jnp.ndarray:
     """Apply a target/source-species collision matrix and sum source species."""
 
@@ -434,7 +434,7 @@ def apply_finite_wavelength_coulomb_moment_operator(
     phi: jnp.ndarray,
     pair_frequency: jnp.ndarray,
     charge_over_temperature: jnp.ndarray,
-    weight: jnp.ndarray = jnp.asarray(1.0),
+    weight: jnp.ndarray | float = 1.0,
 ) -> jnp.ndarray:
     r"""Apply equations (3.47)--(3.50) on resolved moment coefficients.
 

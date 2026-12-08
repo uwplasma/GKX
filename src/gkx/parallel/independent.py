@@ -3,13 +3,20 @@
 from __future__ import annotations
 
 from collections.abc import Callable, Iterable
+import os
+import sys
+import pickle
 from dataclasses import asdict, dataclass, field
+from pathlib import Path
+from functools import partial
+import operator
 from typing import Any
 
 import jax
 import numpy as np
 import jax.numpy as jnp
-from solvax import map_independent
+from jax.sharding import Mesh
+from solvax import chunk_map, map_independent
 from collections import Counter
 from collections.abc import Sequence
 from typing import Literal, TypeVar
@@ -542,10 +549,160 @@ def independent_worker_metadata(
     )
 
 
+def _cpu_sort_key(cpu: int, sysfs: str = "/sys/devices/system/cpu") -> tuple[int, ...]:
+    """Order CPUs by last-level cache, then physical core: shares stay cache-local."""
+
+    def read(path: str) -> int:
+        try:
+            with open(f"{sysfs}/cpu{cpu}/{path}") as handle:
+                return int(handle.read())
+        except (OSError, ValueError):
+            return -1
+
+    return (read("cache/index3/id"), read("topology/core_id"), cpu)
+
+
+def _affinity() -> list[int] | None:
+    """This process's CPUs where the OS can pin them (Linux), else ``None``."""
+    get = getattr(os, "sched_getaffinity", None)
+    return sorted(get(0)) if get and hasattr(os, "sched_setaffinity") else None
+
+
+def _set_cpus(cpus: list[int]) -> bool:
+    """Pin and re-apply ``import gkx``'s Eigen guard; a refused call keeps the mask."""
+    from gkx import _cpu_thread_defaults
+
+    try:
+        getattr(os, "sched_setaffinity")(0, cpus)
+    except OSError as exc:
+        print(f"gkx: CPU mask kept ({exc.strerror})", file=sys.stderr)
+        return False
+    _cpu_thread_defaults()
+    return True
+
+
+def worker_cpu_shares(
+    cpus: Sequence[int],
+    workers: int,
+    key: Callable[[int], tuple[int, ...]] | None = None,
+) -> list[list[int]]:
+    """``workers`` disjoint contiguous shares of ``cpus`` in cache order: on an AMD
+    EPYC 7763 eight workers get one L3 domain each, SMT siblings kept together."""
+    ordered = sorted(cpus, key=key or _cpu_sort_key)
+    count = max(1, min(int(workers), len(ordered)))
+    return [[int(c) for c in share] for share in np.array_split(ordered, count)]
+
+
+def _domains(cpus: Sequence[int]) -> list[list[int]]:
+    """``cpus`` by last-level cache (all in one without sysfs), most CPUs first."""
+    groups: dict[int, list[int]] = {}
+    for c in sorted(cpus):
+        groups.setdefault(_cpu_sort_key(c)[0], []).append(c)
+    return sorted(groups.values(), key=lambda g: (-len(g), g[0]))
+
+
+def _owns_host(cpus: Sequence[int], root: str = "/") -> bool:
+    """Every CPU of the host, no Slurm binding, all of the node allocated, one
+    launched rank and no cgroup CPU quota on this process or a parent (v2
+    ``cpu.max``, v1 ``cpu.cfs_quota_us``): else the CPUs are someone else's."""
+    env = os.environ.get
+    names = ("SLURM_NTASKS", "OMPI_COMM_WORLD_SIZE", "PMI_SIZE", "MV2_COMM_WORLD_SIZE")
+    ranks = max([int(env(k) or 1) for k in names])
+    node = int(env("SLURM_CPUS_ON_NODE") or len(cpus))  # non-exclusive jobs: fewer
+    bound = env("SLURM_CPU_BIND_TYPE", "none").strip(",") not in ("", "none")
+    full = len(cpus) == os.cpu_count() == node
+    return full and not bound and ranks == 1 and not _cpu_quota(root)
+
+
+def _cpu_quota(root: str = "/") -> bool:
+    try:
+        lines = Path(f"{root}proc/self/cgroup").read_text().splitlines()
+    except OSError:
+        return False
+    for _, ctrl, path in (line.split(":", 2) for line in lines if line.count(":") >= 2):
+        if ctrl and "cpu" not in ctrl.split(","):
+            continue
+        base = f"{root}sys/fs/cgroup" + (f"/{ctrl}" if ctrl else "")
+        for group in (Path(path), *Path(path).parents):
+            for name, free in (("cpu.max", "max"), ("cpu.cfs_quota_us", "-1")):
+                file = Path(f"{base}{group}".rstrip("/") + f"/{name}")
+                if file.is_file() and file.read_text().split()[:1] != [free]:
+                    return True
+    return False
+
+
+def limit_cpu_threads(count: int) -> list[int] | None:
+    """Keep this process on ``count`` CPUs of its mask, largest cache domain first
+    (``--cpu-threads``); 0 keeps every CPU. Linux only, and only before the first
+    JAX computation, when XLA:CPU sizes its pool from the mask; else ``None``."""
+    if count < 0:
+        raise ValueError(f"cpu_threads must be >= 0, got {count}")
+    try:  # private; present in jax 0.6.2 through 0.12.1
+        from jax._src.xla_bridge import backends_are_initialized as started
+    except ImportError:
+        return None
+    if (cpus := _affinity()) is None or started():
+        print("gkx: --cpu-threads has no effect here", file=sys.stderr)
+        return None
+    keep = [c for d in _domains(cpus) for c in d][: count or None]
+    return keep if _set_cpus(keep) else None
+
+
+def jax_runs_on_cpu() -> bool:
+    """Whether JAX will pick its CPU backend, decided without starting one."""
+    import importlib.util
+    import pkgutil
+
+    platforms = str(getattr(jax.config, "jax_platforms", None) or "").strip().lower()
+    if platforms:
+        return platforms.split(",")[0].strip() == "cpu"
+    spec = importlib.util.find_spec("jax_plugins")  # accelerator plugins register here
+    paths = list(spec.submodule_search_locations or []) if spec else []
+    return not any(pkgutil.iter_modules(paths))
+
+
+def scan_workers(args: Any, *, split: bool) -> dict[str, Any]:
+    """Unset on an owned CPU host, a cold serial scan runs one pinned process per
+    L3 domain; else one. Processes are the default only where pinning exists."""
+    cpus = _affinity() if jax_runs_on_cpu() else None  # None: nothing to pin
+    workers = getattr(args, "workers", None)
+    if getattr(args, "cpu_threads", None) is not None:
+        limit_cpu_threads(args.cpu_threads)
+    elif workers is None and cpus and split and not getattr(args, "batch_ky", False):
+        n = len(_domains(cpus))
+        if n > 1 and _owns_host(cpus):
+            workers = n
+        elif n > 1 and not getattr(args, "no_progress", False):
+            print(f"gkx: one scan process; opt in: --workers {n}", file=sys.stderr)
+    executor = (
+        getattr(args, "parallel_executor", None) or ("thread", "process")[bool(cpus)]
+    )
+    return {"workers": int(workers or 1), "parallel_executor": str(executor)}
+
+
+_PINNED: list[int] = []
+
+
+def _pin_worker_process(workers: int) -> None:
+    """Pin a spawned worker to its own CPU share before its backend starts, which
+    sizes the XLA:CPU pool from the mask (else each is machine-wide). Linux only."""
+    import multiprocessing
+
+    if _PINNED or (cpus := _affinity()) is None:
+        return
+    slot = (multiprocessing.current_process()._identity or (1,))[0] - 1
+    shares = worker_cpu_shares(cpus, workers)  # the whole mask; fewer if few CPUs
+    _PINNED.extend(share := shares[slot % len(shares)])  # tried once, kept or not
+    _set_cpus(share)
+
+
 def _run_indexed_independent_task(
-    task: tuple[Callable[[Any], Any], int, Any, str, int],
+    task: tuple[Callable[[Any], Any] | None, int, Any, str, int],
 ) -> tuple[int, Any]:
     fn, index, item, executor, actual_workers = task
+    if fn is None:  # a process worker: pin, then unpickle
+        _pin_worker_process(actual_workers)
+        fn, item = pickle.loads(item)
     try:
         return index, fn(item)
     except Exception as exc:
@@ -629,10 +786,17 @@ def _independent_map_tasks(
     fn: Callable[[Any], Any],
     items: tuple[Any, ...],
     worker_metadata: IndependentWorkerMetadata,
-) -> tuple[tuple[Callable[[Any], Any], int, Any, str, int], ...]:
+) -> tuple[tuple[Callable[[Any], Any] | None, int, Any, str, int], ...]:
+    executor, workers = worker_metadata.executor, worker_metadata.actual_workers
+    if executor == "process":
+        # Unpickling ``fn`` imports its module, which may start JAX (the scan
+        # task does); ship bytes so the worker pins its CPUs first.
+        return tuple(
+            (None, index, pickle.dumps((fn, item)), executor, workers)
+            for index, item in enumerate(items)
+        )
     return tuple(
-        (fn, index, item, worker_metadata.executor, worker_metadata.actual_workers)
-        for index, item in enumerate(items)
+        (fn, index, item, executor, workers) for index, item in enumerate(items)
     )
 
 
@@ -892,14 +1056,11 @@ def pad_to_multiple(values: jnp.ndarray, multiple: int) -> tuple[jnp.ndarray, in
     return jnp.concatenate([arr, tail], axis=0), n
 
 
-def _concat_batch_outputs(outputs: list[Any]) -> Any:
-    """Concatenate a sequence of batched array or pytree outputs."""
+@partial(jax.jit, static_argnums=(1, 2, 3))
+def _compiled_chunk_map(arr, fn, chunk_size, mesh):
+    """One compiled program per ``(fn, chunk_size, mesh)``, reused across calls."""
 
-    if not outputs:
-        raise ValueError("cannot concatenate an empty batch output list")
-    return jax.tree_util.tree_map(
-        lambda *parts: jnp.concatenate(parts, axis=0), *outputs
-    )
+    return chunk_map(fn, arr, chunk_size=chunk_size, mesh=mesh)
 
 
 def batch_map(
@@ -912,41 +1073,40 @@ def batch_map(
     """Map ``fn`` over independent inputs with optional multi-device batching.
 
     This helper is intended for embarrassingly parallel physics workloads such
-    as linear ``k_y`` scans, parameter sweeps, and UQ ensembles. It preserves
-    numerical identity with ``jax.vmap(fn)(values)`` while allowing the leading
-    batch axis to be distributed over available devices when more than one
-    device is supplied.
+    as linear ``k_y`` scans, parameter sweeps, and UQ ensembles. It is
+    :func:`solvax.chunk_map`: ``batch_size`` items are mapped at a time
+    (``None`` maps all of them in one ``vmap``), and with more than one device
+    the leading axis is split over a one-axis device mesh, each device taking
+    ``ceil(batch_size / n_devices)`` items per chunk. The map is compiled and
+    equals ``jax.jit(jax.vmap(fn))`` to rounding: bitwise for elementwise ``fn``
+    or ``batch_size=None``; a chunked contraction (a matrix product or solve) can
+    differ in the last bit, on CPU in float32 and on GPU in both precisions.
     """
 
     arr = jnp.asarray(values)
     if arr.shape[0] == 0:
         raise ValueError("values must contain at least one item")
-    chunk_size = int(arr.shape[0] if batch_size is None else batch_size)
-    if chunk_size < 1:
-        raise ValueError("batch_size must be >= 1")
-
+    if batch_size is not None:
+        try:
+            batch_size = operator.index(batch_size)
+        except TypeError:
+            raise TypeError(
+                f"batch_size must be an integer or None, got {batch_size!r}"
+            ) from None
+        if batch_size < 1:
+            raise ValueError("batch_size must be >= 1")
     device_list = list(devices) if devices is not None else list(jax.devices())
-    chunks = jnp.array_split(arr, int(np.ceil(arr.shape[0] / chunk_size)), axis=0)
-    if len(device_list) < 2:
-        return _concat_batch_outputs([jax.vmap(fn)(chunk) for chunk in chunks])
-
-    ndev = len(device_list)
-    per_device = max(1, int(np.ceil(chunk_size / ndev)))
-    pmapped = jax.pmap(lambda shard: jax.vmap(fn)(shard), devices=device_list)
-    outputs = []
-    for chunk in chunks:
-        padded, original_n = pad_to_multiple(chunk, ndev * per_device)
-        sharded = padded.reshape((ndev, per_device) + tuple(padded.shape[1:]))
-        mapped = pmapped(sharded)
-        outputs.append(
-            jax.tree_util.tree_map(
-                lambda leaf: jnp.asarray(leaf).reshape(
-                    (ndev * per_device,) + tuple(jnp.asarray(leaf).shape[2:])
-                )[:original_n],
-                mapped,
-            )
-        )
-    return _concat_batch_outputs(outputs)
+    chunk, mesh = batch_size, None
+    if len(device_list) > 1:
+        chunk = None if batch_size is None else -(-batch_size // len(device_list))
+        mesh = Mesh(np.asarray(device_list), ("batch",))
+    try:
+        hash(fn)
+    except (
+        TypeError
+    ):  # e.g. an eq dataclass or a module holding arrays: compile per call
+        return jax.jit(lambda a: chunk_map(fn, a, chunk_size=chunk, mesh=mesh))(arr)
+    return _compiled_chunk_map(arr, fn, chunk, mesh)
 
 
 def batch_map_identity_report(
@@ -958,7 +1118,7 @@ def batch_map_identity_report(
     atol: float = 1e-12,
     rtol: float = 1e-10,
 ) -> ParallelIdentityReport:
-    """Compare ``batch_map`` against ``vmap`` and return a CI-ready gate report."""
+    """Compare ``batch_map`` against compiled ``vmap``; return a CI-ready gate report."""
 
     arr = jnp.asarray(values)
     if arr.shape[0] == 0:
@@ -966,7 +1126,7 @@ def batch_map_identity_report(
     device_list = list(devices) if devices is not None else list(jax.devices())
     requested = max(1, len(device_list))
     observed = batch_map(fn, arr, batch_size=batch_size, devices=device_list)
-    reference = jax.vmap(fn)(arr)
+    reference = jax.jit(jax.vmap(fn))(arr)
     return parallel_identity_report(
         reference,
         observed,
@@ -1008,4 +1168,6 @@ __all__ = [
     "independent_map",
     "independent_map_identity_report",
     "independent_worker_metadata",
+    "limit_cpu_threads",
+    "worker_cpu_shares",
 ]

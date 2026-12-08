@@ -13,7 +13,7 @@ if TYPE_CHECKING:
 else:
     DataFrame = Any
 
-from gkx.artifacts.figure_style import set_plot_style
+from gkx.artifacts.figure_style import panel_style
 from scripts.checks._gates.validation_gates import ZonalFlowResponseMetrics
 
 
@@ -760,7 +760,7 @@ def zonal_flow_response_metrics(
     potential or a normalized zonal-energy proxy on a uniform time trace.
     ``initial_policy="first_abs"`` follows Rosenbluth-Hinton/GAM convention by
     normalizing to the initial potential magnitude; ``"window_abs_mean"`` keeps
-    the older robust behavior for generic noisy traces. ``initial_level_override``
+    the older, noise-tolerant behavior for generic noisy traces. ``initial_level_override``
     supports benchmarks whose published normalization is an external initial
     amplitude, for example a Gaussian potential maximum rather than the first
     line-averaged sample.
@@ -1046,6 +1046,7 @@ def _style_zonal_axes(axes: np.ndarray) -> None:
         axis.grid(True, alpha=0.25)
 
 
+@panel_style()
 def zonal_flow_response_figure(
     t: np.ndarray,
     response: np.ndarray,
@@ -1056,7 +1057,6 @@ def zonal_flow_response_figure(
 ) -> tuple[plt.Figure, np.ndarray]:
     """Render a zonal-flow response trace and its envelope summary."""
 
-    set_plot_style()
     t_arr, resp = _validated_zonal_trace(t, response)
     if metrics is None:
         metrics = zonal_flow_response_metrics(t_arr, resp)

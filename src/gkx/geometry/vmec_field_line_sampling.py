@@ -86,7 +86,10 @@ def _vmec_splines(nc_obj: Any, booz_obj: Any) -> _Struct:
     )
     r.d_iota_d_s = r.iota.derivative()
 
-    r.phiedge = float(nc_obj.variables["phi"][-1])
+    # phiedge = -psi_t, with psi_t = signgs * phi the toroidal flux of the
+    # right-handed frame; a file without signgs is read as VMEC's -1.
+    signgs = int(nc_obj.variables["signgs"][:]) if "signgs" in nc_obj.variables else -1
+    r.phiedge = -signgs * float(nc_obj.variables["phi"][-1])
     r.Aminor_p = float(nc_obj.variables["Aminor_p"][:])
     r.nfp = int(nc_obj.variables["nfp"][:])
     r.raxis_cc = np.asarray(nc_obj.variables["raxis_cc"][:])

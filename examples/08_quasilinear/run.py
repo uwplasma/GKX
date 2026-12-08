@@ -21,13 +21,30 @@ Prints the spectrum and the derivative report. Writes ``summary.json`` and
 import json
 from pathlib import Path
 
+import jax
 import jax.numpy as jnp
 import matplotlib.pyplot as plt
 import numpy as np
 
 import gkx
-from gkx.core_grid import select_ky_grid
+from gkx.config import CycloneBaseCase, GridConfig
+from gkx.core_grid import build_spectral_grid, select_ky_grid
 from gkx.diagnostics import fieldline_quadrature_weights, heat_flux_species
+from gkx.diagnostics.quasilinear_transport import (
+    effective_kperp2,
+    phi_norm2,
+    saturated_flux_from_linear_weight,
+)
+from gkx.geometry import SAlphaGeometry
+from gkx.objectives.autodiff_validation import (
+    explicit_complex_operator_matrix,
+    implicit_eigenpair_observable_sensitivity_report,
+)
+from gkx.operators.linear.cache_builder import build_linear_cache
+from gkx.operators.linear.params import LinearParams, LinearTerms
+from gkx.operators.linear.rhs import linear_rhs_cached
+
+print(f"GKX {gkx.__version__} on {jax.devices()}", flush=True)
 
 CASE = Path(__file__).with_name("case.toml")
 OUTPUT = Path("outputs/08_quasilinear")
@@ -50,18 +67,23 @@ scan = gkx.scan(case, KY, show_progress=True)
 weight = np.array([p["heat_flux_weight_total"] for p in scan.quasilinear])
 kperp2 = np.array([p["kperp_eff2"] for p in scan.quasilinear])
 flux = np.array([p["saturated_heat_flux_total"] for p in scan.quasilinear])
-print(f"{'ky':>6} {'gamma':>9} {'<kperp^2>':>10} {'Q/|phi|^2':>10} {'Q_ML':>9}")
+print(
+    f"{'ky':>6} {'gamma':>9} {'<kperp^2>':>10} {'Q/|phi|^2':>10} {'Q_ML':>9}",
+    flush=True,
+)
 for row in zip(scan.ky, scan.gamma, kperp2, weight, flux):
-    print("{:6.2f} {:9.5f} {:10.4f} {:10.4f} {:9.4f}".format(*row))
-print(f"k_y-summed mixing-length heat flux (uncalibrated): {flux.sum():.4f}")
+    print("{:6.2f} {:9.5f} {:10.4f} {:10.4f} {:9.4f}".format(*row), flush=True)
+print(
+    f"k_y-summed mixing-length heat flux (uncalibrated): {flux.sum():.4f}", flush=True
+)
 
 # ---- Research path: implicit eigenpair sensitivities ----
 # A single-k_y grid small enough to build the operator densely.
-config = gkx.CycloneBaseCase(grid=gkx.GridConfig(Nx=1, Ny=6, Nz=4, Lx=6.0, Ly=12.0))
-grid = select_ky_grid(gkx.build_spectral_grid(config.grid), 1)
-geometry = gkx.SAlphaGeometry.from_config(config.geometry)
+config = CycloneBaseCase(grid=GridConfig(Nx=1, Ny=6, Nz=4, Lx=6.0, Ly=12.0))
+grid = select_ky_grid(build_spectral_grid(config.grid), 1)
+geometry = SAlphaGeometry.from_config(config.geometry)
 state_shape = (NL, NM, grid.ky.size, grid.kx.size, grid.z.size)
-terms = gkx.LinearTerms(
+terms = LinearTerms(
     streaming=1.0,
     mirror=1.0,
     curvature=1.0,
@@ -78,7 +100,7 @@ terms = gkx.LinearTerms(
 def parameters(x):
     """Collisionless electrostatic parameters with (a/L_n, a/L_Ti) = x."""
 
-    return gkx.LinearParams(
+    return LinearParams(
         fprim=x[0],
         tprim=x[1],
         nu=0.0,
@@ -92,20 +114,18 @@ def parameters(x):
 
 
 x0 = jnp.asarray([A_OVER_LN, A_OVER_LTI])
-cache = gkx.build_linear_cache(grid, geometry, parameters(x0), NL, NM)
+cache = build_linear_cache(grid, geometry, parameters(x0), NL, NM)
 volume_weight, flux_weight = fieldline_quadrature_weights(geometry, grid)
 
 
 def rhs(state, x):
-    return gkx.linear_rhs_cached(
+    return linear_rhs_cached(
         state, cache, parameters(x), terms=terms, use_jit=False, use_custom_vjp=False
     )
 
 
 def operator_matrix(x):
-    return gkx.explicit_complex_operator_matrix(
-        lambda state: rhs(state, x)[0], state_shape
-    )
+    return explicit_complex_operator_matrix(lambda state: rhs(state, x)[0], state_shape)
 
 
 def observables(eigenvalue, eigenvector, x):
@@ -114,10 +134,8 @@ def observables(eigenvalue, eigenvector, x):
     state = jnp.reshape(eigenvector, state_shape)
     _, phi = rhs(state, x)
     zeros = jnp.zeros_like(phi)
-    kperp2 = gkx.effective_kperp2(phi, cache, volume_weight)
-    norm = gkx.phi_norm2(
-        phi, cache, parameters(x), volume_weight, normalization="phi_rms"
-    )
+    kperp2 = effective_kperp2(phi, cache, volume_weight)
+    norm = phi_norm2(phi, cache, parameters(x), volume_weight, normalization="phi_rms")
     heat = heat_flux_species(
         state, phi, zeros, zeros, cache, grid, parameters(x), flux_weight
     )
@@ -129,12 +147,12 @@ def observables(eigenvalue, eigenvector, x):
             omega,
             kperp2,
             weight,
-            gkx.saturated_flux_from_linear_weight(weight, gamma, kperp2),
+            saturated_flux_from_linear_weight(weight, gamma, kperp2),
         ]
     )
 
 
-report = gkx.implicit_eigenpair_observable_sensitivity_report(
+report = implicit_eigenpair_observable_sensitivity_report(
     operator_matrix, observables, x0, step=STEP, rtol=RTOL, atol=ATOL, gap_floor=1.0e-6
 )
 eigenvalues, eigenvectors = jnp.linalg.eig(operator_matrix(x0))
@@ -143,12 +161,16 @@ values = np.asarray(observables(eigenvalues[index], eigenvectors[:, index], x0),
 jac_implicit = np.asarray(report["jacobian_implicit"], dtype=float)
 jac_fd = np.asarray(report["jacobian_fd"], dtype=float)
 print(
-    f"passed = {report['passed']}, branch gap = {float(report['eigenvalue_gap']):.2e}"
+    f"passed = {report['passed']}, branch gap = {float(report['eigenvalue_gap']):.2e}",
+    flush=True,
 )
-print(f"max relative derivative error = {float(report['max_rel_error']):.2e}")
+print(
+    f"max relative derivative error = {float(report['max_rel_error']):.2e}", flush=True
+)
 for label, value, row in zip(OBSERVABLES, values, jac_implicit):
     print(
-        f"{label:>28} = {value:+.4e}   d/d(a/L_n) = {row[0]:+.4e}   d/d(a/L_Ti) = {row[1]:+.4e}"
+        f"{label:>28} = {value:+.4e}   d/d(a/L_n) = {row[0]:+.4e}   d/d(a/L_Ti) = {row[1]:+.4e}",
+        flush=True,
     )
 
 # ---- Outputs ----
@@ -168,7 +190,6 @@ summary = {
     json.dumps(summary, indent=2, sort_keys=True) + "\n"
 )
 
-gkx.set_plot_style()
 fig, axes = plt.subplots(2, 3, figsize=(12.0, 7.0))
 panels = (
     (scan.gamma, r"$\gamma\,a/v_{ti}$", "Growth rate"),
@@ -200,4 +221,4 @@ ax_parity.set(
 )
 fig.tight_layout()
 fig.savefig(OUTPUT / "quasilinear.png", dpi=150)
-print(f"wrote {OUTPUT}/summary.json and {OUTPUT}/quasilinear.png")
+print(f"wrote {OUTPUT}/summary.json and {OUTPUT}/quasilinear.png", flush=True)

@@ -9,25 +9,24 @@ from typing import Any, Callable, Mapping, Sequence, cast
 import numpy as np
 
 from gkx.config import RuntimeConfig
+from gkx.parallel.independent import scan_workers
 from gkx.artifacts.io import (
     write_quasilinear_artifacts,
     write_runtime_linear_artifacts,
     write_runtime_linear_scan_artifacts,
 )
 from gkx.workflows.linear import run_runtime_linear
-from gkx.workflows.nonlinear import run_runtime_nonlinear
 from gkx.workflows.runtime.chunks import ProgressReporter
 from gkx.workflows.runtime.orchestration_scan import run_runtime_scan
 from gkx.workflows.runtime.toml import (
     load_runtime_from_toml,
-    reject_unknown_keys,
     resolve_runtime_path,
 )
 from gkx.workflows.runtime.startup import (
     _RUNTIME_LINEAR_HL_FALLBACK,
     _RUNTIME_NONLINEAR_HL_FALLBACK,
 )
-from gkx.workflows.runtime.warm_start import resolve_scan_warm_start
+from gkx.workflows.runtime.warm_start import WarmStartPolicy, resolve_scan_warm_start
 from gkx.workflows.runtime.results import (
     RuntimeLinearResult,
 )
@@ -110,6 +109,12 @@ def _format_fitted_value(value: float, stderr: Any, precision: int) -> str:
     return text
 
 
+def _settled_note(result: Any) -> str:
+    """Mark a fitted rate the half-window probe found unsettled."""
+
+    return " (fit not settled)" if getattr(result, "fit_settled", None) is False else ""
+
+
 def _arg_or_section(args: Any, section: dict[str, Any], name: str, default: Any) -> Any:
     """Return an executable flag override or a TOML section value."""
 
@@ -147,14 +152,6 @@ def _resolve_grid_time_options(
         None if steps is None else int(steps),
         int(_arg_or_section(args, section, "sample_stride", cfg.time.sample_stride)),
     )
-
-
-def _runtime_fit_config(data: dict[str, Any]) -> dict[str, Any]:
-    """Return the deck's ``[fit]`` options, refusing keys no fit owner reads."""
-
-    fit = dict(data.get("fit", {}))
-    reject_unknown_keys("[fit]", fit, RUNTIME_CASE_FIT_KEYS)
-    return fit
 
 
 def _with_fit_signal(
@@ -255,6 +252,8 @@ def _resolve_scan_command_options(
         args, scan_cfg, cfg
     )
     solver, fit_signal = _resolve_linear_fit_options(args, scan_cfg)
+    warm_start = resolve_scan_warm_start(args, scan_cfg)
+    cold = not WarmStartPolicy.from_config(cfg, override=warm_start).enabled
     return RuntimeScanCommandOptions(
         ky_values=_parse_ky_values(args, scan_cfg),
         Nl=Nl,
@@ -267,9 +266,8 @@ def _resolve_scan_command_options(
         sample_stride=sample_stride,
         batch_ky=bool(getattr(args, "batch_ky", False)),
         show_progress=should_show_progress(args),
-        workers=int(getattr(args, "workers", 1)),
-        parallel_executor=str(getattr(args, "parallel_executor", "thread")),
-        warm_start=resolve_scan_warm_start(args, scan_cfg),
+        warm_start=warm_start,
+        **scan_workers(args, split=cold and cfg.parallel.strategy == "serial"),
     )
 
 
@@ -330,7 +328,7 @@ def attach_preloaded_runtime_config(
 
     The generic ``run`` dispatcher inspects a config to choose linear or
     nonlinear execution. Passing the loaded object forward avoids a second TOML
-    parse while direct subcommands remain self-contained.
+    parse; ``gkx scan`` loads its own.
     """
 
     setattr(args, _PRELOADED_RUNTIME_CONFIG_ATTR, cfg)
@@ -527,23 +525,17 @@ def plot_saved_output_command(
     *,
     plot_saved_output: Callable[..., Path],
 ) -> int:
-    """Render a saved runtime artifact from the top-level ``--plot`` command."""
+    """Render a saved runtime artifact from the ``gkx plot`` command."""
 
-    if len(argv) < 2:
-        print(
-            "usage: gkx plot OUTPUT_FILE [--out FIGURE.png]; legacy usage: gkx --plot OUTPUT_FILE [--out FIGURE.png]"
-        )
+    usage = "usage: gkx plot OUTPUT_FILE [--out FIGURE.png]"
+    if {"-h", "--help"} & set(argv[1:]):
+        print(usage)
+        return 0
+    if len(argv) not in (2, 4) or (len(argv) == 4 and argv[2] != "--out"):
+        print(usage)
         return 1
     input_path = argv[1]
-    out_path = None
-    if len(argv) > 2:
-        if len(argv) == 4 and argv[2] == "--out":
-            out_path = argv[3]
-        else:
-            print(
-                "usage: gkx plot OUTPUT_FILE [--out FIGURE.png]; legacy usage: gkx --plot OUTPUT_FILE [--out FIGURE.png]"
-            )
-            return 1
+    out_path = argv[3] if len(argv) == 4 else None
     rendered = plot_saved_output(input_path, out=out_path)
     print(f"saved {rendered}")
     from gkx.artifacts.run_figures import replot_nonlinear_bundle
@@ -555,14 +547,14 @@ def plot_saved_output_command(
 
 
 def run_runtime_linear_command(args: Any) -> int:
-    """Execute the runtime-linear subcommand after parser dispatch."""
+    """Execute ``gkx run`` on a linear deck."""
 
     cfg, data = _prepare_runtime_command_config(
         args,
         path_overrides=True,
         quasilinear_overrides=True,
     )
-    fit_cfg = _runtime_fit_config(data)
+    fit_cfg = dict(cfg.fit)
     run_cfg = _with_fit_signal(data.get("run", {}), fit_cfg)
     opts = _resolve_linear_command_options(args, cfg, run_cfg)
 
@@ -600,14 +592,14 @@ def run_runtime_linear_command(args: Any) -> int:
         sample_stride=opts.sample_stride,
         fit_signal=opts.fit_signal,
         show_progress=opts.show_progress,
-        status_callback=reporter or status,
+        status_callback=reporter,
         **fit_cfg,
     )
     if reporter is not None:
         reporter.close()
     gamma_text = _format_fitted_value(res.gamma, getattr(res, "gamma_stderr", None), 6)
     omega_text = _format_fitted_value(res.omega, getattr(res, "omega_stderr", None), 6)
-    print(f"ky={res.ky:.4f} gamma={gamma_text} omega={omega_text}")
+    print(f"ky={res.ky:.4f} gamma={gamma_text} omega={omega_text}{_settled_note(res)}")
     written = _write_linear_runtime_command_outputs(args, cfg, res)
     auto_plot_runtime_outputs(
         "linear",
@@ -619,14 +611,14 @@ def run_runtime_linear_command(args: Any) -> int:
 
 
 def scan_runtime_linear_command(args: Any) -> int:
-    """Execute the runtime-linear ky-scan subcommand after parser dispatch."""
+    """Execute ``gkx scan``."""
 
     cfg, data = _prepare_runtime_command_config(
         args,
         path_overrides=False,
         quasilinear_overrides=True,
     )
-    fit_cfg = _runtime_fit_config(data)
+    fit_cfg = dict(cfg.fit)
     scan_cfg = _with_fit_signal(data.get("scan", {}), fit_cfg)
     opts = _resolve_scan_command_options(args, cfg, scan_cfg)
 
@@ -695,7 +687,7 @@ def _write_resolved_nonlinear_deck(
 
 
 def run_runtime_nonlinear_command(args: Any) -> int:
-    """Execute the runtime-nonlinear subcommand after parser dispatch."""
+    """Execute ``gkx run`` on a nonlinear deck."""
 
     cfg, data = _prepare_runtime_command_config(
         args,
@@ -742,7 +734,7 @@ def run_runtime_nonlinear_command(args: Any) -> int:
         laguerre_mode=opts.laguerre_mode,
         diagnostics=opts.diagnostics,
         show_progress=opts.show_progress,
-        status_callback=reporter or status,
+        status_callback=reporter,
     )
     if not print_nonlinear_run_summary(result):
         return 0
@@ -759,7 +751,6 @@ def run_runtime_nonlinear_command(args: Any) -> int:
 
 
 __all__ = [
-    "RUNTIME_CASE_FIT_KEYS",
     "RuntimeLinearCommandOptions",
     "RuntimeNonlinearCommandOptions",
     "RuntimeScanCommandOptions",
@@ -771,7 +762,6 @@ __all__ = [
     "_resolve_linear_fit_options",
     "_resolve_nonlinear_command_options",
     "_resolve_scan_command_options",
-    "_runtime_fit_config",
     "_status_printer",
     "apply_quasilinear_overrides",
     "apply_runtime_path_overrides",
@@ -784,208 +774,8 @@ __all__ = [
     "print_nonlinear_run_summary",
     "run_runtime_linear_command",
     "run_runtime_nonlinear_command",
-    "run_linear_case",
-    "run_nonlinear_case",
     "runtime_output_path",
     "scan_runtime_linear_command",
     "should_show_progress",
     "should_write_plots",
 ]
-
-
-# Programmatic TOML case helpers share the same option-resolution owner.
-RUNTIME_CASE_FIT_KEYS = {
-    "auto_window",
-    "tmin",
-    "tmax",
-    "window_fraction",
-    "min_points",
-    "start_fraction",
-    "growth_weight",
-    "require_positive",
-    "min_amp_fraction",
-    "window_method",
-    "mode_method",
-    "fit_signal",
-}
-
-_CASE_LINEAR_SPECS = (
-    ("ky_target", "run", "ky", 0.3, float),
-    ("kx_target", "run", "kx", None, None),
-    ("Nl", "run", "Nl", _RUNTIME_LINEAR_HL_FALLBACK[0], int),
-    ("Nm", "run", "Nm", _RUNTIME_LINEAR_HL_FALLBACK[1], int),
-    ("solver", "run", "solver", "auto", str),
-    ("method", "run", "method", None, None),
-    ("dt", "run", "dt", None, None),
-    ("steps", "run", "steps", None, None),
-    ("sample_stride", "time", "sample_stride", None, None),
-)
-_CASE_NONLINEAR_SPECS = (
-    ("ky_target", "run", "ky", 0.3, float),
-    ("kx_target", "run", "kx", None, None),
-    ("Nl", "run", "Nl", _RUNTIME_NONLINEAR_HL_FALLBACK[0], int),
-    ("Nm", "run", "Nm", _RUNTIME_NONLINEAR_HL_FALLBACK[1], int),
-    ("method", "run", "method", None, None),
-    ("dt", "time", "dt", None, None),
-    ("steps", "run", "steps", None, None),
-    ("sample_stride", "time", "sample_stride", None, None),
-    ("diagnostics_stride", "time", "diagnostics_stride", None, None),
-)
-
-
-def _case_run_kwargs(
-    raw: dict[str, Any],
-    overrides: Mapping[str, Any],
-    specs: tuple[tuple[str, str, str, Any, Callable[[Any], Any] | None], ...],
-) -> dict[str, Any]:
-    """Resolve explicit Python arguments before falling back to TOML/defaults."""
-
-    run_cfg = dict(raw.get("run", {}))
-    time_cfg = dict(raw.get("time", {}))
-    sections = {"run": run_cfg, "time": time_cfg}
-    resolved: dict[str, Any] = {}
-    for output_name, section_name, input_name, default, converter in specs:
-        value = overrides.get(input_name)
-        if value is None:
-            value = sections[section_name].get(input_name, default)
-        resolved[output_name] = converter(value) if converter is not None else value
-    return resolved
-
-
-def _nonlinear_case_run_kwargs(
-    raw: dict[str, Any],
-    overrides: Mapping[str, Any],
-) -> dict[str, Any]:
-    """Resolve keyword arguments for one programmatic nonlinear TOML case."""
-
-    resolved = _case_run_kwargs(raw, overrides, _CASE_NONLINEAR_SPECS)
-    resolved["diagnostics"] = True
-    return resolved
-
-
-def _linear_case_run_kwargs(
-    raw: dict[str, Any],
-    overrides: Mapping[str, Any],
-) -> dict[str, Any]:
-    """Resolve keyword arguments for one programmatic linear TOML case."""
-
-    return _case_run_kwargs(raw, overrides, _CASE_LINEAR_SPECS)
-
-
-def _case_status_printer(message: str) -> None:
-    """Print programmatic runtime-case progress messages."""
-
-    print(f"runtime: {message}")
-
-
-def run_linear_case(
-    config_path: str | Path,
-    *,
-    ky: float | None = None,
-    Nl: int | None = None,
-    Nm: int | None = None,
-    solver: str | None = None,
-    method: str | None = None,
-    dt: float | None = None,
-    steps: int | None = None,
-    sample_stride: int | None = None,
-    show_progress: bool = True,
-) -> int:
-    """Run a linear case from a runtime TOML with optional overrides."""
-
-    cfg, raw = load_runtime_from_toml(config_path)
-    run_kwargs = _linear_case_run_kwargs(
-        raw,
-        {
-            "ky": ky,
-            "Nl": Nl,
-            "Nm": Nm,
-            "solver": solver,
-            "method": method,
-            "dt": dt,
-            "steps": steps,
-            "sample_stride": sample_stride,
-        },
-    )
-    run_kwargs["show_progress"] = show_progress
-
-    result = run_runtime_linear(
-        cfg,
-        **run_kwargs,
-        **_runtime_fit_config(raw),
-    )
-    if cfg.output.path:
-        paths = write_runtime_linear_artifacts(cfg.output.path, result)
-        if "summary" in paths:
-            print(f"saved {paths['summary']}")
-    gamma_text = _format_fitted_value(
-        result.gamma, getattr(result, "gamma_stderr", None), 8
-    )
-    omega_text = _format_fitted_value(
-        result.omega, getattr(result, "omega_stderr", None), 8
-    )
-    print(f"ky={result.ky:.6f} gamma={gamma_text} omega={omega_text}")
-    return 0
-
-
-def run_nonlinear_case(
-    config_path: str | Path,
-    *,
-    ky: float | None = None,
-    Nl: int | None = None,
-    Nm: int | None = None,
-    method: str | None = None,
-    dt: float | None = None,
-    steps: int | None = None,
-    sample_stride: int | None = None,
-    diagnostics_stride: int | None = None,
-    show_progress: bool = True,
-) -> int:
-    """Run a nonlinear case from a runtime TOML with optional overrides."""
-
-    cfg, raw = load_runtime_from_toml(config_path)
-    run_kwargs = _nonlinear_case_run_kwargs(
-        raw,
-        {
-            "ky": ky,
-            "Nl": Nl,
-            "Nm": Nm,
-            "method": method,
-            "dt": dt,
-            "steps": steps,
-            "sample_stride": sample_stride,
-            "diagnostics_stride": diagnostics_stride,
-        },
-    )
-    run_kwargs["show_progress"] = show_progress
-
-    if cfg.output.path:
-        result, paths = run_runtime_nonlinear_with_artifacts(
-            cfg,
-            out=cfg.output.path,
-            **run_kwargs,
-            status_callback=_case_status_printer,
-        )
-        if "summary" in paths:
-            print(f"saved {paths['summary']}")
-    else:
-        result = run_runtime_nonlinear(
-            cfg,
-            resolved_diagnostics=False,
-            **run_kwargs,
-            status_callback=_case_status_printer,
-        )
-    if result.diagnostics is None or result.ky_selected is None:
-        print("completed without streamed diagnostics")
-        return 0
-    diag = result.diagnostics
-    print(
-        "ky={:.6f} Wg={:.8e} Wphi={:.8e} heat={:.8e} pflux={:.8e}".format(
-            float(result.ky_selected),
-            float(diag.Wg_t[-1]),
-            float(diag.Wphi_t[-1]),
-            float(diag.heat_flux_t[-1]),
-            float(diag.particle_flux_t[-1]),
-        )
-    )
-    return 0

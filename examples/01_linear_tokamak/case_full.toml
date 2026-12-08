@@ -1,5 +1,3 @@
-schema_version = 1
-
 # Benchmark-facing linear example.
 # For parity-sensitive reproduction against tracked reference outputs, run with:
 #   JAX_ENABLE_X64=1 gkx examples/01_linear_tokamak/case_full.toml
