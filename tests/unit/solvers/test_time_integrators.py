@@ -1140,60 +1140,60 @@ def test_implicit_scan_carries_unconverged_solves_to_the_host_gate(
 
 
 def test_imex_step_status_matches_the_plain_step_and_its_vjp() -> None:
-    """The status form returns the same state and gradient and counts starvation."""
-
-    diagonal = jnp.repeat(jnp.asarray([1.0, 2.0, 5.0]), 3)
-    rhs = jnp.ones(9)
+    """Check status and the VJP on the GX streaming structure (arXiv:2611.00675)."""
+    n = 8
+    band = 0.35j * np.sqrt(np.arange(1, n))
+    basis = np.eye(n)
+    streaming = basis + np.diag(band, 1) + np.diag(band, -1)
+    # The field reads m=0 and drives m=1, making the operator nonnormal.
+    field = 1.6j * basis[1]
+    approximate = streaming + np.outer(field, basis[0])
+    operator = approximate + np.outer(field, 0.13 * np.exp(-np.arange(n) / 3))
+    rhs = jnp.asarray(np.arange(n) / n + 1j)
+    cotangent = jnp.asarray(1 - 0.3j * np.arange(n))
+    preconditioner = jnp.asarray(np.linalg.inv(approximate))
+    tolerance = 20 * np.finfo(np.asarray(rhs).real.dtype).eps
     common = dict(
         implicit_iters=0,
         implicit_relax=1.0,
-        matvec=lambda flat: diagonal * flat,
-        shape=(9,),
-        implicit_restart=4,
+        matvec=lambda x: jnp.asarray(operator) @ x,
+        shape=rhs.shape,
+        implicit_tol=tolerance,
+        implicit_restart=n,
+        precond_op=lambda x: preconditioner @ x,
     )
+    initial = jnp.zeros_like(rhs)
     empty = implicit_linear._empty_implicit_solve_stats(rhs.dtype)
-    x, stats = imex_module.solve_imex_step_with_stats(
-        jnp.zeros(9), rhs, empty, implicit_tol=1.0e-6, implicit_maxiter=20, **common
-    )
-    plain = solve_imex_step(
-        jnp.zeros(9), rhs, implicit_tol=1.0e-6, implicit_maxiter=20, **common
-    )
-    np.testing.assert_array_equal(np.asarray(x), np.asarray(plain))
-    np.testing.assert_allclose(np.asarray(x), np.asarray(rhs / diagonal), rtol=1e-5)
-    assert (int(stats.solves), int(stats.unconverged_solves)) == (1, 0)
 
+    def plain(forcing):
+        return solve_imex_step(initial, forcing, implicit_maxiter=n, **common)
+
+    def with_status(forcing):
+        return imex_module.solve_imex_step_with_stats(
+            initial, forcing, empty, implicit_maxiter=n, **common
+        )
+
+    solution, pullback = jax.vjp(plain, rhs)
+    (dual,) = pullback(cotangent)
+    x, status_pullback, stats = jax.vjp(with_status, rhs, has_aux=True)
+    _, tangent = jax.jvp(plain, (rhs,), (rhs,))
+
+    def check_close(actual, expected):
+        np.testing.assert_allclose(actual, expected, atol=tolerance, rtol=tolerance)
+
+    np.testing.assert_array_equal(x, solution)
+    check_close(solution, np.linalg.solve(operator, rhs))
+    # JAX's complex cotangents pair bilinearly, so the dense oracle uses A.T.
+    check_close(dual, np.linalg.solve(operator.T, cotangent))
+    check_close(operator.T @ dual, cotangent)
+    check_close(status_pullback(cotangent)[0], dual)
+    check_close(jnp.dot(cotangent, tangent), jnp.dot(dual, rhs))
+    assert (int(stats.solves), int(stats.unconverged_solves)) == (1, 0)
     _x, starved = imex_module.solve_imex_step_with_stats(
-        jnp.zeros(9), rhs, stats, implicit_tol=1.0e-12, implicit_maxiter=1, **common
+        initial, rhs, stats, implicit_maxiter=1, **common
     )
     assert (int(starved.solves), int(starved.unconverged_solves)) == (2, 1)
-    assert float(starved.max_relative_residual) > 1.0e-12
-
-    def energy_plain(scale):
-        out = solve_imex_step(
-            jnp.zeros(9),
-            scale * rhs,
-            implicit_tol=1.0e-6,
-            implicit_maxiter=20,
-            **common,
-        )
-        return jnp.sum(out**2)
-
-    def energy_status(scale):
-        out, _ = imex_module.solve_imex_step_with_stats(
-            jnp.zeros(9),
-            scale * rhs,
-            empty,
-            implicit_tol=1.0e-6,
-            implicit_maxiter=20,
-            **common,
-        )
-        return jnp.sum(out**2)
-
-    np.testing.assert_allclose(
-        np.asarray(jax.grad(energy_status)(1.0)),
-        np.asarray(jax.grad(energy_plain)(1.0)),
-        rtol=1e-6,
-    )
+    assert float(starved.max_relative_residual) > tolerance
 
 
 def test_imex_gmres_start_is_the_least_residual_of_zero_the_state_and_sweeps(
