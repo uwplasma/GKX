@@ -1,12 +1,12 @@
+# Not converged in Nz and not a reference value: see the numerics docs, turbulence on an open mirror line.
 # ITG turbulence on an open, sheath-bounded mirror line: the cell of
 # examples/15_mirror/case_nonlinear.toml (mirror ratio 4, a/L_Ti = 6, ion collisions)
 # ended at sheath walls beyond the throats, z = +-1.25 pi z0, where B = 3.56 B0. Kinetic
 # electrons at m_i/m_e = 100 carry the sheath current. The open ends tie the box-scale
 # flute that makes the periodic cell interchange-unstable, but only marginally. The heat
 # flux is steady in time but not converged in Nz: 24 cells under-resolve the parallel
-# structure that damps the flute, and Nz = 32 raises it by 17-43% (numerics docs,
-# turbulence on an open mirror line). Not a reference value. At m_i/m_e = 25 the flute
-# grows out of the run.
+# structure that damps the flute, and Nz = 32 raises it by 17-43%. At m_i/m_e = 25 the
+# flute grows out of the run.
 
 [[species]]
 name = "ion"
