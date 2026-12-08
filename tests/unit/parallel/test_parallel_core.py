@@ -1736,6 +1736,17 @@ def test_check_device_memory_the_smaller_device_decides() -> None:
     assert check_device_memory(_analysis(), []) == 100  # no devices: nothing to refuse
 
 
+def test_chain_factors_of_a_multi_process_run_placed_in_process(monkeypatch) -> None:
+    """The multi-process chain placement on this shard's logical devices, in process."""
+    from unit.nonlinear.test_nonlinear import (
+        test_chain_solve_inverts_the_stiff_linear_operator as chain_solve,
+    )
+
+    if len(jax.devices()) < 2:
+        pytest.skip("needs several devices")
+    chain_solve(monkeypatch)
+
+
 def _epyc(cpu: int) -> tuple[int, int, int]:
     # EPYC 7763: threads c and c + 64 share core c % 64; 8 cores share an L3.
     return ((cpu % 64) // 8, cpu % 64, cpu)
