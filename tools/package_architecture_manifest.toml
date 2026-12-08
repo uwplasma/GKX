@@ -593,7 +593,7 @@ recursive = true
 # 68091 -> 68148: the auto placement rule and its announced route are tested.
 # 68148 -> 68170: itemsize case and the once-per-process serial route prints are tested.
 # 69214 -> 69224: velocity-sharded streaming compared with serial at non-unit gradpar.
-baseline = 69781
+baseline = 69813
 target = 35000
 
 [[line_budget_policy.counts]]
