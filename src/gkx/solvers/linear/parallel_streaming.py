@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+from functools import partial
 from typing import Any
 
+import jax
 import jax.numpy as jnp
 import numpy as np
 
@@ -83,19 +85,9 @@ def linear_rhs_electrostatic_species_hermite_sharded(
     if getattr(params, "_nu_ei", None) is not None:
         raise NotImplementedError("electron_ion requires serial execution")
 
-    import jax
     from jax.sharding import NamedSharding, PartitionSpec
 
-    from gkx.core_velocity import laguerre_gyroaverage_neighbors
     from gkx.operators.linear.params import _as_species_array
-    from gkx.terms.fields import _boltzmann_electrons
-    from gkx.operators.linear.streaming import (
-        abs_z_linked_fft,
-        abs_z_periodic,
-        grad_z_linked_fft,
-        grad_z_periodic,
-        shift_axis,
-    )
 
     arr = jnp.asarray(G)
     if arr.ndim != 6:
@@ -152,6 +144,49 @@ def linear_rhs_electrostatic_species_hermite_sharded(
         raise ValueError(
             "mixed drift routing requires at least two modes per Hermite chunk"
         )
+    return _species_hermite_rhs(
+        jax.device_put(arr, state_sharding),
+        jax.device_put(cache.Jl, jl_sharding),
+        jax.device_put(cache.JlB, jl_sharding),
+        jax.device_put(cache.b, b_sharding),
+        jax.device_put(charge, species_sharding),
+        jax.device_put(density, species_sharding),
+        jax.device_put(tz, species_sharding),
+        jax.device_put(vth, species_sharding),
+        jax.device_put(tprim, species_sharding),
+        jax.device_put(fprim, species_sharding),
+        jax.device_put(nu, species_sharding),
+        *jax.device_put(
+            (cache, params, term_cfg), NamedSharding(mesh, PartitionSpec())
+        ),
+        mesh=mesh,
+        specs=(state_spec, jl_spec, b_spec, species_spec, phi_spec),
+    )
+
+
+# Module level, so repeated eager calls reuse one compiled program per mesh and
+# shapes; cache, params and terms are operands, not constants baked into it.
+@partial(jax.jit, static_argnames=("mesh", "specs"))
+def _species_hermite_rhs(arr, *operands, mesh, specs):
+    from jax.sharding import PartitionSpec
+
+    from gkx.core_velocity import laguerre_gyroaverage_neighbors
+    from gkx.operators.linear.dissipation import _hypercollision_kz_source
+    from gkx.terms.fields import _boltzmann_electrons
+    from gkx.operators.linear.streaming import (
+        abs_z_linked_fft,
+        abs_z_periodic,
+        grad_z_linked_fft,
+        grad_z_periodic,
+        shift_axis,
+    )
+
+    cache, params, term_cfg = operands[-3:]
+    state_spec, jl_spec, b_spec, species_spec, phi_spec = specs
+    real_dtype = jnp.real(arr).dtype
+    nm = int(arr.shape[2])
+    m_chunks = int(mesh.shape["m"])
+    local_m = nm // m_chunks
     lower_pairs = tuple((index, index + 1) for index in range(m_chunks - 1))
     upper_pairs = tuple((index, index - 1) for index in range(1, m_chunks))
 
@@ -167,6 +202,9 @@ def linear_rhs_electrostatic_species_hermite_sharded(
         tprim_s,
         fprim_s,
         nu_s,
+        cache,
+        params,
+        term_cfg,
     ):
         m_start = jax.lax.axis_index("m") * local_m
         global_m = m_start + jnp.arange(local_m, dtype=jnp.int32)
@@ -370,20 +408,17 @@ def linear_rhs_electrostatic_species_hermite_sharded(
             * hyper_ratio
             * local_state
         )
-        kz_source = (
-            -jnp.asarray(term_cfg.hypercollisions, dtype=real_dtype)
-            * jnp.asarray(params.hypercollisions_kz, dtype=real_dtype)
-            * jnp.asarray(params.nu_hyper_m, dtype=real_dtype)
-            * cache.m_norm_kz_factor
-            * 2.3
-            * vth6
-            * jnp.abs(jnp.asarray(params.kpar_scale, dtype=real_dtype))
-            * jnp.where(
-                m_slice(cache.mask_kz)[None, ...],
-                m_slice(cache.m_pow)[None, ...],
-                0.0,
-            )
-            * local_state
+        kz_source = _hypercollision_kz_source(
+            local_state,
+            weight=jnp.asarray(term_cfg.hypercollisions, dtype=real_dtype),
+            hypercollisions_kz=jnp.asarray(params.hypercollisions_kz, dtype=real_dtype),
+            nu_hyper_m=jnp.asarray(params.nu_hyper_m, dtype=real_dtype),
+            m_norm_kz_factor=cache.m_norm_kz_factor,
+            vth=vth_s,
+            kpar_scale=jnp.asarray(params.kpar_scale, dtype=real_dtype),
+            mask_kz=m_slice(cache.mask_kz)[None, ...],
+            m_pow=m_slice(cache.m_pow)[None, ...],
+            ny_full=getattr(cache, "ny_full", None),
         )
         if cache.use_twist_shift:
             parallel_hypercollision = abs_z_linked_fft(
@@ -435,7 +470,7 @@ def linear_rhs_electrostatic_species_hermite_sharded(
             -jnp.asarray(term_cfg.end_damping, dtype=real_dtype)
             * damp_amp
             * damping_profile
-            * hamiltonian
+            * local_state
         )
         lb_local = jax.lax.dynamic_slice_in_dim(cache.lb_lam, m_start, local_m, axis=1)
         collision_rate = nu_s[:, None, None, None, None, None] * (
@@ -505,23 +540,14 @@ def linear_rhs_electrostatic_species_hermite_sharded(
             species_spec,
             species_spec,
             species_spec,
+            PartitionSpec(),
+            PartitionSpec(),
+            PartitionSpec(),
         ),
         out_specs=(state_spec, phi_spec),
         axis_names={"species", "m"},
     )
-    return mapped(
-        jax.device_put(arr, state_sharding),
-        jax.device_put(cache.Jl, jl_sharding),
-        jax.device_put(cache.JlB, jl_sharding),
-        jax.device_put(cache.b, b_sharding),
-        jax.device_put(charge, species_sharding),
-        jax.device_put(density, species_sharding),
-        jax.device_put(tz, species_sharding),
-        jax.device_put(vth, species_sharding),
-        jax.device_put(tprim, species_sharding),
-        jax.device_put(fprim, species_sharding),
-        jax.device_put(nu, species_sharding),
-    )
+    return mapped(arr, *operands)
 
 
 def linear_rhs_streaming_velocity_sharded(
@@ -557,11 +583,12 @@ def linear_rhs_streaming_velocity_sharded(
         arr.shape, num_devices=len(device_list), axes=("hermite",)
     )
     root_b = jnp.sqrt(cache.bmag)  # skew-symmetric streaming, see linear_terms
-    dG = -root_b * periodic_streaming_shard_map(
-        arr / root_b, plan, kz=cache.kz, vth=params.vth, devices=device_list
+    kpar_b = jnp.asarray(params.kpar_scale, dtype=jnp.real(arr).dtype) * root_b
+    ny = getattr(cache, "ny_full", None)
+    dG = -kpar_b * periodic_streaming_shard_map(
+        arr / root_b, plan, kz=cache.kz, vth=params.vth, ny_full=ny, devices=device_list
     )
-    phi = jnp.zeros(arr.shape[-3:], dtype=arr.dtype)
-    return dG, phi
+    return dG, jnp.zeros(arr.shape[-3:], dtype=arr.dtype)
 
 
 def _streaming_electrostatic_from_phi_velocity_sharded(
@@ -584,7 +611,7 @@ def _streaming_electrostatic_from_phi_velocity_sharded(
         {} if getattr(cache, "ny_full", None) is None else dict(ny_full=cache.ny_full)
     )
     root_b = jnp.sqrt(cache.bmag)  # skew-symmetric streaming, see linear_terms
-    particle_streaming = -root_b * periodic_streaming_shard_map(
+    particle_streaming = periodic_streaming_shard_map(
         arr / root_b, plan, kz=cache.kz, vth=params.vth, devices=devices, **layout
     )
     real_dtype = jnp.real(arr).dtype
@@ -594,11 +621,9 @@ def _streaming_electrostatic_from_phi_velocity_sharded(
     field_rhs = _electrostatic_streaming_field_rhs(
         G6, phi=phi, Jl=cache.Jl, tz=tz, vth=vth
     )
+    field = operator_grad_z_periodic(field_rhs / root_b, kz=cache.kz, **layout)
     kpar_b = jnp.asarray(params.kpar_scale, dtype=real_dtype) * root_b
-    field_streaming = kpar_b * operator_grad_z_periodic(
-        field_rhs / root_b, kz=cache.kz, **layout
-    )
-    return particle_streaming + field_streaming[0]
+    return kpar_b * (field[0] - particle_streaming)
 
 
 def _electrostatic_streaming_field_rhs(

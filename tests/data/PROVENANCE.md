@@ -9,9 +9,11 @@ factor is applied in the test, not in the stored file, so that a unit slip fails
 
 ### `four_code_linear.json`
 
-- Source: `docs/figures/four_code_comparison.json` (sha256 `4ca25ad5be9fea56e0f9b8659934674faa9ffc6edcb2feda8d651aad5d59b4e7`,
-  added in commit `e6265f41f`, pull request #457, 2026-11-10). Runs of the repository owner with GKX `c4e33e8b7`, GX
-  `3865a537`, GS2 8.2.1 (`4d8c94bc`) and stella `2b8e269f` (versions in `meta.versions`).
+- Source: `docs/figures/four_code_comparison.json` (sha256 `b678f5af52220f0c430478b8bbc59a8dcaa593ae8674af893be9a5cde5545c4a`;
+  added in commit `e6265f41f`, pull request #457, 2026-11-10; the kinetic-electron and `em` GKX columns rerun at
+  5 turns with the end layer on g, pull request #628). Runs of the repository owner with GKX `c4e33e8b7` (and the
+  #628 branch for those columns), GX `3865a537`, GS2 8.2.1 (`4d8c94bc`) and stella `2b8e269f` (versions in
+  `meta.versions`).
 - Made by: copying the keys `meta.units`, `meta.problem`, `meta.versions`, `meta.date`, `linear` and `em` of the figure
   JSON, unchanged, with `json.dump(indent=1)`. No script is kept; `test_four_code_extract_equals_the_figure_json`
   compares the two while both exist. The sections `convergence`, `timing` and `nonlinear` are not copied.
@@ -35,6 +37,27 @@ supplement carries no terms of use. The owner decides (open point in the pull re
 data in the paper's units (v_th = sqrt(2T/m)) with a `units` field, and the test applies the factors of section 6.2.
 `test_gonzalez_jerez_file_has_units` skips while the file is absent.
 
+### `wout_w7x_m8n8s16.nc` (not added)
+
+- Source: a local VMEC solve of `input.w7x_m8n8s16` (`MPOL = 8`, `NTOR = 8`, `NFP = 5`, `NS_ARRAY = 16`, `FTOL_ARRAY = 1e-14`,
+  fixed boundary, `PHIEDGE = 2`, `AM = 179370.0 -179370.0`). The file is 352,176 bytes (sha256
+  `c5373b7a063d0a3725ae8a1b16b3b8846fd54aad095671d0c4c4e447344cfa2f`); the input is 2,066 bytes (sha256
+  `48bda7ca5deaacfaedf9ba043d093c8139818f23f2e5a108ec5ed3bda9989d98`). Neither is stored in the repository.
+- Boundary: its 82 `RBC` and `ZBS` coefficients are equal, value by value, to those of `examples/vmec/input.W7X_high_mirror`,
+  the high-mirror `<beta> ~ 3%` equilibrium of Gonzalez-Jerez et al., J. Plasma Phys. 88, 905880310 (2022),
+  doi:10.1017/S0022377822000393, Appendix A. Only the resolution differs (`MPOL = NTOR = 8` and one radial grid of 16
+  surfaces here, `MPOL = NTOR = 12` and 9, 28, 99 surfaces there).
+- Check against GX: the `wout_w7x.nc` that GX ships for this benchmark (`benchmarks/nonlinear/w7x/`, MIT licence of GX)
+  has the same iota and beta to the digits recorded (iota 0.8531 on the axis and 0.9397 at the edge; beta 0.029981 here
+  and 0.029982 there). For the W7-X ITG flux tube (adiabatic electrons, `a/L_T = 3`, `a/L_n = 1`, torflux 0.64), GKX on the
+  GX file reproduces the GX growth rates to 0.01% for `k_y >= 1.0`, and on this 352 kB file to within 0.64% for the same
+  `k_y`. The branches at `k_y = 0.3` and `0.6` are near-degenerate and are not used as a gate.
+- Licence: MIT for the solve and the input (the numbers are the owner's own run). The boundary coefficients are the
+  published ones; the article itself is copyrighted by its authors and Cambridge University Press and is cited, not copied.
+- Date: recorded 2026-12-06.
+- Use: the W7-X rows test cannot run in CI while the equilibrium is absent (issue #656). A file this size fits the
+  limit of 1 MB per equilibrium; adding it is the owner's decision.
+
 ## Reference data outside `tests/data` today
 
 These files are not moved by this change (the move is step F.3). Their provenance is recorded here so that F.3 can
@@ -42,17 +65,16 @@ move them with the record.
 
 | File | Source and origin | Units | Licence | Date |
 |---|---|---|---|---|
-| `src/gkx/data/cyclone_reference_adiabatic.csv` | added as `cyclone_gx_adiabatic_ref.csv` in `6a6ae36fc`, renamed in `63bb47124`, extended in `7977bd0d7`; no source recorded; does not match the GX rows of the four-code record (see pull request) | GX units | unknown | 2026-02-14 |
-| `src/gkx/data/cyclone_reference_kinetic.csv` | added in `7977bd0d7`; no source recorded; matches the four-code GX rows to 0.2-3% | GX units | unknown | 2026-02-16 |
+| `src/gkx/data/cyclone_reference_adiabatic.csv` | GX's shipped output `benchmarks/linear/ITG_cyclone/itg_salpha_adiabatic_electrons_correct.out.nc` at GX commit `ef71ae6c` (2024-01-11): mean of `omega_kxkyt` over the second half of the run, as GX's `check.py` takes it; equal to 5e-9. The s-alpha case (eps = 0.18), hence not the circular Miller GX rows of the four-code record. Added as `cyclone_gx_adiabatic_ref.csv` in `6a6ae36fc` | GX units (v_t = sqrt(T/m), a) | MIT (GX) | 2026-02-14 |
+| `src/gkx/data/cyclone_reference_kinetic.csv` | GX's shipped output `benchmarks/linear/ITG_cyclone/itg_miller_kinetic_electrons_correct.out.nc` at GX commit `ef71ae6c` (2024-01-11): mean of `omega_kxkyt` over the second half of the run, as GX's `check.py` takes it; equal to 5e-9. Circular Miller, kinetic electrons, beta = 1e-5. Added in `7977bd0d7` | GX units (v_t = sqrt(T/m), a) | MIT (GX) | 2026-02-16 |
 | `src/gkx/data/etg_reference.csv` | added in `7977bd0d7`, re-digitized in `5053bfe7a`; docstring at the time: "digitized from the GX paper"; no figure or page named | k_y in 1/rho_e as digitized | unknown | 2026-02-16, 2026-02-21 |
-| `src/gkx/data/tem_reference.csv` | added in `7977bd0d7`, sign changed in `146405f0d`; docstring: "digitized from the literature"; no source named | not recorded | unknown | 2026-02-16, 2026-02-18 |
-| `src/gkx/data/kbm_reference.csv` | added in `7977bd0d7`; no source recorded | not recorded | unknown | 2026-02-16 |
+| `src/gkx/data/kbm_reference.csv` | GX's shipped output `benchmarks/linear/KBM/kbm_miller_correct.out.nc` at GX commit `ef71ae6c` (2024-01-11): mean of `omega_kxkyt` over the second half of the run, as GX's `check.py` takes it; equal to 5e-9. Circular Miller, kinetic electrons, beta = 0.015 (the input `examples/06_electromagnetic/case_full.toml` follows). Added in `7977bd0d7` | GX units (v_t = sqrt(T/m), a) | MIT (GX) | 2026-02-16 |
 | `src/gkx/data/finite_wavelength_coulomb{,_18}.{json,npz}` | generated by GKX (`gkx_finite_wavelength_coulomb_coefficients`), equations 3.47-3.50 of the cited collision paper | GKX | MIT | before 2026-11-12 |
 | `src/gkx/data/common_input.toml` | symlink to `examples/common_input.toml` | GKX deck | MIT | n/a |
 | `tests/support/data/advanced_collision_six_moment.{json,npy}` | generated by GKX, commit `b54b94e85` (pull request #464) | GKX | MIT | 2026-11-12 |
 | `tests/support/data/stellarator_equilibria/*` | small equilibria of a QA configuration for the VMEC, DESC and GVEC readers; origin not recorded here | each code's own | unknown | not recorded |
 
-sha256 of the CSV files: adiabatic `58a2a0fb...`, kinetic `a1b54080...`, ETG `d6c15e1a...`, TEM `7aa37532...`,
+sha256 of the CSV files: adiabatic `58a2a0fb...`, kinetic `a1b54080...`, ETG `d6c15e1a...`,
 KBM `69844003...`.
 
 ## Literature constants

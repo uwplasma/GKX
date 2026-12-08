@@ -211,6 +211,8 @@ def _electrostatic_phi(
     axis_name: str | None = None,
 ) -> jnp.ndarray:
     denom_safe = jnp.where(moments.qphi == 0.0, jnp.inf, moments.qphi)
+    if getattr(cache, "open_ends", False):  # an open line has no flux surface: no <phi>
+        return jnp.where(cache.mask0, 0.0, moments.nbar / denom_safe)
     phi_es = jax.lax.cond(
         jnp.any(coeffs.tau_e > 0.0) & _boltzmann_electrons(coeffs.charge, axis_name),
         lambda _: _solve_electrostatic_from_moments(
@@ -302,7 +304,7 @@ def _solve_phi_bpar(
         avg_denom = total - weight
         avg_denom_safe = jnp.where(avg_denom == 0.0, jnp.inf, avg_denom)
         ratio = numerator / avg_denom_safe
-        ky0_mask = (cache.ky == 0.0)[:, None]
+        ky0_mask = (cache.ky == 0.0)[:, None] & (not getattr(cache, "open_ends", False))
         kx_mask = (jnp.arange(numerator.shape[-1]) > 0)[None, :]
         phi_avg = jnp.where(ky0_mask & kx_mask, ratio, 0.0)
 
@@ -470,35 +472,7 @@ def solve_electrostatic_phi_species_shard(
     return _electrostatic_phi(cache, coeffs, moments, axis_name)
 
 
-@jax.custom_vjp
-def solve_fields(
-    G: jnp.ndarray,
-    cache,
-    params,
-    charge: jnp.ndarray,
-    density: jnp.ndarray,
-    temp: jnp.ndarray,
-    mass: jnp.ndarray,
-    tz: jnp.ndarray,
-    vth: jnp.ndarray,
-    fapar: jnp.ndarray,
-    w_bpar: jnp.ndarray,
-) -> FieldState:
-    """Solve for (phi, apar, bpar) with a custom VJP hook."""
-
-    return _solve_fields_impl(
-        G, cache, params, charge, density, temp, mass, tz, vth, fapar, w_bpar
-    )
-
-
-def _solve_fields_fwd(*args) -> tuple[FieldState, tuple]:
-    return _solve_fields_impl(*args), args
-
-
-def _solve_fields_bwd(res, g):
-    # Residuals are the inputs: the backward pass replays the solve, so no
-    # field-solve intermediates are stored across a trajectory.
-    return jax.vjp(_solve_fields_impl, *res)[1](g)
-
-
-solve_fields.defvjp(_solve_fields_fwd, _solve_fields_bwd)
+# Rematerialised: the backward pass replays the solve from its inputs, so no
+# field-solve intermediates are stored across a trajectory. Unlike a custom_vjp,
+# jax.checkpoint keeps the forward-mode (jvp) rule as well.
+solve_fields = jax.checkpoint(_solve_fields_impl)
