@@ -352,6 +352,18 @@ fast_tests = [
 artifact_paths = []
 
 [[modules]]
+module = "gkx.solvers.scaled_resolvent"
+path = "src/gkx/solvers/scaled_resolvent.py"
+owner_lane = "implicit time integration: resolvent and exponential of a scaled fixed matrix"
+status = "active"
+coverage_priority = "high"
+coverage_target_percent = 95.0
+fast_tests = [
+  "tests/unit/solvers/test_scaled_resolvent.py",
+]
+artifact_paths = []
+
+[[modules]]
 module = "gkx.operators.nonlinear.policies"
 path = "src/gkx/operators/nonlinear/policies.py"
 owner_lane = "nonlinear diagnostic setup, time-step policy, fixed-mode omega masks, IMEX operator construction, and compatibility projection/collision re-exports"
