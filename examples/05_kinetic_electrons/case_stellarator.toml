@@ -1,5 +1,3 @@
-schema_version = 1
-
 # Tutorial nonlinear kinetic-electron ITG in the Landreman-Paul (2021)
 # precise quasi-axisymmetric stellarator at s = 0.64. The geometry is solved
 # when absent. CFL control includes electron streaming and field response;

@@ -153,6 +153,13 @@ class RuntimeLinearResult(_ResultArtifacts):
     # of a method="implicit" time run. None where no such solve ran.
     eigen_status: EigenSolveStatus | None = None
     implicit_solve: ImplicitSolveSummary | None = None
+    # method="implicit": the step the fit was inverted at and the fit before it.
+    implicit_dt: float | None = None
+    gamma_uncorrected: float | None = None
+    omega_uncorrected: float | None = None
+    # Open lines: particle, energy and free-energy flux out through each wall per
+    # sample, (t, quantity, wall, s, ky, kx); see gkx.solvers.linear.integrators.
+    wall_flux: np.ndarray | None = None
 
     @staticmethod
     def _artifact_writer(io_module: Any) -> Any:
@@ -173,6 +180,9 @@ class RuntimeLinearResult(_ResultArtifacts):
             "fit_signal_used": self.fit_signal_used,
             "fit_window_tmin": self.fit_window_tmin,
             "fit_window_tmax": self.fit_window_tmax,
+            "implicit_dt": self.implicit_dt,
+            "gamma_uncorrected": self.gamma_uncorrected,
+            "omega_uncorrected": self.omega_uncorrected,
             **eigen_status_payload(self.eigen_status),
             **implicit_solve_payload(self.implicit_solve),
         }
@@ -205,6 +215,13 @@ class RuntimeLinearScanResult(_ResultArtifacts):
     omega: np.ndarray
     quasilinear: tuple[dict[str, Any], ...] | None = None
     parallel: dict[str, Any] | None = None
+    # method="implicit": the step and the fits before the backward-Euler inversion.
+    implicit_dt: float | None = None
+    gamma_uncorrected: np.ndarray | None = None
+    omega_uncorrected: np.ndarray | None = None
+    # Per-k_y fit quality of a time-solver scan (NaN / None where not fitted).
+    fit_r2: np.ndarray | None = None
+    fit_settled: tuple[bool | None, ...] | None = None
     # Provenance for a state-carrying scan: visit order and how many points
     # were seeded from a neighbour. None when every point started cold.
     warm_start: dict[str, Any] | None = None
@@ -225,17 +242,24 @@ class RuntimeLinearScanResult(_ResultArtifacts):
             "ky_min": float(ky.min()) if ky.size else None,
             "ky_max": float(ky.max()) if ky.size else None,
             "gamma_peak": float(gamma[peak]) if peak is not None else None,
+            "unsettled_ky": [
+                float(k) for k, ok in zip(ky, self.fit_settled or ()) if ok is False
+            ],
             "ky_at_gamma_peak": float(ky[peak]) if peak is not None else None,
         }
 
     def to_dataset(self) -> dict[str, Any]:
-        """Return growth and frequency against k_y."""
+        """Return growth, frequency and fit_settled (1, 0, NaN) against k_y."""
 
+        settled = self.fit_settled
         return _dataset_payload(
             coords={"ky": np.asarray(self.ky)},
             data_vars={
                 "gamma": ("ky", self.gamma),
                 "omega": ("ky", self.omega),
+                "fit_settled": None
+                if settled is None
+                else ("ky", np.array(settled, dtype=float)),
             },
             attrs=self.summary(),
         )

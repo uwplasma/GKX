@@ -18,6 +18,12 @@ import numpy as np
 import pytest
 
 import gkx
+from gkx.config import CycloneBaseCase, GridConfig
+from gkx.core_grid import build_spectral_grid
+from gkx.geometry import SAlphaGeometry
+from gkx.operators.linear.cache_builder import build_linear_cache
+from gkx.operators.linear.params import Species, build_linear_params
+from gkx.solvers.linear.integrators import integrate_linear
 from gkx.case_paths import (
     ResolutionWarning,
     resolution_shortfalls,
@@ -59,8 +65,8 @@ def test_probe_1_baseline_point_is_certified_without_a_warning(reference) -> Non
     assert summary["resolution_below_minimum"] is False
     assert not caught
     assert result.gamma == pytest.approx(
-        0.09504, rel=1e-3
-    )  # float64, measured 0.0950404
+        0.09552, rel=1e-3
+    )  # float64, measured 0.0955172 (end layer on g; 0.0950404 damping h)
 
 
 @pytest.mark.parametrize(
@@ -202,21 +208,17 @@ def test_probe_9_eager_and_jitted_integration_agree() -> None:
     import jax
     import jax.numpy as jnp
 
-    config = gkx.CycloneBaseCase(
-        grid=gkx.GridConfig(Nx=1, Ny=8, Nz=16, Lx=6.28, Ly=6.28)
-    )
-    grid = gkx.build_spectral_grid(config.grid)
-    geometry = gkx.SAlphaGeometry.from_config(config.geometry)
-    params = gkx.build_linear_params(
-        [gkx.Species(1.0, 1.0, 1.0, 1.0, 2.49, 0.8)], tau_e=1.0
-    )
-    cache = gkx.build_linear_cache(grid, geometry, params, 2, 4)
+    config = CycloneBaseCase(grid=GridConfig(Nx=1, Ny=8, Nz=16, Lx=6.28, Ly=6.28))
+    grid = build_spectral_grid(config.grid)
+    geometry = SAlphaGeometry.from_config(config.geometry)
+    params = build_linear_params([Species(1.0, 1.0, 1.0, 1.0, 2.49, 0.8)], tau_e=1.0)
+    cache = build_linear_cache(grid, geometry, params, 2, 4)
     dtype = jnp.complex128 if jax.config.jax_enable_x64 else jnp.complex64
     g0 = jnp.zeros((2, 4, grid.ky.size, grid.kx.size, grid.z.size), dtype)
     g0 = g0.at[0, 0, 1, 0, :].set(1e-3)
 
     def run(g):
-        return gkx.integrate_linear(
+        return integrate_linear(
             g, grid, geometry, params, dt=0.05, steps=20, cache=cache
         )[1]
 
@@ -249,7 +251,7 @@ def test_probe_11_misspelled_keys_outside_species_are_refused_at_load(
     tmp_path: Path, section: str, typo: str, suggestion: str
 ) -> None:
     deck = tmp_path / "case.toml"
-    deck.write_text(f"schema_version = 1\n[{section}]\n{typo}\n", encoding="utf-8")
+    deck.write_text(f"[{section}]\n{typo}\n", encoding="utf-8")
     with pytest.raises(
         ValueError, match=rf"\[{section}\].*did you mean '{suggestion}'"
     ):
