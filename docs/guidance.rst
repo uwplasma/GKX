@@ -21,8 +21,8 @@ What you get when you change nothing, and when to change it.
      - no ``dt`` (deck): nonlinear ``auto``, which is ``lawson-rk4-pi`` where the drift is at least 56% of the linear CFL bound and the step cap is at least 2.6 times the ``rk4-pi`` bound step, ``rk4-pi`` elsewhere (:ref:`where it pays <lawson-limits>`); nonlinear kinetic electrons at :math:`\beta \le 3\times10^{-4}` ``imex-ark3`` (adaptive, falls back to ``rk4-pi`` with a warning if its factor check refuses); linear and bare ``TimeConfig()`` ``rk4`` + CFL. A ``dt`` gives ``rk2`` at that step
      - a published step (``rk3`` at fixed ``dt``); a stepper you want regardless of the rule (:ref:`advanced pins <advanced-steppers>`); the speedups are in the table below
    * - Linear growth rates
-     - ``solver`` ``auto``: banded shift-invert, else ``adaptive``, certified
-     - one mode of a hard branch (``shift-invert``)
+     - ``solver`` ``auto``: the time route, the eigensolver only if the fit fails
+     - ``krylov`` (banded shift-invert, else ``adaptive``, certified) for small decks and certification; it costs more than the time route from (4, 8) up (below)
    * - ``ky`` layout
      - ``half`` (``1 + Ny//2`` rows)
      - ``full`` only to read a two-sided array from an older run
@@ -39,7 +39,7 @@ What you get when you change nothing, and when to change it.
      - ``float32``
      - ``float64`` for eigensolves, conditioning and residual checks
    * - Threads and devices
-     - XLA's pool; Eigen pool off below four CPUs; one device
+     - XLA's pool; Eigen pool off below four CPUs; one device; on a Linux host the process owns, ``gkx scan`` runs one pinned worker per L3 domain; ``gkx run --cpu-threads N`` is opt-in (:doc:`performance`)
      - nothing on CPU; GPUs: ``XLA_PYTHON_CLIENT_PREALLOCATE=false`` when shared
 
 Default stepper: measured cost
@@ -81,11 +81,16 @@ correlation time, at least 20 correlation times).
      - 18900 +- 800 / 19500 +- 1000
 
 Setup (compile and factor build, 30 to 130 s) is a fixed part of each wall time,
-so longer runs gain more. The linear eigensolver ``auto`` is the certified route
-but not faster than the time route at (4, 8) or (12, 24) on one GPU (23 s against
-10 s and 44 s against 10 s, Cyclone ``ky`` 0.3); with kinetic electrons the time
-route without a ``dt`` does not yet integrate (non-finite), so use the eigensolver
-or give a ``dt``.
+so longer runs gain more. The eigensolver (``solver = "krylov"``) is the
+certified route but costs more than the time route at every production size
+measured, Cyclone ``ky`` 0.3: (4, 8) and (12, 24) on one A4000, 23 s against
+10 s and 44 s against 10 s; example 01 at (16, 48) on one A100, 28-37 s against
+3.3 s, on a laptop CPU 137-160 s against 28-40 s, same eigenvalue within 0.08%.
+So the time route (``solver = "auto"``, the default) is the choice for runs and
+scans; take the eigensolver for small decks (examples 02 and 15 at (2, 4)), to
+certify a rate, or for a mode the time route cannot isolate. With kinetic
+electrons the time route without a ``dt`` does not yet integrate (non-finite),
+so use the eigensolver or give a ``dt``.
 
 Choose the time stepper
 -----------------------
@@ -124,11 +129,11 @@ the field response) and :math:`R` the drifts, mirror, drive and collisions.
      - linear runs with stiff collisions or hypercollisions
      - diagonal damping only; streaming stays explicit
    * - ``implicit`` (linear)
-     - kinetic electrons at a fixed ``dt`` past the electron-streaming limit
-     - explicit ``rk4`` is faster for linear runs today: at the probed step and the default preconditioner, ``implicit`` took 2--5 times the wall time of ``rk4`` at the CFL step on these decks (A100 and CPU), so it pays only where the explicit step is set by a frequency far above the physics. Backward Euler; the reported rate is the inverted map, exact per eigenmode (within 0.012% of rk4 on Cyclone to 40x the explicit step; 0.13% / 0.28% / 0.69% in gamma on kinetic electrons at 20x / 40x / 100x, against an rk4 fit over 6 <= t <= 12 that is itself 2.6% from the eigenvalue because the trace is not yet one eigenmode there; over 12 <= t <= 24 the gap is about 0.01%). Without ``dt`` it takes the largest doubled CFL step at which GMRES converges: 16x (kinetic electrons) and 32x (Cyclone) under the diagonal preconditioner, 64x with ``implicit_preconditioner = "hermite-line"`` on kinetic electrons. An explicit ``dt`` is always kept, and the run is refused if GMRES does not converge there (``solver = "auto"`` does not fall back to the eigensolver on that refusal)
+     - collisional, stellarator, mirror and ion-scale tokamak decks far past the explicit step. With the ``auto`` preconditioner (``pr3-cm`` at large steps), on an A100 at production size and the same end time, it is 3.4x faster than ``rk4`` on the collisional deck (dt 1.0), 7.6x on the stellarator deck (dt 0.5), 2.1x on the mirror (dt 1.0), 1.5x on Cyclone (dt 0.8) and 1.35x with kinetic electrons (dt 0.1). These large-step speed-ups carry the backward-Euler error left after the map (-5.6% in omega for the stellarator at dt 0.5, +4.4% in gamma for kinetic electrons at dt 0.1); within 1% in both gamma and omega the speed-ups are 3.4x (collisional, dt 1.0), 4.1x (stellarator, dt 0.1, omega -1.0%), 1.6x (mirror, dt 0.2) and 1.4x (Cyclone, dt 0.5), while kinetic electrons need dt 0.025, where implicit is 0.78x of ``rk4``
+     - it loses on the TEM benchmark (0.94x of ``rk4`` at dt 0.01) and on the electromagnetic KBM production deck (``pr3-cm`` converges at dt 0.05-0.2 but takes about twice the time of ``rk4``); CPU wall times were not measured for this version. Earlier, with the diagonal or line preconditioner at the probed step, ``implicit`` took 2--5 times the wall time of ``rk4`` at the CFL step (A100 and CPU). Backward Euler; the reported rate is the inverted map, exact per eigenmode (within 0.012% of rk4 on Cyclone to 40x the explicit step; 0.13% / 0.28% / 0.69% in gamma on kinetic electrons at 20x / 40x / 100x, against an rk4 fit over 6 <= t <= 12 that is itself 2.6% from the eigenvalue because the trace is not yet one eigenmode there; over 12 <= t <= 24 the gap is about 0.01%). Without ``dt`` it doubles the CFL step while three steps converge in at most 100 GMRES iterations, then halves it while the mapped rate, fitted over the second half of ``t_max``, moves by more than 0.15% between ``dt`` and ``dt / 2`` (twice that change estimates its first-order error; the bound is ``IMPLICIT_RATE_TOL`` = 0.3%), so a better preconditioner does not buy a less accurate default step. On an A100 under ``auto`` the probed steps are 64x the CFL step on Cyclone production and on the mirror, 16x on the TEM benchmark, 8x with kinetic electrons at production size and 2x on the stellarator; with one compilation per rate trial, those runs took 3-17 times as long as ``rk4`` without ``dt``. The rate trials now reuse one compiled loop. An explicit ``dt`` is always kept. If GMRES fails at that step, an explicitly requested time solve stops. With ``solver = "auto"``, the run falls back to Krylov
    * - ``imex-ars3``
      - nonlinear kinetic electrons at 32x32 and up
-     - fixed ``dt``, chosen by hand; factor memory and build time
+     - fixed ``dt``, chosen by hand; factor memory and build time; linear runs too, opt-in: 1.2-1.7x faster than ``rk4``/``sspx3`` on a GPU for kinetic electrons up to ``Nm`` = 16 and KBM decks at a hand-set ``dt``, slower elsewhere (:ref:`measured <linear-streaming-implicit>`)
    * - ``solver = "krylov"``/``"adaptive"``
      - linear growth rates: no time step at all
      - one mode per solve
@@ -979,20 +984,23 @@ Electromagnetic and KBM
 - :math:`\beta` in the deck sets :math:`A_\parallel`; check the mode against
   the next :math:`N_m`.
 - The linear KBM branch moves with the end-damping rate and with ``nperiod``.
-  At ``nperiod = 1`` the layer is a quarter of the line: use 2 or more.
+  At :math:`\beta` = 0.015 it is not converged at ``nperiod = 2``: use 3 or
+  more (:ref:`common-deck`).
 - The Miller KBM needs more points along the line than the reference deck's
-  ``ntheta = 32``. At :math:`\beta=0.015`, :math:`k_y=0.3`, ``nperiod = 2``, ``(16, 48)``,
-  :math:`\gamma` is 0.3128, 0.2999, 0.2953 and 0.2920 at ``ntheta`` 32, 48, 64
-  and 96, falling as :math:`1/n_\theta^2`; use 64 or more and rerun at 1.5x.
-  ``Nm`` 96 moves it by 0.5%. The comparison with GS2 is in :doc:`validation`
-  (``X-kbm-beta-gs2``).
+  ``ntheta = 32``. At :math:`\beta=0.015`, :math:`k_y=0.3`, ``nperiod = 3``,
+  ``(16, 48)``, :math:`\gamma` is 0.3181, 0.3035 and 0.2981 at ``ntheta`` 32,
+  48 and 64, falling as :math:`1/n_\theta^2`; use 64 or more and rerun at 1.5x.
+  ``Nm`` 96 moves it by 0.5%. The comparison with GS2 is the ``A_parallel``
+  scan of the Cyclone linear growth rates in :doc:`validation`, at the 5 turns
+  GS2 ran (GS2 within 1% up to ``beta_ref = 0.005`` and 6-7% lower from 0.01
+  to 0.02).
 - A time run that stops without a stationary growth window falls back to a
   log-linear window of at least 30% of the samples and warns. Read the slope of
   the late trace before trusting a rate from such a run; an electron-only start
   (``init_electrons_only``) shows a faster transient for the first 10 to 20 time units.
-- Explicit steps must keep :math:`\nu_{end}\Delta t < 0.3`. An ``nperiod = 1``
-  KBM deck (rate 598) blew up at :math:`\Delta t = 10^{-3}` and ran at
-  :math:`5\times10^{-4}`.
+- The end layer damps :math:`g`, so it adds its own rate to the explicit
+  spectrum and no more; the adaptive explicit steppers measure streaming plus
+  the layer and stay inside it (:ref:`end-damping`).
 - Eigenvalues: ``auto`` (banded, else ``adaptive``) certifies KBM; a shift-invert
   with a poor shift can certify a non-dominant branch.
 
@@ -1015,15 +1023,16 @@ Common deck
 The decks of ``examples/`` start from it. In ``examples/``, ``benchmarks/`` and
 the parity fixtures, a comment on or above each pinned end-damping rate and
 each departure from the stepper of its kind says why. Two choices were measured
-for the common deck: the end-damping rate and the linear time stepping. Setup:
-one A4000 (nonlinear, float32) and a laptop CPU (linear, float64), November
-2026.
+for the common deck: the end-damping rate and the linear time stepping.
 
 End-damping rate. The common deck leaves ``damp_ends_rate`` unset, so the
 rate is 30 e-folds per thermal transit of the fastest kinetic species across
-the layer; the decks that pinned 0.1 leave it unset. Each ``+-`` below is a
-time-series (Sokal) error, except on the Cyclone Miller row, where it is the
-standard error of the mean over five seeds.
+the layer; the decks that pinned 0.1 leave it unset. Heat fluxes are
+:math:`Q_i/Q_{GB}` averaged over ``t = 100`` to the end (from ``t = 30`` for the
+KBM row) with the Sokal error of one run, except the Cyclone Miller default,
+the mean of six seeds with the standard error over seeds (:doc:`validation`),
+and its 0.1 column, three seeds. Float32, one RTX A4000 shared with other jobs,
+except the Miller default and the kinetic-electron row (one A100).
 
 .. list-table:: Nonlinear heat flux, ``damp_ends_rate = 0.1`` against the default rule
    :header-rows: 1
@@ -1035,50 +1044,40 @@ standard error of the mean over five seeds.
      - Default over 0.1
      - Note
    * - Cyclone s-alpha, 64x64x24, (4, 8), ``t = 400``
-     - 9.08 +- 0.12
-     - 7.29 +- 0.18 (:math:`\nu` = 9.8)
+     - 9.17 +- 0.22
+     - 7.33 +- 0.45 (:math:`\nu` = 9.8)
      - -20%
      - unconverged in ``Nx``
-   * - Cyclone s-alpha, 192x64x24
-     - 4.96 +- 0.13
-     - 5.16 +- 0.08
-     - +4%
-     -
-   * - Cyclone Miller, 192x64x24
-     - 6.79 +- 0.09 (5 seeds)
-     - 6.79 +- 0.14 (5 seeds)
-     - 0%
-     - ``nu = 0``; laptop CPU; seed-to-seed std 0.2 and 0.3
-   * - HSX-like QHS, 96x96x48, ``t = 300``
-     - 6.95 +- 0.10
-     - 7.17 +- 0.10
+   * - Cyclone Miller, 192x64x24, (4, 8), ``t = 400``
+     - 6.76 +- 0.34 (3 seeds)
+     - 6.96 +- 0.12 (6 seeds)
      - +3%
+     - ``nu = 0``; seed-to-seed std 0.3
+   * - HSX-like QHS, 96x96x48, (4, 8), ``t = 200``
+     - 7.71 +- 0.30
+     - 7.08 +- 0.50
+     - -8%
+     - ``npol`` 1
+   * - W7-X-like QI, 96x96x48, (4, 8), ``t = 200``
+     - 5.66 +- 0.09
+     - 6.03 +- 0.37
+     - +7%
+     - ``npol`` 1
+   * - Cyclone Miller, seed 1, rate scan
+     - rate 1: 6.89; 3: 6.76; 9.8: 7.16; 30: 6.82; 100: 7.02
      -
-   * - W7-X-like QI, 96x96x48, ``t = 300``
-     - 5.85 +- 0.18
-     - 5.33 +- 0.20
-     - -9%
-     - windows not stationary
-   * - Cyclone s-alpha 64x64x24, rate scan
-     - rate 0: 9.57; 0.1: 9.08; 3.3: 7.00; 9.8: 7.29; 29.5: 7.20
      -
-     -
-     - step halves at 29.5
+     - ``nu = 0``; mean step 0.079 up to 9.8, 0.060 at 30, 0.023 at 100
    * - Kinetic electrons, 16x16x16, ES, ``t = 20``
-     - 2.3e4 +- 4e3 (4 min)
-     - 2.5e-6, no runaway (one seed, 73 min, mean step 1e-5)
+     - 7.9e3, runs away
+     - 1.9e-6, mean step 6.9e-4 (79 s)
      -
      - explicit ``rk4-pi``
-   * - KBM :math:`\beta` = 0.015, 16x16x16, ``t = 60``
-     - 6.1e3 +- 2e2 (2 min)
-     - not finished after 2 hours
+   * - KBM :math:`\beta` = 0.015, 16x16x32, ``t = 60``
+     - 1.5e3 +- 1.0e3, runs away
+     - 1.5e-12, mean step 8.5e-4 (7 min)
      -
      - explicit ``rk4-pi``
-
-Heat fluxes are the mean over the saturated window, :math:`Q_i/Q_{GB}`, with the
-Sokal standard error (transient dropped at the first crossing of the
-second-half median, at least 20 correlation times); the rows with two seeds pool
-them. Run-to-run scatter of one seed is 0.1 to 0.3.
 
 .. list-table:: Linear :math:`\gamma` against the converged line, ``k_y`` = 0.2 to 0.6
    :header-rows: 1
@@ -1091,8 +1090,8 @@ them. Run-to-run scatter of one seed is 0.1 to 0.3.
      - Off
    * - s-alpha and Miller, adiabatic electrons
      - ``nperiod`` 1
-     - -7 to +3%
-     - +2 to +27%
+     - -3 to +3%
+     - +2 to +30%
      - +2 to +37%
    * -
      - 2
@@ -1106,61 +1105,68 @@ them. Run-to-run scatter of one seed is 0.1 to 0.3.
      - 0 (reference)
    * - HSX-like QHS, ``k_y`` = 0.4
      - ``npol`` 1, 2
-     - -28%, -11%
-     - -15%, -10%
+     - -31%, -3.8%
+     - -4.7%, -2.6%
      - -3%, +10%
    * -
      - 3
-     - +0.3%
-     - +0.2%
+     - +5.0%
+     - +4.4%
      - 0 (reference)
    * - W7-X-like QI, ``k_y`` = 0.4
      - ``npol`` 1, 2
-     - -12%, -47%
-     - -50%, -4%
+     - -23%, -36%
+     - -51%, -9.1%
      - -31%, +33%
    * -
      - 3
-     - +0.6%
-     - +0.2%
+     - -1.4%
+     - -0.8%
      - 0 (reference)
-   * - Kinetic electrons, ES, ``k_y`` = 0.2 to 0.6
+   * - Kinetic electrons, :math:`\beta` = 1e-5, ``(12, 48)``
      - ``nperiod`` 2
-     - -0.3 to -6%
-     - spurious: -1356 to +463%
+     - -0.5 to +1.2%
+     - spurious: +21 to +87% (ES, (4, 16))
      - spurious: +73 to +492%
    * - Kinetic electrons, :math:`\beta` = 1e-4, ``k_y`` = 0.4
      - ``nperiod`` 2
-     - -0.3%
-     - +97%
+     - +0.7%
+     - +45%
      -
    * - KBM :math:`\beta` = 0.015, ``k_y`` = 0.2
      - ``nperiod`` 1, 2
-     - -82%, -6.7%
-     - spurious: +170%, -46%
+     - +24%, -11%
+     - spurious: +185%, -48%
      - not run
 
 Errors are against ``nperiod = 3`` (``npol = 3``) with the rate off, or with the
-default rule where the rate off is spurious (kinetic electrons). Doubling
-``ntheta`` from 32 to 64 moves :math:`\gamma` by less than 0.01% in every case.
-For kinetic electrons the default rule is on a plateau: :math:`\gamma` at
-:math:`k_y` = 0.4 moves by 0.4% for a rate between 1/3 and 10 times the default
-(66 to 1990), is 2% high at a rate of 10, and is wrong at 1 and below. The KBM
-:math:`\gamma` moves by 0.8% between 1/3 and 3 times the default.
+default rule where the rate off is spurious (kinetic electrons). Adiabatic and
+stellarator rows: certified eigensolver, float64; kinetic-electron rows: the
+initial-value route on an RTX A4000. Doubling ``ntheta`` from 32 to 64 moves
+:math:`\gamma` by less than 0.01% in the adiabatic cases; the KBM needs more
+(Electromagnetic and KBM, above).
+For kinetic electrons the default rule is on a plateau (Cyclone Miller,
+:math:`(N_l, N_m) = (12, 48)`, ``ntheta`` 32, ``nperiod`` 2, time route): at
+:math:`k_y` = 0.3, :math:`\gamma` is 0.2353 to 0.2356 for a rate between 100
+and 1000 (default 199), 6% high at 10 and wrong at 1; ``nperiod`` 2, 3, 4 give
+0.2356, 0.2356, 0.2361. The KBM at :math:`\beta` = 0.015 needs a longer line:
+:math:`\gamma` = 0.249, 0.317, 0.320, 0.323 at ``nperiod`` 2 to 5; use
+``nperiod`` 3 or more for it.
 
 Decision.
 
-* One value for the common deck: the default rule, with no pin. At converged
-  line length and radial resolution it agrees with 0.1 to 9% or better, within
-  two standard errors (linear: 2% or less at ``nperiod``/``npol`` 3; nonlinear:
-  +4%, +2%, +3% and -9% on Cyclone, Miller, HSX and QI), and it costs no extra
-  steps with adiabatic electrons: the mean step is 0.0998 against 0.0996 on
-  Cyclone.
+* One value for the common deck: the default rule, with no pin. Where the
+  heat flux is converged in the radial box it agrees with 0.1 within two
+  standard errors (+3% on Miller, -8% and +7% on the ``npol = 1`` QHS and QI
+  boxes; linear: 0.01% at ``nperiod`` 3 on the tokamaks, 1.4% and 5% on QI
+  and QHS at ``npol`` 3), and with adiabatic electrons it costs 3% of the
+  step at most (mean step 0.0793 against 0.0820 on Miller, 0.117 against 0.121
+  on QHS).
 * The rate has to be the default rule, not 0.1, wherever kinetic electrons are
   present. Without a layer the electron streaming reflects at the line ends and
   the linear problem returns spurious unstable modes; the nonlinear runs
   reach :math:`Q` of 10^3 to 10^4. A rate of 1 or below does not hold the
-  electrons either; 10 is within 2%.
+  electrons either; 10 is 6% high.
 * Short lines are not rescued by any rate. At ``nperiod = 1`` (``npol`` below 3
   for the stellarators) :math:`\gamma` changes by tens of percent with the
   rate, and the answer without a layer is also unconverged. Use ``nperiod`` of
@@ -1168,22 +1174,16 @@ Decision.
   stellarators. The stellarator :math:`\gamma` still moves with the line at
   ``npol`` 4 (+39% QHS, -25% QI) at every rate, so check the next value
   (:ref:`end-damping`).
-* Cost: an explicit stepper must keep rate :math:`\times\ \Delta t` below about
-  0.3. For kinetic electrons at ``nperiod = 1`` the default rate is 598, which
-  holds an explicit ``rk4-pi`` step to 5e-4, at least 5 times smaller than the
-  electron-streaming step. The two kinetic-electron rows took 2 to 4 minutes
-  pinned; with the default rule the electrostatic run took 73 minutes (mean step
-  1e-5) and the KBM run did not finish in 2 hours. The
-  default ``imex-ark3`` of kinetic electrons at
-  :math:`\beta \le 3\times10^{-4}` advances the layer implicitly
-  with the rest of the stiff terms (:doc:`examples`), so the limit does not apply
-  to it: the tutorial deck runs at the same step, 0.1, with either rate. On a
-  4x4x8 grid its error estimate does see the rate (mean step 0.041 against 0.063).
+* Cost. The layer damps :math:`g` (:ref:`end-damping`), so an explicit step
+  sees the rate itself and no field gain. On the example 05 tutorial deck
+  (default rate 199) explicit ``rk4-pi`` to ``t = 0.3`` takes a mean step of
+  1.6e-3 in 187 steps (36 s on an A100 with compilation), the electron-streaming
+  step. The default ``imex-ark3`` of kinetic electrons advances the layer
+  implicitly and runs at the cap, 0.1.
 * Pins that remain, each with a comment: the GX-matching rates of
   ``tools/comparison/fixtures/parity``; the fixed-step KBM replays of
   ``benchmarks/cases/kbm_nonlinear*.toml`` (recorded at 0.1, CFL margin gated
-  in ``tests/release``); the explicit pins of ``examples/05_kinetic_electrons``
-  (the step comparison); and rate 0 where the case has no field-line ends or no layer (zonal and
+  in ``tests/release``); and rate 0 where the case has no field-line ends or no layer (zonal and
   periodic decks, the electron-scale ETG and the provisional TEM deck).
 
 Linear time stepping. Resolution as listed, default precision, laptop CPU,

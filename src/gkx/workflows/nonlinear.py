@@ -16,6 +16,7 @@ import jax.numpy as jnp
 import numpy as np
 from jax import tree_util
 
+from gkx.callbacks import local_cpu_device
 from gkx.compilation_cache import enable_persistent_compilation_cache
 from gkx.core_grid import SpectralGrid, build_spectral_grid
 from gkx.diagnostics.modes import select_ky_index
@@ -23,6 +24,8 @@ from gkx.diagnostics_contract import SimulationDiagnostics
 from gkx.diagnostics.saturation import SaturationStopConfig, make_saturation_check
 from gkx.geometry import apply_geometry_grid_defaults
 from gkx.operators.linear.linked import project_to_linked_cover
+from gkx.operators.linear.dissipation import warn_unsunk_nyquist
+from gkx.operators.nonlinear.brackets import refuse_spectral_laguerre
 from gkx.operators.nonlinear.policies import bracket_cfl_rate
 from gkx.parallel.integrators import host_copy
 from gkx.solvers.nonlinear.imex import (
@@ -66,6 +69,8 @@ from gkx.workflows.runtime.parallel_nonlinear import (
     _supports_species_hermite_policy,
     _species_hermite_diagnostic_rhs,
     assert_nonlinear_parallel_identity,
+    place_auto,
+    print_serial_route,
     resolve_nonlinear_parallel_plan,
     resolve_species_hermite_mesh,
     shard_nonlinear_state,
@@ -141,6 +146,7 @@ def build_runtime_nonlinear_diagnostics_kwargs(
         fixed_mode_ky_index=fixed_mode_ky_index,
         fixed_mode_kx_index=fixed_mode_kx_index,
         external_phi=external_phi,
+        free_energy_budget=bool(cfg.output.free_energy_budget),
         resolved_diagnostics=resolved_diagnostics,
         show_progress=show_progress,
     )
@@ -282,6 +288,7 @@ class _RunContext:
     # The controller's next step read from a restart file; None without one.
     dt_restart: float | None = None
     gamma_max: float | None = None  # analytic CFL frequency of a fixed-step run
+    placement: Any = None  # the device plan the run uses; None is serial
 
 
 @dataclass(frozen=True)
@@ -312,13 +319,6 @@ class _DiagnosticPolicy:
         )
 
 
-def _host_device() -> Any:
-    try:
-        return jax.local_devices(backend="cpu")[0]
-    except RuntimeError:  # CPU backend excluded by JAX_PLATFORMS
-        return None
-
-
 def _prepare_context(
     cfg: RuntimeConfig,
     *,
@@ -329,19 +329,31 @@ def _prepare_context(
     dt: float | None,
     steps: int | None,
     status: Callable[[str], None],
+    show_progress: bool = False,
     sharded: bool = False,
     mesh: NonlinearParallelPlan | None = None,
 ) -> tuple[_RunContext, RuntimeConfig]:
     geom = build_runtime_geometry(cfg)
     status("building spectral grid")
     grid = build_spectral_grid(apply_geometry_grid_defaults(geom, cfg.grid))
+    if mesh is not None and mesh.auto:
+        shape = (len(_species_to_linear(cfg.species)), Nl, Nm)
+        mesh = place_auto(
+            mesh,
+            shape + tuple(np.size(a) for a in (grid.ky, grid.kx, grid.z)),
+            show_progress=show_progress,
+        )
+        sharded = mesh is not None or cfg.time.state_sharding is not None
+    elif mesh is None and show_progress:
+        print_serial_route("nonlinear")
     status("building runtime nonlinear parameters")
-    params = build_runtime_linear_params(cfg, Nm=Nm, geom=geom)
+    params = build_runtime_linear_params(cfg, Nm=Nm, geom=geom, nonlinear=True)
     if (zonal := zonal_flow_modes(cfg.physics.zonal_flow, grid)) is not None:
         params = replace(params, zonal_flow=zonal)
     if getattr(params, "mu_vperp_max", None) is not None:
         raise NotImplementedError("[run] mu_vperp_max is linear only")
     terms = build_runtime_term_config(cfg)
+    warn_unsunk_nyquist(params, terms, int(grid.z.size))
     status(end_damping_status(params, grid, grid.boundary))
     ky_index, kx_index = _select_nonlinear_mode_indices(
         grid,
@@ -357,7 +369,7 @@ def _prepare_context(
     # On a mesh the state is built in host memory and each process places only
     # its own shards: no device holds the whole state.
     with (
-        jax.default_device(_host_device())
+        jax.default_device(local_cpu_device())
         if mesh is not None
         else contextlib.nullcontext()
     ):
@@ -387,6 +399,7 @@ def _prepare_context(
         dt=dt_val,
         steps=int(_infer_runtime_nonlinear_steps(cfg, dt=dt_val, steps=steps)),
         adaptive_chunked=steps is None and not bool(cfg.time.fixed_dt),
+        placement=mesh,
         dt_restart=(
             None
             if cfg.init.init_file is None
@@ -1029,11 +1042,9 @@ def _run_final_state(
         laguerre_nonlinear_mode=policy.laguerre_mode,
     )
     request = solve_stats_request(time_cfg.method, kind="nonlinear")
-    kwargs = {"terms": ctx.terms, **request}
-    if policy.show_progress:
-        kwargs["show_progress"] = True
+    options = dict(terms=ctx.terms, show_progress=policy.show_progress, **request)
     G_final, fields, *extra = integrate_nonlinear_from_config(
-        ctx.G0, ctx.grid, ctx.geom, ctx.params, time_cfg, **kwargs
+        ctx.G0, ctx.grid, ctx.geom, ctx.params, time_cfg, **options
     )
     fields = tree_util.tree_map(lambda value: value[-1], fields)
     solve = checked_solve_summary(extra, request, label="nonlinear IMEX run")
@@ -1369,6 +1380,7 @@ def run_runtime_nonlinear(
     if method is not None:
         cfg = replace(cfg, time=replace(cfg.time, method=method))
     cfg, Nl, Nm = _resolve_runtime_hl_dims(cfg, Nl=Nl, Nm=Nm, nonlinear=True)
+    refuse_spectral_laguerre(laguerre_mode or cfg.time.laguerre_nonlinear_mode, Nl)
     if status_callback is not None:
         status_callback("building runtime geometry")
 
@@ -1394,9 +1406,12 @@ def run_runtime_nonlinear(
         dt=dt,
         steps=steps,
         status=status,
+        show_progress=show_progress,
         sharded=plan is not None or cfg.time.state_sharding is not None,
         mesh=mesh,
     )
+    if plan is not None and plan.auto:  # the rule may have chosen serial
+        plan = mesh = ctx.placement
     if warn_resolution:
         warn_below_minimum_resolution(
             Nl=Nl,

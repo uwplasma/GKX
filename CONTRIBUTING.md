@@ -27,6 +27,17 @@ Both variables matter. `JAX_ENABLE_X64` selects float64; `GKX_X64` is GKX's own
 switch. Some gates are precision-specific and run in subprocesses so one
 backend crash cannot take the suite with it.
 
+CI runs on CPU in float64, with a small float32 smoke. float32 is the default
+precision and GPUs round and fuse differently, so before a release run the
+fast suite once more in float32 on a GPU (and on the CPU you have):
+
+```bash
+MPLBACKEND=Agg JAX_ENABLE_X64=false GKX_X64=0 pytest --maxfail=0
+```
+
+A bound that depends on precision comes from `by_precision(float64, float32)`
+in `tests/support/helpers.py`; the float64 value is never loosened for float32.
+
 ## Know what the test runner is actually doing
 
 Configuration lives in `[tool.pytest.ini_options]` in `pyproject.toml`:
@@ -39,11 +50,14 @@ Two consequences that have each cost real time:
 
 - **`--maxfail=1` stops at the first failure.** A run that reports one failure
   has not measured the others. Pass `--maxfail=0` when you want a blast radius.
-- **`slow` tests never run in CI.** No job executes them: the coverage matrix
-  clears `addopts` and re-adds `-m "not slow"`, and the nightly full suite
-  inherits the same filter. Marking a new gate `slow` makes it dead. If a gate
-  is worth having, make it fast enough to run, or say in review why it should
-  exist unrun.
+- **`slow` tests run only nightly.** The pull-request lanes pass
+  `-m "not slow"`; the `slow-tests` job runs `-m slow` in four groups on the
+  nightly schedule, and `nightly-required` fails when a group fails or is
+  cancelled at its time limit. A gate marked `slow` gives no signal on a pull
+  request, so make a gate fast enough for the pull-request lanes when it can be.
+  The same schedule runs the `-m gpu` parity test on the self-hosted GPU runner;
+  once a week `weekly-platforms` runs a not-slow subset on macOS arm64 and on
+  Python 3.13 with the newest JAX.
 
 ## What a change needs
 
@@ -52,7 +66,7 @@ should say:
 
 - scope and non-goals;
 - the equation or API contract that changed;
-- the tests, and **what failure they were verified against** — a test that has
+- the tests, and **what failure they were verified against** - a test that has
   never failed has not been shown to test anything. Break the thing on purpose,
   record that the test catches it and that nothing else does;
 - measured accuracy, runtime, memory and size deltas;
@@ -78,7 +92,7 @@ the neighbouring comments for the standard.
 ### Claim wording is pinned
 
 Some sentences in `README.md` and the docs are asserted verbatim by
-`tests/release/test_release_gates.py` — the quasilinear scope, the deferred
+`tests/release/test_release_gates.py` - the quasilinear scope, the deferred
 lanes, the promotion criteria. Do not paraphrase them to read better. If a claim
 should change, change the evidence first, then the sentence, then the gate.
 

@@ -198,7 +198,10 @@ Keys in ``[time]`` besides ``t_max``, ``dt`` and ``method``:
   runs.
 - ``sample_stride`` and ``diagnostics_stride``: step-based sampling controls.
   Nonlinear explicit diagnostics use the larger stride for fresh retained
-  rows. ``diagnostics = false`` (or ``--no-diagnostics``) disables diagnostics.
+  rows. A linear run given a new ``dt`` (``gkx.solve(..., dt=...)``, ``--dt``)
+  without ``steps`` or ``sample_stride`` keeps the deck's sample interval
+  ``dt * sample_stride`` in time, so the automatic fit window does not move
+  with the step. ``diagnostics = false`` (or ``--no-diagnostics``) disables diagnostics.
 - ``chunk_steps``: optional positive integer controlling the nonlinear runtime
   chunk length. When omitted, explicit chunks use 128 steps and adaptive
   chain-IMEX chunks use 32. A chunk boundary is a monitoring and host-handoff
@@ -226,7 +229,7 @@ Keys in ``[time]`` besides ``t_max``, ``dt`` and ``method``:
   combines the linear frequency cap with the instantaneous nonlinear cap.
   Left unset, ``dt_max`` is ``dt`` for the fixed-tableau methods. The
   error-controlled ``rk4-pi`` and ``lawson-rk4-pi`` take no cap beyond twice
-  the CFL step, their error estimate and the collision split's forward-Euler limit
+  the CFL step, their error estimate and the collision limit
   (:math:`1/|\lambda|`, measured at start-up), so ``dt`` is only their first step.
   ``imex-ark3`` chooses its step between chunks from its embedded error estimate;
   ``imex-ars3`` has none and is refused with ``fixed_dt = false``. An adaptive
@@ -239,8 +242,9 @@ Keys in ``[time]`` besides ``t_max``, ``dt`` and ``method``:
   ``rk4-pi`` elsewhere. It prints the choice, the share and the ratio
   (``stepper auto: ...``). The sharded
   routes (``[parallel]``, ``state_sharding``) and decks with per-species moment
-  counts take ``rk4-pi``. Kinetic electrons at :math:`\beta \le 3\times10^{-4}`
-  default to ``imex-ark3`` instead.
+  counts take ``rk4-pi``. Kinetic electrons without Boltzmann ions at
+  :math:`\beta \le 3\times10^{-4}` default to ``imex-ark3`` instead; with
+  Boltzmann ions (ETG) they take ``auto``.
 - ``method = "rk4-pi"`` (nonlinear, ``fixed_dt = false``): RK4 whose step is
   chosen from an embedded error estimate and capped at twice the CFL step; see
   :doc:`solvers`. ``cfl_fac`` defaults to ``2.82`` as for ``rk4``.
@@ -256,7 +260,12 @@ Keys in ``[time]`` besides ``t_max``, ``dt`` and ``method``:
   Laguerre-coefficient basis, and raise otherwise.
 - ``laguerre_nonlinear_mode``: ``"grid"`` (reference quadrature, default) or
   ``"spectral"`` (spectral ``Jl`` without the quadrature transform) for the
-  Laguerre handling in nonlinear brackets.
+  Laguerre handling in nonlinear brackets. ``"spectral"`` advects moment ``l``
+  by the gyroaverage's ``l``-th coefficient ``J_l``, which vanishes for
+  ``l >= 1`` as ``k_perp rho -> 0``. Runtime nonlinear runs (``gkx.solve``,
+  ``prepare``, the command line and restarts, which all pass through
+  ``run_runtime_nonlinear``) refuse it unless ``Nl = 1``; the operator-level
+  ``integrate_nonlinear`` keeps it for tests.
 - ``nonlinear_dealias`` (default ``true``): 2/3 dealias masking. With masking
   on, nonlinear mode selection is dealias-aware: a requested ``ky`` removed by
   the mask is replaced by the nearest retained ``ky``, and the executable prints
@@ -269,23 +278,22 @@ Keys in ``[time]`` besides ``t_max``, ``dt`` and ``method``:
   does the whole step; otherwise it is refused, and ``[parallel] auto = true`` is the
   route that divides the work. One-device runs ignore it.
 
-Unless ``collision_split = false``, the explicit steppers take the
-conserving collision operator out of the Runge--Kutta stages and apply it once
-per step, after it, as one forward-Euler step with its field-particle
-corrections. The operator is evaluated once instead of once per stage, but the
-split is first order in time: on the kinetic-electron deck of example 05
-(4 x 4 x 8, linked, (2, 4), nonlinear term off, :math:`\nu_e = 0.61`), ``rk4``
-converges at order 1.1 to 1.6 instead of 4, with an error 1.3 times that of
-``collision_split = false`` at :math:`\nu_e \Delta t = 1.2\times10^{-3}` and
-500 times at :math:`1.5\times10^{-4}` (``rk3``: the same error at
-:math:`1.2\times10^{-3}`, 5 times at :math:`1.5\times10^{-4}`). Set
-``collision_split = false`` for a time-step convergence study. Forward Euler
-needs :math:`\Delta t |\lambda| < 2`; an adaptive step is capped at
-:math:`1/|\lambda|` (largest collision eigenvalue, measured at start-up), and
-a fixed step above it keeps the operator in the stages. The chain IMEX methods
-keep it in the RHS. ``collision_split =
-true`` also splits the diagonal hypercollisions; the
-``collision_scheme`` key selects the hypercollision update:
+The explicit steppers evaluate the conserving collision operator in every
+Runge--Kutta stage, so each keeps its order in time. No CFL bound includes the
+collision rate: an adaptive step is capped at :math:`1/|\lambda|` (largest
+collision eigenvalue, measured at start-up), inside every stepper's real-axis
+stability limit. ``collision_split = true`` instead applies the collision operator
+once per step after the stages, as one forward-Euler step with its field-particle
+corrections, and also splits the diagonal hypercollisions. It evaluates the
+operator once per step instead of once per stage, but it is first order in
+time: on the kinetic-electron deck of example 05 (4 x 4 x 8, linked, (2, 4),
+nonlinear term off, :math:`\nu_e = 0.61`), ``rk4`` converges at order 1.1 to 1.6
+instead of 4, with an error 1.3 times that of the unsplit run at
+:math:`\nu_e \Delta t = 1.2\times10^{-3}` and 500 times at :math:`1.5\times10^{-4}`
+(``rk3``: the same error at :math:`1.2\times10^{-3}`, 5 times at
+:math:`1.5\times10^{-4}`). It refuses a fixed step above :math:`1/|\lambda|`.
+The chain IMEX methods keep collisions in the RHS. The ``collision_scheme`` key
+selects the hypercollision update:
 ``implicit`` (backward-Euler), ``exp`` (exact diagonal exponential), and
 ``sts``/``rkc`` aliases (treated as stabilized explicit/exponential updates for
 diagonal operators).
@@ -398,7 +406,8 @@ Solver and fit-signal keys
 
 The ``[run]`` and ``[scan]`` sections accept ``solver`` and ``fit_signal`` keys:
 
-* ``solver = "auto"`` (default): choose time vs Krylov and fall back if needed
+* ``solver = "auto"`` (default): the time route; the eigensolver runs only when
+  the fitted rate is not a valid growth rate
 * ``solver = "time"``: always use time integration
 * ``solver = "explicit_time"``: force the explicit single-mode time integrator
   used by controlled explicit-time comparisons
@@ -440,7 +449,7 @@ Executable usage
 
 ``examples/01_linear_tokamak/case_full.toml`` solves the eigenpair with the
 Krylov eigensolver at ``Nl = 16``, ``Nm = 48``; see :doc:`quickstart` for a
-fifteen-second demo. ``gkx CASE.toml`` dispatches to ``gkx run --config
+half-minute demo. ``gkx CASE.toml`` dispatches to ``gkx run --config
 CASE.toml``, which picks the linear or nonlinear command from ``[physics]``.
 
 For a nonlinear ``gkx run`` with ``fixed_dt = false``, omit ``--steps`` unless
@@ -573,7 +582,7 @@ rates and departures from the stepper carry a comment (:ref:`common-deck`).
    "``cfl``","float","``0.9``","CFL safety factor of the step controller."
    "``cfl_fac``","float","unset","Stability prefactor of the CFL bound; per-method, moment-scaled default."
    "``nstep_restart``","int","unset","Write a restart checkpoint every this many steps."
-   "``collision_split``","bool","unset","Unset: explicit steppers apply the collision operator once per step. ``true`` also splits the hypercollisions; ``false`` splits neither."
+   "``collision_split``","bool","``false``","``true``: explicit steppers apply the collisions and hypercollisions once per step after the stages (first order in time); ``false``: in every stage."
    "``collision_interval``","int","``1``","Apply the split collision operator every N steps with N times the step. N > 1 requires a single fixed-step diagnostic scan with an active explicit collision split and a step count divisible by N. Adaptive horizons, host chunks, checkpoint/restart and sharding require N = 1."
    "``collision_scheme``","str","``""implicit""``","Split update: ``implicit``, ``exp``, ``sts`` or ``rkc``."
    "``collision_operator``","str","``""landau""``","Collision model: ``landau``, ``none``, ``lenard_bernstein``, ``sugama``, ``improved_sugama``, ``coulomb_finite_kperp``. ``none`` switches collisions off whatever the species ``nu``."
@@ -760,6 +769,7 @@ rates and departures from the stepper carry a comment (:ref:`common-deck`).
    "``append_on_restart``","bool","``true``","Append the continued history to the existing ``*.out.nc``."
    "``warm_start``","bool","``false``","Seed each point of a scan from the previous one."
    "``resolved_diagnostics``","bool","``true``","Keep mode-resolved spectra in the nonlinear history."
+   "``free_energy_budget``","bool","``false``","Record the free-energy budget of each diagnostic step (:doc:`outputs`)."
    "``plots``","bool","``true``","Draw the run's figures beside its output."
    "``restart_scale``","float","``1.0``","Factor applied to the loaded restart state."
    "``nsave``","int","``10000``","Checkpoint cadence in steps when ``nstep_restart`` is unset."
@@ -790,13 +800,13 @@ rates and departures from the stepper carry a comment (:ref:`common-deck`).
    :header: "Key", "Type", "Default", "Meaning"
    :widths: 18, 9, 14, 59
 
-   "``strategy``","str","``""serial""``","``serial``, ``batch``, ``combined_ky``, ``device_batch``, ``pmap``, ``pjit``, ``shard_map``, ``state`` or ``velocity``."
+   "``strategy``","str","``""serial""``","``serial``, ``batch``, ``combined_ky``, ``shard_map``, ``state`` or ``velocity``."
    "``axis``","str","``""ky""``","Decomposed axis: ``ky`` or ``species_hermite``."
    "``batch_size``","int","unset","Points per batch."
    "``num_devices``","int","unset","Workers or devices to use."
    "``strict_identity``","bool","``true``","Check the parallel result against the serial one."
    "``backend``","str","``""auto""``","Worker kind (``thread``, ``process``) or velocity route; ``auto`` picks."
-   "``auto``","bool","``false``","Resolve to ``shard_map`` over ``species_hermite`` from the visible devices."
+   "``auto``","bool","``false``","Choose the nonlinear route and print it: serial while the state fits one device, a ``species_hermite`` mesh when it does not. ``num_devices = 1`` forces serial, ``num_devices = N`` an N-device mesh."
 
 ``[run]``
 ^^^^^^^^^
@@ -907,7 +917,11 @@ Notable runtime-only keys:
   ``NotImplementedError`` instead of silently routing through the wrong equations.
 * ``[collisions] hypercollisions_const`` / ``hypercollisions_kz``: defaults are
   ``0.0`` / ``1.0`` (kz-proportional hypercollisions enabled by
-  default, constant hypercollisions off).
+  default, constant hypercollisions off). The ``|k_z|`` branch also carries
+  the sink of the ``k_y = 0`` row's z-Nyquist wave (:doc:`operators`); with it
+  off (or ``nu_hyper_m = 0``, or the reflectionless closure) and no collisions,
+  that wave is undamped and long nonlinear runs can collapse; nonlinear runs
+  warn at setup, and an odd ``Nz`` has no such wave.
   The parallel multiplier is spectral:
   :math:`|\partial_z|G=\mathcal{F}^{-1}(|k_z|\mathcal{F}G)`,
   on each periodic line or linked chain. It is not pointwise multiplication
@@ -1127,13 +1141,14 @@ serial by default:
    strict_identity = true
    backend = "auto"
 
-Accepted strategies are ``"serial"``, ``"batch"``,
-``"combined_ky"``, ``"device_batch"``, ``"pmap"``, ``"pjit"``,
+Accepted strategies are ``"serial"``, ``"batch"``, ``"combined_ky"``,
 ``"shard_map"``, ``"state"``, and ``"velocity"``. ``"batch-ky"`` is an alias
 for ``"combined_ky"`` (the combined-``k_y`` time-integration scan path), and
 ``"none"``/``"off"`` are aliases for ``"serial"``. Quasilinear scan artifacts
 require per-``k_y`` evaluation. ``auto = true`` resolves to
-``strategy = "shard_map"`` with ``axis = "species_hermite"``.
+``strategy = "shard_map"`` with ``axis = "species_hermite"`` and then chooses
+between serial and the mesh by the measured rule of :ref:`placement`; the run
+prints its choice before it compiles, and ``num_devices`` overrides it.
 
 For runtime ``k_y`` scans, ``strategy = "batch"`` with ``axis = "ky"`` selects
 the production independent-worker path. ``num_devices`` is interpreted as the
@@ -1145,9 +1160,8 @@ arguments, together with the requested/effective worker counts and the
 ordering-preservation identity contract.
 
 A ``k_y`` scan reads ``strategy`` at two levels, and each strategy belongs to
-exactly one of them. ``"batch"``, ``"combined_ky"``, ``"device_batch"``,
-``"pmap"`` and ``"pjit"`` are *scan-level*: they say how the ``k_y`` points are
-dispatched, the scan honours them itself, and each worker then runs an ordinary
+exactly one of them. ``"batch"`` and ``"combined_ky"`` are *scan-level*: they
+say how the ``k_y`` points are dispatched, the scan honours them itself, and each worker then runs an ordinary
 single-``k_y`` solve with ``strategy = "serial"``. Their reported growth rates
 are bit-identical to a serial scan. ``"velocity"``, ``"state"`` and
 ``"shard_map"`` are *solver-level*: they say how one solve is decomposed, so

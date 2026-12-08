@@ -156,7 +156,7 @@ def test_electrostatic_streaming_field_rhs_and_sharded_phi_path(monkeypatch) -> 
     )
 
     assert out.shape == arr.shape
-    assert jnp.allclose(out, -(4.0 + 0.0j) + 0.5)
+    assert jnp.allclose(out, 2.0 * (-(4.0 + 0.0j) + 0.25))
 
 
 def test_streaming_electrostatic_velocity_sharded_fail_closed_and_uses_phi(
@@ -2434,6 +2434,28 @@ def test_linear_rhs_parallel_cached_streaming_only_matches_serial_call_graph() -
     )
 
 
+def test_velocity_sharded_streaming_scales_with_gradpar() -> None:
+    """Both streaming routes carry kpar_scale on the ladder and the field drive."""
+
+    from gkx.operators.linear.rhs import linear_rhs_cached
+
+    with jax.enable_x64(True):
+        template, cache, params = _small_periodic_field_problem()
+        params = replace(params, kpar_scale=0.257)  # Cyclone s-alpha gradpar
+        rng = np.random.default_rng(20261201)
+        noise = rng.standard_normal((2, *template.shape))
+        state = jnp.asarray(noise[0] + 1j * noise[1])
+        no_field = state.at[:, 0].set(0.0)  # no density moment, so phi = 0
+        for name, G in (("streaming_electrostatic", state), ("streaming", no_field)):
+            route = getattr(linear_parallel, f"linear_rhs_{name}_velocity_sharded")
+            serial, _ = linear_rhs_cached(
+                G, cache, params, terms=_streaming_only_terms(), use_jit=False
+            )
+            sharded, _ = route(G, cache, params, num_devices=1)
+            assert float(jnp.linalg.norm(serial)) > 0.0
+            np.testing.assert_allclose(sharded, serial, rtol=1e-12, atol=1e-12)
+
+
 @pytest.mark.parametrize(
     ("backend", "terms_factory", "sharded_name"),
     [
@@ -2822,7 +2844,9 @@ def test_species_hermite_halo_is_one_exchange_per_direction():
         .compile()
         .as_text()
     )
-    assert len(re.findall(r"\bcollective-permute\b", text)) == 2
+    # Count instructions by opcode: the GPU lowers each exchange to an async
+    # collective-permute-start/-done pair whose names and operands repeat the word.
+    assert len(re.findall(r"\scollective-permute(?:-start)?\(", text)) == 2
     assert "all-to-all" not in text
 
     widened = np.asarray(jax.jit(mapped)(state))
@@ -2851,6 +2875,7 @@ def test_species_hermite_keeps_the_bracket_in_its_own_kernel():
     """
 
     import jax
+    from jax.extend.core import Jaxpr
 
     from gkx.parallel.velocity_plan import build_species_hermite_mesh_plan
     from gkx.terms.config import TermConfig
@@ -2891,7 +2916,7 @@ def test_species_hermite_keeps_the_bracket_in_its_own_kernel():
             for value in eqn.params.values():
                 for item in value if isinstance(value, (list, tuple)) else (value,):
                     inner = getattr(item, "jaxpr", item)
-                    if isinstance(inner, jax.extend.core.Jaxpr):
+                    if isinstance(inner, Jaxpr):
                         yield from equations(inner)
 
     eqns = list(equations(jax.make_jaxpr(mapped)(state, *leaves).jaxpr))

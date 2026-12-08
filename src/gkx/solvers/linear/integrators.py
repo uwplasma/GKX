@@ -2,11 +2,13 @@
 
 from __future__ import annotations
 
-from dataclasses import replace
+from dataclasses import dataclass, replace
+from functools import partial
 from types import SimpleNamespace
-from typing import Any, Callable
+from typing import Any, Callable, cast
 import jax
 import jax.numpy as jnp
+import numpy as np
 
 from gkx.operators.collision import CollisionOperator
 from gkx.geometry import FluxTubeGeometryLike
@@ -45,18 +47,149 @@ from gkx.solvers.linear.parallel import (
 )
 from gkx.config import method_error
 from gkx.solvers.nonlinear.explicit import cached_jit
+from gkx.solvers.nonlinear.imex import (
+    IMEX_CHAIN_METHODS,
+    ChainImplicitLinear,
+    build_chain_implicit_linear,
+    densify_chain,
+)
 from gkx.solvers.time_explicit import (
     _linear_explicit_stage_update,
     _linear_native_step,
 )
 
 
-_LINEAR_METHODS = frozenset({"rk2", "rk4", "imex", "imex2", "sspx3"})
+_LINEAR_METHODS = (
+    frozenset({"rk2", "rk4", "imex", "imex2", "sspx3"}) | IMEX_CHAIN_METHODS
+)
 
 
 def _validate_linear_method(method: str) -> None:
     if method not in _LINEAR_METHODS:
         raise method_error(method, _LINEAR_METHODS)
+
+
+# Chain inverses up to this size are stored dense on a GPU: 4.5-7x cheaper
+# steps on an A100 (05 at Nm 16: 7.1 -> 1.4 ms; KBM: 1.8 -> 0.36 ms).
+CHAIN_DENSE_BYTES = 2.0**30
+
+
+@partial(jax.tree_util.register_dataclass, data_fields=["op"], meta_fields=["fast"])
+@dataclass(frozen=True)
+class ChainFactor:
+    """Streaming-implicit factor of a linear ``imex-ars3``/``imex-ark3`` run."""
+
+    op: Any  # ChainImplicitLinear, (s, l, m, ky, kx, z) states
+    fast: tuple[float, ...]  # species whose mirror force is implicit
+
+
+def _stiff_operator(cache, params, terms, fast):
+    from gkx.operators.linear.params import linear_terms_to_term_config
+    from gkx.solvers.nonlinear.diagnostics import stiff_linear_split
+    from gkx.terms.assembly import compute_fields_cached
+
+    return stiff_linear_split(  # plain field solve: the tangent rule runs jvp on it
+        cache,
+        params,
+        linear_terms_to_term_config(terms),
+        partial(compute_fields_cached, use_custom_vjp=False),
+        np.asarray(fast),
+    )
+
+
+def chain_imex_factor(
+    G0: jnp.ndarray,
+    cache: LinearCache,
+    params: LinearParams,
+    dt: float,
+    method: str = "imex-ars3",
+    terms: LinearTerms | None = None,
+    dense: bool | None = None,
+) -> ChainFactor:
+    """Factor ``I - gamma dt S`` of the nonlinear IMEX step for a linear run.
+
+    ``S`` is parallel streaming with its dissipation, the field response and
+    the mirror force of species over 4x the slowest thermal speed, inverted
+    per twist-shift chain (:func:`~gkx.solvers.nonlinear.imex.build_chain_implicit_linear`).
+    Built from concrete inputs; pass it as ``integrate_linear(factor=...)`` to
+    run inside ``jax.jit``/``grad``: derivatives are exact at the parameters it
+    was built at (rebuild it, host-side, at any other point). ``dense`` (default:
+    on a GPU) stores the inverse dense within ``CHAIN_DENSE_BYTES`` and a quarter
+    of the device's free memory.
+    """
+    refuse_open(cache, f"method '{method}'")
+    G = _initial_state(G0)[0]
+    shape = (1, *G.shape) if G.ndim == 5 else tuple(G.shape)
+    vth = np.atleast_1d(np.asarray(params.vth, dtype=float))
+    fast = tuple(float(v > 4.0 * vth.min()) for v in vth)
+    split, fields, mirror, _ = _stiff_operator(cache, params, terms, fast)
+    op = build_chain_implicit_linear(
+        split,
+        fields,
+        shape,
+        float(dt),
+        modes=np.ones(shape[3:5], bool),
+        scheme=method,
+        dtype=G.dtype,
+        mirror_rhs=mirror,
+    )
+    if (
+        jax.default_backend() != "cpu" if dense is None else dense
+    ):  # Nm x a sweep's flops
+        stats = jax.local_devices()[0].memory_stats() or {}
+        free = stats.get("bytes_limit", np.inf) - stats.get("bytes_in_use", 0)
+        op = densify_chain(op, min(CHAIN_DENSE_BYTES, free / 4))
+    return ChainFactor(op, fast)
+
+
+def _chain_imex_step(
+    G: jnp.ndarray,
+    rhs: Callable[[jnp.ndarray], jnp.ndarray],
+    factor: ChainFactor,
+    cache: LinearCache,
+    params: LinearParams,
+    terms: LinearTerms,
+) -> jnp.ndarray:
+    """One ``imex-ars3``/``imex-ark3`` step; ``rhs`` is the full linear RHS.
+
+    The factor is held at the deck's parameters; the stage solve carries the
+    tangent of the traced operator, ``dy = (I - gamma dt S)^-1 (dR + gamma dt
+    dS y)``, so jvp and grad match finite differences of rebuilt factors.
+    """
+    op, lift = factor.op, G.ndim == 5
+
+    def lin(theta, x):
+        split, fields, _m, _c = _stiff_operator(*theta, factor.fast)
+        return split(x, fields(x))
+
+    @jax.custom_jvp
+    def solve(R, theta, op):  # op an argument: it is traced under jit
+        return op.solve(R)
+
+    @solve.defjvp
+    def _solve_jvp(primals, tangents):
+        (R, theta, op), (dR, dtheta, _) = primals, tangents
+        y = op.solve(R)
+        dS = jax.jvp(partial(lin, x=y), (theta,), (dtheta,))[1]
+        return y, op.solve(dR + op.gamma_dt * dS)
+
+    theta = (cache, params, terms)  # arguments, not closures: traced under jit
+    stepper = SimpleNamespace(
+        dt=op.dt,
+        scheme=op.scheme,
+        linear=partial(lin, theta),
+        solve=lambda R: solve(R, theta, op),
+        collide=op.collide,
+    )
+
+    def rhs6(x):
+        return rhs(x[0])[None] if lift else rhs(x)
+
+    x = G[None] if lift else G
+    out = ChainImplicitLinear.ars_step(
+        cast(Any, stepper), x, rhs6(x), rhs6, lambda v: v
+    )
+    return out[0] if lift else out
 
 
 def _prepared_linear_state_and_damping(
@@ -126,6 +259,7 @@ def _linear_phi_callable(
     rhs: Callable[[jnp.ndarray], tuple[jnp.ndarray, jnp.ndarray]],
     parallel_strategy: str,
     parallel: Any | None = None,
+    custom_vjp: bool = True,
 ) -> Callable[[jnp.ndarray], jnp.ndarray]:
     """Return the cheapest field-only diagnostic path for an updated state."""
 
@@ -145,7 +279,7 @@ def _linear_phi_callable(
 
     def solve_phi(value: jnp.ndarray) -> jnp.ndarray:
         return compute_fields_cached(
-            value, cache, params, terms=term_config, use_custom_vjp=True
+            value, cache, params, terms=term_config, use_custom_vjp=custom_vjp
         ).phi
 
     return solve_phi
@@ -179,7 +313,7 @@ def _maybe_emit_linear_progress(
             0.0,
             sim_time,
             sim_total,
-            metric_labels=("|phi|_max", "|n|_max"),
+            metric_labels=("|phi|_max", ""),  # this path does not form the density
         ),
         lambda state: state,
         G,
@@ -200,6 +334,7 @@ def _integrate_linear_cached_impl(
     parallel: Any | None = None,
     force_electrostatic_fields: bool = False,
     collision_operator: CollisionOperator | None = None,
+    factor: ChainFactor | None = None,
 ) -> tuple[jnp.ndarray, jnp.ndarray]:
     """Time integrate the linear system using cached geometry arrays."""
     _validate_linear_method(method)
@@ -231,9 +366,27 @@ def _integrate_linear_cached_impl(
         rhs=rhs,
         parallel_strategy=parallel_strategy,
         parallel=parallel,
+        custom_vjp=factor is None,  # the chain step supports forward mode
     )
 
     def advance(G: jnp.ndarray) -> jnp.ndarray:
+        if factor is not None:  # plain field solve: forward mode too
+            return _chain_imex_step(
+                G,
+                lambda v: linear_rhs_cached(
+                    v,
+                    cache,
+                    params,
+                    terms,
+                    use_jit=False,
+                    use_custom_vjp=False,
+                    collision_operator=collision_operator,
+                )[0],
+                factor,
+                cache,
+                params,
+                terms,
+            )
         return _linear_native_step(
             G,
             damping,
@@ -307,6 +460,7 @@ def _bind_cached_linear_integrator(
         sample_stride: int = 1,
         show_progress: bool = False,
         force_electrostatic_fields: bool = False,
+        factor: ChainFactor | None = None,
     ) -> tuple[jnp.ndarray, jnp.ndarray]:
         return _integrate_linear_cached_impl(
             G0,
@@ -320,6 +474,7 @@ def _bind_cached_linear_integrator(
             sample_stride=sample_stride,
             show_progress=show_progress,
             force_electrostatic_fields=force_electrostatic_fields,
+            factor=factor,
         )
 
     return jax.jit(
@@ -624,12 +779,15 @@ def integrate_linear(
     parallel: Any | None = None,
     collision_operator: CollisionOperator | None = None,
     return_solve_stats: bool = False,
+    factor: ChainFactor | None = None,
 ) -> tuple[Any, ...]:
     """Time integrate the linear system using a fixed-step scheme.
 
     ``return_solve_stats=True`` appends the convergence summary of the implicit
     GMRES solves (:class:`~gkx.solvers.linear.implicit.ImplicitSolveStats`) for
     ``method="implicit"`` and ``None`` for methods without an implicit solve.
+    ``imex-ars3``/``imex-ark3`` build their factor here (:func:`chain_imex_factor`)
+    unless ``factor`` is given, which a call inside a traced function needs.
     """
     if return_solve_stats and method != "implicit":
         return (*integrate_linear(**{**locals(), "return_solve_stats": False}), None)
@@ -640,6 +798,17 @@ def integrate_linear(
     )
     parallel_strategy = _linear_parallel_strategy(parallel)
     force_electrostatic_fields = _is_electrostatic_field_terms(terms)
+    if method in IMEX_CHAIN_METHODS:
+        if parallel_strategy != "serial":
+            raise NotImplementedError(f"method '{method}' runs serial")
+        factor = factor or chain_imex_factor(G0, cache, params, dt, method, terms)
+        op = factor.op  # the factor fixes the scheme and the step
+        if op.scheme != method or not isinstance(dt, jax.core.Tracer) and op.dt != dt:
+            raise ValueError(
+                f"factor is {op.scheme} at dt={op.dt}, not {method} at {dt}"
+            )
+    elif factor is not None:
+        raise ValueError(f"a factor runs imex-ars3/imex-ark3, not {method!r}")
     if collision_operator is not None:
         if method == "implicit":
             raise NotImplementedError(
@@ -666,6 +835,7 @@ def integrate_linear(
             show_progress=show_progress,
             force_electrostatic_fields=force_electrostatic_fields,
             collision_operator=collision_operator,
+            factor=factor,
         )
     if method == "implicit":
         if parallel_strategy != "serial":
@@ -718,6 +888,7 @@ def integrate_linear(
         sample_stride=sample_stride,
         show_progress=show_progress,
         force_electrostatic_fields=force_electrostatic_fields,
+        factor=factor,
     )
 
 
@@ -1038,6 +1209,18 @@ def integrate_linear_diagnostics(
                 restart=implicit_restart,
             ),
         )
+    elif method in IMEX_CHAIN_METHODS:
+        factor: Any = chain_imex_factor(G, cache_use, params, dt, method, terms_use)
+
+        # The factor rides in the carry: an argument of the compiled scan, not
+        # a constant baked into it and hashed on the host every run.
+        def advance(state: jnp.ndarray, fac: Any) -> tuple[jnp.ndarray, Any]:
+            def rhs(value: jnp.ndarray) -> jnp.ndarray:
+                return _rhs(value, cache_use, params, terms_use, collision_operator)[0]
+
+            step = _chain_imex_step(state, rhs, fac, cache_use, params, terms_use)
+            return step, fac
+
     else:
         damping = _linear_damping(
             G,
@@ -1064,6 +1247,8 @@ def integrate_linear_diagnostics(
     initial_stats = (
         _empty_implicit_solve_stats(G.dtype) if method == "implicit" else None
     )
+    if method in IMEX_CHAIN_METHODS:
+        initial_stats = factor
     if sample_stride <= 1:
         (G_out, solve_stats), outputs = _every_step_scan(
             G,
@@ -1098,6 +1283,7 @@ def integrate_linear_diagnostics(
     if squeeze_species:
         G_out = G_out[0]
     result = (G_out, *outputs)
+    solve_stats = None if method in IMEX_CHAIN_METHODS else solve_stats  # the factor
     return (*result, solve_stats) if return_solve_stats else result
 
 

@@ -8,6 +8,10 @@ from pathlib import Path
 
 import pytest
 
+# Test processes and the CLI subprocesses they start count as Slurm-bound, so
+# ``gkx scan`` never spreads them over pinned workers on a many-domain runner.
+os.environ.setdefault("SLURM_CPU_BIND_TYPE", "mask_cpu:")
+
 # Tests compile in-process; a shared on-disk cache would only add cross-run state.
 os.environ.setdefault("GKX_JAX_CACHE", "0")
 
@@ -173,6 +177,24 @@ def pytest_report_header(config) -> str:
     return "gkx precision: DEFAULT (float32) -- missing " + " ".join(missing)
 
 
+def _share_blas_threads(config) -> None:
+    """Give each xdist worker its share of the CPUs for OpenBLAS.
+
+    OpenBLAS sizes its pool from the CPUs the process may use and its threads
+    spin between calls, so N workers ran N full pools on the same CPUs: the
+    dense eigvals of the mirror tests took 2.7x longer at ``-n 2`` on four
+    pinned Linux cores. Workers inherit this environment when xdist starts
+    them, before their numpy loads; an explicit setting wins.
+    """
+
+    workers = getattr(config.option, "numprocesses", None)
+    if not isinstance(workers, int) or workers < 2:
+        return
+    getaff = getattr(os, "sched_getaffinity", None)
+    cpus = len(getaff(0)) if getaff else (os.cpu_count() or 1)
+    os.environ.setdefault("OPENBLAS_NUM_THREADS", str(max(1, cpus // workers)))
+
+
 def pytest_configure(config) -> None:
     """Warn, unmissably, when the suite is about to run at the wrong precision.
 
@@ -190,6 +212,7 @@ def pytest_configure(config) -> None:
     configured run stays silent. Nothing is skipped or loosened.
     """
 
+    _share_blas_threads(config)
     enabled, missing = _precision_environment()
     if enabled:
         return
@@ -203,3 +226,16 @@ def pytest_configure(config) -> None:
         "      MPLBACKEND=Agg JAX_ENABLE_X64=true GKX_X64=1 pytest\n"
         "\n"
     )
+
+
+@pytest.fixture(autouse=True)
+def _x64_unchanged():
+    """Fail a test that leaves ``jax_enable_x64`` changed (an unguarded vmex or
+    booz_xform_jax import does), and restore it so later tests keep theirs."""
+
+    before = bool(jax.config.read("jax_enable_x64"))
+    yield
+    after = bool(jax.config.read("jax_enable_x64"))
+    if after != before:
+        jax.config.update("jax_enable_x64", before)
+        pytest.fail(f"jax_enable_x64 changed {before} -> {after} during the test")

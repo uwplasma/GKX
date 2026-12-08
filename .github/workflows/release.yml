@@ -92,7 +92,7 @@ jobs:
             gkx_default_linear.summary.json \
             gkx_default_linear.timeseries.csv \
             gkx_default_linear.eigenfunction.csv \
-            gkx_default_linear.png
+            gkx_default_linear.plot.png
           do
             test -s "$artifact" || {
               echo "quickstart.rst promises $artifact; the release wheel did not write it"

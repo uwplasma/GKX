@@ -81,6 +81,7 @@ NETCDF_UNITS: dict[str, str] = {
     "y": "rho_i",
     "theta": "1",
     "dt_t": "a/v_ti",
+    "FreeEnergyBudget_t": "W_gB (W), W_gB v_ti/a (rates)",
     # geometry and inputs, in units of L_ref and B_ref
     **dict.fromkeys(
         (
@@ -249,6 +250,11 @@ def _dealiased_kx_indices(nx: int) -> np.ndarray:
     return np.concatenate([neg, pos], axis=0)
 
 
+def _restart_kx_indices(nx: int) -> np.ndarray:
+    """Dealiased ``kx`` rows in FFT order, the interchange order of restart files."""
+    return np.sort(_dealiased_kx_indices(nx))
+
+
 def _dealiased_ky_indices(ny: int) -> np.ndarray:
     return np.arange(_dealiased_ky_count(int(ny)), dtype=np.int32)
 
@@ -367,7 +373,7 @@ def _restart_to_netcdf_layout(
             f"state stores {rows} ky rows but the dealiased restart block of "
             f"ny_full={ny_full} needs {int(ky_idx.size)}"
         )
-    kx_idx = _dealiased_kx_indices(state_arr.shape[4])
+    kx_idx = _restart_kx_indices(state_arr.shape[4])
     state_arr = _take_axis(state_arr, ky_idx, axis=3)
     state_arr = _take_axis(state_arr, kx_idx, axis=4)
     packed = np.transpose(state_arr, (0, 2, 1, 5, 4, 3))
@@ -662,6 +668,7 @@ __all__ = [
     "_dealiased_ky_values",
     "_real_space_axis",
     "_require_netcdf4",
+    "_restart_kx_indices",
     "_restart_to_netcdf_layout",
     "_species_matrix",
     "_spectral_species_to_ri",

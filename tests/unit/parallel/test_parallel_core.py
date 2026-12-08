@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 import sys
 from importlib import import_module
 from types import SimpleNamespace
@@ -16,6 +17,7 @@ import pytest
 
 import gkx
 import gkx.parallel as parallel
+import gkx.parallel.independent as parallel_batch
 from dataclasses import dataclass, replace
 import gkx.workflows.nonlinear as nonlinear_workflow
 from gkx.core_grid import build_spectral_grid
@@ -41,6 +43,7 @@ from gkx.workflows.runtime.parallel_nonlinear import (
     shard_nonlinear_state,
 )
 from pathlib import Path
+from support.helpers import by_precision
 from support.paths import REPO_ROOT
 
 
@@ -897,7 +900,7 @@ def test_serial_strategy_resolves_to_no_plan() -> None:
 
 @pytest.mark.parametrize(
     "strategy",
-    ["batch", "combined_ky", "device_batch", "pmap", "pjit", "state", "velocity"],
+    ["batch", "combined_ky", "state", "velocity"],
 )
 def test_unsupported_strategy_raises_instead_of_running_serial(strategy: str) -> None:
     """A strategy with no nonlinear route must fail, not quietly run serially."""
@@ -1553,10 +1556,12 @@ def test_time_state_sharding_matches_serial(
     # The deck must be live, or the comparison below proves nothing.
     assert np.max(np.abs(serial_state - np.asarray(ctx.G0))) > 1.0e-5
     assert np.max(np.abs(np.asarray(serial_fields.phi))) > 1.0e-4
-    np.testing.assert_allclose(np.asarray(state), serial_state, rtol=0.0, atol=1.0e-12)
-    np.testing.assert_allclose(
-        np.asarray(fields.phi), np.asarray(serial_fields.phi), rtol=0.0, atol=1.0e-12
-    )
+    # float32: the sharded FFTs round apart from the serial ones by a few ulp.
+    atol = by_precision(1.0e-12, 1.0e-5 * np.max(np.abs(serial_state)))
+    np.testing.assert_allclose(np.asarray(state), serial_state, rtol=0.0, atol=atol)
+    phi = np.asarray(serial_fields.phi)
+    atol = by_precision(1.0e-12, 1.0e-5 * np.max(np.abs(phi)))
+    np.testing.assert_allclose(np.asarray(fields.phi), phi, rtol=0.0, atol=atol)
 
 
 # ---- memory check before a two-device run ----
@@ -1641,6 +1646,7 @@ def test_two_device_run_is_refused_when_the_step_exceeds_the_device_budget() -> 
     assert result.returncode == 0, result.stderr[-2000:]
     assert "REFUSED" in result.stdout
     assert "bytes free" in result.stdout
+    assert "sharded step" not in result.stdout
 
 
 def test_check_device_memory_skips_backends_that_report_nothing() -> None:
@@ -1728,3 +1734,289 @@ def test_check_device_memory_the_smaller_device_decides() -> None:
         with pytest.raises(MemoryError, match="tight.*105 bytes free"):
             check_device_memory(_analysis(), devices)
     assert check_device_memory(_analysis(), []) == 100  # no devices: nothing to refuse
+
+
+def _epyc(cpu: int) -> tuple[int, int, int]:
+    # EPYC 7763: threads c and c + 64 share core c % 64; 8 cores share an L3.
+    return ((cpu % 64) // 8, cpu % 64, cpu)
+
+
+def test_cpu_shares_and_pinning_keep_cache_domains(monkeypatch) -> None:
+    import multiprocessing
+    from types import SimpleNamespace
+    from jax._src import xla_bridge
+
+    # No sysfs topology reads as -1: one domain.
+    assert parallel_batch._cpu_sort_key(5, sysfs="/nonexistent") == (-1, -1, 5)
+    shares = parallel_batch.worker_cpu_shares
+    eight, two = shares(range(128), 8, key=_epyc), shares(range(128), 2, key=_epyc)
+    assert all(
+        sorted(s) == [*range(8 * k, 8 * k + 8), *range(64 + 8 * k, 72 + 8 * k)]
+        for k, s in enumerate(eight)
+    )
+    assert sorted(two[0] + two[1]) == list(range(128))  # --workers 2 uses the mask
+    masks: list[list[int]] = []
+    mask = set(range(6, 128))  # a login-node-like mask starting mid-domain
+    monkeypatch.setattr(os, "sched_getaffinity", lambda pid: mask, raising=False)
+    monkeypatch.setattr(
+        os, "sched_setaffinity", lambda pid, c: masks.append(list(c)), raising=False
+    )
+    monkeypatch.setattr(parallel_batch, "_cpu_sort_key", _epyc)
+    monkeypatch.setattr(xla_bridge, "backends_are_initialized", lambda: False)
+    limit = parallel_batch.limit_cpu_threads
+    assert limit(8) == list(range(8, 16))  # a full domain, not the 6-7 sliver
+    assert sorted(limit(0)) == sorted(mask)
+    with pytest.raises(ValueError, match=">= 0"):
+        limit(-1)
+    # The third of three spawned workers takes the third share of the mask, once.
+    monkeypatch.setattr(parallel_batch, "_PINNED", [])
+    monkeypatch.setattr(
+        multiprocessing, "current_process", lambda: SimpleNamespace(_identity=(3,))
+    )
+    parallel_batch._pin_worker_process(3)
+    parallel_batch._pin_worker_process(3)
+    assert masks[-1] == shares(sorted(mask), 3, key=_epyc)[2] and len(masks) == 3
+    monkeypatch.setattr(xla_bridge, "backends_are_initialized", lambda: True)
+    assert limit(8) is None and len(masks) == 3
+    monkeypatch.delattr(xla_bridge, "backends_are_initialized")
+    assert limit(8) is None  # a JAX without the probe: leave the mask alone
+    # A process task travels as bytes and is unpickled after the pin.
+    meta = parallel_batch.independent_worker_metadata(2, workers=2, executor="process")
+    tasks = parallel_batch._independent_map_tasks(abs, (-3, 4), meta)
+    assert [parallel_batch._run_indexed_independent_task(t) for t in tasks] == [
+        (0, 3),
+        (1, 4),
+    ]
+    # JAX_PLATFORMS decides before any plugin.
+    for platforms, cpu in (("cpu", True), ("cuda,cpu", False)):
+        monkeypatch.setattr(
+            parallel_batch,
+            "jax",
+            SimpleNamespace(config=SimpleNamespace(jax_platforms=platforms)),
+        )
+        assert parallel_batch.jax_runs_on_cpu() is cpu
+
+
+def test_a_process_owns_its_host_only_when_nobody_placed_it(
+    monkeypatch, tmp_path
+) -> None:
+    """Whole mask, the whole node allocated, no Slurm binding, one rank (the largest
+    count any launcher sets), no CPU quota on this cgroup or a parent, v2 or v1."""
+
+    for name in (
+        "SLURM_CPU_BIND_TYPE",
+        "SLURM_NTASKS",
+        "SLURM_CPUS_ON_NODE",
+        "OMPI_COMM_WORLD_SIZE",
+        "PMI_SIZE",
+        "MV2_COMM_WORLD_SIZE",
+    ):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setattr(os, "cpu_count", lambda: 8)
+    (tmp_path / "proc/self").mkdir(parents=True)
+    cgroup = tmp_path / "proc/self/cgroup"
+    v2, v1 = tmp_path / "sys/fs/cgroup", tmp_path / "sys/fs/cgroup/cpu,cpuacct"
+    (v2 / "slice/job").mkdir(parents=True)
+    (v1 / "docker/c").mkdir(parents=True)
+
+    def owns(cpus=range(8)) -> bool:
+        return parallel_batch._owns_host(list(cpus), f"{tmp_path}/")
+
+    cgroup.write_text("0::/slice/job\n")
+    (v2 / "slice/job/cpu.max").write_text("max 100000\n")
+    assert owns() and not owns(range(7))
+    (v2 / "slice/cpu.max").write_text("400000 100000\n")
+    assert not owns()  # a quota on the parent cgroup
+    cgroup.write_text("4:cpu,cpuacct:/docker/c\n1:memory:/docker/c\n")
+    (v1 / "docker/c/cpu.cfs_quota_us").write_text("-1\n")
+    assert owns()
+    (v1 / "docker/c/cpu.cfs_quota_us").write_text("400000\n")
+    assert not owns()  # docker --cpus=4 on a cgroup v1 host
+    cgroup.write_text("1:memory:/docker/c\n")
+    for name, value in (
+        ("SLURM_CPU_BIND_TYPE", "mask_cpu:"),
+        ("SLURM_CPUS_ON_NODE", "2"),  # a non-exclusive job sees the whole mask
+        ("OMPI_COMM_WORLD_SIZE", "4"),  # mpirun inside sbatch -n 1
+    ):
+        assert owns()
+        monkeypatch.setenv("SLURM_NTASKS", "1")
+        monkeypatch.setenv(name, value)
+        assert not owns()
+        monkeypatch.delenv(name)
+
+
+def test_cpu_placement_never_stops_a_run(monkeypatch, capsys) -> None:
+    """A refused affinity call keeps the mask and says so; no affinity call at all
+    (macOS) makes ``--cpu-threads`` say it has no effect; more workers than CPUs
+    share them."""
+    import multiprocessing
+    from types import SimpleNamespace
+    from jax._src import xla_bridge
+
+    def refuse(pid, cpus):
+        raise PermissionError(1, "Operation not permitted")
+
+    monkeypatch.setattr(
+        os, "sched_getaffinity", lambda pid: {0, 1, 2, 3}, raising=False
+    )
+    monkeypatch.setattr(os, "sched_setaffinity", refuse, raising=False)
+    monkeypatch.setattr(xla_bridge, "backends_are_initialized", lambda: False)
+    assert parallel_batch.limit_cpu_threads(2) is None
+    assert "CPU mask kept (Operation not permitted)" in capsys.readouterr().err
+    pinned: list[list[int]] = []
+    monkeypatch.setattr(parallel_batch, "_cpu_sort_key", lambda c: (0, c, c))
+    monkeypatch.setattr(
+        os, "sched_setaffinity", lambda pid, c: pinned.append(list(c)), raising=False
+    )
+    for slot in range(1, 9):  # --workers 8 on a 4-CPU mask
+        monkeypatch.setattr(parallel_batch, "_PINNED", [])
+        monkeypatch.setattr(
+            multiprocessing,
+            "current_process",
+            lambda: SimpleNamespace(_identity=(slot,)),
+        )
+        parallel_batch._pin_worker_process(8)
+    assert pinned == [[0], [1], [2], [3]] * 2
+    monkeypatch.setattr(parallel_batch, "_affinity", lambda: None)
+    assert parallel_batch.limit_cpu_threads(2) is None
+    assert "--cpu-threads has no effect here" in capsys.readouterr().err
+
+
+_PLACE = """
+import json, os, sys
+import gkx.parallel.independent as ind
+full = sorted(os.sched_getaffinity(0))
+kept = ind.limit_cpu_threads(int(sys.argv[1]))
+print(json.dumps([sorted(kept), sorted(os.sched_getaffinity(0)), full]))
+"""
+
+
+@pytest.mark.skipif(not hasattr(os, "sched_setaffinity"), reason="Linux affinity")
+def test_cpu_threads_with_real_affinity_calls() -> None:
+    """Real ``sched_setaffinity`` in fresh processes: ``--cpu-threads 1`` keeps one
+    CPU of the mask, 0 keeps the mask; process workers, one more than the CPUs,
+    each pin inside the mask and together use all of it."""
+
+    import json
+    import subprocess
+
+    def run(count: int) -> list:
+        out = subprocess.run(
+            [sys.executable, "-c", _PLACE, str(count)], capture_output=True, text=True
+        )
+        return json.loads(out.stdout.splitlines()[-1])
+
+    kept, mask, full = run(1)
+    assert len(kept) == 1 and mask == kept and set(kept) <= set(full)
+    kept, mask, full = run(0)
+    assert kept == mask == full
+    # Three process workers on a two-CPU mask: each pinned inside it, all of it used.
+    two = sorted(os.sched_getaffinity(0))[:2]
+    code = (
+        f"import os, json; os.sched_setaffinity(0, {two}); "
+        "import gkx.parallel.independent as p; m = p.independent_map("
+        "os.sched_getaffinity, [0] * 3, workers=3, executor='process'); "
+        "print(json.dumps([sorted(x) for x in m]))"
+    )
+    out = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True)
+    masks = json.loads(out.stdout.splitlines()[-1])
+    assert len(masks) == 3 and all(m and set(m) <= set(two) for m in masks)
+    assert sorted(set().union(*map(set, masks))) == two
+
+
+def test_scan_workers_are_processes_only_where_they_can_be_pinned() -> None:
+    """macOS has no affinity call: ``--workers 4`` stays four threads there."""
+
+    import argparse
+
+    args = argparse.Namespace(workers=4, cpu_threads=None, parallel_executor=None)
+    pinnable = hasattr(os, "sched_setaffinity") and parallel_batch.jax_runs_on_cpu()
+    assert parallel_batch.scan_workers(args, split=True) == {
+        "workers": 4,
+        "parallel_executor": "process" if pinnable else "thread",
+    }
+
+
+def _fake_gpus(count: int, limit_gib: float = 40.0, platform: str = "gpu"):
+    stats = {"bytes_limit": int(limit_gib * 2**30)}
+    return tuple(
+        SimpleNamespace(
+            platform=platform, id=i, device_kind="A100", memory_stats=lambda: stats
+        )
+        for i in range(count)
+    )
+
+
+def test_auto_placement_picks_the_fastest_route_that_fits(monkeypatch) -> None:
+    """Serial when one device is enough, a mesh only when it repays its exchange."""
+
+    from gkx.workflows.runtime.parallel_nonlinear import choose_auto_placement
+
+    def route(devices, shape, itemsize=16, **plan):
+        monkeypatch.setattr(jax, "local_devices", lambda *a, **k: devices)
+        found, why = choose_auto_placement(
+            NonlinearParallelPlan(
+                axis="species_hermite",
+                devices=devices,
+                strict_identity=False,
+                auto=True,
+                **plan,
+            ),
+            shape,
+            itemsize,
+        )
+        return (None if found is None else len(found.devices)), why
+
+    small, large = (1, 4, 8, 33, 64, 48), (2, 4, 16, 33, 64, 48)
+    assert route(_fake_gpus(1), large)[0] is None
+    assert route(_fake_gpus(4, platform="cpu"), large)[0] is None
+    assert route(_fake_gpus(4), large)[0] is None  # fits one device: serial is fastest
+    count, why = route(_fake_gpus(4, limit_gib=1.2), large)
+    assert count == 4 and "more than one" in why
+    assert route(_fake_gpus(4, limit_gib=0.01), (1, 4, 3, 33, 64, 48))[0] is None
+    assert (
+        route(_fake_gpus(4), small, forced=True)[0] == 4
+    )  # num_devices is the override
+    assert route(_fake_gpus(1), small, forced=True)[0] is None
+    # complex64 state (8 B) fits where complex128 (16 B) needs a mesh
+    gpus = _fake_gpus(4, limit_gib=2)
+    assert route(gpus, large, itemsize=16)[0] == 4
+    assert route(gpus, large, itemsize=8)[0] is None
+
+
+def test_auto_placement_announces_its_route_and_falls_back_to_serial(capsys) -> None:
+    """``auto`` on one device runs serial and says how to override the choice."""
+
+    case = gkx.load(
+        Path(__file__).parents[3] / "examples/03_nonlinear_tokamak/case.toml"
+    )
+    case = case.replace(
+        parallel=RuntimeParallelConfig(auto=True),
+        time=replace(case.time, t_max=0.05),
+    )
+    quiet = gkx.solve(case, show_progress=False)
+    assert np.isfinite(float(quiet.diagnostics.Wg_t[-1]))
+    assert "gkx placement:" not in capsys.readouterr().out
+    gkx.solve(case, show_progress=True)
+    out = capsys.readouterr().out
+    assert "gkx placement: serial on " in out and "num_devices" in out
+    from gkx.workflows.runtime import parallel_nonlinear as pn
+
+    pn._ROUTES_PRINTED.clear()
+    serial = case.replace(parallel=RuntimeParallelConfig())
+    gkx.solve(serial, show_progress=False)
+    assert "gkx placement:" not in capsys.readouterr().out
+    gkx.solve(serial, show_progress=True)
+    assert "nonlinear runs use one device" in capsys.readouterr().out
+
+
+def test_linear_route_is_printed_serial(capsys) -> None:
+    """Linear runs print their route: serial on the default device."""
+
+    from gkx.workflows.runtime import parallel_nonlinear as pn
+
+    pn._ROUTES_PRINTED.clear()
+    pn.print_serial_route("linear")
+    pn.print_serial_route("linear")  # once per process
+    out = capsys.readouterr().out
+    assert out.count("gkx placement: serial on ") == 1 and "linear runs" in out

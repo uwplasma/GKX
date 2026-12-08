@@ -52,7 +52,6 @@ from gkx.operators.moments import (
     zonal_phi_mode_kxt,
 )
 from gkx.operators.nonlinear.collisions import (
-    NonlinearCollisionSplitPolicy,
     _apply_collision_split,
     _collision_damping,
     collision_rate_bound,
@@ -74,6 +73,7 @@ from gkx.operators.nonlinear.projection import (
     _make_compressed_real_fft_projector,
 )
 from gkx.operators.nonlinear.rhs import (
+    free_energy_budget as step_free_energy_budget,
     linear_rhs_jit_for_terms_impl,
     nonlinear_em_term_cached_impl,
     nonlinear_rhs_cached_impl,
@@ -171,6 +171,7 @@ class _ExplicitDiagnosticOptions:
     resolved_diagnostics: bool
     show_progress: bool
     compact_modes: bool
+    free_energy_budget: bool
     # Shorten the last step onto time_horizon (a step-capped run's steps * dt).
     land_on_horizon: bool
 
@@ -380,7 +381,7 @@ class PreparedExplicitNonlinearDiagnostics:
         return jnp.asarray(diag_out.t), diag_out, G_final, fields_final
 
 
-# Largest dt * |eigenvalue| of the once-per-step collision update (Euler's limit is 2).
+# Largest dt * |eigenvalue| of the collision operator an adaptive explicit step takes.
 _COLLISION_EULER_LIMIT = 1.0
 _EXPLICIT_OPTION_FIELDS = tuple(_ExplicitDiagnosticOptions.__annotations__)
 
@@ -516,25 +517,23 @@ def _build_explicit_runtime_policies(
         mesh_operator=mesh_streaming_operator(prepared.G0),
     )
 
-    def build_policy(split: bool | None) -> NonlinearCollisionSplitPolicy:
-        return build_nonlinear_collision_split_policy(
-            prepared.cache,
-            params,
-            prepared.term_cfg,
-            prepared.real_dtype,
-            squeeze_species=prepared.G0.ndim == 5,
-            collision_split=split,
-            collision_damping_fn=_collision_damping,
-            split_collisions=method not in IMEX_CHAIN_METHODS,
-        )
-
-    collision_policy = build_policy(collision_split)
+    collision_policy = build_nonlinear_collision_split_policy(
+        prepared.cache,
+        params,
+        prepared.term_cfg,
+        prepared.real_dtype,
+        squeeze_species=prepared.G0.ndim == 5,
+        collision_split=collision_split,
+        collision_damping_fn=_collision_damping,
+        split_collisions=method not in IMEX_CHAIN_METHODS,
+    )
     leaves = jax.tree_util.tree_leaves((prepared.cache, params))
     if collision_policy.collision_terms is not None and not any(
         isinstance(x, jax.core.Tracer) for x in leaves
     ):
-        # Forward Euler once per step is stable for dt * rate < 2, and no CFL bound
-        # includes the collision rate (it grows with Nm and a light species' nu).
+        # No CFL bound includes the collision rate (it grows with Nm and a light
+        # species' nu): an adaptive step keeps dt * rate <= 1, inside forward
+        # Euler's limit (split) and the RK stages' real-axis limits (2 to 2.8).
         terms, cache = collision_policy.collision_terms, prepared.cache
         rate = collision_rate_bound(
             lambda G: nonlinear_rhs_cached(G, cache, params, terms)[0].astype(G.dtype),
@@ -542,9 +541,7 @@ def _build_explicit_runtime_policies(
         )
         if not fixed_dt or rate * collision_interval * dt <= _COLLISION_EULER_LIMIT:
             collision_policy = replace(collision_policy, rate=rate)
-        elif collision_split is None:  # fixed step too long for it: back in the stages
-            collision_policy = build_policy(False)
-        else:
+        elif collision_policy.active:
             raise ValueError(
                 f"collision_split = true: dt * collision rate = {rate * dt:.3g} exceeds "
                 f"{_COLLISION_EULER_LIMIT} (forward Euler); reduce dt or unset it"
@@ -580,6 +577,24 @@ def _make_explicit_rhs_fn(
     return rhs_fn
 
 
+def _budget_fn(
+    prepared: Any, params: LinearParams, enabled: bool, **bracket_options: Any
+) -> Callable[..., Any] | None:
+    """The step's free-energy budget at diagnostic cadence, or None when off."""
+
+    if not enabled:
+        return None
+    return partial(
+        step_free_energy_budget,
+        cache=prepared.cache,
+        params=params,
+        terms=prepared.term_cfg,
+        vol_fac=prepared.setup.vol_fac,
+        use_dealias=prepared.setup.use_dealias,
+        **bracket_options,
+    )
+
+
 def _make_explicit_diagnostic_callable(
     prepared: _ExplicitPreparedState,
     grid: SpectralGrid,
@@ -590,6 +605,7 @@ def _make_explicit_diagnostic_callable(
     flux_scale: float,
     wphi_scale: float,
     resolved_diagnostics: bool,
+    budget_fn: Callable[..., Any] | None = None,
 ) -> Callable[..., Any]:
     """Return the state-to-diagnostic tuple closure for explicit scans."""
 
@@ -609,6 +625,7 @@ def _make_explicit_diagnostic_callable(
         wphi_scale=wphi_scale,
         resolved_diagnostics=resolved_diagnostics,
         kernels=_nonlinear_diagnostic_kernels(),
+        budget_fn=budget_fn,
     )
 
 
@@ -822,7 +839,11 @@ def _run_explicit_diagnostic_scan_raw(
 
 
 def stiff_linear_split(
-    cache: Any, params: Any, terms: Any, compute_fields_fn: Callable[..., Any]
+    cache: Any,
+    params: Any,
+    terms: Any,
+    compute_fields_fn: Callable[..., Any],
+    fast: np.ndarray | None = None,
 ) -> tuple[Callable, Callable, Callable | None, Callable]:
     """Return ``(split_rhs, fields, mirror_rhs, collision_rhs)`` for :func:`build_chain_implicit_linear`.
 
@@ -832,14 +853,16 @@ def stiff_linear_split(
     at (4, 8)). It couples Laguerre moments, so those species get ``Nl N``
     blocks. Drifts, the ion mirror and drive stay explicit with the bracket.
     ``mirror_rhs`` is the mirror part of ``split_rhs`` (``None`` without a fast
-    species); ``collision_rhs`` is the collision operator alone.
+    species); ``collision_rhs`` is the collision operator alone. ``fast``, the
+    fast-species mask, is read from ``params.vth`` unless given (traced params).
     """
     from gkx.terms.assembly import assemble_rhs_cached_with_fields
     from gkx.terms.config import FieldState
 
-    vth = np.atleast_1d(np.asarray(params.vth, dtype=float))
-    fast = (vth > 4.0 * vth.min()).astype(float)
-    mirror = jnp.asarray(fast * float(terms.mirror)).reshape(-1, 1, 1, 1, 1, 1)
+    if fast is None:
+        vth = np.atleast_1d(np.asarray(params.vth, dtype=float))
+        fast = (vth > 4.0 * vth.min()).astype(float)
+    mirror = (jnp.asarray(fast, float) * terms.mirror).reshape(-1, 1, 1, 1, 1, 1)
     off = dict(curvature=0.0, gradb=0.0, diamagnetic=0.0, collisions=0.0, nonlinear=0.0)
     implicit_terms = dataclasses.replace(terms, mirror=mirror, **off)
     mirror_terms = dataclasses.replace(
@@ -1052,6 +1075,13 @@ def _build_explicit_scan_closures(
         flux_scale=options.flux_scale,
         wphi_scale=options.wphi_scale,
         resolved_diagnostics=options.resolved_diagnostics,
+        budget_fn=_budget_fn(
+            full,
+            params,
+            options.free_energy_budget,
+            compressed_real_fft=options.compressed_real_fft,
+            laguerre_mode=options.laguerre_mode,
+        ),
     )
     if options.compact_modes:  # diagnostics read the full grid
         diagnose = compute_diag_from_state
@@ -1272,6 +1302,7 @@ def prepare_explicit_nonlinear_diagnostics_impl(
     fixed_mode_ky_index: int | None = None,
     fixed_mode_kx_index: int | None = None,
     external_phi: jnp.ndarray | float | None = None,
+    free_energy_budget: bool = False,
     resolved_diagnostics: bool = True,
     show_progress: bool = False,
     compact_modes: bool = True,
@@ -1516,6 +1547,7 @@ def _integrate_nonlinear_explicit_diagnostics_impl(
     fixed_mode_ky_index: int | None = None,
     fixed_mode_kx_index: int | None = None,
     external_phi: jnp.ndarray | float | None = None,
+    free_energy_budget: bool = False,
     resolved_diagnostics: bool = True,
     show_progress: bool = False,
     compact_modes: bool = True,
@@ -1706,6 +1738,7 @@ def build_nonlinear_simulation_diagnostics(
         turbulent_heat_s_t,
         phi_mode_t,
         resolved_t,
+        budget_t,
     ) = diag
 
     if sample_indices is not None:
@@ -1721,6 +1754,8 @@ def build_nonlinear_simulation_diagnostics(
         pflux_s_t = _sample_axis0(pflux_s_t, sample_indices)
         turbulent_heat_s_t = _sample_axis0(turbulent_heat_s_t, sample_indices)
         phi_mode_t = _sample_axis0(phi_mode_t, sample_indices)
+        if not isinstance(budget_t, tuple):  # () when the budget is off
+            budget_t = _sample_axis0(budget_t, sample_indices)
         if resolved_diagnostics:
             resolved_t = _sample_resolved_axis0(
                 resolved_t,
@@ -1749,6 +1784,7 @@ def build_nonlinear_simulation_diagnostics(
         turbulent_heating_species_t=turbulent_heat_s_t,
         phi_mode_t=phi_mode_t,
         cfl_scales=cfl_scales,
+        free_energy_budget=None if isinstance(budget_t, tuple) else budget_t,
         resolved=resolved,
     )
 
@@ -2011,6 +2047,7 @@ def _make_imex_diagnostic_callable(
     omega_kx_index: int | None,
     flux_scale: float,
     wphi_scale: float,
+    budget_fn: Callable[..., Any] | None = None,
 ) -> DiagnosticFn:
     """Return the state-to-diagnostic tuple closure for fixed-step IMEX scans."""
 
@@ -2030,6 +2067,7 @@ def _make_imex_diagnostic_callable(
         wphi_scale=wphi_scale,
         resolved_diagnostics=True,
         kernels=_nonlinear_diagnostic_kernels(),
+        budget_fn=budget_fn,
     )
 
 
@@ -2167,6 +2205,7 @@ def integrate_imex_nonlinear_diagnostics_impl(
     fixed_mode_ky_index: int | None = None,
     fixed_mode_kx_index: int | None = None,
     external_phi: jnp.ndarray | float | None = None,
+    free_energy_budget: bool = False,
     show_progress: bool = False,
     return_solve_stats: bool = False,
 ) -> tuple[Any, ...]:
@@ -2213,6 +2252,13 @@ def integrate_imex_nonlinear_diagnostics_impl(
         omega_kx_index=omega_kx_index,
         flux_scale=flux_scale,
         wphi_scale=wphi_scale,
+        budget_fn=_budget_fn(
+            prepared,
+            params,
+            free_energy_budget,
+            compressed_real_fft=compressed_real_fft,
+            laguerre_mode=laguerre_mode,
+        ),
     )
     step = _make_imex_scan_step(
         prepared,
@@ -2279,6 +2325,7 @@ _EXPLICIT_DIAGNOSTIC_OPTION_KEYS = (
     "fixed_mode_ky_index",
     "fixed_mode_kx_index",
     "external_phi",
+    "free_energy_budget",
     "resolved_diagnostics",
     "show_progress",
     "compact_modes",
@@ -2370,6 +2417,7 @@ def integrate_nonlinear_explicit_diagnostics(
     fixed_mode_ky_index: int | None = None,
     fixed_mode_kx_index: int | None = None,
     external_phi: jnp.ndarray | float | None = None,
+    free_energy_budget: bool = False,
     resolved_diagnostics: bool = True,
     show_progress: bool = False,
     compact_modes: bool = True,
@@ -2450,6 +2498,7 @@ def integrate_nonlinear_explicit_diagnostics_state(
     fixed_mode_ky_index: int | None = None,
     fixed_mode_kx_index: int | None = None,
     external_phi: jnp.ndarray | float | None = None,
+    free_energy_budget: bool = False,
     resolved_diagnostics: bool = True,
     show_progress: bool = False,
     compact_modes: bool = True,
@@ -2586,6 +2635,7 @@ def integrate_nonlinear_imex_diagnostics(
     fixed_mode_ky_index: int | None = None,
     fixed_mode_kx_index: int | None = None,
     external_phi: jnp.ndarray | float | None = None,
+    free_energy_budget: bool = False,
     show_progress: bool = False,
     return_solve_stats: bool = False,
 ) -> tuple[Any, ...]:

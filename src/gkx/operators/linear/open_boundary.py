@@ -38,6 +38,8 @@ import jax.numpy as jnp
 import numpy as np
 
 NODE_AXIS = -4
+# An A100's default float32 contraction is TF32: 1.3% on the wall damping rate.
+_EXACT = jax.lax.Precision.HIGHEST
 
 
 @lru_cache(maxsize=None)
@@ -220,7 +222,7 @@ def wall_fluxes(
     x_np, V_np = hermite_characteristics(int(H.shape[NODE_AXIS]))
     x = jnp.asarray(x_np, real).reshape(-1, 1, 1, 1)
     root_w = jnp.asarray(V_np[0], real).reshape(-1, 1, 1, 1)
-    W = jnp.einsum("mk,slm...->slk...", jnp.asarray(V_np, real), H)
+    W = jnp.einsum("mk,slm...->slk...", jnp.asarray(V_np, real), H, precision=_EXACT)
     chi = (H - G)[:, :, :1]
     reflection, offset = wall_closure(cache, species, H, chi)
     rows: dict[str, list] = {"particle": [], "energy": [], "free_energy": []}
@@ -265,7 +267,7 @@ def open_stream(
     nodes_np, V_np = hermite_characteristics(int(H.shape[NODE_AXIS]))
     nodes, V = jnp.asarray(nodes_np, real), jnp.asarray(V_np, real)
     kpar, root_b = scalars.kpar_scale, jnp.sqrt(jnp.asarray(cache.bmag, real))
-    W = jnp.einsum("mk,slm...->slk...", V, H / root_b)
+    W = jnp.einsum("mk,slm...->slk...", V, H / root_b, precision=_EXACT)
     positive = (jnp.asarray(kpar, real) * nodes > 0.0).reshape(-1, 1, 1, 1)
     chi = None
     if getattr(cache, "sheath_lambda", None) is not None:
@@ -274,7 +276,7 @@ def open_stream(
         chi = (Jl * fields.fields.phi / tz)[:, :, None] / root_b
     reflection, offset = wall_closure(cache, species, H, chi)
     dW = root_b * upwind_dz(W, positive, cache.dz, reflection, offset)
-    out = jnp.einsum("mk,k,slk...->slm...", V, nodes, dW)
+    out = jnp.einsum("mk,k,slk...->slm...", V, nodes, dW, precision=_EXACT)
     vth = jnp.asarray(species.vth, real).reshape(-1, 1, 1, 1, 1, 1)
     return -weights.streaming * kpar * vth * out
 

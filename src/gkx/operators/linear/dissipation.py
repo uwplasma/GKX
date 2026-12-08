@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import math
+import warnings
 from dataclasses import dataclass, replace
 from typing import Any, NamedTuple
 
@@ -19,7 +20,12 @@ from gkx.operators.linear.cache_model import (
     hermite_index_of,
     hermite_total_of,
 )
-from gkx.operators.linear.streaming import abs_z_linked_fft, abs_z_periodic, shift_axis
+from gkx.operators.linear.streaming import (
+    _real_fft_nyquist_derivative,
+    abs_z_linked_fft,
+    abs_z_periodic,
+    shift_axis,
+)
 
 
 @dataclass(frozen=True)
@@ -634,24 +640,59 @@ def _hypercollision_kz_source(
     m_pow: jnp.ndarray,
     closure: jnp.ndarray | None = None,
     hermite_window: HermiteWindow | None = None,
+    ny_full: int | None = None,
 ) -> jnp.ndarray:
     """Return the pre-``|k_z|`` source used by hypercollisional damping.
 
     ``closure`` (per species, 1 = reflectionless) swaps the species' band of
     ``|k_z|`` hypercollisions for the single sink of
     :func:`hermite_closure_profile` on the last moment.
+
+    With ``ny_full``, the z-Nyquist wave of the real rows (``ky = 0``) is damped on
+    every moment at the top moment's rate: its parallel derivative is zero, so
+    streaming never carries it to the damped moments, and turbulence otherwise piles
+    free energy into it (docs/operators.rst, Hypercollisions). Like the band, this
+    gives way to the closure's sink in proportion to ``closure``.
     """
 
     vth_s = vth[:, None, None, None, None, None]
     kz_weight = jnp.asarray(weight) * jnp.asarray(hypercollisions_kz)
     nu_hyp_m = nu_hyper_m * m_norm_kz_factor * 2.3 * vth_s * jnp.abs(kpar_scale)
     rate = kz_weight * jnp.where(mask_kz, -nu_hyp_m * m_pow, 0.0)
+    top = rate + kz_weight * nu_hyp_m  # what the Nyquist wave's rate lacks
     if closure is not None:
         c = closure[:, None, None, None, None, None]
         profile = hermite_closure_profile(G.shape[-4], hermite_window)
         sink = jnp.asarray(weight) * jnp.abs(kpar_scale) * vth_s * profile
-        rate = (1.0 - c) * rate - c * sink
-    return rate * G
+        rate, top = (1.0 - c) * rate - c * sink, (1.0 - c) * top
+    if ny_full is None:
+        return rate * G
+    nyquist = (G - _real_fft_nyquist_derivative(G, ny_full)).at[..., 1:, :, :].set(0.0)
+    return rate * G - top * nyquist  # ky = 0 only: Ny/2 is a reported ky > 0 row
+
+
+def warn_unsunk_nyquist(params: Any, terms: TermConfig, nz: int) -> None:
+    """Warn when a collisionless species' real-row z-Nyquist wave has no sink.
+
+    The sink is part of the ``|k_z|`` hypercollisions (:func:`_hypercollision_kz_source`).
+    """
+    try:
+        nu = np.atleast_1d(np.asarray(params.nu, dtype=float)) * float(terms.collisions)
+        closure = np.broadcast_to(np.asarray(params.closure, dtype=float), nu.shape)
+        kz = (
+            float(terms.hypercollisions) * params.hypercollisions_kz * params.nu_hyper_m
+        )
+    except AttributeError:  # partial parameter stand-ins
+        return
+    if nz % 2 == 0 and np.any((nu == 0.0) & ((float(kz) == 0.0) | (closure == 1.0))):
+        warnings.warn(
+            "A collisionless species has no |k_z| hypercollisions (hypercollisions "
+            "off, hypercollisions_kz = 0, nu_hyper_m = 0 or the reflectionless "
+            "closure), so nothing damps the z-Nyquist wave of the k_y = 0 row and a "
+            "long nonlinear run can lose its flux to it; turn the |k_z| "
+            "hypercollisions on or use an odd Nz.",
+            stacklevel=2,
+        )
 
 
 def _apply_parallel_hypercollision(
@@ -764,6 +805,7 @@ def _parallel_hypercollision_contribution(
         m_pow=m_pow,
         closure=closure,
         hermite_window=hermite_window,
+        ny_full=ny_full,
     )
     return _apply_parallel_hypercollision(
         kz_source,
@@ -962,7 +1004,7 @@ def hyperdiffusion_contribution(
 
 
 def end_damping_contribution(
-    H: jnp.ndarray,
+    G: jnp.ndarray,
     *,
     ky: jnp.ndarray,
     damp_profile: jnp.ndarray,
@@ -970,13 +1012,20 @@ def end_damping_contribution(
     damp_amp: jnp.ndarray,
     weight: jnp.ndarray,
 ) -> jnp.ndarray:
-    real_dtype = jnp.real(H).dtype
+    """``-nu_end d(z) g`` in the end layers of every non-zonal chain.
+
+    The layer damps ``g``, not ``h``: damping ``h = g + (Z/T) J0 phi F_M + ...``
+    feeds back through the field solve and multiplies the rate by
+    ``(sum_s Z^2 n/T + tau_e)/(sum_s Z^2 n/T (1 - Gamma_0) + tau_e)``, about
+    ``2/b_i`` with kinetic electrons (docs/numerics.rst, end damping).
+    """
+    real_dtype = jnp.real(G).dtype
     if _is_static_zero(weight, real_dtype) or _is_static_zero(damp_amp, real_dtype):
-        return _zeros_like_result(H, weight, damp_amp)
+        return _zeros_like_result(G, weight, damp_amp)
 
     if linked_damp_profile is not None and getattr(linked_damp_profile, "size", 0) != 0:
         damp = weight * damp_amp * linked_damp_profile[None, None, None, ...]
-        return -(damp * H)
+        return -(damp * G)
     damp = weight * damp_amp * damp_profile[None, None, None, None, None, :]
     # ``ky > 0`` is the non-zonal set in both layouts, and the rule is written
     # on the representatives: the zonal row carries no end damping, every other
@@ -986,7 +1035,7 @@ def end_damping_contribution(
     # half-spectrum state there are no such rows and the mask selects exactly
     # the non-zonal modes.
     ky_mask = (ky > 0.0).astype(damp.dtype)[None, None, None, :, None, None]
-    return -(ky_mask * damp * H)
+    return -(ky_mask * damp * G)
 
 
 __all__ = [

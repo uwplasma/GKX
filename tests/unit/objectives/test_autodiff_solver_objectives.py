@@ -179,7 +179,6 @@ def test_covariance_diagnostics_rejects_inconsistent_shapes() -> None:
 
 
 def test_autodiff_finite_difference_report_matches_closed_form_jacobian() -> None:
-
     def fn(x):
         return jnp.asarray([x[0] ** 2 + 3.0 * x[1], x[0] * x[1]])
 
@@ -308,7 +307,6 @@ def test_quasilinear_sweep_rule_objectives_have_fd_checked_derivatives() -> None
 
 
 def test_isolated_eigenvalue_sensitivity_report_tracks_branch_derivatives() -> None:
-
     def matrix_fn(x):
         return jnp.asarray(
             [
@@ -429,7 +427,6 @@ def test_actual_linear_rhs_branch_objective_derivative_gate() -> None:
 
 
 def test_implicit_eigenpair_observable_gate_matches_closed_form_branch() -> None:
-
     def matrix_fn(x):
         return jnp.asarray(
             [
@@ -1498,7 +1495,7 @@ def test_vmex_transport_objective_reduces_fake_solver_rows(monkeypatch) -> None:
         object(),
         object(),
         object(),
-        SimpleNamespace(signgs=1, nfp=2, Aminor_p=1.0, phi=np.asarray([0.0, -np.pi])),
+        SimpleNamespace(signgs=-1, nfp=2, Aminor_p=1.0, phi=np.asarray([0.0, -np.pi])),
         cfg,
     )
 
@@ -1548,7 +1545,7 @@ def test_vmex_transport_surface_chunking_matches_unchunked_weighted_mean(
             object(),
             object(),
             SimpleNamespace(
-                signgs=1, nfp=2, Aminor_p=1.0, phi=np.asarray([0.0, -np.pi])
+                signgs=-1, nfp=2, Aminor_p=1.0, phi=np.asarray([0.0, -np.pi])
             ),
             cfg,
         )
@@ -1678,6 +1675,15 @@ def test_module_search_root_handles_paths_and_missing_modules(
     assert transport_config._module_search_root("missing_path_backend") is None
     assert transport_config._module_search_root("no_path_backend") is None
     assert transport_config._module_search_root("gkx_missing_backend_for_test") is None
+    # vmex and booz_xform_jax set jax_enable_x64 on import; finding them must not
+    # leave a float32 process in float64 (it did, for every later test).
+    (tmp_path / "x64_flipping_backend.py").write_text(
+        "import jax\njax.config.update('jax_enable_x64', not jax.config.jax_enable_x64)\n"
+    )
+    monkeypatch.syspath_prepend(str(tmp_path))
+    before = jax.config.read("jax_enable_x64")
+    assert transport_config._module_search_root("x64_flipping_backend") is not None
+    assert jax.config.read("jax_enable_x64") == before
 
 
 @pytest.mark.parametrize(

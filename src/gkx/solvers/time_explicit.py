@@ -18,6 +18,7 @@ from gkx.core_ky_layout import HALF, half_ky_values, source_ky_layout, source_ny
 from gkx.diagnostics_contract import SimulationDiagnostics
 from gkx.geometry import FluxTubeGeometryLike, ensure_flux_tube_geometry_data
 from gkx.operators.fluxes import heat_flux_total, particle_flux_total
+from gkx.operators.linear.cache_arrays import collision_damping
 from gkx.operators.linear.cache_builder import build_linear_cache
 from gkx.operators.linear.cache_model import LinearCache
 from gkx.operators.linear.params import (
@@ -1404,20 +1405,25 @@ def warn_if_fixed_dt_exceeds_cfl(
     from gkx.config import resolve_cfl_fac
     from gkx.geometry import ensure_flux_tube_geometry_data
 
+    # imex-ars3/ark3: drifts, drive and collisions are explicit; 2.5 is their
+    # measured interval. The collision rate is the largest diagonal damping.
+    chain = str(tcfg.method) in {"imex-ars3", "imex-ark3"}
     try:
         geom_eff = ensure_flux_tube_geometry_data(geom, grid.z)
-        wmax = float(
-            np.sum(
-                _linear_frequency_bound(
-                    grid, geom_eff, params, n_laguerre, n_hermite, measure=measure
-                )
-            )
+        bound = _linear_frequency_bound(
+            grid, geom_eff, params, n_laguerre, n_hermite, measure=measure and not chain
         )
+        wmax = float(np.sum(bound[:2] if chain else bound))
+        if chain and np.any(np.asarray(params.nu) != 0.0):
+            cache = build_linear_cache(grid, geom_eff, params, n_laguerre, n_hermite)
+            wmax += float(
+                jnp.max(jnp.abs(collision_damping(cache, params, np.dtype(float))))
+            )
     except Exception:  # noqa: BLE001 - a startup hint must never stop a run
         return None
     if not np.isfinite(wmax) or wmax <= 0.0:
         return None
-    cfl_fac = resolve_cfl_fac(str(tcfg.method), tcfg.cfl_fac)
+    cfl_fac = 2.5 if chain else resolve_cfl_fac(str(tcfg.method), tcfg.cfl_fac)
     dt_stable = cfl_fac * float(tcfg.cfl) / wmax
     ratio = float(tcfg.dt) / dt_stable
     if ratio > 1.0 and str(tcfg.method) != "implicit":

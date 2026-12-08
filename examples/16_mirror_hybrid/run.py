@@ -40,6 +40,8 @@ from vmex.mirror import (  # noqa: E402
 import gkx  # noqa: E402
 from gkx.geometry import from_vmex_mirror, write_geometry_netcdf  # noqa: E402
 
+print(f"GKX {gkx.__version__} on {jax.devices()}", flush=True)
+
 CASE = Path(__file__).with_name("case.toml")
 OUTPUT = Path("outputs/16_mirror_hybrid")
 KY = [0.262, 0.524, 0.785, 1.047]  # k_y rho_i
@@ -83,15 +85,18 @@ line = from_vmex_mirror(
 OUTPUT.mkdir(parents=True, exist_ok=True)
 path = write_geometry_netcdf(line, OUTPUT / "hybrid_line.nc")
 bmag = np.asarray(line.bmag_profile)
-print(f"equilibrium solved; field-line mirror ratio {bmag.max() / bmag.min():.4f}")
+print(
+    f"equilibrium solved; field-line mirror ratio {bmag.max() / bmag.min():.4f}",
+    flush=True,
+)
 
 # ---- k_y scan ----
 case = gkx.load(CASE)
 case = case.replace(geometry=replace(case.geometry, geometry_file=str(path.resolve())))
 scan = gkx.scan(case, KY, show_progress=True)
-print("  ky     gamma   omega  (v_ti/a)")
+print("  ky     gamma   omega  (v_ti/a)", flush=True)
 for row in zip(scan.ky, scan.gamma, scan.omega):
-    print("  {:.3f} {:7.4f} {:7.4f}".format(*row))
+    print("  {:.3f} {:7.4f} {:7.4f}".format(*row), flush=True)
 
 # ---- Outputs ----
 summary = {
@@ -118,4 +123,4 @@ ax_g.set_title(f"ITG, $a/L_T$ = {ion.tprim:g}, $a/L_n$ = {ion.fprim:g}")
 ax_g.legend(frameon=False, fontsize="small")
 fig.tight_layout()
 fig.savefig(OUTPUT / "mirror_hybrid.png", dpi=120)
-print(f"wrote {OUTPUT}/hybrid_line.nc, summary.json and mirror_hybrid.png")
+print(f"wrote {OUTPUT}/hybrid_line.nc, summary.json and mirror_hybrid.png", flush=True)

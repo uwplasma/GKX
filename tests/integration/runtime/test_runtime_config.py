@@ -41,7 +41,7 @@ from gkx.workflows.runtime.toml import (
 )
 from pathlib import Path
 from support.paths import REPO_ROOT
-from support.helpers import assert_fields
+from support.helpers import assert_fields, by_precision
 from types import SimpleNamespace
 import json
 import numpy as np
@@ -151,7 +151,7 @@ def test_a_deck_needs_no_version_line_and_an_old_one_is_ignored(tmp_path: Path) 
     assert "schema_version" not in load_runtime_from_toml(path)[1]  # dropped
     for other in ('"1"', "true", "2"):
         path.write_text(f"schema_version = {other}\n", encoding="utf-8")
-        with pytest.raises(ValueError, match="written for a different GKX version"):
+        with pytest.raises(ValueError, match="different input format"):
             load_runtime_from_toml(path)
 
 
@@ -167,6 +167,11 @@ def test_runtime_toml_refuses_removed_keys_naming_the_replacement(
         ("[physics]\ntau_fac = 2.0\n", r"\[physics\] tau_fac \(\[physics\] tau_e\)"),
         # Older resolved decks wrote these at their old value; that is refused too.
         ("[physics]\nz_ion = 1.0\n[time]\nsave_state = false\n", r"z_ion.*save_state"),
+        # A removed value: these strategies ran one serial worker.
+        (
+            '[parallel]\nstrategy = "pmap"\n',
+            r"strategy = 'pmap' \(strategy = \"batch\"",
+        ),
     ):
         path.write_text(body, encoding="utf-8")
         with pytest.raises(ValueError, match="removed deck key") as excinfo:
@@ -175,6 +180,8 @@ def test_runtime_toml_refuses_removed_keys_naming_the_replacement(
 
     path.write_text('[time]\nmethod = "rk4"\n', encoding="utf-8")
     assert load_runtime_from_toml(path)[0].time.method == "rk4"
+    path.write_text('[parallel]\nstrategy = "batch"\n', encoding="utf-8")
+    assert load_runtime_from_toml(path)[0].parallel.strategy == "batch"
 
 
 def test_runtime_toml_rejects_misspelled_keys_and_sections(tmp_path: Path) -> None:
@@ -354,8 +361,10 @@ _DEFAULT_STEPPER_DECKS = {
     "benchmarks/cases/circular_vmec_nonlinear.toml",
     "benchmarks/cases/cyclone_nonlinear_miller.toml",
     "benchmarks/cases/cyclone_nonlinear_t400.toml",
+    "benchmarks/cases/etg_nonlinear.toml",
     "benchmarks/cases/w7x_nonlinear_imported_geometry.toml",
     "benchmarks/cases/w7x_nonlinear_vmec_geometry.toml",
+    "benchmarks/cases/w7x_test5_nonlinear.toml",
     "examples/03_nonlinear_tokamak/case.toml",
     "examples/03_nonlinear_tokamak/case_full.toml",
     "examples/04_nonlinear_stellarator/case.toml",
@@ -506,7 +515,6 @@ def test_gx_aligned_kbm_runtime_examples_keep_end_damping_enabled() -> None:
         cfg_dir / "kbm_nonlinear.toml",
         cfg_dir / "kbm_nonlinear_seed.toml",
         cfg_dir / "kbm_nonlinear_short.toml",
-        cfg_dir / "kbm_nonlinear_short_lockin.toml",
         cfg_dir / "kbm_nonlinear_t100.toml",
         cfg_dir / "kbm_nonlinear_t100_nx4ny8_dt9e4.toml",
     ]
@@ -535,20 +543,14 @@ _TOOLS_OUT = REPO_ROOT / "tools_out"
 # Each shipped deck's pinned contract, as dotted paths into (cfg, raw data).
 _SHIPPED_DECK_CONTRACTS = {
     "benchmarks/cases/etg_nonlinear.toml": {
-        "cfg.physics.linear": False,
         "cfg.physics.nonlinear": True,
         "cfg.physics.electrostatic": True,
-        "cfg.physics.electromagnetic": False,
-        "cfg.physics.adiabatic_ions": False,
+        "cfg.physics.adiabatic_ions": True,
         "cfg.physics.adiabatic_electrons": False,
-        "cfg.grid.Lx": 1.25,
-        "cfg.init.gaussian_init": True,
-        "cfg.init.init_single": False,
-        "cfg.collisions.hypercollisions_const": 0.0,
-        "cfg.collisions.hypercollisions_kz": 1.0,
-        "data.run.ky": 5.0,
-        "cfg.output.path": str((_TOOLS_OUT / "etg_nonlinear_runtime").resolve()),
-        "n_species": 2,
+        "cfg.geometry.s_hat": 0.1,
+        "cfg.grid.jtwist": 1,
+        "cfg.time.run_to": "t_max",
+        "n_species": 1,
     },
     "benchmarks/cases/w7x_linear_imported_geometry.toml": {
         "cfg.geometry.model": "vmec",
@@ -1479,6 +1481,9 @@ def test_runtime_chunk_policy_preserves_state_and_fresh_physical_samples(
     )
     options = dict(Nl=2, Nm=4, steps=8, resolved_diagnostics=False, return_state=True)
     dense = run_runtime_nonlinear(cfg, **options)
+    # float32: chunked and dense scans differ by an ulp of the largest entries.
+    rtol, atol = by_precision(1e-12, 1e-5), by_precision(1e-15, 1e-9)
+    t_tol = by_precision(1e-14, 1e-9)
     for chunk_steps in (1, 3):
         case = replace(
             cfg,
@@ -1487,21 +1492,21 @@ def test_runtime_chunk_policy_preserves_state_and_fresh_physical_samples(
             ),
         )
         selected = run_runtime_nonlinear(case, **options)
-        np.testing.assert_allclose(selected.state, dense.state, rtol=1e-12, atol=1e-15)
-        indices = np.searchsorted(dense.t, selected.t - 1e-14)
+        np.testing.assert_allclose(selected.state, dense.state, rtol=rtol, atol=atol)
+        indices = np.searchsorted(dense.t, selected.t - t_tol)
         np.testing.assert_allclose(
             selected.diagnostics.heat_flux_t,
             dense.diagnostics.heat_flux_t[indices],
-            rtol=1e-12,
-            atol=1e-15,
+            rtol=rtol,
+            atol=atol,
         )
-        np.testing.assert_allclose(selected.t, [0.003, 0.005, 0.008], atol=1e-14)
+        np.testing.assert_allclose(selected.t, [0.003, 0.005, 0.008], atol=t_tol)
     case = replace(cfg, time=replace(cfg.time, diagnostics_interval=0.0025))
     backend = prepare(case, Nl=2, Nm=4, steps=8, resolved_diagnostics=False)
-    np.testing.assert_allclose(backend.run()[0], [0.003, 0.005, 0.008], atol=1e-14)
+    np.testing.assert_allclose(backend.run()[0], [0.003, 0.005, 0.008], atol=t_tol)
     if fixed_dt:
         arrays = backend.run_arrays()
-        np.testing.assert_allclose(arrays[1][1], [0.003, 0.005, 0.008], atol=1e-14)
+        np.testing.assert_allclose(arrays[1][1], [0.003, 0.005, 0.008], atol=t_tol)
         import jax
         import jax.numpy as jnp
 
@@ -1517,7 +1522,7 @@ def test_runtime_chunk_policy_preserves_state_and_fresh_physical_samples(
             return jnp.real(jnp.vdot(final, final))
 
         reference_grad = jax.jit(jax.grad(dense_loss))(backend.initial_state)
-        np.testing.assert_allclose(grad, reference_grad, rtol=1e-12, atol=1e-15)
+        np.testing.assert_allclose(grad, reference_grad, rtol=rtol, atol=atol)
     else:
         with pytest.raises(ValueError, match="fixed-shape"):
             backend.run_arrays()

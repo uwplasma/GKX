@@ -15,10 +15,16 @@ from typing import Any, Callable
 import jax.numpy as jnp
 import numpy as np
 
+from gkx.diagnostics_contract import FREE_ENERGY_BUDGET_LABELS
 from gkx.operators.collision import CollisionOperator
 from gkx.operators.linear.cache_model import LinearCache
+from gkx.operators.linear.moments import build_H
 from gkx.operators.linear.params import LinearParams
+from gkx.operators.moments import _cached_hermitian_mode_weight, _species_array
 from gkx.terms.assembly import (
+    _rhs_field_views,
+    assemble_rhs_terms_cached,
+    compute_fields_cached,
     _is_static_zero,
     assemble_linear_rhs_cached,
     assemble_rhs_cached,
@@ -121,6 +127,102 @@ def zonal_flow_modes(spec: Any, grid: Any) -> jnp.ndarray | None:
     return jnp.asarray(np.where(n == 0, 0.0, coeff), dtype=dtype)
 
 
+def _nonlinear_term(
+    G: jnp.ndarray,
+    cache: LinearCache,
+    params: LinearParams,
+    fields: FieldState,
+    term_cfg: TermConfig,
+    *,
+    is_static_zero_fn: StaticZeroCallable = _is_static_zero,
+    nonlinear_contribution_fn: NonlinearContributionCallable = nonlinear_em_contribution,
+    **kwargs: Any,
+) -> jnp.ndarray:
+    """The weighted E x B (and flutter) bracket of ``G`` in the solved ``fields``."""
+
+    real_dtype = jnp.real(jnp.empty((), dtype=G.dtype)).dtype
+    apar = (
+        None if fields.apar is None or is_static_zero_fn(term_cfg.apar) else fields.apar
+    )
+    bpar = (
+        None if fields.bpar is None or is_static_zero_fn(term_cfg.bpar) else fields.bpar
+    )
+    return _bracket(
+        nonlinear_contribution_fn,
+        G,
+        cache,
+        params,
+        phi=fields.phi,
+        apar=apar,
+        bpar=bpar,
+        weight=jnp.asarray(term_cfg.nonlinear, dtype=real_dtype),
+        apar_weight=float(term_cfg.apar),
+        bpar_weight=float(term_cfg.bpar),
+        **kwargs,
+    )
+
+
+def free_energy_budget(
+    G: jnp.ndarray,
+    G_prev: jnp.ndarray,
+    dt: jnp.ndarray,
+    cache: LinearCache,
+    params: LinearParams,
+    terms: TermConfig,
+    vol_fac: jnp.ndarray,
+    *,
+    use_dealias: bool = True,
+    **bracket_options: Any,
+) -> jnp.ndarray:
+    r"""Free-energy budget of the step ``G_prev -> G``, laid out as ``FREE_ENERGY_BUDGET_LABELS``.
+
+    :math:`W=\tfrac12\sum_s n_sT_s\langle\mathrm{Re}\,\bar H_sG_s\rangle` with the
+    Hermitian-mode and field-line volume weights of ``Wg``: ``Wg`` plus the field
+    energy the field solve implies. ``G -> H - G`` is self-adjoint in this inner
+    product, so the step changes ``W`` by exactly
+    :math:`\Delta t\,\mathrm{Re}\langle H(\bar G),\Delta G/\Delta t\rangle` at the
+    midpoint :math:`\bar G`. Each term's rate is
+    :math:`\mathrm{Re}\langle H(\bar G),\mathrm{RHS}_k(\bar G)\rangle` and the
+    residual is the rest: the departure of the stepper (and of any split or
+    implicit stage) from the midpoint rule. See docs/numerics.rst, "Free-energy
+    budget". ``dWdt`` and ``residual`` are NaN for a step of zero length.
+    """
+
+    six = (lambda x: x) if G.ndim == 6 else (lambda x: x[None])
+    G, G_prev = six(G), six(G_prev)
+    mid = 0.5 * (G + G_prev)
+    _, fields, rates = assemble_rhs_terms_cached(mid, cache, params, terms=terms)
+    rates["drive"] = rates.pop("diamagnetic")
+    rates["nonlinear"] = (
+        jnp.zeros_like(mid)
+        if _is_static_zero(terms.nonlinear)
+        else _nonlinear_term(mid, cache, params, fields, terms, **bracket_options)
+    )
+    fac = _cached_hermitian_mode_weight(cache, use_dealias=use_dealias)
+    ns = G.shape[0]
+    nt = _species_array(params.density, ns) * _species_array(params.temp, ns)
+    weight = nt[:, None, None, None, None, None] * fac[..., None] * vol_fac
+
+    def hamiltonian(state: jnp.ndarray, f: FieldState) -> jnp.ndarray:
+        _, _, apar, bpar = _rhs_field_views(f, terms)
+        tz, vth = (_species_array(getattr(params, k), ns) for k in ("tz", "vth"))
+        return build_H(state, cache.Jl, f.phi, tz, apar, vth, bpar, cache.JlB)
+
+    def inner(a: jnp.ndarray, b: jnp.ndarray) -> jnp.ndarray:
+        return jnp.sum(weight * jnp.real(jnp.conj(a) * b))
+
+    H_mid = hamiltonian(mid, fields)
+    W = 0.5 * inner(
+        hamiltonian(G, compute_fields_cached(G, cache, params, terms=terms)), G
+    )
+    step = jnp.asarray(dt, dtype=W.dtype)
+    dWdt = jnp.where(
+        step > 0, inner(H_mid, G - G_prev) / jnp.where(step > 0, step, 1), jnp.nan
+    )
+    budget = [inner(H_mid, rates[k]) for k in FREE_ENERGY_BUDGET_LABELS[2:-1]]
+    return jnp.stack([W, dWdt, *budget, dWdt - sum(budget)])
+
+
 def nonlinear_rhs_cached_impl(
     G: jnp.ndarray,
     cache: LinearCache,
@@ -158,29 +260,14 @@ def nonlinear_rhs_cached_impl(
         is_static_zero_fn=is_static_zero_fn,
     )
     if term_cfg.nonlinear != 0.0:
-        real_dtype = jnp.real(jnp.empty((), dtype=G.dtype)).dtype
-        weight = jnp.asarray(term_cfg.nonlinear, dtype=real_dtype)
-        apar = (
-            None
-            if fields.apar is None or is_static_zero_fn(term_cfg.apar)
-            else fields.apar
-        )
-        bpar = (
-            None
-            if fields.bpar is None or is_static_zero_fn(term_cfg.bpar)
-            else fields.bpar
-        )
-        dG = dG + _bracket(
-            nonlinear_contribution_fn,
+        dG = dG + _nonlinear_term(
             G,
             cache,
             params,
-            phi=fields.phi,
-            apar=apar,
-            bpar=bpar,
-            weight=weight,
-            apar_weight=float(term_cfg.apar),
-            bpar_weight=float(term_cfg.bpar),
+            fields,
+            term_cfg,
+            is_static_zero_fn=is_static_zero_fn,
+            nonlinear_contribution_fn=nonlinear_contribution_fn,
             compressed_real_fft=compressed_real_fft,
             laguerre_mode=laguerre_mode,
             radial_phase=radial_phase,
@@ -228,6 +315,7 @@ def nonlinear_em_term_cached_impl(
 
 __all__ = [
     "RhsCallable",
+    "free_energy_budget",
     "linear_rhs_jit_for_terms_impl",
     "nonlinear_em_term_cached_impl",
     "nonlinear_rhs_cached_impl",

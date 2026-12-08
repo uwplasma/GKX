@@ -292,6 +292,16 @@ def test_select_ky_index_keeps_zonal_when_request_is_closer_to_zero() -> None:
     assert select_ky_index(ky, 1.0e-4) == 0
 
 
+@pytest.mark.parametrize("dtype", [np.float32, np.float64])
+def test_select_ky_index_breaks_a_halfway_tie_toward_the_larger_row(dtype) -> None:
+    """Example 02 (rows 0.2 apart, request 0.3) ran k_y 0.2 in float32 and 0.4 in
+    float64: the two distances differed only by round-off."""
+
+    ky = np.arange(7, dtype=dtype) * dtype(0.2)
+    with pytest.warns(RuntimeWarning, match=r"^ky=0.3 is halfway .* ky=0.4$"):
+        assert select_ky_index(ky, 0.3) == 2
+
+
 def test_select_ky_index_refuses_target_beyond_grid() -> None:
     # Full FFT grid: +1.5 is the largest positive row, -1.8 the Nyquist row.
     ky = np.fft.fftfreq(12, d=1.0 / (0.3 * 12))
@@ -1709,6 +1719,28 @@ def test_spectrum_cutoff_warning_names_resolution_action(tmp_path):
     assert "heat-flux ky cutoff is unresolved" in warnings[0]
     assert "Increase Ny at fixed Ly" in warnings[0]
     assert "Nx/Ny convergence" in warnings[0]
+
+
+@pytest.mark.parametrize("saturated", [True, False, None])
+def test_run_figures_give_ky_cutoff_advice_only_for_a_saturated_window(
+    saturated, tmp_path, capsys, monkeypatch
+):
+    """Before saturation the spectrum is the initial condition: no resolution advice."""
+
+    from gkx.artifacts.run_figures import write_nonlinear_run_figures
+
+    path = _write_synthetic_out_nc(tmp_path / "case.out.nc", nky=9)
+    netcdf4 = pytest.importorskip("netCDF4")
+    with netcdf4.Dataset(path, "a") as root:
+        heat = root.groups["Diagnostics"].variables["HeatFlux_kyst"]
+        heat[:, :, :] = np.arange(9, dtype=float)[None, None, :]
+    monkeypatch.setattr("gkx.artifacts.run_figures._render", lambda *_a: None)
+
+    window = None if saturated is None else (3.0, 12.0)
+    write_nonlinear_run_figures(path, window=window, saturated=saturated)
+
+    warned = "ky cutoff is unresolved" in capsys.readouterr().err
+    assert warned is (saturated is True)
 
 
 def test_flux_spectrum_marks_unresolved_ky_cutoff():

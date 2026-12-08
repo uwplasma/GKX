@@ -58,6 +58,47 @@ with checkpointing; they depend on the initial state and diagnostic window.
 Use finite differences and independent forward simulations to assess them.
 See :doc:`nonlinear_autodiff` for the discrete adjoint and memory policy.
 
+Which modes each public entry point supports (forward is ``jax.jvp`` and
+``jax.jacfwd``, reverse is ``jax.grad`` and ``jax.vjp``); forward pays when
+there are fewer parameters than outputs:
+
+.. list-table::
+   :header-rows: 1
+   :widths: 46 12 12 30
+
+   * - Entry point
+     - Reverse
+     - Forward
+     - Note
+   * - ``gkx.integrate_linear``
+     - yes
+     - yes
+     - the field solve is rematerialised (``jax.checkpoint``) in both
+   * - ``nonlinear_heat_flux_window``
+     - yes
+     - yes
+     - reverse is the checkpointed adjoint
+   * - ``solver_objective_vector_from_geometry``, ``eigensolver="dense"``
+     - yes
+     - yes
+     - ``custom_jvp`` (:doc:`differentiable_eigensolver`); reverse transposes it
+   * - the same, ``eigensolver="adaptive-propagator"``
+     - yes
+     - no
+     - SOLVAX ``eigenpair_reverse`` is a reverse-only rule
+   * - ``flux_tube_geometry_from_mapping``
+     - yes
+     - yes
+     - pure JAX; example 10 takes VMEX boundary derivatives through it in forward mode
+   * - ``gkx.solve``, ``gkx.scan``
+     - no
+     - no
+     - the growth-rate fit runs on the host; use the entry points above
+   * - wout, DESC and GVEC file readers
+     - no
+     - no
+     - arrays read from a file; differentiate from the in-memory equilibrium
+
 Precision and verification
 --------------------------
 

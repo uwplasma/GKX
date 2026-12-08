@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import functools
 import math
 import warnings
 from dataclasses import dataclass, replace
@@ -15,13 +16,14 @@ from gkx.diagnostics.modes import (
     ModeSelection,
 )
 from gkx.case_paths import resolution_shortfalls, warn_resolution_shortfalls
-from gkx.config import RuntimeConfig
+from gkx.config import LINEAR_SOLVERS, RuntimeConfig
 from gkx.operators.linear.cache_builder import mask_off_chain_rows
 from gkx.core_grid import build_spectral_grid, select_ky_grid
 from gkx.diagnostics.modes import select_ky_index
 from gkx.diagnostics.normalization import apply_diagnostic_normalization
 from gkx.geometry import apply_geometry_grid_defaults
 from gkx.operators.linear.cache_builder import build_linear_cache
+from gkx.solvers.linear.implicit import ImplicitSolveError
 from gkx.solvers.linear.integrators import integrate_linear_diagnostics
 from gkx.solvers.linear.krylov import KrylovConfig, dominant_eigenpair
 from gkx.solvers.time_runners import integrate_linear_from_config
@@ -46,6 +48,7 @@ from gkx.workflows.runtime.results import (
 )
 from gkx.solvers.time_explicit import integrate_linear_explicit_from_config
 from gkx.workflows.runtime.chunks import ProgressReporter
+from gkx.workflows.runtime.parallel_nonlinear import print_serial_route
 
 
 _StatusCallback = Callable[[str], None] | None
@@ -53,8 +56,8 @@ _StatusCallback = Callable[[str], None] | None
 
 def _normalize_linear_solver_name(solver: str) -> str:
     solver_key = solver.strip().lower().replace("-", "_")
-    if solver_key == "explicit_time":
-        return "explicit_time"
+    if solver_key not in LINEAR_SOLVERS:  # a typo must not run another solver
+        raise ValueError(f"solver must be one of {LINEAR_SOLVERS}, got {solver!r}")
     return solver_key
 
 
@@ -358,6 +361,14 @@ def _resolve_linear_time_config(
     tcfg = ctx.cfg.time
     if method is not None:
         tcfg = replace(tcfg, method=str(method))
+    if dt is not None and steps is None and tcfg.fixed_dt:
+        if sample_stride in (None, tcfg.sample_stride):
+            # The deck's sample interval dt * sample_stride is a time: a new dt
+            # keeps it, so the auto fit window sees the same samples at any dt.
+            interval = float(tcfg.dt) * int(tcfg.sample_stride)
+            sample_stride = max(1, round(interval / float(dt)))
+            n_samples = max(1, round(tcfg.t_max / (float(dt) * sample_stride)))
+            tcfg = replace(tcfg, t_max=n_samples * sample_stride * float(dt))
     if dt is not None:
         tcfg = replace(tcfg, dt=float(dt))
     if steps is not None:
@@ -389,22 +400,34 @@ def _warn_if_linear_dt_exceeds_cfl(
     )
 
 
+# Relative error of the mapped gamma and omega a probed implicit step may carry.
+IMPLICIT_RATE_TOL = 3.0e-3
+
+
 def _implicit_probe_dt(
     ctx: _LinearRuntimeContext, tcfg: Any, dt_cfl: float, dt_cap: float
 ) -> float:
-    """Largest ``dt_cfl * 2**k`` at which three implicit steps from the initial state converge.
+    """Largest ``dt_cfl * 2**k`` that converges and keeps the rate accurate.
 
     Each doubled step runs three backward-Euler steps (one compile, ``dt``
     traced) and stops at the first solve that fails or takes more than half the
-    GMRES budget of 200; ``dt_cap`` keeps the samples the fit needs. Only the
-    convergence of the configured preconditioner is read, so the rule holds for
-    any preconditioner, and it is deterministic for a given deck and platform.
+    GMRES budget of 200; ``dt_cap`` keeps the samples the fit needs. The step is
+    then halved while the mapped rate fitted over the second half of ``t_max``
+    moves by more than ``IMPLICIT_RATE_TOL / 2`` between ``dt`` and ``dt / 2``:
+    backward Euler's mapped rate is first order in ``dt`` for a mode mixture,
+    so twice that change estimates its error. A better preconditioner therefore
+    never buys a less accurate default step. Deterministic for a given deck and
+    platform.
     """
 
     import jax
 
+    from gkx.diagnostics.growth_rates import invert_backward_euler
     from gkx.operators.linear.params import params_for_collision_operator
-    from gkx.solvers.linear.implicit import ImplicitSolveSummary
+    from gkx.solvers.linear.implicit import (
+        ImplicitSolveSummary,
+        _integrate_linear_implicit_cached,
+    )
     from gkx.solvers.linear.integrators import integrate_linear
 
     params = params_for_collision_operator(ctx.params, tcfg.collision_operator)
@@ -428,6 +451,35 @@ def _implicit_probe_dt(
         if not stats.converged or stats.max_iterations > 100:
             break
         step *= 2.0
+
+    capacity = max(4, round(float(tcfg.t_max) / dt_cfl))
+    sel = ctx.selection
+
+    @jax.jit
+    def trace(dt: Any, steps: int) -> Any:
+        return _integrate_linear_implicit_cached(
+            ctx.initial_state, cache, params, dt, capacity,
+            terms=ctx.terms, implicit_maxiter=200,
+            implicit_restart=int(tcfg.implicit_restart),
+            implicit_preconditioner=tcfg.implicit_preconditioner,
+            rate_probe=(jnp.asarray(steps), (sel.ky_index, sel.kx_index, sel.z_index)),
+        )[1]  # fmt: skip
+
+    @functools.lru_cache(maxsize=None)
+    def rate(dt: float) -> np.ndarray:
+        n = max(4, round(float(tcfg.t_max) / dt))
+        norm, phase = np.asarray(trace(dt, n))[n // 2 : n].T
+        t = dt * np.arange(n // 2 + 1, n + 1)
+        g = np.polyfit(t, np.log(norm), 1)[0]
+        w = -np.polyfit(t, np.unwrap(phase), 1)[0]
+        return np.asarray(invert_backward_euler(g, w, dt, dt)[:2])
+
+    while step > dt_cfl:
+        coarse, fine = rate(step), rate(step / 2.0)
+        scale = np.maximum(np.abs(fine), 0.1 * np.hypot(*fine))
+        if np.all(2.0 * np.abs(coarse - fine) <= IMPLICIT_RATE_TOL * scale):
+            break
+        step /= 2.0
     return step
 
 
@@ -708,11 +760,6 @@ def _fit_linear_time_series(
             diagnostic_norm=ctx.cfg.normalization.diagnostic_norm,
         )
     note = " (fit not settled)" if fit_result.fit_settled is False else ""
-    if note and implicit_dt is not None:
-        # The map is exact for one eigenmode; on a mixture of modes it can move
-        # the rate further from the eigenvalue than the raw fit is.
-        note = " (fit not settled; the backward-Euler inversion assumes one eigenmode)"
-        warnings.warn(f"implicit run{note}; compare gamma_uncorrected", stacklevel=2)
     _status(status_callback, f"fit complete: gamma={gamma:.6f} omega={omega:.6f}{note}")
     return RuntimeLinearResult(
         ky=float(ctx.grid.ky[ctx.selection.ky_index]),
@@ -814,6 +861,14 @@ def _run_linear_runtime_branch(
             time_config = _implicit_auto_time_config(
                 ctx, time_config, fit_policy, dt_cfl, status_callback
             )
+        elif dt_cfl is not None and time_config.method in {"imex-ars3", "imex-ark3"}:
+            # The drift-collision bound, not the deck's dt (often rk4's); its steps
+            # are as long as rk4's samples, so each is kept.
+            n_fit = math.ceil(fit_policy.min_points / fit_policy.window_fraction)
+            n = math.ceil(time_config.t_max / min(dt_cfl, time_config.t_max / n_fit))
+            time_config = replace(
+                time_config, dt=time_config.t_max / n, sample_stride=1
+            )
         elif dt_cfl is not None and dt_cfl < time_config.dt:
             stride = int(time_config.sample_stride)
             n_chunks = math.ceil(time_config.t_max / (dt_cfl * stride))
@@ -823,12 +878,20 @@ def _run_linear_runtime_branch(
     elif ctx.solver_key != "explicit_time" or fixed:
         _warn_if_linear_dt_exceeds_cfl(ctx, time_config)
     time_config = _implicit_sampling(time_config)
-    trajectory = _integrate_linear_time_series(
-        ctx,
-        tcfg=time_config,
-        show_progress=show_progress,
-        status_callback=status_callback,
-    )
+    try:
+        trajectory = _integrate_linear_time_series(
+            ctx,
+            tcfg=time_config,
+            show_progress=show_progress,
+            status_callback=status_callback,
+        )
+    except ImplicitSolveError as exc:
+        if ctx.solver_key != "auto":
+            raise
+        _status(status_callback, f"{exc}; falling back to Krylov solve")
+        return _run_krylov_linear_runtime(
+            ctx, krylov_cfg=krylov_cfg, status_callback=status_callback
+        )
     result = _fit_linear_time_series(
         ctx,
         fit_policy=fit_policy,
@@ -844,11 +907,22 @@ def _run_linear_runtime_branch(
         _status(
             status_callback, "time-path result rejected; falling back to Krylov solve"
         )
-        return _run_krylov_linear_runtime(
+        eigen = _run_krylov_linear_runtime(
             ctx,
             krylov_cfg=krylov_cfg,
             status_callback=status_callback,
         )
+        if fit_policy.require_positive and not eigen.gamma > 0.0:
+            # The fallback answers the time fit's question: no growing mode is NaN.
+            warnings.warn(
+                f"no growing mode at ky={eigen.ky:.4g}: the most unstable eigenvalue "
+                f"is damped (gamma={eigen.gamma:.4g}, omega={eigen.omega:.4g}); "
+                "reported as NaN under require_positive (pass require_positive=False "
+                "to keep it)",
+                stacklevel=2,
+            )
+            eigen = replace(eigen, gamma=float("nan"), omega=float("nan"))
+        return eigen
 
     return _finalize_linear_result(
         result,
@@ -910,6 +984,8 @@ def run_runtime_linear(
         )
 
     cfg, Nl, Nm = _resolve_runtime_hl_dims(cfg, Nl=Nl, Nm=Nm)
+    if show_progress:
+        print_serial_route("linear")
     _status(status_callback, "building runtime geometry")
 
     ctx = _prepare_linear_runtime_context(

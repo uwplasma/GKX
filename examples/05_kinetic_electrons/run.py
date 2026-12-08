@@ -14,10 +14,8 @@ neither exists.
 Research path (``RESEARCH``): the tokamak at uniform counts, whose heat flux
 agrees, and with two pinned steppers, explicit ``rk4-pi`` (step set by electron
 streaming, printed next to the ion drift rate) and fixed-step ``imex-ars3``.
-Both pins set ``damp_ends_rate = 0.1`` so they compare steppers at one operator;
-the deck's own rate is 598, which would cut the ``rk4-pi`` step to 5e-4 because
-rate * dt must stay below about 0.3. That rate is not converged for electrons
-(docs/guidance.rst, End damping), so these runs compare steps, not heat fluxes.
+Both keep the deck's end damping (rate 199): the layer damps g, so it adds its
+rate to the explicit spectrum and no field gain (docs/numerics.rst, end damping).
 
 Prints per-species moment counts, step sizes and final heat fluxes. Writes
 ``summary.json`` and ``kinetic_electrons.png`` to ``outputs/05_kinetic_electrons``.
@@ -33,10 +31,13 @@ import sys
 from dataclasses import replace
 from pathlib import Path
 
+import jax
 import matplotlib.pyplot as plt
 import numpy as np
 
 import gkx
+
+print(f"GKX {gkx.__version__} on {jax.devices()}", flush=True)
 
 HERE = Path(__file__).parent
 VMEC_INPUT = HERE.parent / "vmec" / "input.LandremanPaul2021_QA_lowres"
@@ -52,7 +53,7 @@ RESEARCH = {
     "tokamak, uniform counts": ("case.toml", {}, True),
     "tokamak, explicit rk4-pi": (
         "case.toml",
-        {"method": "rk4-pi", "damp_ends_rate": 0.1},
+        {"method": "rk4-pi"},
         False,
     ),
     "tokamak, imex-ars3": (
@@ -63,7 +64,6 @@ RESEARCH = {
             "fixed_dt": True,
             "dt": 0.05,
             "dt_max": 0.05,
-            "damp_ends_rate": 0.1,
         },
         False,
     ),
@@ -86,14 +86,16 @@ for label, (deck, pin, uniform) in {**FAST, **RESEARCH}.items():
         if (
             not wout.exists()
         ):  # vmex exits with status 2 on a loose tolerance but still writes it
-            print(f"solving {VMEC_INPUT.name} with vmex to create {wout.name}")
+            print(
+                f"solving {VMEC_INPUT.name} with vmex to create {wout.name}", flush=True
+            )
             subprocess.run(
                 [sys.executable, "-m", "vmex", VMEC_INPUT.name],
                 cwd=VMEC_INPUT.parent,
                 env={**os.environ, "JAX_PLATFORMS": "cpu"},
             )
         if not wout.exists():
-            print(f"{label}: skipped, needs {wout.name} (pip install vmex)")
+            print(f"{label}: skipped, needs {wout.name} (pip install vmex)", flush=True)
             continue
     kept = {s.name: (s.Nl or case.run.Nl, s.Nm or case.run.Nm) for s in case.species}
     cost = sum(nl * nm for nl, nm in kept.values())  # moments per grid point
@@ -101,7 +103,8 @@ for label, (deck, pin, uniform) in {**FAST, **RESEARCH}.items():
     counts = ", ".join(f"{n} {nl} x {nm}" for n, (nl, nm) in kept.items())
     print(
         f"{label}: {counts} (Nl x Nm); {cost} moments per grid point, "
-        f"{uniform_cost / cost:.2f}x fewer than uniform ({uniform_cost})"
+        f"{uniform_cost / cost:.2f}x fewer than uniform ({uniform_cost})",
+        flush=True,
     )
     result = gkx.solve(case, show_progress=True)
     d = result.diagnostics
@@ -119,7 +122,8 @@ for label, (deck, pin, uniform) in {**FAST, **RESEARCH}.items():
     )
     print(
         f"  t_final = {t[-1]:.3f}, mean dt = {dt.mean():.2e}, {bound}, "
-        f"Q_i = {q[-1, 0]:.3e}, Q_e = {q[-1, 1]:.3e}"
+        f"Q_i = {q[-1, 0]:.3e}, Q_e = {q[-1, 1]:.3e}",
+        flush=True,
     )
     traces[label] = (t, q, dt)
     summary[label] = {
@@ -145,4 +149,4 @@ for ax in (ax_q, ax_dt):
     ax.legend(frameon=False, fontsize="small")
 fig.tight_layout()
 fig.savefig(OUTPUT / "kinetic_electrons.png", dpi=150)
-print(f"wrote {OUTPUT}/summary.json and {OUTPUT}/kinetic_electrons.png")
+print(f"wrote {OUTPUT}/summary.json and {OUTPUT}/kinetic_electrons.png", flush=True)

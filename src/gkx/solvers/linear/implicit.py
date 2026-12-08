@@ -37,11 +37,13 @@ from gkx.operators.linear.params import (
 )
 from gkx.operators.linear.rhs import linear_rhs_cached
 from gkx.operators.linear.streaming import _scatter_unique_linked_modes
+from gkx.solvers.linear import preconditioner as pr3
 from gkx.terms.assembly import assemble_rhs_cached_with_fields, compute_fields_cached
 from gkx.terms.config import FieldState, TermConfig
 from gkx.terms.linear_terms import mu_energy
 
 __all__ = [
+    "ImplicitSolveError",
     "ImplicitSolveStats",
     "ImplicitSolveSummary",
     "_build_field_corrected_shifted_preconditioner",
@@ -131,13 +133,7 @@ class ImplicitSolveSummary:
 
 
 def implicit_solve_payload(summary: ImplicitSolveSummary | None) -> dict[str, Any]:
-    """Flatten an implicit-solve summary into scalar keys; ``None`` when none ran.
-
-    This is the one spelling of those keys. A runtime result's ``summary()``
-    and the saved ``*.summary.json`` both read it, so a run held in memory and
-    the same run read back from disk report the same status under the same
-    names.
-    """
+    """Share scalar status keys between runtime results and saved JSON."""
 
     return {
         "implicit_converged": None if summary is None else summary.converged,
@@ -149,6 +145,10 @@ def implicit_solve_payload(summary: ImplicitSolveSummary | None) -> dict[str, An
             None if summary is None else summary.unconverged_solves
         ),
     }
+
+
+class ImplicitSolveError(RuntimeError):
+    """An implicit GMRES solve of a time run did not converge."""
 
 
 def require_converged_implicit_solves(
@@ -163,7 +163,7 @@ def require_converged_implicit_solves(
     summary = ImplicitSolveSummary.from_stats(stats)
     if summary.converged:
         return summary
-    raise RuntimeError(
+    raise ImplicitSolveError(
         f"{label}: {summary.unconverged_solves} of {summary.solves} implicit GMRES "
         "solves did not converge "
         f"(max_relative_residual={summary.max_relative_residual:.6g}, "
@@ -228,6 +228,7 @@ _IMPLICIT_PRECONDITIONER_ALIASES = {
         }
     ),
     "identity": frozenset({"identity", "none", "off"}),
+    "pr3_cm": pr3.PR3_PRECOND_NAMES,
 }
 
 
@@ -349,7 +350,6 @@ def _tridiagonal_line_solver(
     solve is a ``custom_linear_solve`` whose transpose solves the transposed
     bands the same way: jax 0.6.2 cannot transpose the sweep's scan.
     """
-
     factors = tridiagonal_factor(
         *(jnp.moveaxis(b, -1, 0) for b in (lower, diagonal, upper))
     )
@@ -402,7 +402,6 @@ def _streaming_line_solver(
     ``kz`` runs along the second-to-last axis of ``shape``; ``diagonal``
     broadcasts to it.
     """
-
     coeff = (
         state.dt_val
         * data.w_stream
@@ -422,25 +421,34 @@ def _hermite_line_solver(
     params: LinearParams,
     state: _ImplicitState,
     data: _ImplicitPreconditionerData,
-) -> tuple[Callable[[jnp.ndarray], jnp.ndarray], jnp.ndarray]:
+) -> tuple[Callable[[jnp.ndarray], jnp.ndarray], jnp.ndarray, jnp.ndarray]:
     """Invert the z-averaged diagonal plus Hermite streaming, FFT in z.
 
     Drifts vary along z and therefore couple Fourier modes; their mean keeps
     the separable principal symbol D(l,m,kx,ky) + S(kz,m). On a linked
     boundary each chain group is one longer periodic line and the mean runs
     over the chain. Also returns whether the streaming the line inverts,
-    ``max |dt v_th k_par| lambda_max``, outweighs the largest z-variation of the
-    diagonal it averages away; ``lambda_max`` is the largest root of the
-    probabilists' Hermite polynomial He_Nm, the spectral radius of the
-    streaming ladder (sqrt(m), sqrt(m+1)) (derived here, a heuristic for
-    ``"auto"``).
+    ``max |dt v_th k_par| lambda_max`` (``lambda_max`` the largest root of He_Nm,
+    the spectral radius of the ladder sqrt(m), sqrt(m+1)), outweighs the largest
+    z-variation of the diagonal it averages away, and the larger of the two
+    that the pick leaves out (heuristics for ``"auto"``, derived here).
     """
+    from gkx.operators.linear.streaming import _real_fft_nyquist_derivative as no_nyq
 
     # Average only real-space coefficients; |kz| belongs to each FFT.
     hyper = state.dt_val * data.hyper_kz
     local = jnp.reciprocal(data.precond_full)
     diagonal = local - hyper * jnp.abs(cache.kz)
     ns, nl, nm, ny, nx, nz = state.shape
+    top = hypercollision_kz_coefficient(cache, params, state.real_dtype, nyquist=True)
+    top = jnp.moveaxis(state.dt_val * state.terms.hypercollisions * top, -4, -1)
+    alt = jnp.broadcast_to(jnp.asarray((-1.0) ** np.arange(nz)), (ny, 1, nz))
+    real = (no_nyq(alt, cache.ny_full)[:, 0, 0] == 0).at[1:].set(False)  # ky = 0
+
+    def kz_rate(kz, rows, rate, top):  # that wave takes the top rate on every moment
+        at = rows & (jnp.arange(kz.shape[0]) == kz.shape[0] // 2)[:, None]
+        return jnp.where(at, top, rate) * jnp.abs(kz)[:, None]
+
     ladder = np.diag(np.sqrt(np.arange(1.0, nm)), 1)
     stream = jnp.abs(
         state.dt_val * data.w_stream * jnp.asarray(params.kpar_scale, state.real_dtype)
@@ -450,18 +458,21 @@ def _hermite_line_solver(
         hyper_m = jnp.moveaxis(hyper, 2, -1)  # (ns, 1, 1, 1, 1, nm)
         solve = _streaming_line_solver(
             cache.kz,
-            mean + hyper_m * jnp.abs(cache.kz)[:, None],
+            mean + kz_rate(cache.kz, real[:, None, None, None], hyper_m, top),
             (ns, nl, ny, nx, nz, nm),
             params=params,
             state=state,
             data=data,
         )
         dropped = jnp.max(jnp.abs(local - jnp.mean(local, axis=-1, keepdims=True)))
-        wins = stream * jnp.max(jnp.abs(cache.kz)) > dropped
-        return lambda x: jnp.fft.ifft(
-            jnp.moveaxis(solve(jnp.moveaxis(jnp.fft.fft(x, axis=-1), 2, -1)), -1, 2),
+        streaming = stream * jnp.max(jnp.abs(cache.kz))
+        wins, fft = streaming > dropped, jnp.fft
+        left = jnp.where(wins, dropped, streaming)
+        periodic = lambda x: fft.ifft(  # noqa: E731
+            jnp.moveaxis(solve(jnp.moveaxis(fft.fft(x, axis=-1), 2, -1)), -1, 2),
             axis=-1,
-        ).astype(x.dtype), wins
+        ).astype(x.dtype)
+        return periodic, wins, left
 
     def flat(a: jnp.ndarray) -> jnp.ndarray:
         return jnp.swapaxes(a, -3, -2).reshape(*a.shape[:3], nx * ny, nz)
@@ -473,15 +484,16 @@ def _hermite_line_solver(
         flat(jnp.broadcast_to(a, state.shape)) for a in (diagonal, local)
     )
     groups, wins = [], jnp.asarray(False)
+    left = jnp.zeros((), state.real_dtype)
     for idx_map, kz_link in zip(cache.linked_indices, cache.linked_kz):
         n_chains, n_links = idx_map.shape
         idx = idx_map.reshape(-1)
         d = jnp.mean(chains(diagonal_flat, idx, n_chains), axis=-1)
         d = jnp.moveaxis(d, 2, -1)[..., None, :]
-        hyper_m = hyper.reshape(ns, 1, 1, 1, nm) * jnp.abs(kz_link)[:, None]
+        rows = real[idx_map[:, 0] % ny, None, None] & (n_links == 1)
         solve = _streaming_line_solver(
             kz_link,
-            d + hyper_m,
+            d + kz_rate(kz_link, rows, hyper.reshape(ns, 1, 1, 1, nm), top[:, 0]),
             (ns, nl, n_chains, n_links * nz, nm),
             params=params,
             state=state,
@@ -490,7 +502,9 @@ def _hermite_line_solver(
         groups.append((idx, n_chains, n_links, solve))
         c = chains(local_flat, idx, n_chains)
         dropped = jnp.max(jnp.abs(c - jnp.mean(c, axis=-1, keepdims=True)))
-        wins = wins | (stream * jnp.max(jnp.abs(kz_link)) > dropped)
+        streaming = stream * jnp.max(jnp.abs(kz_link))
+        wins = wins | (streaming > dropped)
+        left = jnp.maximum(left, jnp.where(streaming > dropped, dropped, streaming))
 
     # Identity on (kx, ky) rows no chain covers; a sum, not a scatter onto x,
     # keeps the apply transposable.
@@ -510,12 +524,11 @@ def _hermite_line_solver(
         y_flat = y_flat + jnp.where(uncovered[:, None], x_flat, 0.0)
         return jnp.swapaxes(y_flat.reshape(ns, nl, nm, nx, ny, nz), -3, -2)
 
-    return apply, wins
+    return apply, wins, left
 
 
 def _project_kx_coarse(x: jnp.ndarray, cache: LinearCache) -> jnp.ndarray:
     """Project/prolong a coarse kx correction without breaking linked chains."""
-
     if not cache.use_twist_shift or not cache.linked_indices:
         x_mean = jnp.mean(x, axis=4, keepdims=True)
         return jnp.broadcast_to(x_mean, x.shape)
@@ -584,7 +597,7 @@ def _hermite_line_coarse_solver(
     state: _ImplicitState,
     data: _ImplicitPreconditionerData,
 ) -> Callable[[jnp.ndarray], jnp.ndarray]:
-    line, _ = _hermite_line_solver(cache=cache, params=params, state=state, data=data)
+    line = _hermite_line_solver(cache=cache, params=params, state=state, data=data)[0]
 
     def apply(x: jnp.ndarray) -> jnp.ndarray:
         x_line = line(x)
@@ -604,19 +617,17 @@ def _build_implicit_preconditioner_callable(
 ) -> Callable[[jnp.ndarray], jnp.ndarray]:
     if canonical == "auto":
         # The line when the streaming it inverts outweighs the z-variation of
-        # the diagonal it averages away, the diagonal otherwise.
-        solver, wins = _hermite_line_solver(
-            cache=cache, params=params, state=state, data=data
-        )
-        full = _build_implicit_preconditioner_callable(
-            "full", cache=cache, params=params, state=state, data=data
-        )
-        return lambda x_flat: jax.lax.cond(
+        # the diagonal it averages away, else the diagonal; pr3_or may override.
+        kw: dict[str, Any] = dict(cache=cache, params=params, state=state, data=data)
+        solver, wins, left_out = _hermite_line_solver(**kw)
+        full = _build_implicit_preconditioner_callable("full", **kw)
+        cheap = lambda x_flat: jax.lax.cond(  # noqa: E731
             wins,
             lambda x: solver(x.reshape(state.shape)).reshape(state.size),
             full,
             x_flat,
         )
+        return pr3.pr3_or(cheap, wins, left_out, state, cache, params)
     if canonical == "full":
         return lambda x_flat: _apply_factor_preconditioner(
             x_flat, state=state, factor=data.precond_full
@@ -644,6 +655,8 @@ def _build_implicit_preconditioner_callable(
         return lambda x_flat: solver(x_flat.reshape(state.shape)).reshape(state.size)
     if canonical == "identity":
         return lambda x_flat: x_flat
+    if canonical == "pr3_cm":
+        return pr3.pr3_implicit_preconditioner(state, cache, params)
     raise ValueError(f"Unknown canonical implicit_preconditioner '{canonical}'")
 
 
@@ -663,7 +676,6 @@ def _build_shifted_hermite_preconditioner(
     inverse for ``A - sigma I`` while reusing exactly the same physics-aware
     streaming, drift, and damping factors.
     """
-
     sigma_value = jnp.asarray(sigma, dtype=G0.dtype)
     real_dtype = jnp.real(jnp.empty((), dtype=G0.dtype)).dtype
     shift_floor = jnp.sqrt(jnp.finfo(real_dtype).eps)
@@ -692,7 +704,6 @@ def _build_shifted_hermite_preconditioner(
 
 def _pack_field_state(fields: FieldState) -> jnp.ndarray:
     """Pack only active linear field arrays into one low-moment vector."""
-
     arrays = [fields.phi]
     if fields.apar is not None:
         arrays.append(fields.apar)
@@ -728,6 +739,7 @@ def _build_field_corrected_shifted_preconditioner(
     sigma: jnp.ndarray,
     *,
     coarse: bool = False,
+    response_terms: TermConfig | None = None,
 ) -> Callable[[jnp.ndarray], jnp.ndarray]:
     r"""Add the exact low-moment field coupling to the Hermite-line inverse.
 
@@ -788,11 +800,7 @@ def _build_field_corrected_shifted_preconditioner(
     def field_response(field_vector: jnp.ndarray) -> jnp.ndarray:
         fields = _unpack_field_state(field_vector, field_template)
         response = assemble_rhs_cached_with_fields(
-            zero_state,
-            cache,
-            params,
-            fields,
-            terms=term_cfg,
+            zero_state, cache, params, fields, terms=response_terms or term_cfg
         )
         return (response - zero_rhs).astype(G0.dtype)
 
@@ -1096,6 +1104,7 @@ def _scan_implicit_outputs(
     steps: int,
     sample_stride: int,
     checkpoint: bool,
+    rate_probe: tuple[jax.Array, tuple[int, int, int]] | None = None,
 ) -> tuple[tuple[jnp.ndarray, ImplicitSolveStats], jnp.ndarray]:
     """Integrate implicit steps, carrying solve status, and save field diagnostics."""
 
@@ -1111,6 +1120,19 @@ def _scan_implicit_outputs(
             dt_val=dt_val,
         )
         return (G_new, stats), phi_new
+
+    if rate_probe is not None:
+        active_steps, (ky, kx, z) = rate_probe
+        samples = jnp.zeros((steps, 2), dtype=G.real.dtype)
+
+        def record(i, carry):
+            state, samples = carry
+            state, phi = step(state, None)
+            line = phi.reshape(phi.shape[-3:])[ky, kx]
+            sample = jnp.stack((jnp.linalg.norm(line), jnp.angle(line[z])))
+            return state, samples.at[i].set(sample)
+
+        return jax.lax.fori_loop(0, active_steps, record, (carry0, samples))
 
     step_fn = jax.checkpoint(step) if checkpoint else step
     if sample_stride <= 1:
@@ -1150,6 +1172,7 @@ def _integrate_linear_implicit_cached(
     checkpoint: bool = False,
     sample_stride: int = 1,
     return_solve_stats: bool = False,
+    rate_probe: tuple[jax.Array, tuple[int, int, int]] | None = None,
 ) -> tuple[Any, ...]:
     """Implicit linear integrator: GMRES preconditioned per ``implicit_preconditioner``.
 
@@ -1157,6 +1180,9 @@ def _integrate_linear_implicit_cached(
     ``return_solve_stats=True``. The traced scan cannot raise on an unconverged
     solve, so ``stats`` (:class:`ImplicitSolveStats`) is the convergence channel;
     the runtime checks it with :func:`require_converged_implicit_solves`.
+
+    A rate probe takes a traced step count and field indices ``(ky, kx, z)``.
+    It saves the line norm and phase at ``z``, padded to the static capacity ``steps``.
     """
     terms = LinearTerms() if terms is None else terms
     _validate_implicit_sample_policy(steps=steps, sample_stride=sample_stride)
@@ -1187,6 +1213,7 @@ def _integrate_linear_implicit_cached(
         steps=steps,
         sample_stride=sample_stride,
         checkpoint=checkpoint,
+        rate_probe=rate_probe,
     )
 
     G_out = G_out[0] if squeeze_species else G_out

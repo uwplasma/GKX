@@ -103,6 +103,8 @@ class NonlinearParallelPlan:
     rtol: float = IDENTITY_RTOL
     mesh_plan: Any | None = None
     auto: bool = False
+    #: ``[parallel] num_devices`` was set: auto keeps that count and skips the rule.
+    forced: bool = False
 
     @property
     def device_count(self) -> int:
@@ -219,7 +221,8 @@ def resolve_nonlinear_parallel_plan(parallel: Any) -> NonlinearParallelPlan | No
         ) from exc
     if bool(getattr(parallel, "auto", False)) and jax.process_count() > 1:
         devices = _process_balanced_devices(jax.devices())[: len(devices)]
-    if len(devices) < 2:
+    auto = bool(getattr(parallel, "auto", False))
+    if len(devices) < 2 and not auto:  # auto falls back to serial on one device
         raise NonlinearParallelRoutingError(
             "the sharded nonlinear route needs at least two JAX devices, but "
             f"{len(devices)} is visible. Set [parallel] strategy='serial', or start "
@@ -230,8 +233,114 @@ def resolve_nonlinear_parallel_plan(parallel: Any) -> NonlinearParallelPlan | No
         axis=axis,
         devices=devices,
         strict_identity=bool(getattr(parallel, "strict_identity", True)),
-        auto=bool(getattr(parallel, "auto", False)),
+        auto=auto,
+        forced=getattr(parallel, "num_devices", None) is not None,
     )
+
+
+# Measured with benchmarks/placement.py (docs/parallelization.rst, Placement).
+# WORKING_SET: peak device bytes per byte of state during a step (12.5 to 12.7
+# measured on A100 and A4000 for every regime and size). MEMORY_MARGIN: the
+# share of a device the working set may fill before the rule splits the state.
+WORKING_SET = 14.0
+MEMORY_MARGIN = 0.9
+
+
+def _device_name(device: Any) -> str:
+    return f"{device.platform}:{device.id} ({getattr(device, 'device_kind', '')})"
+
+
+def choose_auto_placement(
+    plan: NonlinearParallelPlan, shape: tuple[int, ...], itemsize: int = 16
+) -> tuple[NonlinearParallelPlan | None, str]:
+    """Pick the fastest route that fits memory; return it with the reason.
+
+    ``None`` is the serial route on the default device. ``[parallel]
+    num_devices`` skips the rule: ``1`` is serial, ``N`` an N-device mesh.
+    Measured on A100 GPUs with NVLink, a species-Hermite mesh does not beat one
+    device while the state fits it (0.6 to 1.04 times serial speed at 2 and 4
+    devices, up to 52 million state elements), and logical CPU devices share the
+    cores XLA already uses. Auto therefore runs serial and splits the state only
+    when its working set does not fit one device, over the widest mesh in one
+    process or the narrowest that fits across processes.
+    """
+
+    first = plan.devices[0]
+    where = _device_name(first)
+    if plan.forced:
+        n = len(plan.devices)
+        if n == 1:
+            return None, f"serial on {where}, as num_devices = 1 asks"
+        return plan, f"{n}-device mesh, as num_devices = {n} asks"
+    if len(plan.devices) < 2:
+        return None, f"serial on {where}, the only visible device"
+    if first.platform == "cpu":
+        return None, f"serial on {where}: CPU devices share their cores"
+    elements = int(np.prod(shape))
+    need = elements * int(itemsize) * WORKING_SET
+    mine = jax.local_devices()[0]  # memory stats exist only for addressable devices
+    limit = (getattr(mine, "memory_stats", lambda: None)() or {}).get("bytes_limit")
+    if limit is None or need <= MEMORY_MARGIN * limit:
+        return None, f"serial on {where}: {elements:.3g} state elements fit one device"
+    ns = shape[0] if len(shape) == 6 else 1
+    nm = shape[2] if len(shape) == 6 else shape[1]
+    from gkx.parallel.velocity_plan import species_hermite_device_counts
+
+    room = [
+        n
+        for n in species_hermite_device_counts(ns, nm, limit=len(plan.devices))
+        if n >= 2 and n % jax.process_count() == 0 and need / n <= MEMORY_MARGIN * limit
+    ]
+    if not room:
+        return None, (
+            f"serial on {where}: the state does not fit one device and no device "
+            f"count that divides Ns={ns}, Nm={nm} holds it"
+        )
+    # Within one process the widest mesh is fastest (4 GPUs beat 2); across nodes
+    # every extra device is slower (8 GPUs on 2 nodes took 2.1 times serial).
+    count = min(room) if jax.process_count() > 1 else max(room)
+    return replace(plan, devices=plan.devices[:count]), (
+        f"{count}-device mesh: {elements:.3g} state elements need "
+        f"{need / 2**30:.1f} GiB, more than one {where} holds"
+    )
+
+
+_ROUTES_PRINTED: set[str] = set()
+
+
+def print_serial_route(kind: str) -> None:
+    """Print the serial route of a ``linear`` or ``nonlinear`` run once per process."""
+
+    if kind in _ROUTES_PRINTED:
+        return
+    _ROUTES_PRINTED.add(kind)
+    hint = (
+        "Set [parallel] auto = true or num_devices = N to choose devices."
+        if kind == "nonlinear"
+        else "Pick the platform with JAX_PLATFORMS (cpu, cuda)."
+    )
+    print(
+        f"gkx placement: serial on {_device_name(jax.devices()[0])}: {kind} runs "
+        f"use one device. {hint}",
+        flush=True,
+    )
+
+
+def place_auto(
+    plan: NonlinearParallelPlan, shape: tuple[int, ...], *, show_progress: bool
+) -> Any:
+    """Apply :func:`choose_auto_placement` and optionally print the route."""
+
+    # The state does not exist yet: assume complex128 under x64, complex64 otherwise.
+    itemsize = np.dtype(jax.dtypes.canonicalize_dtype(np.complex128)).itemsize
+    chosen, why = choose_auto_placement(plan, shape, itemsize)
+    if show_progress:
+        print(
+            f"gkx placement: {why}. Override with [parallel] num_devices "
+            "(1 is serial, N an N-device mesh).",
+            flush=True,
+        )
+    return chosen
 
 
 def resolve_species_hermite_mesh(
@@ -465,7 +574,6 @@ def _integrate_species_hermite_final_state(
         or (method or cfg.time.method) == "rk4-pi"
         or str(cfg.time.run_to).strip().lower() != "t_max"
         or policy.show_progress
-        or cfg.time.progress_bar
         or (prepare is not None and plan.strict_identity)
         or not _supports_species_hermite_policy(
             cfg, ctx, policy, method=method, plan=plan
@@ -497,6 +605,7 @@ def _integrate_species_hermite_final_state(
         devices=plan.devices,
         compressed_real_fft=cfg.time.compressed_real_fft,
         laguerre_mode=policy.laguerre_mode,
+        status_callback=status,
     )
 
     if prepared is not None:
@@ -554,6 +663,9 @@ __all__ = [
     "NonlinearParallelPlan",
     "NonlinearParallelRoutingError",
     "assert_nonlinear_parallel_identity",
+    "choose_auto_placement",
+    "place_auto",
+    "print_serial_route",
     "resolve_nonlinear_parallel_plan",
     "resolve_species_hermite_mesh",
     "shard_nonlinear_state",

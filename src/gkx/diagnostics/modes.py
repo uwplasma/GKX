@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import warnings
 from dataclasses import dataclass
 
 import numpy as np
@@ -44,12 +45,24 @@ def select_ky_index(ky: np.ndarray, ky_target: float) -> int:
     if same.size and abs_target > same.max() * (1 + 1e-6):  # else: opposite-sign alias
         raise ValueError(f"ky={ky_target:g} is beyond the grid (max {same.max():g})")
     magnitude_error = np.abs(np.abs(ky_arr) - abs_target)
+    # Rows equidistant from the request up to round-off tie, and the larger |ky|
+    # wins, so float32 and float64 grids pick the same row.
+    tol = 1e-6 * float(np.max(np.abs(ky_arr)))
+    tied = magnitude_error <= magnitude_error.min() + tol
     nonzero_penalty = np.isclose(ky_arr, 0.0).astype(int)
     sign_penalty = np.where(np.signbit(ky_arr) == np.signbit(ky_target), 0, 1)
     direct_error = np.abs(ky_arr - float(ky_target))
 
-    order = np.lexsort((direct_error, sign_penalty, nonzero_penalty, magnitude_error))
-    return int(order[0])
+    keys = (direct_error, -np.abs(ky_arr), sign_penalty, nonzero_penalty, ~tied)
+    pick = int(np.lexsort(keys)[0])
+    if np.ptp(np.abs(ky_arr[tied])) > tol:
+        warnings.warn(
+            f"ky={ky_target:g} is halfway between grid rows; using the larger, "
+            f"ky={abs(ky_arr[pick]):.6g}",
+            RuntimeWarning,
+            stacklevel=2,
+        )
+    return pick
 
 
 def extract_mode_time_series(

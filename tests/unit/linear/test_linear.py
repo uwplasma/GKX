@@ -50,6 +50,7 @@ from gkx.terms.linear_terms import (
     conservative_full_f_dougherty_cross_moments,
     multispecies_collision_invariant_rates,
 )
+from support.helpers import by_precision
 from support.reference_physics import drift_kinetic_sugama_six_moment_contribution
 from scripts.checks._gates.validation_gates import (
     drift_kinetic_dougherty_contribution,
@@ -1271,7 +1272,7 @@ def test_streaming_zero_for_constant_z(cyclone_world, only_terms):
     G = G.at[:, 1:, ...].set(jnp.sqrt(geom.bmag(grid.z)))
     terms = only_terms(streaming=1.0)
     dG, _phi = linear_rhs(G, grid, geom, params, terms=terms)
-    assert jnp.allclose(dG, 0.0)
+    assert jnp.allclose(dG, 0.0, atol=by_precision(1e-8, 1e-6))  # float32: ~10 ulp
 
 
 def test_linear_rhs_shapes(cyclone_world):
@@ -1750,6 +1751,183 @@ def test_implicit_auto_solve_jvp_and_vmap_over_the_choice(cyclone_line):
     )
 
 
+def _pr3_line(cyclone_world, boundary, species):
+    """The cyclone_line grid with either boundary and one or two species; the
+    right-hand side lives on the two physical ky > 0 rows (the ky = 0 row and
+    the dealiased rows are not where a linear run's state lives)."""
+
+    _cfg, grid, geom = cyclone_world(
+        Nx=1, Ny=8, y0=10.0, ntheta=8, nperiod=2, Lx=62.8, boundary=boundary
+    )
+    params = LinearParams(
+        **(
+            {"kpar_scale": float(geom.gradpar())}
+            | (_TWO_SPECIES if species != 1 else {})
+            | ({"beta": 0.01} if species == "em" else {})
+        )
+    )
+    species = 1 if species == 1 else 2
+    dtype = jnp.complex128 if _x64_enabled() else jnp.complex64
+    G0 = jnp.zeros((species, 2, 8, grid.ky.size, 1, grid.z.size), dtype=dtype)
+    b = jax.random.normal(jax.random.PRNGKey(0), G0.shape, dtype)
+    b = jnp.zeros_like(b).at[:, :, :, 1:3].set(b[:, :, :, 1:3])
+    return grid, geom, params, G0, build_linear_cache(grid, geom, params, 2, 8), b
+
+
+@pytest.mark.parametrize("species", [1, 2, "em"])
+@pytest.mark.parametrize("boundary", ["linked", "periodic"])
+def test_implicit_pr3_cuts_gmres_iterations_and_keeps_the_solution(
+    cyclone_world, boundary, species
+):
+    """``pr3-cm`` (Peaceman-Rachford between the Hermite line and the exact
+    z-local block) changes the iteration count, not the solution. At
+    dt = 1 (about 60x the explicit step of the ions, 3600x for v_th = 60
+    electrons) the diagonal needs 200+ iterations on ions and fails within
+    400 with kinetic electrons; pr3-cm converges in 17-19 and 77-114
+    (measured; ``"em"`` adds beta = 0.01, which takes the field-corrected
+    line), and its true residual is at the GMRES tolerance."""
+
+    from gkx.operators.linear.params import linear_terms_to_term_config
+    from gkx.solvers.linear import preconditioner as pr3
+    from gkx.solvers.linear.implicit import _implicit_gmres_solution
+
+    _grid, _geom, params, G0, cache, b = _pr3_line(cyclone_world, boundary, species)
+    tol = 1e-10 if _x64_enabled() else 1e-5
+    solved = {}
+    for prec in ("diag", "pr3-cm"):
+        _G, _s, size, _dt, pre, matvec, _ = _build_implicit_operator(
+            G0, cache, params, 1.0, LinearTerms(), prec
+        )
+        solved[prec] = _implicit_gmres_solution(
+            b, size=size, matvec=matvec, precond_op=pre, implicit_tol=tol,
+            implicit_maxiter=400, implicit_iters=0, implicit_relax=0.7,
+            implicit_restart=20,
+        )  # fmt: skip
+    fast, slow = solved["pr3-cm"], solved["diag"]
+    assert bool(fast.converged)
+    assert int(fast.iterations) <= (25 if species == 1 else 130)
+    assert pr3._magnetic(cache, params, linear_terms_to_term_config(LinearTerms())) == (
+        species == "em"
+    )
+    x = fast.x
+    residual = jnp.linalg.norm(b.reshape(-1) - matvec(x)) / jnp.linalg.norm(b)
+    assert float(residual) < 10 * tol
+    if species == 1:
+        assert int(slow.iterations) > 8 * int(fast.iterations)
+        scale = jnp.linalg.norm(slow.x)
+        assert float(jnp.linalg.norm(x - slow.x) / scale) < (
+            1e-8 if _x64_enabled() else 1e-3
+        )
+    else:
+        assert not bool(slow.converged)
+
+
+def test_implicit_auto_takes_pr3_where_the_cheap_pick_leaves_out_too_much(
+    cyclone_world,
+):
+    """``auto`` is the diagonal while the streaming it leaves out, dt-scaled,
+    is below 1.5 (4 for the drift spread the line leaves out), and pr3-cm above; with ``dt`` traced the same
+    choice is made per step by ``lax.cond``."""
+
+    _grid, _geom, params, G0, cache, b = _pr3_line(cyclone_world, "linked", 1)
+    x = b.reshape(-1)
+
+    def apply(dt, prec):
+        op = _build_implicit_operator(G0, cache, params, dt, LinearTerms(), prec)
+        return op[4](x)
+
+    traced = jax.jit(lambda dt: apply(dt, "auto"))
+    for dt, expected in ((0.01, "diag"), (1.0, "pr3-cm")):
+        want = apply(dt, expected)
+        scale = 50 * jnp.finfo(G0.dtype).eps * jnp.max(jnp.abs(want))
+        for got in (apply(dt, "auto"), traced(dt)):
+            np.testing.assert_allclose(np.asarray(got), np.asarray(want), atol=scale)
+
+
+@pytest.mark.parametrize("implicit_tol", [1e-10, 1e-6])
+def test_implicit_pr3_run_jvp_matches_finite_differences(cyclone_world, implicit_tol):
+    """The tangent of a ``pr3-cm`` implicit run matches a centred difference
+    and the tangent of the diagonal-preconditioned run, at a tight and at the
+    production GMRES tolerance: the factors carry ``stop_gradient``, so the
+    derivative never differentiates the preconditioner. Reverse mode is not available on this route for any
+    preconditioner (GMRES is a ``while_loop``)."""
+
+    grid, geom, _params, G0, cache, b = _pr3_line(cyclone_world, "linked", 1)
+
+    def energy(tprim, prec):
+        params = LinearParams(tprim=tprim, kpar_scale=float(geom.gradpar()))
+        G, _ = integrate_linear(
+            b, grid, geom, params, dt=0.5, steps=2, cache=cache,
+            method="implicit", implicit_preconditioner=prec, implicit_tol=tol,
+        )  # fmt: skip
+        return jnp.sum(jnp.abs(G) ** 2)
+
+    tol = implicit_tol if _x64_enabled() else 1e-6
+    t = jnp.asarray(2.5, dtype=jnp.real(G0).dtype)
+    tangents = {
+        p: float(
+            jax.jit(lambda u, p=p: jax.jvp(lambda v: energy(v, p), (u,), (1.0,))[1])(t)
+        )
+        for p in ("pr3-cm", "diag")
+    }
+    h = (1e-3 if _x64_enabled() else 3e-2) * t
+    fd = float((energy(t + h, "pr3-cm") - energy(t - h, "pr3-cm")) / (2 * h))
+    # The tangent of a truncated Krylov iterate is accurate to about the solve
+    # tolerance: 1e-4 at the 1e-10 solves, 1e-3 at the production 1e-6.
+    rtol = (1e-4 if tol < 1e-8 else 1e-3) if _x64_enabled() else 3e-2
+    np.testing.assert_allclose(tangents["pr3-cm"], fd, rtol=rtol)
+    np.testing.assert_allclose(tangents["pr3-cm"], tangents["diag"], rtol=rtol)
+
+
+def test_implicit_auto_under_vmap_over_dt_equals_a_loop(cyclone_world):
+    """``auto`` with a batched ``dt`` (eager and jitted ``vmap``) gives each
+    element's own run: dt 0.01 takes the diagonal, dt 1.0 pr3-cm."""
+
+    grid, geom, params, _G0, cache, b = _pr3_line(cyclone_world, "linked", 1)
+
+    def energy(dt):
+        G, _ = integrate_linear(
+            b, grid, geom, params, dt=dt, steps=2, cache=cache,
+            method="implicit", implicit_preconditioner="auto",
+        )  # fmt: skip
+        return jnp.sum(jnp.abs(G) ** 2)
+
+    dts = jnp.asarray([0.01, 1.0], dtype=jnp.real(b).dtype)
+    loop = np.asarray([float(energy(float(dt))) for dt in dts])
+    for run in (jax.vmap(energy), jax.jit(jax.vmap(energy))):
+        np.testing.assert_allclose(np.asarray(run(dts)), loop, rtol=1e-5)
+
+
+def test_pr3_structure_under_jit_over_parameters(cyclone_world):
+    """``jit`` over the parameters and terms hides nu and beta; the structure
+    the cache recorded at build time decides, so an electrostatic,
+    collisionless deck keeps the structured blocks and the plain line."""
+
+    from gkx.operators.linear.params import linear_terms_to_term_config
+    from gkx.solvers.linear import preconditioner as pr3
+
+    _grid, _geom, params, _G0, cache, _b = _pr3_line(cyclone_world, "linked", 1)
+    seen = []
+
+    def decide(p, t):
+        seen.append((pr3._needs_dense(cache, p, t), pr3._magnetic(cache, p, t)))
+        return p.tprim
+
+    jax.jit(decide)(params, linear_terms_to_term_config(LinearTerms()))
+    assert seen == [(False, False)]
+    assert cache.rates_on == (False, False)
+
+
+def test_nonlinear_imex_refuses_pr3(cyclone_world):
+    from gkx.operators.nonlinear.policies import build_nonlinear_imex_operator
+
+    _grid, _geom, params, G0, cache, _b = _pr3_line(cyclone_world, "linked", 1)
+    with pytest.raises(ValueError, match="linear implicit runs"):
+        build_nonlinear_imex_operator(
+            G0, cache, params, 0.1, implicit_preconditioner="pr3-cm"
+        )
+
+
 def test_implicit_preconditioner_linked_hermite_line_coarse_shape_and_finite(
     cyclone_world, only_terms
 ):
@@ -2007,6 +2185,32 @@ def test_implicit_standard_and_diagnostic_routes_match(cyclone_world, only_terms
     np.testing.assert_array_equal(np.asarray(diagnostic), np.asarray(standard))
     np.testing.assert_allclose(np.asarray(phi), np.asarray(fields))
     assert density.shape[0] == 2
+
+
+def test_implicit_rate_probe_reuses_one_compile_for_different_steps(cyclone_world):
+    cfg, grid, geom = cyclone_world(Nx=3, Ny=2, Nz=4, Lx=6.0, Ly=6.0)
+    params = LinearParams(nu=0.1)
+    cache = build_linear_cache(grid, geom, params, 2, 4)
+    shape = (2, 4, grid.ky.size, cfg.grid.Nx, cfg.grid.Nz)
+    state = jnp.zeros(shape, dtype=complex).at[0, 0, 1, 0].set(1.0j)
+    ky, kx, z = 1, 0, 2
+
+    @jax.jit
+    def probe(dt, steps):
+        return _integrate_linear_implicit_cached(
+            state, cache, params, dt, 8, rate_probe=(steps, (ky, kx, z))
+        )[1]
+
+    for dt, steps in ((0.1, 5), (0.05, 8)):
+        _, phi = _integrate_linear_implicit_cached(state, cache, params, dt, steps)
+        line = np.asarray(phi).reshape((steps, *phi.shape[-3:]))[:, ky, kx]
+        expected = np.stack(
+            (np.linalg.norm(line, axis=-1), np.angle(line[:, z])), axis=-1
+        )
+        samples = np.asarray(probe(dt, steps))
+        np.testing.assert_allclose(samples[:steps], expected, rtol=2e-6)
+        np.testing.assert_array_equal(samples[steps:], 0.0)
+        assert probe._cache_size() == 1
 
 
 def test_apply_hermite_v_simple():
@@ -2774,7 +2978,8 @@ def test_linear_rhs_rejects_invalid_state_rank() -> None:
 
 def test_build_implicit_operator_preconditioner_aliases_and_errors(monkeypatch) -> None:
     monkeypatch.setattr(
-        "gkx.solvers.linear.implicit.hypercollision_kz_coefficient", lambda *args: 0.0
+        "gkx.solvers.linear.implicit.hypercollision_kz_coefficient",
+        lambda *args, **kwargs: jnp.zeros((1,) * 6),
     )
     G0 = jnp.zeros((1, 2, 2, 1, 1, 2), dtype=jnp.complex64)
     cache = SimpleNamespace(
@@ -2790,6 +2995,7 @@ def test_build_implicit_operator_preconditioner_aliases_and_errors(monkeypatch) 
         linked_indices=(),
         linked_kz=(),
         use_twist_shift=False,
+        ny_full=None,
     )
     params = SimpleNamespace(
         nu=jnp.asarray([0.1], dtype=jnp.float32),
@@ -3477,31 +3683,6 @@ def test_the_retired_r_over_l_names_are_refused():
         with pytest.raises(TypeError, match=name):
             LinearParams(**{name: 6.9})
         assert not hasattr(LinearParams(), name)
-
-
-# ---- from test_dimits_threshold_extraction.py ----
-# Numerics: does the linear-threshold estimator recover a planted root?
-#
-# The critical gradient sets the window for the nonlinear Dimits scan, so an
-# estimator that returns a confident wrong number costs GPU time on an
-# uninterpretable run. Three earlier versions of ``scripts/campaigns/dimits_shift.py``
-# reduced over ``k_y`` before fitting, which mixes branches by construction: the
-
-
-def _mode(x: float, critical: float, slope: float) -> dict[str, float]:
-    """One point on ``gamma = slope (x - x_crit)``, damped below the root."""
-
-    return {"gamma": float(slope * (x - critical)), "omega": -0.25}
-
-
-def _rows(multipliers, modes: dict[str, tuple[float, float]]) -> list[dict]:
-    return [
-        {
-            "multiplier": float(x),
-            "by_ky": {key: _mode(x, *params) for key, params in modes.items()},
-        }
-        for x in multipliers
-    ]
 
 
 def test_ntft_linked_derivative_follows_the_ballooning_mode() -> None:

@@ -41,6 +41,7 @@ from gkx.geometry.numerics import (
     _radial_derivative_array,
     _radial_derivative_profile,
 )
+from support.helpers import by_precision
 from support.reference_physics import (
     _array_parity_metrics,
     _scalar_parity_metrics,
@@ -282,7 +283,7 @@ def test_flux_tube_geometry_from_mapping_refuses_vanishing_gradpar() -> None:
     assert np.all(np.isfinite(out))
     assert out[-1] == pytest.approx(0.0345, rel=1e-6)
     geom = flux_tube_geometry_from_mapping(_vacuum_torus_mapping(0.0345))
-    assert geom.gradpar() == pytest.approx(0.0345, rel=1e-12)
+    assert geom.gradpar() == pytest.approx(0.0345, rel=by_precision(1e-12, 1e-6))
 
 
 def test_vmex_discovery_finds_a_checkout_named_after_the_repository(
@@ -368,7 +369,9 @@ def test_booz_xform_spectral_sensitivity_report_is_bounded_when_available() -> N
     for name in ("booz_xform_jax", "booz_xform_jax.jax_api"):
         sys.modules.pop(name, None)
 
-    report = booz_xform_spectral_sensitivity_report(ripple=0.05, fd_step=2.0e-5)
+    # float32: a step near eps32^(1/3) keeps the centred difference out of rounding.
+    step = by_precision(2.0e-5, 3.0e-3)
+    report = booz_xform_spectral_sensitivity_report(ripple=0.05, fd_step=step)
 
     assert "available" in report
     if not report["available"]:
@@ -376,7 +379,7 @@ def test_booz_xform_spectral_sensitivity_report_is_bounded_when_available() -> N
         return
 
     assert float(report["objective"]) > 0.0
-    assert float(report["max_abs_ad_fd_error"]) < 1.0e-7
+    assert float(report["max_abs_ad_fd_error"]) < by_precision(1.0e-7, 1.0e-4)
     assert np.asarray(report["bmnc_b"]).shape == (1, 2)
 
 
@@ -561,7 +564,7 @@ def test_vmex_boozer_equal_arc_core_profiles_supports_surface_stencil(
     state = types.SimpleNamespace(R_cos=jnp.ones((6, 2), dtype=jnp.float64))
     runtime = object()  # no .resolution: forces the from-inputs constants path
     wout = types.SimpleNamespace(
-        signgs=1, Aminor_p=1.0, phi=np.asarray([0.0, -np.pi]), nfp=4
+        signgs=-1, Aminor_p=1.0, phi=np.asarray([0.0, -np.pi]), nfp=4
     )
     mapping = vmex_boozer_equal_arc_core_profiles_from_state(
         state,
@@ -582,7 +585,7 @@ def test_vmex_boozer_equal_arc_core_profiles_supports_surface_stencil(
         runtime,
         inp=object(),
         wout=types.SimpleNamespace(
-            signgs=1, Aminor_p=1.0, phi=np.asarray([0.0, 0.0]), nfp=4
+            signgs=-1, Aminor_p=1.0, phi=np.asarray([0.0, 0.0]), nfp=4
         ),
         ntheta=8,
         surface_stencil_width=3,

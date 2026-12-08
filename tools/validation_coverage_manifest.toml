@@ -159,7 +159,7 @@ coverage_target_percent = 95.0
 fast_tests = [
   "tests/unit/operators/test_operator_kernels.py",
 ]
-artifact_paths = ["docs/_static/collision_operator_verification.png", "docs/_static/collision_response_convergence.png", "docs/_static/collision_response_convergence.pdf", "docs/_static/collision_finite_wavelength_itg_convergence.png"]
+artifact_paths = ["docs/_static/collision_response_convergence.png", "docs/_static/collision_response_convergence.pdf", "docs/_static/collision_finite_wavelength_itg_convergence.png"]
 
 [[modules]]
 module = "gkx.operators.linear.collision_tables"
@@ -520,7 +520,7 @@ fast_tests = [
   "tests/integration/runtime/test_cli.py",
   "tests/unit/diagnostics/test_analysis.py",
 ]
-artifact_paths = ["docs/_static/benchmark_readme_panel.png", "docs/_static/runtime_memory_benchmark.png"]
+artifact_paths = ["docs/_static/benchmark_readme_panel.png"]
 
 [[modules]]
 module = "gkx.artifacts.__init__"
@@ -546,7 +546,7 @@ fast_tests = [
   "tests/integration/runtime/test_runtime_artifacts.py",
   "tests/integration/runtime/test_runtime_runner.py",
 ]
-artifact_paths = ["docs/_static/benchmark_readme_panel.png", "docs/_static/runtime_memory_benchmark.png"]
+artifact_paths = ["docs/_static/benchmark_readme_panel.png"]
 
 [[modules]]
 module = "gkx.artifacts.spectral_layout"
@@ -558,7 +558,7 @@ coverage_target_percent = 95.0
 fast_tests = [
   "tests/integration/runtime/test_runtime_artifacts.py",
 ]
-artifact_paths = ["docs/_static/benchmark_readme_panel.png", "docs/_static/runtime_memory_benchmark.png"]
+artifact_paths = ["docs/_static/benchmark_readme_panel.png"]
 
 [[modules]]
 module = "gkx.artifacts.nonlinear_netcdf"
@@ -570,7 +570,7 @@ coverage_target_percent = 95.0
 fast_tests = [
   "tests/integration/runtime/test_runtime_artifacts.py",
 ]
-artifact_paths = ["docs/_static/benchmark_readme_panel.png", "docs/_static/runtime_memory_benchmark.png"]
+artifact_paths = ["docs/_static/benchmark_readme_panel.png"]
 
 [[modules]]
 module = "gkx.parallel.state"
@@ -656,7 +656,7 @@ coverage_target_percent = 95.0
 fast_tests = [
   "tests/unit/diagnostics/test_analysis.py",
 ]
-artifact_paths = ["docs/_static/landau_damping_validation.png", "docs/_static/recurrence_hermite_closure.png", "docs/_static/benchmark_linear_parity.png", "docs/_static/runtime_memory_benchmark.png"]
+artifact_paths = ["docs/_static/landau_damping_validation.png", "docs/_static/recurrence_hermite_closure.png"]
 
 [[modules]]
 module = "gkx.artifacts.plotting"

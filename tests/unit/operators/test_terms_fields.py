@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 from dataclasses import replace
+import warnings
 
 import jax
+from support.helpers import by_precision
 import jax.numpy as jnp
 import numpy as np
 import pytest
@@ -20,6 +22,7 @@ from gkx.core_grid import build_spectral_grid
 from scripts.checks._gates.validation_gates import (
     particle_flux_channel_species,
 )
+from gkx.operators.linear import dissipation
 from gkx.operators.linear.cache_builder import build_linear_cache
 from gkx.operators.linear.moments import build_H, quasineutrality_phi
 from gkx.operators.linear.params import LinearParams, Species, build_linear_params
@@ -203,6 +206,9 @@ def test_three_field_dense_system_independent_moments(
 ):
     """GX Eqs. 32--34 at B=1; variable B tests GKX's implementation convention."""
     from gkx.core_velocity import J_l_all
+
+    if dtype == jnp.float64 and not jax.config.x64_enabled:
+        pytest.skip("float64 requires x64; the float32 case runs")
 
     cache, params, *_ = _build_case(beta=beta, fapar=1.0)
     b = np.array([[0.2, 0.5, 0.8], [0.04, 0.1, 0.16]])
@@ -2632,6 +2638,64 @@ def _kept(moments, G):
     return G
 
 
+def test_free_energy_budget_of_a_step_closes_at_the_midpoint_order():
+    """``W(G1) - W(G0) = dt Re<H(Gbar), (G1 - G0)/dt>`` at ``Gbar = (G0 + G1)/2``.
+
+    Kinetic ions and electrons at their own moment counts, electromagnetic,
+    Dougherty collisions, every hypercollision branch, hyperdiffusion, end
+    damping and the nonlinear bracket. The columns are the terms' rates at
+    ``Gbar``; the residual is the stepper's departure from the midpoint rule,
+    first order for forward Euler and second order for RK4 (residual ratios at
+    ``dt = 2e-3 -> 1e-3``: 2.0 and 4.0).
+    """
+
+    from gkx.diagnostics_contract import FREE_ENERGY_BUDGET_LABELS
+    from gkx.operators.nonlinear.rhs import (
+        free_energy_budget,
+        nonlinear_rhs_cached_impl,
+    )
+
+    moments = ((None, None, MOMENTS_P_HYPER_M), (2, 6, MOMENTS_P_HYPER_M))
+    cache, params, G = _moments_case(3, 8, moments=moments)
+    params, G = replace(params, D_hyper=0.05), 1e-2 * _kept(moments, G)
+    terms = TermConfig(hyperdiffusion=1.0, nonlinear=1.0)
+    vol = cache.jacobian / jnp.sum(cache.jacobian)
+    linear = replace(terms, nonlinear=0.0)  # the per-term route of the groups
+    np.testing.assert_allclose(
+        assemble_rhs_terms_cached(G, cache, params, terms=linear)[0],
+        _moments_rhs_terms(G, cache, params, linear),
+        rtol=1e-12,
+        atol=1e-12 * float(jnp.abs(_moments_rhs_terms(G, cache, params, linear)).max()),
+    )
+
+    def rhs(g):
+        return nonlinear_rhs_cached_impl(g, cache, params, terms)[0]
+
+    def rk4(g, dt):
+        k1 = rhs(g)
+        k2 = rhs(g + 0.5 * dt * k1)
+        k3 = rhs(g + 0.5 * dt * k2)
+        return g + dt / 6.0 * (k1 + 2.0 * k2 + 2.0 * k3 + rhs(g + dt * k3))
+
+    budget = jax.jit(
+        lambda g1, g0, dt: free_energy_budget(g1, g0, dt, cache, params, terms, vol)
+    )
+    for step, order in ((lambda g, dt: g + dt * rhs(g), 1), (rk4, 2)):
+        residuals = []
+        for dt in (2e-3, 1e-3):
+            b = dict(
+                zip(FREE_ENERGY_BUDGET_LABELS, np.asarray(budget(step(G, dt), G, dt)))
+            )
+            scale = sum(abs(b[k]) for k in FREE_ENERGY_BUDGET_LABELS[2:-1])
+            residuals.append(abs(b["residual"]) / scale)
+            for k in ("streaming", "mirror", "curvature", "gradb"):
+                assert abs(b[k]) < 1e-12 * scale
+            for k in ("collisions", "hypercollisions", "hyperdiffusion", "end_damping"):
+                assert b[k] < 0.0
+        assert abs(residuals[0] / residuals[1] / 2**order - 1.0) < 0.1
+    assert np.isnan(np.asarray(budget(G, G, 0.0))[[1, -1]]).all()
+
+
 def test_species_that_keep_everything_are_the_uniform_operator_bitwise():
     cache, params, G = _moments_case(3, 8)
     same, params_same, _ = _moments_case(
@@ -2652,7 +2716,8 @@ def test_species_with_equal_counts_match_a_state_of_that_size():
     G = _kept(moments, G)
     out = jax.jit(_moments_rhs)(G, cache, params)  # ``moments`` is static pytree data
     ref = _moments_rhs(G[:, :2, :5], ref_cache, ref_params)
-    np.testing.assert_allclose(out[:, :2, :5], ref, rtol=1e-12, atol=1e-11)
+    rtol, atol = by_precision(1e-12, 1e-5), by_precision(1e-11, 1e-5)  # |ref| > 1
+    np.testing.assert_allclose(out[:, :2, :5], ref, rtol=rtol, atol=atol)
     assert float(jnp.abs(ref).max()) > 1.0
     assert float(jnp.abs(out.at[:, :2, :5].set(0)).max()) == 0.0
 
@@ -2717,8 +2782,6 @@ def test_routes_that_need_one_moment_count_refuse_unequal_counts():
     with pytest.raises(NotImplementedError, match="one moment count"):
         assemble_rhs_cached_with_fields(G, cache, params, fields, hermite_window=window)
     with pytest.raises(NotImplementedError, match="one moment count"):
-        assemble_rhs_terms_cached(G, cache, params)
-    with pytest.raises(NotImplementedError, match="one moment count"):
         assemble_linear_rhs_cached(G, cache, params, collision_operator=object())
 
 
@@ -2752,7 +2815,8 @@ def test_reflectionless_closure_sits_on_each_species_own_last_moment():
     G = _kept(moments, G)
     out = jax.jit(_moments_rhs)(G, cache, params)
     ref = _moments_rhs(G[:, :2, :5], ref_cache, ref_params)
-    np.testing.assert_allclose(out[:, :2, :5], ref, rtol=1e-12, atol=1e-11)
+    rtol, atol = by_precision(1e-12, 1e-5), by_precision(1e-11, 1e-5)  # |ref| > 1
+    np.testing.assert_allclose(out[:, :2, :5], ref, rtol=rtol, atol=atol)
     open_ref = _moments_rhs(G[:, :2, :5], *_moments_case(2, 5)[:2])
     assert float(jnp.abs(ref[1] - open_ref[1]).max()) > 1e-3  # the closure acts
 
@@ -2852,3 +2916,371 @@ def test_run_summary_lists_the_species_that_keep_fewer_moments():
         k != "species moments"
         for k, _ in _resolution_lines({"run": {"Nl": 2, "Nm": 4}}, {})
     )
+
+
+@pytest.mark.parametrize("boundary", ["periodic", "linked"])
+def test_real_row_z_nyquist_wave_decays_at_the_top_hypercollision_rate(
+    boundary, monkeypatch
+):
+    """The ky = 0 row is real in (x, z): its z-Nyquist wave (-1)**j has zero parallel
+    derivative, so streaming never carries it to the high Hermite moments. The |k_z|
+    branch damps it on every moment at the top moment's rate (GX's Eq. 50 at m = Nm - 1),
+    which removes free energy from a state where the wave dominates the row; a complex
+    row keeps the m**p law."""
+
+    grid = build_spectral_grid(
+        GridConfig(Nx=4, Ny=4, Nz=8, Lx=6.28, Ly=6.28, boundary=boundary, jtwist=1)
+    )
+    geom = SAlphaGeometry.from_config(CycloneBaseCase().geometry)
+    params = LinearParams(
+        kpar_scale=float(geom.gradpar()),
+        hypercollisions_kz=1.0,
+        hypercollisions_const=0.0,
+    )
+    cache = build_linear_cache(grid, geom, params, Nl=1, Nm=6)
+    wave = (-1.0) ** np.arange(grid.z.size)
+    G = np.zeros((1, 1, 6, grid.ky.size, grid.kx.size, grid.z.size), complex)
+    G[..., :2, 1, :] = wave  # ky = 0 (real row) and ky > 0, one kx
+    G[..., 0, -1, :] = wave  # the conjugate kx of the real row
+    G = jnp.asarray(G)
+    off = dict.fromkeys(TermConfig.__dataclass_fields__, 0.0)
+    terms = TermConfig(**{**off, "hypercollisions": 1.0})
+    _, fields, parts = assemble_rhs_terms_cached(G, cache, params, terms=terms)
+    dG = np.asarray(parts["hypercollisions"])
+    rate = dG[0, 0, :, :2, 1, 0] / wave[0]  # (m, ky)
+    np.testing.assert_allclose(rate[:, 0], rate[-1, 0], rtol=1e-6)
+    assert rate[-1, 0] < 0.0
+    H = build_H(G, cache.Jl, fields.phi, jnp.asarray([params.tz]))
+    assert float(jnp.real(jnp.sum(jnp.conj(H[..., 0, :, :]) * dG[..., 0, :, :]))) < 0.0
+    if boundary == "periodic":
+        m_pow = np.asarray(cache.m_pow).reshape(-1)[3:]
+        assert np.all(rate[:3, 1] == 0.0)
+        np.testing.assert_allclose(
+            rate[3:, 1] / rate[-1, 1], m_pow / m_pow[-1], rtol=1e-6
+        )
+    # Only ky = 0 changes: every ky > 0 row, Ny/2 included, keeps its RHS.
+    rng = np.random.default_rng(0)
+    R = jnp.asarray(rng.normal(size=G.shape) + 1j * rng.normal(size=G.shape))
+
+    def hyper():
+        parts = assemble_rhs_terms_cached(R, cache, params, terms=terms)[2]
+        return np.asarray(parts["hypercollisions"])
+
+    with_sink = hyper()
+    monkeypatch.setattr(dissipation, "_real_fft_nyquist_derivative", lambda G, n: G)
+    without = hyper()
+    np.testing.assert_array_equal(with_sink[..., 1:, :, :], without[..., 1:, :, :])
+    assert not np.allclose(with_sink[..., 0, :, :], without[..., 0, :, :])
+
+
+@pytest.mark.parametrize(
+    "change",
+    [{"hypercollisions_kz": 0.0}, {"nu_hyper_m": 0.0}, {"closure": 1.0}, {}],
+)
+def test_a_collisionless_species_without_the_nyquist_sink_warns(change):
+    from gkx.operators.linear.dissipation import warn_unsunk_nyquist
+
+    params = LinearParams(**{"hypercollisions_kz": 1.0, **change})
+    terms = TermConfig(hypercollisions=1.0, collisions=0.0)
+    if not change:
+        with warnings.catch_warnings():
+            warnings.simplefilter("error")
+            warn_unsunk_nyquist(params, terms, 8)
+        return
+    with pytest.warns(UserWarning, match="odd Nz"):
+        warn_unsunk_nyquist(params, terms, 8)
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        warn_unsunk_nyquist(params, terms, 7)  # odd Nz has no Nyquist wave
+        warn_unsunk_nyquist(replace(params, nu=0.1), replace(terms, collisions=1.0), 8)
+
+
+# ---- Electromagnetic and parallel-sign bug classes found in other gyrokinetic codes ----
+# Each test is anchored to an analytic identity; the code commit or issue that made the
+# bug class visible elsewhere is cited in the test.
+
+from scipy.special import ive
+
+from gkx.core_velocity import laguerre_transform
+from gkx.geometry import SlabGeometry
+from gkx.solvers.nonlinear.transport_window import integrate_nonlinear_sheared
+from gkx.terms.assembly import assemble_rhs_cached_with_fields
+from gkx.terms.nonlinear import nonlinear_em_contribution
+
+_X64 = jax.config.jax_enable_x64
+_LINEAR = ("streaming", "mirror", "curvature", "gradb", "diamagnetic")
+_OFF = dict.fromkeys(
+    _LINEAR + ("collisions", "hypercollisions", "hyperdiffusion", "end_damping"), 0.0
+)
+
+
+def _bpar_kernel(alpha2: np.ndarray, energy: np.ndarray) -> np.ndarray:
+    """``x 2 J1(a)/a`` with ``a^2 = alpha2``, from scipy (independent of GKX)."""
+
+    a = np.sqrt(alpha2)
+    safe = np.where(a > 0.0, a, 1.0)
+    return energy * np.where(a > 0.0, 2.0 * j1(safe) / safe, 1.0)
+
+
+@pytest.mark.parametrize("mu_vperp_max", [None, np.inf])
+def test_bpar_enters_every_term_through_the_j1_kernel(mu_vperp_max):
+    """B_par enters every term as phi does, with ``Z J0(a)/T -> x 2J1(a)/a``.
+
+    The drifts, mirror, streaming and diamagnetic drive act on
+    ``h = g + (Z F/T)(J0 phi + (T/Z) x 2J1(a)/a B_par)`` (Mandell, Dorland and
+    Landreman, JPP 84, 905840108 (2018), Eq. (2.16) and the Laguerre
+    coefficients of Sec. 3). stella b14cd69 (2026) found its x-drift
+    gyroaveraging B_par with J0 instead. Reference: the phi path of the same
+    term with ``Jl`` replaced by ``tz`` times scipy's ``x 2J1(a)/a``. The grid
+    has kx != 0 with magnetic shear (x-drift on) and ``b`` from 0 to above 10.
+    The Laguerre route is compared for ``l <= Nl - 2``: at ``l = Nl - 1`` the
+    drifts drop the analytic ``J_{Nl}`` neighbour, the diamagnetic drive keeps it.
+    """
+
+    nl, nm, tz = 6, 6, 1.3
+    grid = build_spectral_grid(GridConfig(Nx=6, Ny=6, Nz=8, Lx=6.0, Ly=6.0))
+    geom = SAlphaGeometry(q=1.4, s_hat=0.8, epsilon=0.18, R0=2.77778)
+    params = LinearParams(
+        beta=0.01,
+        fapar=1.0,
+        tz=tz,
+        temp=tz,
+        vth=np.sqrt(tz),
+        rho=np.sqrt(tz),
+        tprim=2.3,
+        fprim=0.9,
+        hypercollisions_const=0.0,
+        damp_ends_rate=0.0,
+        mu_vperp_max=mu_vperp_max,
+    )
+    cache = build_linear_cache(grid, geom, params, nl, nm)
+    b = np.asarray(cache.b)
+    assert b.min() == 0.0 and b.max() > 10.0
+    assert np.ptp(np.asarray(cache.cv_d), axis=1).max() > 0.1  # kx enters the drift
+    if mu_vperp_max is None:
+        # b = 0 on the zonal row: 2 J1(a)/a -> 1 there, reached at b = 1e-300.
+        kernel = _direct_bpar_laguerre_coefficients(
+            np.maximum(np.asarray(b[0], float), 1e-300), nl
+        )[None]
+        keep = nl - 1
+    else:
+        from gkx.core_velocity import mu_grid_nodes
+
+        x, weights = mu_grid_nodes(nl, mu_vperp_max)
+        bmag = np.asarray(cache.bmag)
+        energy = (x[:, None] * bmag[None, :])[:, None, None, :]
+        amp = np.sqrt(weights[:, None] * bmag[None, :])[:, None, None, :]
+        kernel = (amp * np.exp(-0.5 * energy) * _bpar_kernel(2 * energy * b, energy))[
+            None
+        ]
+        keep = nl
+    tol = 1e-11 if _X64 else 3e-5
+    tol_cache = 1e-11 if (_X64 and mu_vperp_max is None) else 3e-5
+    scale = np.abs(kernel).max()
+    assert np.abs(np.asarray(cache.JlB) - kernel).max() < tol_cache * scale
+    reference = replace(cache, Jl=jnp.asarray(tz * kernel, dtype=cache.Jl.dtype))
+
+    rng = np.random.default_rng(3)
+    shape = (grid.ky.size, grid.kx.size, grid.z.size)
+    field = (
+        jnp.asarray(rng.normal(size=shape) + 1j * rng.normal(size=shape)).at[0].set(0)
+    )
+    zero = jnp.zeros_like(field)
+    G = jnp.zeros((1, nl, nm) + shape, dtype=field.dtype)
+    terms = TermConfig(**{**_OFF, **dict.fromkeys(_LINEAR, 1.0)})
+
+    def linear(c, fields):
+        rhs = assemble_rhs_cached_with_fields(G, c, params, fields, terms=terms)
+        return np.asarray(rhs)[..., :keep, :, :, :, :]
+
+    got = linear(cache, FieldState(zero, zero, field))
+    want = linear(reference, FieldState(field, zero, zero))
+    scale = np.abs(want).max()
+    assert np.abs(got - want).max() < (5e-8 if mu_vperp_max and _X64 else tol) * scale
+    # Negative control: the J0 kernel for B_par (the stella bug) is far off.
+    j0_kernel = linear(replace(cache, JlB=cache.Jl), FieldState(zero, zero, field))
+    assert np.abs(j0_kernel - want).max() > 0.3 * scale
+
+    if mu_vperp_max is not None:
+        return
+    # Nonlinear bracket: spectral Laguerre route and the Laguerre-grid route.
+    G = jnp.asarray(rng.normal(size=(1, nl, nm) + shape) + 0j)
+    to_grid, to_spec, roots = (jnp.asarray(a) for a in laguerre_transform(nl))
+    r = np.asarray(roots)[None, :, None, None, None]
+    grid_kernel = tz * _bpar_kernel(2.0 * r * b[:, None], r)
+    common = dict(
+        tz=jnp.asarray([tz]),
+        vth=jnp.asarray([np.sqrt(tz)]),
+        sqrt_m=cache.sqrt_m,
+        sqrt_m_p1=cache.sqrt_m_p1,
+        kx_grid=grid.kx_grid,
+        ky_grid=grid.ky_grid,
+        dealias_mask=grid.dealias_mask,
+        kxfac=jnp.asarray(1.0),
+        weight=jnp.asarray(1.0),
+        apar_weight=0.0,
+        bpar_weight=1.0,
+        compressed_real_fft=True,
+        laguerre_to_grid=to_grid,
+        laguerre_to_spectral=to_spec,
+        laguerre_roots=roots,
+        b=jnp.asarray(b),
+        apar=None,
+        JlB=cache.JlB,
+    )
+    for mode, extra in (("spectral", {}), ("grid", {"laguerre_j0": grid_kernel})):
+        got = nonlinear_em_contribution(
+            G, phi=zero, bpar=field, Jl=cache.Jl, laguerre_mode=mode, **common
+        )
+        want = nonlinear_em_contribution(
+            G,
+            phi=field,
+            bpar=None,
+            Jl=reference.Jl,
+            laguerre_mode=mode,
+            **extra,
+            **common,
+        )
+        err = np.abs(np.asarray(got - want)).max() / np.abs(np.asarray(want)).max()
+        # the grid route evaluates J1 by a Cephes fit, ~1e-8 relative in float64
+        assert err < (5e-8 if _X64 else 2e-5), mode
+
+
+def test_sheared_apar_follows_the_continuous_kperp_law_across_remaps():
+    """stella #249 / PR #256 exact slab test: A_par is continuous at remaps.
+
+    Every term off except E x B shear; one current-carrying mode,
+    ``ky rho_i = 0.05``, crosses ``kx = 0``. GKX evolves ``gbar`` (its Ampere law
+    carries the skin term ``(beta/2) sum Z^2 n/m Gamma0``) and puts the residual
+    ``kx*`` in the field solve, so ``gbar`` is frozen in the sheared frame and
+
+        A(t) = (beta/2) sum_s Z n v_t e^{-b_s/2} g_s
+               / (kperp*^2 + (beta/2) sum_s Z^2 n/m Gamma0(b_s)),
+        kperp*^2 = (kx0 - ky gamma_E t)^2 + ky^2,  b_s = kperp*^2 rho_s^2.
+
+    Remapping ``g`` without the inductive part makes A_par jump by
+    ``kperp_old^2/kperp_new^2`` at each remap (3507 % error in stella). At this
+    beta the skin term and kperp^2 are comparable, so A_par changes by 2.3x
+    along the path and a wrong kperp law is visible.
+    """
+
+    ky0, rate, beta, me = 0.05, 1.0, 1e-5, 1.0 / 1836.0
+    grid = build_spectral_grid(
+        GridConfig(
+            Nx=32,
+            Ny=4,
+            Nz=4,
+            Lx=200.0,
+            Ly=2 * np.pi / ky0,
+            boundary="periodic",
+            ky_layout="full",
+        )
+    )
+    species = [
+        Species(1.0, 1.0, 1.0, 1.0, 0.0, 0.0),
+        Species(-1.0, me, 1.0, 1.0, 0.0, 0.0),
+    ]
+    params = build_linear_params(
+        species,
+        beta=beta,
+        fapar=1.0,
+        tau_e=0.0,
+        nu_hyper=0.0,
+        nu_hyper_m=0.0,
+        hypercollisions_const=0.0,
+        damp_ends_rate=0.0,
+    )
+    kx = np.asarray(grid.kx)
+    iy = int(np.argmin(np.abs(np.asarray(grid.ky) - ky0)))
+    ix0 = 4
+    seed = np.array([1.0, -0.3])
+    G = np.zeros((2, 2, 2) + (grid.ky.size, kx.size, grid.z.size), complex)
+    G[:, 0, 1, iy, ix0] = seed[:, None]
+    dt = 0.04
+    steps = int(round(2 * kx[ix0] / (ky0 * rate) / dt))
+    _, fields = integrate_nonlinear_sheared(
+        jnp.asarray(G),
+        grid,
+        SlabGeometry(),
+        params,
+        dt,
+        steps,
+        shear_rate=rate,
+        terms=replace(TermConfig(*([0.0] * 12)), apar=1.0),
+    )
+    apar = np.asarray(fields.apar)[:, iy, :, 0]
+    where = np.abs(apar).argmax(axis=1)
+    assert np.unique(where).size >= 8  # the mode is remapped across kx = 0
+    got = apar[np.arange(steps), where]
+
+    t = dt * np.arange(1, steps + 1)
+    kp2 = (kx[ix0] - ky0 * rate * t) ** 2 + ky0**2
+    mass, charge = np.array([1.0, me]), np.array([1.0, -1.0])
+    b = kp2[:, None] * mass[None]  # rho_s^2 = m_s T_s / Z_s^2
+    num = 0.5 * beta * np.sum(charge / np.sqrt(mass) * np.exp(-b / 2) * seed, axis=1)
+    den = kp2 + 0.5 * beta * np.sum(charge**2 / mass * ive(0, b), axis=1)
+    exact = num / den
+    assert exact.max() / exact.min() > 2.0
+    np.testing.assert_allclose(got, exact, rtol=1e-10 if _X64 else 2e-5)
+
+
+def test_negative_gradpar_is_the_parallel_velocity_reversal():
+    """gradpar -> -gradpar equals v_par -> -v_par: L(-) = P L(+) P, P = (-1)^m.
+
+    Streaming, mirror, field drives, drifts, collisions, the |k_par|
+    hypercollisions and end damping, two kinetic species, A_par on. GX PR #35:
+    hypercollisions with a signed k_par become anti-damping when gradpar < 0.
+    """
+
+    from gkx.geometry import ensure_flux_tube_geometry_data
+    from gkx.terms.assembly import assemble_rhs_terms_cached
+
+    grid = build_spectral_grid(
+        GridConfig(Nx=4, Ny=6, Nz=16, Lx=30.0, Ly=30.0, boundary="linked")
+    )
+    base = ensure_flux_tube_geometry_data(
+        SAlphaGeometry(q=1.4, s_hat=0.8, epsilon=0.18, R0=2.77778), grid.z
+    )
+    nl, nm = 3, 6
+    rng = np.random.default_rng(0)
+    shape = (2, nl, nm, grid.ky.size, grid.kx.size, grid.z.size)
+    G = jnp.asarray(rng.normal(size=shape) + 1j * rng.normal(size=shape))
+    parity = jnp.asarray((-1.0) ** np.arange(nm))[None, None, :, None, None, None]
+
+    def terms_for(gradpar, kpar_scale, state):
+        params = LinearParams(
+            charge_sign=jnp.asarray([1.0, -1.0]),
+            density=jnp.ones(2),
+            temp=jnp.ones(2),
+            mass=jnp.asarray([1.0, 0.01]),
+            tz=jnp.asarray([1.0, -1.0]),
+            vth=jnp.asarray([1.0, 10.0]),
+            rho=jnp.asarray([1.0, 0.1]),
+            fprim=jnp.asarray([1.0, 1.0]),
+            tprim=jnp.asarray([3.0, 2.0]),
+            nu=jnp.asarray([0.01, 0.1]),
+            beta=0.01,
+            fapar=1.0,
+            tau_e=0.0,
+            kpar_scale=kpar_scale,
+            hypercollisions_kz=1.0,
+            damp_ends_rate=0.5,
+        )
+        geom = replace(base, gradpar_value=gradpar)
+        cache = build_linear_cache(grid, geom, params, nl, nm)
+        return assemble_rhs_terms_cached(
+            state, cache, params, terms=TermConfig(), use_custom_vjp=False
+        )[2]
+
+    g = float(base.gradpar_value)
+    plus = terms_for(g, g, G)
+    minus = terms_for(-g, -g, parity * G)
+    tol = 1e-12 if _X64 else 1e-5
+    for name, value in plus.items():
+        scale = float(jnp.abs(value).max())
+        assert float(jnp.abs(minus[name] - parity * value).max()) <= tol * scale, name
+    for name in ("hypercollisions", "end_damping", "collisions"):
+        assert float(jnp.real(jnp.vdot(parity * G, minus[name]))) < 0.0, name
+    # Negative control: flipping the streaming sign alone breaks the identity.
+    broken = terms_for(-g, g, parity * G)["streaming"]
+    assert float(jnp.abs(broken - parity * plus["streaming"]).max()) > 0.5

@@ -284,6 +284,18 @@ def block_checkpoint_plan(
 _COMPILED: dict[Any, Callable[..., Any]] = {}
 
 
+def _nested_consts(jaxpr: Any) -> Any:
+    """Constants of the jaxprs inside ``jaxpr``'s equations (a nested jit keeps its own)."""
+    for eqn in jaxpr.eqns:
+        for value in eqn.params.values():
+            for sub in value if isinstance(value, (tuple, list)) else (value,):
+                if hasattr(sub, "consts") and hasattr(sub, "jaxpr"):  # ClosedJaxpr
+                    yield from sub.consts
+                    yield from _nested_consts(sub.jaxpr)
+                elif hasattr(sub, "eqns"):  # Jaxpr
+                    yield from _nested_consts(sub)
+
+
 def _ordered_devices(sharding: Any) -> list[Any]:
     mesh = getattr(sharding, "mesh", None)
     if mesh is not None:
@@ -299,7 +311,9 @@ def cached_jit(fn: Callable[..., Any]) -> Callable[..., Any]:
     The key is computed once per argument signature of this wrapper, avoiding
     repeated tracing and constant hashing during implicit probes.
     ``call.key(*args)`` is that
-    digest, or ``None`` when ``fn`` closes over an outer trace.
+    digest, or ``None`` when ``fn`` closes over an outer trace. Custom-derivative
+    rules are Python callables and are not keyed: a rule may close only over
+    values the primal also uses.
     """
 
     # The memo sees avals, not placement: each wrapper serves one preparation, so
@@ -322,7 +336,10 @@ def cached_jit(fn: Callable[..., Any]) -> Callable[..., Any]:
             if isinstance(x, jax.Array) and not isinstance(x, jax.core.Tracer)
         ]
         digest = hashlib.sha256(str((closed.jaxpr, closed.in_avals, placed)).encode())
-        for c in closed.consts:
+        # A cached_jit called inside fn is a jit equation whose constants are
+        # not in closed.consts: without them two closures over different
+        # parameters shared one executable.
+        for c in (*closed.consts, *_nested_consts(closed.jaxpr)):
             digest.update(str(jax.typeof(c)).encode() + np.asarray(c).tobytes())
         key = digest.hexdigest()
         run = _COMPILED.get(key)
@@ -339,7 +356,7 @@ def cached_jit(fn: Callable[..., Any]) -> Callable[..., Any]:
         hit = resolve(args)
         if hit is None:
             return jax.jit(fn)(*args)
-        _key, run, out_tree = hit
+        _, run, out_tree = hit
         return jax.tree.unflatten(out_tree, run(*jax.tree.leaves(args)))
 
     def key(*args: Any) -> str | None:
@@ -601,7 +618,7 @@ def _advance_explicit_diagnostic_state(
         )
     if max_dt is not None:
         dt_local = jnp.minimum(dt_local, jnp.maximum(max_dt, 0.0))
-    if collision_dt_cap is not None:  # forward-Euler stability of the split update
+    if collision_dt_cap is not None:  # stability of the collision operator
         dt_local = jnp.minimum(dt_local, collision_dt_cap)
     dt_next = dt_local
     if scales is not None:

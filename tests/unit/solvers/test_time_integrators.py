@@ -28,6 +28,8 @@ from gkx.solvers.nonlinear.explicit import (
     make_explicit_diagnostic_step,
     run_explicit_diagnostic_scan,
 )
+from gkx.solvers.nonlinear.lawson import _HEUN3
+from gkx.solvers.nonlinear.imex import ARS_TABLEAUX
 from gkx.solvers.nonlinear.imex import (
     advance_imex_nonlinear_state,
     make_imex_diagnostic_step,
@@ -49,6 +51,7 @@ import jax
 import jax.numpy as jnp
 import numpy as np
 import pytest
+from solvax.ode import RK4_2
 from gkx.config import CycloneBaseCase, GridConfig, TimeConfig
 from gkx.core_grid import build_spectral_grid
 from gkx.geometry import SAlphaGeometry
@@ -1049,6 +1052,22 @@ def test_integrate_nonlinear_scan_show_progress_callback_path(monkeypatch) -> No
     assert fields.phi.shape[0] == 1
 
 
+def test_print_callback_skips_jax_callback_without_cpu_backend(monkeypatch) -> None:
+    from gkx.callbacks import print_callback
+
+    def no_cpu(*, backend=None):
+        assert backend == "cpu"
+        raise RuntimeError("Unknown backend cpu")
+
+    monkeypatch.setattr(jax, "local_devices", no_cpu)
+    monkeypatch.setattr(
+        jax.debug, "callback", lambda *_args: pytest.fail("Unexpected JAX callback")
+    )
+
+    state = object()
+    assert print_callback(state, 0, 1, 0.0, 0.0, 1.0, 1.0) is state
+
+
 # ---- from test_nonlinear_imex.py ----
 
 
@@ -1121,60 +1140,60 @@ def test_implicit_scan_carries_unconverged_solves_to_the_host_gate(
 
 
 def test_imex_step_status_matches_the_plain_step_and_its_vjp() -> None:
-    """The status form returns the same state and gradient and counts starvation."""
-
-    diagonal = jnp.repeat(jnp.asarray([1.0, 2.0, 5.0]), 3)
-    rhs = jnp.ones(9)
+    """Check status and the VJP on the GX streaming structure (arXiv:2611.00675)."""
+    n = 8
+    band = 0.35j * np.sqrt(np.arange(1, n))
+    basis = np.eye(n)
+    streaming = basis + np.diag(band, 1) + np.diag(band, -1)
+    # The field reads m=0 and drives m=1, making the operator nonnormal.
+    field = 1.6j * basis[1]
+    approximate = streaming + np.outer(field, basis[0])
+    operator = approximate + np.outer(field, 0.13 * np.exp(-np.arange(n) / 3))
+    rhs = jnp.asarray(np.arange(n) / n + 1j)
+    cotangent = jnp.asarray(1 - 0.3j * np.arange(n))
+    preconditioner = jnp.asarray(np.linalg.inv(approximate))
+    tolerance = 20 * np.finfo(np.asarray(rhs).real.dtype).eps
     common = dict(
         implicit_iters=0,
         implicit_relax=1.0,
-        matvec=lambda flat: diagonal * flat,
-        shape=(9,),
-        implicit_restart=4,
+        matvec=lambda x: jnp.asarray(operator) @ x,
+        shape=rhs.shape,
+        implicit_tol=tolerance,
+        implicit_restart=n,
+        precond_op=lambda x: preconditioner @ x,
     )
+    initial = jnp.zeros_like(rhs)
     empty = implicit_linear._empty_implicit_solve_stats(rhs.dtype)
-    x, stats = imex_module.solve_imex_step_with_stats(
-        jnp.zeros(9), rhs, empty, implicit_tol=1.0e-6, implicit_maxiter=20, **common
-    )
-    plain = solve_imex_step(
-        jnp.zeros(9), rhs, implicit_tol=1.0e-6, implicit_maxiter=20, **common
-    )
-    np.testing.assert_array_equal(np.asarray(x), np.asarray(plain))
-    np.testing.assert_allclose(np.asarray(x), np.asarray(rhs / diagonal), rtol=1e-5)
-    assert (int(stats.solves), int(stats.unconverged_solves)) == (1, 0)
 
+    def plain(forcing):
+        return solve_imex_step(initial, forcing, implicit_maxiter=n, **common)
+
+    def with_status(forcing):
+        return imex_module.solve_imex_step_with_stats(
+            initial, forcing, empty, implicit_maxiter=n, **common
+        )
+
+    solution, pullback = jax.vjp(plain, rhs)
+    (dual,) = pullback(cotangent)
+    x, status_pullback, stats = jax.vjp(with_status, rhs, has_aux=True)
+    _, tangent = jax.jvp(plain, (rhs,), (rhs,))
+
+    def check_close(actual, expected):
+        np.testing.assert_allclose(actual, expected, atol=tolerance, rtol=tolerance)
+
+    np.testing.assert_array_equal(x, solution)
+    check_close(solution, np.linalg.solve(operator, rhs))
+    # JAX's complex cotangents pair bilinearly, so the dense oracle uses A.T.
+    check_close(dual, np.linalg.solve(operator.T, cotangent))
+    check_close(operator.T @ dual, cotangent)
+    check_close(status_pullback(cotangent)[0], dual)
+    check_close(jnp.dot(cotangent, tangent), jnp.dot(dual, rhs))
+    assert (int(stats.solves), int(stats.unconverged_solves)) == (1, 0)
     _x, starved = imex_module.solve_imex_step_with_stats(
-        jnp.zeros(9), rhs, stats, implicit_tol=1.0e-12, implicit_maxiter=1, **common
+        initial, rhs, stats, implicit_maxiter=1, **common
     )
     assert (int(starved.solves), int(starved.unconverged_solves)) == (2, 1)
-    assert float(starved.max_relative_residual) > 1.0e-12
-
-    def energy_plain(scale):
-        out = solve_imex_step(
-            jnp.zeros(9),
-            scale * rhs,
-            implicit_tol=1.0e-6,
-            implicit_maxiter=20,
-            **common,
-        )
-        return jnp.sum(out**2)
-
-    def energy_status(scale):
-        out, _ = imex_module.solve_imex_step_with_stats(
-            jnp.zeros(9),
-            scale * rhs,
-            empty,
-            implicit_tol=1.0e-6,
-            implicit_maxiter=20,
-            **common,
-        )
-        return jnp.sum(out**2)
-
-    np.testing.assert_allclose(
-        np.asarray(jax.grad(energy_status)(1.0)),
-        np.asarray(jax.grad(energy_plain)(1.0)),
-        rtol=1e-6,
-    )
+    assert float(starved.max_relative_residual) > tolerance
 
 
 def test_imex_gmres_start_is_the_least_residual_of_zero_the_state_and_sweeps(
@@ -1533,6 +1552,38 @@ def test_integrate_linear_sharded_rejects_nonpositive_steps() -> None:
         )
 
 
+def test_integrate_linear_forward_and_reverse_derivatives_agree() -> None:
+    """jvp == grad == central difference of a late log-amplitude in a/L_T.
+
+    The field solve is rematerialised with jax.checkpoint; the custom_vjp it
+    replaced had no forward rule, so jax.jvp through integrate_linear raised."""
+
+    from gkx.operators.linear.cache_builder import build_linear_cache
+    from gkx.operators.linear.params import Species, build_linear_params
+    from gkx.solvers.linear.integrators import integrate_linear
+
+    cfg = CycloneBaseCase(grid=GridConfig(Nx=1, Ny=8, Nz=16, Lx=6.28, Ly=6.28))
+    grid = build_spectral_grid(cfg.grid)
+    geometry = SAlphaGeometry.from_config(cfg.geometry)
+    shape = (2, 2, grid.ky.size, 1, grid.z.size)
+    G0 = jnp.zeros(shape, jnp.complex128).at[0, 0, 1, 0, :].set(1e-3)
+    species = [Species(1.0, 1.0, 1.0, 1.0, 2.0, 0.8)]
+    base = build_linear_params(species, tau_e=1.0)
+    cache = build_linear_cache(grid, geometry, base, 2, 2)
+
+    def log_amplitude(tprim):
+        params = dataclasses.replace(base, tprim=jnp.reshape(tprim, (1,)))
+        phi = integrate_linear(G0, grid, geometry, params, 0.05, 40, cache=cache)[1]
+        return jnp.log(jnp.abs(phi[-1, 1, 0, 0]))
+
+    x = jnp.asarray(2.2)
+    forward = jax.jvp(log_amplitude, (x,), (jnp.asarray(1.0),))[1]
+    reverse = jax.grad(log_amplitude)(x)
+    central = (log_amplitude(x + 1e-4) - log_amplitude(x - 1e-4)) / 2e-4
+    assert float(forward) == pytest.approx(float(reverse), rel=1e-10)
+    assert float(reverse) == pytest.approx(float(central), rel=1e-6)
+
+
 def test_integrate_linear_sharded_runs_with_mocked_pjit(monkeypatch) -> None:
     calls = {"rhs": 0, "shard": 0, "put": 0}
 
@@ -1797,3 +1848,276 @@ def test_collision_interval_applies_the_split_every_nth_step_with_n_dt() -> None
     np.testing.assert_allclose(np.asarray(out[0]), 1.0)
     np.testing.assert_allclose(np.asarray(out[1]), 1.0)
     np.testing.assert_allclose(np.asarray(out[2]), 0.7, rtol=1e-6)  # 3 * dt
+
+
+# ---- Butcher-tableau consistency (bug class from stella 1b362dc) ----
+# Butcher-tableau consistency of every shipped Runge-Kutta and additive IMEX scheme.
+#
+# stella's RK6-4 weights did not sum to one (stella commit 1b362dc; its test 3e checks every
+# tableau). The conditions are those of an additive Runge-Kutta method (Kennedy and Carpenter,
+# Appl. Numer. Math. 44, 139 (2003), Sec. 2): shared nodes ``c = A_E 1 = A_I 1``; and for every
+# weight vector ``b`` and every stage matrix ``A`` of the pair, ``b.1 = 1``, ``b.c = 1/2``,
+# ``b.c^2 = 1/3``, ``b.A c = 1/6`` (third order); the embedded weights are second order.
+
+
+# ARS(3,4,3) is shipped with the 10-digit coefficients of Ascher, Ruuth and Spiteri (1997).
+TABLEAU_TOL = {"imex-ars3": 1e-9, "imex-ark3": 1e-14}
+
+
+def _square(rows, n):
+    out = np.zeros((n, n))
+    for i, row in enumerate(rows):
+        out[i, : len(row)] = row
+    return out
+
+
+@pytest.mark.parametrize("scheme", sorted(ARS_TABLEAUX))
+def test_imex_tableau_is_consistent_and_third_order(scheme):
+    a_exp, a_imp, b_exp, b_imp, b_hat = ARS_TABLEAUX[scheme]
+    ae, ai = np.array(a_exp, float), np.array(a_imp, float)
+    tol = TABLEAU_TOL[scheme]
+    c = ai.sum(axis=1)
+    assert np.allclose(ae.sum(axis=1), c, atol=tol, rtol=0)
+    assert np.allclose(np.triu(ae), 0.0)  # explicit part is explicit
+    assert np.allclose(np.triu(ai, 1), 0.0)  # implicit part is diagonally implicit
+    for b in (np.array(b_exp, float), np.array(b_imp, float)):
+        assert b.sum() == pytest.approx(1.0, abs=tol)
+        assert b @ c == pytest.approx(0.5, abs=tol)
+        assert b @ c**2 == pytest.approx(1 / 3, abs=tol)
+        for a in (ae, ai):
+            assert b @ a @ c == pytest.approx(1 / 6, abs=tol)
+    if b_hat is not None:
+        bh = np.array(b_hat, float)
+        assert bh.sum() == pytest.approx(1.0, abs=tol)
+        assert bh @ c == pytest.approx(0.5, abs=tol)
+        assert abs(bh @ c**2 - 1 / 3) > 1e-3  # a genuine lower-order pair
+
+
+@pytest.mark.parametrize(("pair", "order"), [(RK4_2, 4), (_HEUN3, 3)])
+def test_explicit_tableau_is_consistent(pair, order):
+    n = len(pair.b)
+    a = _square(((),) + tuple(pair.a), n)
+    b, c = np.array(pair.b), np.array(pair.c)
+    assert np.allclose(a.sum(axis=1), c)
+    conditions = [b.sum() - 1, b @ c - 1 / 2, b @ c**2 - 1 / 3, b @ a @ c - 1 / 6]
+    if order == 4:
+        conditions += [b @ c**3 - 1 / 4, (b * c) @ a @ c - 1 / 8,
+                       b @ a @ c**2 - 1 / 12, b @ a @ a @ c - 1 / 24]  # fmt: skip
+    assert np.allclose(conditions, 0.0, atol=1e-14)
+    assert np.sum(pair.e) == pytest.approx(0.0, abs=1e-14)  # error weights b - b_hat
+
+
+def test_cached_jit_keys_the_constants_of_a_nested_cached_jit() -> None:
+    """A cached_jit called inside another is a jit equation that keeps its own
+    constants. They are part of the key: two closures over different parameters
+    returned the first one's result (the chain-factor probes of two decks that
+    differ only in k_par scale shared one executable)."""
+
+    from gkx.solvers.nonlinear.explicit import cached_jit
+
+    def outer(scale):
+        factor = jnp.full(3, scale)
+        inner = cached_jit(lambda x: x * factor)
+        return cached_jit(lambda x: inner(x) + 1.0)
+
+    x = jnp.ones(3)
+    first, second = outer(1.0001)(x), outer(1.0)(x)
+    np.testing.assert_allclose(np.asarray(first), 2.0001)
+    np.testing.assert_allclose(np.asarray(second), 2.0)
+
+
+# ---- linear imex-ars3/imex-ark3: streaming, fields and fast mirror implicit ----
+
+
+def _cyclone_chain_case():
+    from gkx.operators.linear.cache_builder import build_linear_cache
+
+    grid = build_spectral_grid(
+        GridConfig(Nx=1, Ny=4, Nz=16, Lx=62.8, Ly=62.8, boundary="linked")
+    )
+    geom = SAlphaGeometry(q=1.4, s_hat=0.8, epsilon=0.18, R0=2.77778)
+    params = LinearParams(tprim=2.49, fprim=0.8)
+    G0 = jnp.zeros((1, 2, 4, grid.ky.size, 1, 16), jnp.complex128)
+    G0 = G0.at[0, 0, 0, 1:, 0, :].set(1e-3)
+    return grid, geom, params, build_linear_cache(grid, geom, params, 2, 4), G0
+
+
+@pytest.mark.skipif(
+    not jax.config.jax_enable_x64, reason="the last halving is below float32 resolution"
+)
+def test_linear_chain_imex_is_third_order_on_a_linked_line() -> None:
+    """ARS(3,4,3) is third order (Ascher, Ruuth & Spiteri 1997). On a linked
+    Cyclone line with the end layer on, the final-state error against a
+    converged rk4 run gives observed orders 2.7 and 2.9 (error ratios 6.5 and
+    7.7; a term applied once per step would drop them to one, stella PR #260).
+    Above dt = 0.05 the stiff streaming modes reduce the order (1.1, 2.0)."""
+
+    from gkx.solvers.linear.integrators import integrate_linear
+
+    grid, geom, params, cache, G0 = _cyclone_chain_case()
+
+    def final(dt, method="imex-ars3"):
+        steps = int(round(1.6 / dt))
+        G, _ = integrate_linear(
+            G0, grid, geom, params, dt, steps, method=method, cache=cache
+        )
+        return np.asarray(G)
+
+    ref = final(0.003125, "rk4")
+    steps = np.array([0.05, 0.025, 0.0125])
+    errors = np.array([np.linalg.norm(final(dt) - ref) for dt in steps])
+    order = estimate_observed_order(steps, errors)
+    assert np.all(order.orders > 2.5), order.orders
+
+
+def test_linear_chain_imex_lands_on_the_ion_acoustic_root_past_the_streaming_step() -> (
+    None
+):
+    """Kinetic ions, Boltzmann electrons, k_perp -> 0 slab: the density
+    oscillates at the root of 1 + T_i/T_e + zeta Z(zeta) = 0 (Landau damped).
+    At dt = 0.1, 9x past the rk4 streaming bound of 64 Hermite moments on
+    32 points (where rk4 overflows), imex-ars3 recovers it within 1%."""
+
+    from support.reference_physics import exact_root, fit_standing_wave
+
+    from gkx.operators.linear.cache_builder import build_linear_cache
+    from gkx.operators.linear.params import LinearTerms
+    from gkx.solvers.linear.integrators import integrate_linear
+
+    grid = build_spectral_grid(
+        GridConfig(Nx=1, Ny=2, Nz=32, Lx=1.0e4, Ly=1.0e4, boundary="periodic")
+    )
+    geom = SAlphaGeometry(q=1.0, s_hat=0.0, epsilon=0.0, R0=1.0)
+    params = LinearParams(
+        rho=1e-3, hypercollisions_const=0.0, hypercollisions_kz=1.0, p_hyper_m=6.0
+    )
+    terms = LinearTerms(
+        mirror=0.0,
+        curvature=0.0,
+        gradb=0.0,
+        diamagnetic=0.0,
+        collisions=0.0,
+        end_damping=0.0,
+    )
+    cache = build_linear_cache(grid, geom, params, 1, 64)
+    z = np.asarray(grid.z)
+    G0 = jnp.zeros((1, 1, 64, grid.ky.size, 1, z.size), jnp.complex128)
+    G0 = G0.at[0, 0, 0, 1, 0, :].set(jnp.asarray(np.exp(1j * z)))
+    kw = dict(cache=cache, terms=terms)
+    dt, steps = 0.1, 90
+    G, phi = integrate_linear(G0, grid, geom, params, dt, steps, "imex-ars3", **kw)
+    signal = np.real(np.asarray(phi)[:, 1, 0, :] @ np.exp(-1j * z)) / z.size
+    root = exact_root(1.0, complex(1.4, -0.6))
+    t = dt * np.arange(1, steps + 1)
+    gamma, omega = fit_standing_wave(
+        t, signal, (2.0, 9.0), (signal[0], root.imag, root.real, 0.0)
+    )
+    assert abs(gamma - root.imag) < 0.01 * abs(root.imag)
+    assert abs(omega - root.real) < 0.01 * root.real
+    _, blown = integrate_linear(G0, grid, geom, params, dt, steps, "rk4", **kw)
+    assert not np.all(np.abs(np.asarray(blown[-1])) < 1.0)
+
+
+@pytest.mark.skipif(
+    not jax.config.jax_enable_x64, reason="central differences at 1e-4 need float64"
+)
+def test_linear_chain_imex_tangents_match_finite_differences_under_jit() -> None:
+    """jvp and grad through a jitted run, with the factor built once outside:
+    a drive parameter (explicit, a/L_T) and a stiff one (k_par scale, inside
+    the factor) match central differences of runs that rebuild it."""
+
+    from dataclasses import replace
+
+    from gkx.solvers.linear.integrators import chain_imex_factor, integrate_linear
+
+    grid, geom, params, cache, G0 = _cyclone_chain_case()
+
+    def run(p, factor=None):
+        q = replace(params, tprim=p[0], kpar_scale=p[1])
+        _, phi = integrate_linear(
+            G0, grid, geom, q, 0.1, 4, "imex-ars3", cache=cache, factor=factor
+        )
+        return jnp.log(jnp.sum(jnp.abs(phi[-1]) ** 2))
+
+    p0 = jnp.array([2.49, 1.0])
+    factor = chain_imex_factor(G0, cache, params, 0.1, "imex-ars3")
+    traced = jax.jit(lambda p: run(p, factor))
+    # jax 0.6.2 asserts transposing the block-Thomas scan inside the time scan
+    # (reverse mode measured on 0.10.2 and 0.12.1; forward mode on all three).
+    reverse = jax.__version_info__ >= (0, 10)
+    grad = np.asarray(jax.grad(traced)(p0)) if reverse else None
+    for i, v in enumerate(np.eye(2)):
+        tangent = float(jax.jvp(traced, (p0,), (jnp.asarray(v),))[1])
+        # a/L_T is not in the factor: its differences may reuse it.
+        rebuilt = factor if i == 0 else None
+        fd = float(run(p0 + 1e-4 * v, rebuilt) - run(p0 - 1e-4 * v, rebuilt)) / 2e-4
+        assert tangent == pytest.approx(fd, rel=1e-6)
+        assert grad is None or grad[i] == pytest.approx(tangent, rel=1e-10)
+
+
+def test_dense_chain_inverse_equals_the_block_thomas_solve() -> None:
+    """The dense inverse a GPU run stores (densify_chain) solves the same
+    system as the block-Thomas sweep, on any backend and in either precision;
+    over budget the factor is unchanged."""
+
+    from gkx.solvers.linear.integrators import chain_imex_factor
+    from gkx.solvers.nonlinear.imex import densify_chain
+
+    _grid, _geom, params, cache, G0 = _cyclone_chain_case()
+    op = chain_imex_factor(G0, cache, params, 0.1, "imex-ars3", dense=False).op
+    assert len(op.groups[0].factors[0]) == 6
+    assert len(densify_chain(op, 1.0).groups[0].factors[0]) == 6
+    dense = densify_chain(op, 2.0**30)
+    assert len(dense.groups[0].factors[0]) == 7
+    R = jnp.asarray(np.random.default_rng(1).normal(size=G0.shape), G0.dtype)
+    eps = float(jnp.finfo(jnp.real(R).dtype).eps)
+    scale = float(jnp.abs(op.solve(R)).max())
+    np.testing.assert_allclose(dense.solve(R), op.solve(R), atol=1e4 * eps * scale)
+
+
+def test_linear_chain_imex_refuses_a_factor_of_another_step_or_method() -> None:
+    """A factor fixes the scheme and the step: integrate_linear refuses a
+    different dt or method rather than run the factor's."""
+
+    from gkx.solvers.linear.integrators import chain_imex_factor, integrate_linear
+
+    grid, geom, params, cache, G0 = _cyclone_chain_case()
+    factor = chain_imex_factor(G0, cache, params, 0.1, "imex-ars3")
+    for dt, method in ((0.05, "imex-ars3"), (0.1, "imex-ark3"), (0.1, "rk4")):
+        with pytest.raises(ValueError, match="factor"):
+            integrate_linear(
+                G0, grid, geom, params, dt, 2, method, cache=cache, factor=factor
+            )
+
+    def run(scale):  # the stage-solve tangent rule, at the factor's parameters
+        q = dataclasses.replace(params, kpar_scale=scale)
+        _, phi = integrate_linear(
+            G0, grid, geom, q, 0.1, 2, "imex-ars3", cache=cache, factor=factor
+        )
+        return jnp.sum(jnp.abs(phi[-1]) ** 2)
+
+    value, tangent = jax.jvp(run, (1.0,), (1.0,))
+    assert np.isfinite(float(tangent)) and float(tangent) != 0.0
+
+
+def test_linear_chain_imex_step_bound_counts_explicit_collisions() -> None:
+    """Collisions stay explicit in the linear chain step: at nu = 20 the bound
+    without them (dt 0.55 here) overflowed; with the largest collision rate
+    in the bound the run at that step stays finite."""
+
+    from gkx.solvers.linear.integrators import integrate_linear
+    from gkx.solvers.time_explicit import warn_if_fixed_dt_exceeds_cfl
+
+    grid, geom, params, _cache, G0 = _cyclone_chain_case()
+
+    def bound(p):
+        tcfg = TimeConfig(dt=0.0, method="imex-ars3", fixed_dt=False)
+        return warn_if_fixed_dt_exceeds_cfl(
+            grid=grid, geom=geom, params=p, n_laguerre=2, n_hermite=4, tcfg=tcfg
+        )
+
+    collisional = dataclasses.replace(params, nu=20.0)
+    dt = bound(collisional)
+    assert dt < 0.5 * bound(params)
+    _, phi = integrate_linear(G0, grid, geom, collisional, dt, 20, "imex-ars3")
+    assert np.all(np.isfinite(np.asarray(phi)))

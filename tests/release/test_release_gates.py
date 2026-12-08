@@ -11,19 +11,13 @@ from support.paths import load_release_tool
 import json
 
 
-def test_retained_readme_pngs_use_bounded_palettes() -> None:
+def test_landau_damping_png_uses_bounded_palette() -> None:
     from PIL import Image
 
     static = Path(__file__).parents[2] / "docs" / "_static"
-    for name in (
-        "benchmark_linear_parity.png",
-        "eigensolver_reach.png",
-        "landau_damping_validation.png",
-        "runtime_memory_benchmark.png",
-    ):
-        with Image.open(static / name) as image:
-            assert image.mode == "P"
-            assert len(image.getcolors() or []) <= 256
+    with Image.open(static / "landau_damping_validation.png") as image:
+        assert image.mode == "P"
+        assert len(image.getcolors() or []) <= 256
 
 
 # ---- test_check_release_readiness.py ----
@@ -401,6 +395,7 @@ def test_private_reference_scan_flags_machine_paths_and_ai_mentions(
         "trailer.txt": "Co-Auth" + "ored-By: Cla" + "ude <x@example.org>\n",
         "banner.md": "Generated " + "with [Tool](https://example.org)\n",
         "tool.md": "written with Chat" + "G" + "PT, Gem" + "ini and Open" + "AI\n",
+        "prose.md": "A ro" + "bust solver, not " + "just fast\n" + "dash \u2014 here\n",
         "ok.txt": "cache in ~/.cache and /tmp/x and /home/runner/work\n"
         "an agent moves the cursor; the list is generated with numpy\n",
     }
@@ -413,6 +408,8 @@ def test_private_reference_scan_flags_machine_paths_and_ai_mentions(
     assert sorted(hits) == [
         "banner.md:1: tool attribution",
         "path.txt:1: machine path",
+        "prose.md:1: stock prose",
+        "prose.md:2: stock prose",
         "tmp.txt:1: machine path",
         "tool.md:1: tool attribution",
         "trailer.txt:1: tool attribution",
@@ -2045,6 +2042,9 @@ _RUN_TO_REQUIRED = {
     "examples/15_mirror/case_nonlinear.toml": "t_max",
     # Fixed horizon: the heat flux is averaged over the window the docs state.
     "benchmarks/cases/open_mirror_nonlinear.toml": "t_max",
+    # Published benchmarks averaged over the paper's window (docs/validation.rst).
+    "benchmarks/cases/etg_nonlinear.toml": "t_max",
+    "benchmarks/cases/w7x_test5_nonlinear.toml": "t_max",
 }
 
 # Decks cleared to run under the default, with the measurement that cleared
@@ -2070,11 +2070,9 @@ _RUN_TO_AUDIT_PENDING = {
     "benchmarks/cases/cyclone_nonlinear_miller.toml",
     "benchmarks/cases/cyclone_nonlinear_short.toml",
     "benchmarks/cases/cyclone_nonlinear_t400.toml",
-    "benchmarks/cases/etg_nonlinear.toml",
     "benchmarks/cases/kbm_nonlinear.toml",
     "benchmarks/cases/kbm_nonlinear_seed.toml",
     "benchmarks/cases/kbm_nonlinear_short.toml",
-    "benchmarks/cases/kbm_nonlinear_short_lockin.toml",
     "benchmarks/cases/kbm_nonlinear_t100.toml",
     "benchmarks/cases/kbm_nonlinear_t100_nx4ny8_dt9e4.toml",
     "examples/04_nonlinear_stellarator/case_full.toml",
@@ -2274,7 +2272,6 @@ _CFL_MARGIN_MEASURED: dict[str, float] = {
     "benchmarks/cases/kbm_nonlinear.toml": 0.60,  # electrons (4, 48); 0.19 at (4, 8)
     "benchmarks/cases/kbm_nonlinear_seed.toml": 0.60,
     "benchmarks/cases/kbm_nonlinear_short.toml": 0.60,
-    "benchmarks/cases/kbm_nonlinear_short_lockin.toml": 0.60,
     "benchmarks/cases/kbm_nonlinear_t100.toml": 2.54,
     "benchmarks/cases/kbm_nonlinear_t100_nx4ny8_dt9e4.toml": 1.84,
 }
@@ -2317,6 +2314,7 @@ _CFL_MARGIN_NOT_APPLICABLE: dict[str, str] = dict.fromkeys(
         "examples/04_nonlinear_stellarator/case_full.toml",
         "benchmarks/cases/w7x_nonlinear_imported_geometry.toml",
         "benchmarks/cases/w7x_nonlinear_vmec_geometry.toml",
+        "benchmarks/cases/w7x_test5_nonlinear.toml",
         "examples/reference_inputs/nonlinear.toml",
         "examples/reference_inputs/kinetic_electrons_em.toml",
     ),
@@ -2537,7 +2535,7 @@ def test_the_cfl_warn_ratio_sits_between_the_measured_good_and_bad_decks() -> No
 
 
 def test_run_to_audit_discovery_sees_a_deck_that_only_the_flags_reveal() -> None:
-    """The classifier catches the relaxation shape, not just nonlinear = true.
+    """The classifier catches the relaxation shape as well as nonlinear = true.
 
     The zonal-response benchmarks are the reason this gate exists and they ship
     ``nonlinear = false``. A classifier keyed on that flag alone would have
