@@ -31,8 +31,8 @@ phi(x, y) at the outboard midplane (the mirror midplane).
 Each nonlinear run advances in legs of one time unit. After a leg two slices of
 phi are kept, the state is written as a restart file and the next leg starts
 from it, as in example 12. ``MOVIES`` at the top selects the movies to draw. Kept data go to ``outputs/turbulence_movies/*.npz``;
-delete them to rerun. Each nonlinear run takes 10 to 45 minutes on a laptop CPU,
-the open line 8 minutes. The frames are written as lossy animated WebP
+delete them to rerun. On a laptop CPU at 8 threads the ITG run takes 52 minutes and
+the ETG run 62, the open line about 8 minutes. The frames are written as lossy animated WebP
 (``img2webp``) to ``docs/_static``.
 """
 
@@ -230,6 +230,7 @@ def flux_axes(ax, columns, t_now, t_end, ylabel, symlog=False):
     top = max(c["data"]["q"].max() for c in columns)
     if symlog:
         ax.set_yscale("symlog", linthresh=1.0, linscale=0.5)
+        ax.set_yticks([1.0, 10.0, 100.0, 1000.0])
     else:
         ax.set_yscale("log")
     for column in columns:
@@ -463,7 +464,7 @@ if "tokamak" in MOVIES:
         )
         return fig_image(fig)
 
-    movie("tokamak_turbulence", columns, (160,), tokamak_trace, range(8, 250, 4))
+    movie("tokamak_turbulence", columns, (160,), tokamak_trace, range(44, 250, 4))
 
     # The saturated ITG run alone: phi at the outboard midplane and along the line.
     itg_run = columns[0]

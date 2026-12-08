@@ -65,8 +65,9 @@ Boltzmann electrons, and its electron-scale image (ETG) with Boltzmann ions. Bot
 grow the same linear mode [Jenko et al. 2000]. Zonal flows break the ITG mode
 into eddies; ETG keeps radial streamers and does not saturate in this box. The
 movie's ITG run (`benchmarks/cases/cyclone_nonlinear_miller.toml`, 192x64x24,
-(Nl, Nm) = (4, 8)) gives Q_i = 6.89 +- 0.27 gyro-Bohm units over t = 100-250.
-Eight seeds of the same deck to t = 1000 give Q_i = 6.98 +- 0.02,
+(Nl, Nm) = (4, 8)) gives Q_i = 6.89 +- 0.27 gyro-Bohm units over t = 100-250,
+the error being the standard error of that time mean. Eight seeds of the same
+deck to t = 1000 give Q_i = 6.98 +- 0.02, the standard error over seeds,
 against 7.2 from GX and 7.2 +- 0.8 in the GX paper [Mandell et al. 2024]; with
 converged velocity and k_y resolution it is 8.2 +- 0.2 ([validation](docs/validation.rst)).
 
@@ -101,13 +102,15 @@ movie is its turbulence, at an illustrative resolution
 
 At mirror ratio 4 and a/L_T = 6 the mode grows from a uniform start into one
 peaked where the curvature is unfavourable, at the rate the interchange estimate
-k_y sqrt(2 (a/L_T) <c_v>) gives within 5% for k_y rho_i = 0.05-0.2
+k_y sqrt(2 (a/L_T) <c_v>) gives: 0.057 against 0.056 at k_y rho_i = 0.1, the
+dashed line in the movie, and -4.2% to +2.9% from it for k_y rho_i = 0.05-0.2
 (`python examples/15_mirror/run.py`).
 
 `grid.boundary = "open"` ends the line at two walls. Absorbing walls take every
 particle that reaches them; `grid.open_wall = "sheath"` adds the linearised
 conducting sheath, which reflects slow electrons
-([numerics](docs/numerics.rst)). On the right of the movie a density pulse
+([numerics](docs/numerics.rst)). On the right of the mirror movie at the top of
+this section a density pulse
 (`examples/18_open_mirror/sheath.toml`, run to t = 20 a/v_ti) loses its passing
 particles and keeps the trapped ones: at t = 20 the line keeps 0.87 of the ions,
 against 0.86 from the orbits, and 0.81 of the electrons with the sheath and 0.70
@@ -117,11 +120,11 @@ transits, [example 18](examples/18_open_mirror) keeps 0.95 with the sheath
 against 0.96 from the orbits. The background stays a Maxwellian, so
 this is the linear response of an open flux tube, not a confinement calculation.
 
-<img src="docs/_static/open_mirror.webp" width="760" alt="Fraction of ions kept in an open mirror cell against the mirror ratio, next to the trapped fraction; electrons kept at mirror ratio 4 with absorbing and with sheath walls, against the orbit count">
+<img src="docs/_static/open_mirror.webp" width="760" alt="Fraction of ions kept in an open mirror cell against the mirror ratio, next to the trapped fraction; electrons kept at mirror ratio 4 with absorbing and with sheath walls, against the orbit estimate">
 
 Left, the ions kept at t = 20 a/v_ti against the trapped fraction of the launch;
-right, the electrons kept at mirror ratio 4 and t = 1 a/v_ti, with the orbit count
-as black lines
+right, the electrons kept at mirror ratio 4 and t = 1 a/v_ti, with the orbit
+estimate as black lines; with absorbing walls GKX keeps 0.88 against 0.86
 (`python examples/18_open_mirror/run.py`).
 
 `gkx.geometry.from_vmex_mirror` takes a closed field line of a VMEX
