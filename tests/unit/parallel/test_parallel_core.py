@@ -1745,6 +1745,8 @@ def test_chain_factors_of_a_multi_process_run_placed_in_process(monkeypatch) -> 
     if len(jax.devices()) < 2:
         pytest.skip("needs several devices")
     chain_solve(monkeypatch)
+
+
 def _epyc(cpu: int) -> tuple[int, int, int]:
     # EPYC 7763: threads c and c + 64 share core c % 64; 8 cores share an L3.
     return ((cpu % 64) // 8, cpu % 64, cpu)
