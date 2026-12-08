@@ -31,12 +31,15 @@ from gkx.operators.linear.params import (
 )
 
 
-_FINITE_WAVELENGTH_STEM = "finite_wavelength_coulomb"
 # Shipped resolutions, keyed by Hermite-Laguerre moment count (P+1)*(J+1). The
 # default eight-moment table matches the drift-kinetic tables so the two
 # operators can be compared at equal resolution; the larger ones exist because
 # published convergence studies need considerably more.
-FINITE_WAVELENGTH_MOMENT_COUNTS: tuple[int, ...] = (8, 18)
+_FINITE_WAVELENGTH_FILES = {
+    8: ("finite_wavelength_coulomb.npz", "finite_wavelength_coulomb.json"),
+    18: ("finite_wavelength_coulomb_18.npz", "finite_wavelength_coulomb_18.json"),
+}
+FINITE_WAVELENGTH_MOMENT_COUNTS: tuple[int, ...] = tuple(_FINITE_WAVELENGTH_FILES)
 _FINITE_WAVELENGTH_BLOCKS = (
     "test_matrix",
     "field_matrix",
@@ -63,14 +66,10 @@ def _finite_wavelength_coulomb_bundle(
             f"available: {sorted(FINITE_WAVELENGTH_MOMENT_COUNTS)}. Generate more "
             "with tests/support/reference_physics.py"
         )
-    suffix = "" if moments == 8 else f"_{moments}"
+    npz_name, json_name = _FINITE_WAVELENGTH_FILES[moments]
     data_root = resources.files("gkx").joinpath("data")
-    payload = data_root.joinpath(f"{_FINITE_WAVELENGTH_STEM}{suffix}.npz").read_bytes()
-    metadata = json.loads(
-        data_root.joinpath(f"{_FINITE_WAVELENGTH_STEM}{suffix}.json").read_text(
-            encoding="utf-8"
-        )
-    )
+    payload = data_root.joinpath(npz_name).read_bytes()
+    metadata = json.loads(data_root.joinpath(json_name).read_text(encoding="utf-8"))
     if hashlib.sha256(payload).hexdigest() != metadata.get("sha256"):
         raise ValueError(
             "finite-wavelength Coulomb coefficient checksum does not match metadata"
