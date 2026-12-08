@@ -17,12 +17,16 @@ gradient reversed.
 Prints gamma, omega and the estimate per ``k_y`` and the two controls. Writes
 ``summary.json``, the movie ``mirror.webp`` (the README's) and its last frame
 ``mirror.png`` to ``outputs/15_mirror``. About 20 s on a laptop CPU.
+
+``case_nonlinear.toml`` runs the same cell to saturated turbulence
+(``gkx examples/15_mirror/case_nonlinear.toml``, about 7 minutes on a laptop CPU).
 """
 
 import json
 from dataclasses import replace
 from pathlib import Path
 
+import jax
 import matplotlib.pyplot as plt
 import numpy as np
 from PIL import Image
@@ -30,6 +34,8 @@ from scipy.signal import resample
 
 import gkx
 from gkx.geometry import MirrorGeometry
+
+print(f"GKX {gkx.__version__} on {jax.devices()}", flush=True)
 
 CASE = Path(__file__).with_name("case.toml")
 OUTPUT = Path("outputs/15_mirror")
@@ -50,7 +56,8 @@ tprim = case.species[0].tprim
 estimate = np.sqrt(2.0 * tprim * mean_cv) * np.asarray(scan.ky)
 for ky, gamma, omega, est in zip(scan.ky, scan.gamma, scan.omega, estimate):
     print(
-        f"ky = {ky:.2f}: gamma = {gamma:+.5f}, omega = {omega:+.5f}, estimate {est:.5f}"
+        f"ky = {ky:.2f}: gamma = {gamma:+.5f}, omega = {omega:+.5f}, estimate {est:.5f}",
+        flush=True,
     )
 uniform = case.replace(geometry=replace(case.geometry, mirror_ratio=1.0))
 reversed_gradient = case.replace(species=[replace(case.species[0], tprim=-tprim)])
@@ -59,7 +66,7 @@ controls = {
     "reversed gradient": gkx.solve(reversed_gradient).gamma,
 }
 for label, gamma in controls.items():
-    print(f"{label:>17}: gamma = {gamma:+.5f} at ky = {case.run.ky}")
+    print(f"{label:>17}: gamma = {gamma:+.5f} at ky = {case.run.ky}", flush=True)
 
 # ---- Outputs ----
 OUTPUT.mkdir(parents=True, exist_ok=True)
@@ -87,7 +94,6 @@ radius = np.sqrt(bmag.min() / bmag)
 r_grid = np.linspace(-1.05, 1.05, 81)
 tube = np.ma.masked_where(np.abs(r_grid[:, None]) > radius, np.tile(bmag, (81, 1)))
 
-gkx.set_plot_style()
 fig, (ax_b, ax_p, ax_a) = plt.subplots(
     1, 3, figsize=(9.6, 3.0), dpi=90, layout="constrained"
 )
@@ -139,4 +145,4 @@ frames[0].save(
     quality=50,
     method=6,
 )
-print(f"wrote {OUTPUT}/summary.json, mirror.png and mirror.webp")
+print(f"wrote {OUTPUT}/summary.json, mirror.png and mirror.webp", flush=True)

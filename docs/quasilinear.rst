@@ -249,11 +249,11 @@ The runtime payload, the feature objective, ``solver_objective_vector_from_geome
 and the ``quasilinear_flux`` kind of the VMEC transport objective all call it.
 ``growth_softplus_beta`` replaces :math:`\max(\gamma-\gamma_{\rm floor},0)` by
 :math:`\log(1+e^{\beta x})/\beta`, which is never negative and at most
-:math:`\log 2/\beta` for a stable mode. The VMEC transport kind
-``nonlinear_window_heat_flux`` (a hand-set saturation formula, no nonlinear run)
-and the geometric heat-flux weight were removed. The calibration of this rule
-against nonlinear fluxes is not done: see the open points of the change that
-introduced it.
+:math:`\log 2/\beta` for a stable mode. The VMEC transport objective
+has no kind that stands for a nonlinear flux: ``nonlinear_window_heat_flux`` is
+refused with a message naming ``quasilinear_flux``, whose heat-flux weight and
+:math:`k_\perp^2` come from the eigenvector. The calibration of this rule
+against nonlinear fluxes is not done.
 
 ``gkx.diagnostics.quasilinear_transport.quasilinear_feature_objective`` exposes
 the same rules on feature vectors ``[gamma, kperp_eff2, flux_weight]``; the unit
@@ -278,13 +278,13 @@ Implementation map
    * - Runtime plumbing
      - :mod:`gkx.runtime`, :mod:`gkx.workflows.runtime.artifacts`
      - single-run and scan execution, command-line overrides, JSON/CSV writing
-   * - Input schema
+   * - Input keys
      - :mod:`gkx.config` (``RuntimeQuasilinearConfig``),
        :mod:`gkx.workflows.runtime.toml`
      - ``[quasilinear]`` parsing and round-trip serialization
    * - Calibration reports
      - :mod:`scripts.checks._gates.quasilinear_calibration`
-     - train/holdout/audit schemas, spectrum integration, nonlinear-window
+     - train/holdout/audit record fields, spectrum integration, nonlinear-window
        ingestion, scale fitting and scoring
    * - Differentiability gates
      - :mod:`gkx.objectives.autodiff_validation`
@@ -391,7 +391,7 @@ Calibration reports
 -------------------
 
 Calibration artifacts use :mod:`scripts.checks._gates.quasilinear_calibration`, so
-train, holdout and audit points share one schema. A report is promoted to
+train, holdout and audit points share one set of fields. A report is promoted to
 ``calibrated_absolute_flux`` only when it has at least one training point, at
 least one holdout, passed finite late-window convergence metadata for every
 holdout, and a passed holdout mean-relative-error gate. Otherwise it is demoted

@@ -15,7 +15,7 @@ from gkx.diagnostics.modes import ModeSelection, extract_mode_time_series
 
 
 def _log_amp_phase(signal: np.ndarray) -> Tuple[np.ndarray, np.ndarray]:
-    """Return ``(log|signal|, unwrapped phase)`` with robust scaling."""
+    """Return ``(log|signal|, unwrapped phase)`` after scaling by the largest finite amplitude (NaN and Inf become zero)."""
 
     if signal.size == 0:
         raise ValueError("signal must be non-empty")
@@ -581,6 +581,44 @@ def fit_growth_rate(
     return float(gamma), float(-phase_slope)
 
 
+def invert_backward_euler(
+    gamma: float, omega: float, dt: float, sample_dt: float
+) -> tuple[float, float, complex]:
+    """Eigenvalue of ``L`` from a fit to a backward-Euler trajectory.
+
+    A step ``(1 - dt L) G_{n+1} = G_n`` multiplies an eigenmode of ``L``
+    (``lambda = gamma - i omega``, the fit's convention) by
+    ``z = 1 / (1 - dt lambda)``. The fit returns ``lambda_fit`` with
+    ``z = exp(dt lambda_fit)``, so ``lambda = (1 - exp(-dt lambda_fit)) / dt``
+    (derived here), exact for each mode. With ``s = sample_dt / dt`` steps per
+    sample the fit fixes the phase per sample only modulo ``2 pi``. Where
+    ``Re(1 - dt lambda) > 0`` (every damped mode, and growth with
+    ``dt gamma < 1``) a step advances the phase by less than ``pi / 2``, so the
+    branch is unique when ``|omega sample_dt| <= pi (2 - s / 2)``: always for
+    ``s <= 2``, up to ``pi / 2`` at ``s = 3``, never for ``s >= 4``, which is
+    refused. Returns ``(gamma, omega, d lambda / d lambda_fit)``; the last carries
+    the fit's standard errors over to first order (the fit regresses log
+    amplitude and phase separately, so their errors are uncorrelated).
+    """
+
+    s = round(sample_dt / dt)
+    if s >= 4 or (s == 3 and abs(omega * sample_dt) > 0.5 * np.pi):
+        raise ValueError(
+            f"implicit fit advances {abs(omega * sample_dt):.3g} rad per sample "
+            f"over {s} steps (omega {omega:.4g}): the backward-Euler phase can "
+            "alias; use sample_stride <= 3 (at 3, at most pi/2 per sample)"
+        )
+    with np.errstate(over="ignore"):
+        w = np.exp(-dt * complex(gamma, -omega))
+    lam = (1.0 - w) / dt
+    if not np.isfinite(lam):
+        raise ValueError(
+            f"implicit fit gamma {gamma:.4g} at dt {dt:.4g} overflows the "
+            "backward-Euler inversion"
+        )
+    return float(lam.real), float(-lam.imag), complex(w)
+
+
 def fit_growth_rate_with_stats(
     t: np.ndarray,
     signal: np.ndarray,
@@ -608,6 +646,7 @@ __all__ = [
     "fit_growth_rate_auto_with_stats",
     "fit_growth_rate_uncertainty",
     "fit_growth_rate_with_stats",
+    "invert_backward_euler",
     "instantaneous_growth_rate_from_phi",
     "select_fit_window",
     "select_fit_window_loglinear",

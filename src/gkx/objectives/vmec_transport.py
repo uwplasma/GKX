@@ -1,4 +1,4 @@
-"""Differentiable VMEC-JAX transport objectives and sample reductions."""
+"""Differentiable VMEX transport objectives and sample reductions."""
 
 from __future__ import annotations
 
@@ -13,6 +13,7 @@ import jax.numpy as jnp
 import numpy as np
 from dataclasses import asdict
 
+from gkx.geometry.backend_discovery import geometry_precision
 from gkx.geometry.vmec_boozer_core import (
     flux_tube_geometry_from_vmec_boozer_state,
 )
@@ -406,7 +407,8 @@ def _module_search_root(module_name: str) -> Path | None:
     """Return the import root for an already importable optional backend."""
 
     try:
-        module = importlib.import_module(module_name)
+        with geometry_precision():  # importing vmex or booz_xform_jax sets x64
+            module = importlib.import_module(module_name)
     except Exception:
         return None
     raw_file = getattr(module, "__file__", None)
@@ -431,18 +433,14 @@ def _pin_current_optional_backend_paths() -> None:
     preference can otherwise evict the vmex module that owns the traced
     optimization state.  Pinning the currently importable backend paths makes
     the vmex/GKX objective reproducible without requiring users to
-    hand-set environment variables (the historical ``*_VMEX_PATH``
-    environment-variable names are retained).
+    hand-set ``GKX_VMEX_PATH`` or ``GKX_BOOZ_XFORM_JAX_PATH``.
     """
 
-    if not (os.environ.get("GKX_VMEX_PATH") or os.environ.get("VMEX_PATH")):
+    if not os.environ.get("GKX_VMEX_PATH"):
         root = _module_search_root("vmex")
         if root is not None:
             os.environ.setdefault("GKX_VMEX_PATH", str(root))
-    if not (
-        os.environ.get("GKX_BOOZ_XFORM_JAX_PATH")
-        or os.environ.get("BOOZ_XFORM_JAX_PATH")
-    ):
+    if not os.environ.get("GKX_BOOZ_XFORM_JAX_PATH"):
         root = _module_search_root("booz_xform_jax")
         if root is not None:
             os.environ.setdefault("GKX_BOOZ_XFORM_JAX_PATH", str(root))
@@ -450,7 +448,7 @@ def _pin_current_optional_backend_paths() -> None:
 
 @dataclass(frozen=True)
 class VMEXTransportObjectiveConfig:
-    """Configuration for VMEC-JAX to GKX objective evaluation."""
+    """Configuration for VMEX to GKX objective evaluation."""
 
     kind: VMEXTransportObjectiveKind = "quasilinear_flux"
     sample_set: StellaratorITGSampleSet = field(default_factory=StellaratorITGSampleSet)
@@ -473,11 +471,11 @@ class VMEXTransportObjectiveConfig:
     def __post_init__(self) -> None:
         if self.kind == "nonlinear_window_heat_flux":
             raise ValueError(
-                "the objective kind 'nonlinear_window_heat_flux' ran no nonlinear "
-                "simulation and was removed; use kind='quasilinear_flux'"
+                "the objective kind 'nonlinear_window_heat_flux' is not defined "
+                "(it ran no nonlinear simulation); use kind='quasilinear_flux'"
             )
         if self.kind not in ("growth", "quasilinear_flux"):
-            raise ValueError(f"unknown VMEC-JAX transport objective kind {self.kind!r}")
+            raise ValueError(f"unknown VMEX transport objective kind {self.kind!r}")
         if int(self.ntheta) < 4:
             raise ValueError("ntheta must be >= 4")
         if int(self.mboz) < 21 or int(self.nboz) < 21:
@@ -492,7 +490,7 @@ class VMEXTransportObjectiveConfig:
             raise ValueError("growth_softplus_beta must be positive")
         if self.objective_transform not in ("raw", "scaled", "log1p"):
             raise ValueError(
-                f"unknown VMEC-JAX transport objective transform {self.objective_transform!r}"
+                f"unknown VMEX transport objective transform {self.objective_transform!r}"
             )
         if float(self.objective_scale) <= 0.0:
             raise ValueError("objective_scale must be positive")
@@ -530,7 +528,7 @@ def _reference_wout_from_context(ctx: Any) -> Any:
     cfg = getattr(getattr(ctx, "static", None), "cfg", None)
     nfp = int(getattr(cfg, "nfp", 1))
     return SimpleNamespace(
-        signgs=int(getattr(ctx, "signgs", 1)),
+        signgs=int(getattr(ctx, "signgs", -1)),
         nfp=nfp,
         Aminor_p=1.0,
         phi=np.asarray([0.0, -np.pi], dtype=float),
@@ -720,7 +718,7 @@ def _transport_feature_table_from_state(
                     )
                 )
     if not rows:
-        raise RuntimeError("VMEC-JAX transport objective produced no sample rows")
+        raise RuntimeError("VMEX transport objective produced no sample rows")
     return jnp.reshape(
         jnp.stack(rows),
         (
@@ -837,7 +835,7 @@ def vmex_transport_objective_from_state(
     wout_reference: Any,
     config: VMEXTransportObjectiveConfig | None = None,
 ) -> jnp.ndarray:
-    """Evaluate a scalar GKX transport objective from a VMEC-JAX state."""
+    """Evaluate a scalar GKX transport objective from a VMEX state."""
 
     _pin_current_optional_backend_paths()
     cfg = config or VMEXTransportObjectiveConfig()
@@ -862,7 +860,7 @@ def vmex_transport_objective_from_state(
 
 @dataclass(frozen=True)
 class VMEXGKXTransportObjective:
-    """Evaluate a configured transport metric from a solved VMEC-JAX state."""
+    """Evaluate a configured transport metric from a solved VMEX state."""
 
     config: VMEXTransportObjectiveConfig = field(
         default_factory=VMEXTransportObjectiveConfig
@@ -870,7 +868,7 @@ class VMEXGKXTransportObjective:
     wout_reference: Any | None = None
 
     def J(self, ctx: Any, state: Any) -> jnp.ndarray:
-        """Return the scalar transport objective for VMEC-JAX callbacks."""
+        """Return the scalar transport objective for VMEX callbacks."""
 
         wout_ref = (
             self.wout_reference

@@ -137,11 +137,9 @@ def distribution_free_energy(
 ) -> jnp.ndarray:
     """Distribution free-energy diagnostic (free energy in g).
 
-    ``Wg + Wphi`` is not a discretely conserved functional of the
-    dissipation-free discretization: the curvature/grad-B measure weights
-    drive bounded transient excursions of order 30-40 per cent with no secular
-    production (a zero-drive configuration has exactly ``gamma = 0``). Drift
-    in ``Wg + Wphi`` is therefore not a solver-error meter.
+    ``Wg + Wphi`` is not conserved (``Wphi`` omits the Boltzmann-electron
+    energy), so its drift is not a solver-error meter; the conserved ``W`` is
+    the one of :func:`gkx.operators.nonlinear.rhs.free_energy_budget`.
     """
 
     fac = _hermitian_mode_weight(grid, use_dealias=use_dealias)
@@ -206,14 +204,7 @@ def magnetic_vector_potential_energy(
 
 
 def total_energy(Wg: ArrayLike, Wphi: ArrayLike, Wapar: ArrayLike) -> ArrayLike:
-    """Return ``Wg + Wphi + Wapar``.
-
-    This sum is not a discretely conserved invariant of the dissipation-free
-    discretization: the curvature/grad-B measure weights produce bounded
-    transient excursions of order 30-40 per cent with no secular production,
-    and a zero-drive configuration has exactly ``gamma = 0``. Do not read its
-    drift as a solver-error meter.
-    """
+    """Return ``Wg + Wphi + Wapar``, not a conserved sum (see ``distribution_free_energy``)."""
 
     return Wg + Wphi + Wapar
 

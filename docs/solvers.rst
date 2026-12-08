@@ -23,7 +23,25 @@ Linear methods run inside a JAX ``scan``:
      - backward Euler solved with SOLVAX GMRES.  Preconditioners: diagonal
        damping, or an FFT/Hermite-line inverse of the additive
        diagonal-plus-streaming symbol.  Linked chains keep the
-       twist-and-shift layout.
+       twist-and-shift layout.  GMRES starts from whichever of 0, the
+       previous state and three relaxed fixed-point sweeps has the smallest
+       residual.  No step limit.  A time fit reports the eigenvalue
+       :math:`(1 - e^{-\Delta t\,\lambda_\mathrm{fit}})/\Delta t`, exact
+       for each eigenmode (:doc:`numerics`).  Without ``dt`` the runtime
+       doubles the CFL step while three steps from the initial state
+       converge within half the GMRES budget of 200, and stops doubling past
+       ``t_max * window_fraction / min_points`` (it never goes below the CFL
+       step, so a short run can keep fewer samples, as an explicit one does); a
+       ky scan probes once, at its largest ky, and runs every point at that
+       step.  The probe sees only the first steps: a later step that does not
+       converge refuses the run.
+       Nonlinear ``imex`` (this solve on the linear operator, the bracket
+       explicit) starts the same way from its previous state.
+   * - ``imex-ars3``, ``imex-ark3``
+     - third-order IMEX: streaming, the fields and the electron mirror
+       implicit by a direct per-chain solve (dense on a GPU), drifts and
+       drive explicit; the step is the drift bound, opt-in
+       (:ref:`measured <linear-streaming-implicit>`)
 
 ``integrate_linear`` defaults to ``rk4``.  A runtime deck that sets ``dt`` gets
 ``rk2`` at that fixed step; a deck without ``dt`` gets ``rk4`` with the CFL
@@ -102,40 +120,41 @@ success value.
   :doc:`algorithms` for why;
 * ``"hermite-line"`` and ``"field-corrected"`` can be named directly;
 * ``"pr3-cm"`` is the structured Peaceman--Rachford splitting described in
-  :doc:`numerics`.  It is the only choice with host-side setup and structural
-  preconditions.
+  :doc:`numerics`; it is also an ``implicit_preconditioner`` for the implicit
+  time step.
 
 ``pr3-cm``
 ~~~~~~~~~~
 
 ``pr3-cm`` splits the shifted operator into a streaming half, inverted by the
 Hermite line solve, and a z-local half, a batch of ``(l, m)`` blocks, and runs
-three double sweeps between them.  Setup costs ``Nl * Nm`` probes of the
-z-local operator and one host factorization per shift; the factors enter the
-jitted solve as an operand.
+three double sweeps between them.  The setup is one jitted function on the
+device: ``3 Nm`` probes of the field-free z-local operator (``Nl Nm`` for
+dense blocks), the field response and the transposed field solve, and a
+factorization that is the only step depending on the shift; the factors enter
+the jitted solve as an operand.
 
 ``shift_precond_block_solve`` chooses how the z-local block is inverted:
 
 ``"auto"`` (default)
-   exact block-Thomas elimination in the Laguerre index plus one
-   Sherman--Morrison field correction when the block is Laguerre-tridiagonal
-   plus rank one; otherwise the dense batched inverse, with the reason recorded
-   in ``EigenSolveStatus.inner["preconditioner_setup"]``.
+   block-Thomas elimination in the Laguerre index (species folded in), with
+   the Schur inverses stored,
+   plus a Woodbury correction of rank one per active field; the dense batched
+   inverse when collisions are on or the perpendicular velocity is the nodal
+   mu grid, whose operators couple every Laguerre index. The choice and its
+   reason are in ``EigenSolveStatus.inner["preconditioner_setup"]``.
 ``"block-thomas"``
-   the exact solve, or an error when the structure does not hold.
+   the structured solve, or an error when it does not reproduce the operator.
 ``"dense"``
    the dense batched inverse.
 
-The Schur elimination is SOLVAX ``block_thomas_factor_ops`` (hence
-``solvax>=0.37.0``).  GKX keeps the Hermite-banded coupling action, an
-unrolled forward substitution pinned bitwise to SOLVAX
-``block_thomas_solve_ops`` on the same factors, and the Sherman--Morrison
-correction.
-
-The structural checks (z-locality, rank one, off-tridiagonal and Hermite-band
-width) are floored at ``64 * eps`` of the probe precision: inert in float64,
-``7.6e-6`` in float32.  A z-coupled block is refused, not sent to the dense
-fallback, because it is not the operator the splitting describes.
+An eager build checks the block model against the z-local operator on a random
+vector: a structured model is held to 10 times the dense model's defect at the
+working precision, a structure the rule misjudged falls back to the dense
+blocks under ``"auto"``, and an operator the dense blocks do not reproduce
+(zonal rows under adiabatic electrons) is refused. A traced build refuses a
+state with several ``ky`` and ``kx`` by shape. Factors above
+``PR3_MAX_FACTOR_BYTES`` (4 GiB) are refused.
 
 Measured on the shipped Cyclone deck (``examples/01_linear_tokamak/case_full.toml``)
 at ``Nz=96``:
@@ -274,7 +293,39 @@ returns a pair above its original-operator residual gate
   the status callback reports it as uncertified, with its residual.  It does
   not relax the other gates;
 * a zero or non-finite eigenvector has infinite residual, so a breakdown that
-  returns ``(0, 0)`` cannot pass any gate.
+  returns ``(0, 0)`` cannot pass any gate;
+* the ``banded`` and ``sparse_shift_invert`` gates also admit the rounding floor of
+  :math:`Av`, ten times :math:`\epsilon\lVert A\rVert/|\lambda|` (with
+  :math:`\lVert A\rVert` measured on a random vector), capped at
+  :math:`\sqrt{\epsilon}`. In ``float32`` the s-alpha Dannert--Jenko TEM pair at
+  ``(4, 12)`` has residual 1.55e-4, 0.9 of that floor; the fixed
+  :math:`1000\epsilon` gate (1.2e-4) refused it, and spurious pairs sit 25 to 80
+  times above the floor.
+
+A small residual says the pair is an eigenpair, not that it is the fastest one.
+Without a shift, ``banded`` starts from a dense truncation of the operator and
+converges the Ritz values nearest it, so it also checks dominance. The Cayley
+step :math:`x \mapsto x + 2h(A-(\ell+h)I)^{-1}x`, with :math:`\ell` the pair's
+growth rate and :math:`h` the drift frequency :math:`k_y\max(a/L_T, a/L_n)`,
+multiplies an eigenvalue :math:`\lambda` by
+:math:`|\lambda-\ell+h|/|\lambda-\ell-h|`, which exceeds one exactly when
+:math:`\mathrm{Re}\,\lambda > \ell`, whatever the frequency. It is the Cayley
+transform :math:`(A-\sigma I)^{-1}(A+\nu I)` of SLEPc's spectral transformations
+with :math:`\sigma=\ell+h`, :math:`\nu=h-\ell`; Meerbergen, Spence and Roose
+(BIT 34, 409 (1994)) use it to detect rightmost eigenvalues and note that it can
+miss those with large imaginary parts. A state that grows by more than 1% per
+step over the last quarter of 100 steps refuses the pair and its Rayleigh quotient
+is the next shift; if that shift leads back to the same pair, the growth was the
+polynomial growth of a defective or clustered pair and the pair is accepted. A
+non-finite state, or three refusals, end the route and ``auto`` uses
+``adaptive``. A mode a gap :math:`\delta` right of the pair gains
+:math:`2\delta h/(h^2+\omega^2)` per step, so the check finds gaps above about
+three times :math:`(h^2+\omega^2)/(200h)`; closer to the threshold, whether the
+mode emerges in 100 steps depends on its share of the start. On the s-alpha
+Dannert--Jenko TEM deck at ``(Nl, Nm) = (8, 24)`` the truncation sits on a damped
+oscillator at :math:`-0.002+12.96i` and the nearest converged pair is the damped
+:math:`-0.043+0.158i`; one Cayley check finds the TEM at :math:`0.611+1.202i`.
+An explicit ``shift`` asks for the mode near it and is not checked.
 
 The raw ``"propagator"`` (``KrylovConfig.method``) and ``"power"``
 (``dominant_eigenpair(method=...)``) routes return unchecked pairs; on the
@@ -418,9 +469,7 @@ deck at 32x32x24, Nl=2, Nm=4, against a scan compiled outside ``jit``: RK3
 concatenates rise 0.47%; the graph carries its cache, parameter and policy
 arrays as module literals (6,553,260 bytes).  One jit replaces about sixty
 small modules, so eight successive chunked calls at 16x16x24 peak at 826 MB
-resident instead of 1,200 MB.  ``profile_runtime_kernels.py
-nonlinear-step-hlo`` reports ``--route diagnostics`` and ``--route runtime`` as
-that one graph and keeps the out-of-jit placement under ``--route eager-scan``.
+resident instead of 1,200 MB.
 
 One adjoint window graph
 ------------------------

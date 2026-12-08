@@ -24,7 +24,8 @@ from gkx.operators.linear.cache_arrays import (
     _build_gyroaverage_cache_arrays,
     _build_low_rank_moment_cache_arrays,
 )
-from gkx.operators.linear.cache_model import LinearCache
+from gkx.operators.linear.cache_model import LinearCache, with_rates
+from gkx.operators.linear.open_boundary import open_cache
 from gkx.operators.linear.linked import (
     _build_linked_end_damping_profile,
     _build_linked_fft_maps,
@@ -32,6 +33,7 @@ from gkx.operators.linear.linked import (
     project_to_linked_cover,
 )
 from gkx.operators.linear.params import LinearParams, _is_tracer, _x64_enabled
+from gkx.operators.linear.streaming import skew_mirror_bgrad
 
 
 def _array_namespace(*values: Any) -> Any:
@@ -190,6 +192,8 @@ def _build_grid_cache_arrays(
     )
     real_dtype = jnp.float64 if _x64_enabled() else jnp.float32
     z_raw = xp.asarray(grid.z)
+    if int(z_raw.shape[0]) < 2:
+        raise ValueError("the linear operator needs Nz >= 2 points on the field line")
     dz = xp.asarray(z_raw[1] - z_raw[0], dtype=real_dtype)
     kz = xp.asarray(
         2.0 * np.pi * _fft_frequencies(xp, int(grid.z.size), dz, real_dtype),
@@ -242,7 +246,7 @@ def _build_geometry_cache_arrays(
         gds22_arr=gds22_arr,
         bmag_raw=bmag_raw,
         bmag=bmag_raw.astype(real_dtype),
-        bgrad=host(geom_data.bgrad(theta)).astype(real_dtype),
+        bgrad=skew_mirror_bgrad(xp, bmag_raw, geom_data.gradpar_value, theta),
         jacobian=host(geom_data.jacobian(theta)).astype(real_dtype),
         cv=host(cv),
         gb=host(gb),
@@ -1121,7 +1125,8 @@ def build_linear_cache(
         moment_cache=moment_cache,
         linked_cache=linked_cache,
     )
-    cache = with_mu_grid(cache, params)
+    cache = open_cache(cache, twist.boundary, grid, geom_arrays.geom_data, params)
+    cache = with_rates(with_mu_grid(cache, params), params)
     from gkx.operators.linear.collision_tables import landau_blocks_for
 
     landau = landau_blocks_for(params, Nl, Nm, grid_arrays.real_dtype)

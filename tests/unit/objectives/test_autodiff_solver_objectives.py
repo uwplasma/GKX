@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
 from typing import Any
 from support.helpers import requires_paired_solvax
 from support.paths import REPO_ROOT
@@ -178,9 +179,6 @@ def test_covariance_diagnostics_rejects_inconsistent_shapes() -> None:
 
 
 def test_autodiff_finite_difference_report_matches_closed_form_jacobian() -> None:
-    assert gkx.autodiff_finite_difference_report is autodiff_finite_difference_report
-    assert gkx.central_finite_difference_jacobian is central_finite_difference_jacobian
-
     def fn(x):
         return jnp.asarray([x[0] ** 2 + 3.0 * x[1], x[0] * x[1]])
 
@@ -309,11 +307,6 @@ def test_quasilinear_sweep_rule_objectives_have_fd_checked_derivatives() -> None
 
 
 def test_isolated_eigenvalue_sensitivity_report_tracks_branch_derivatives() -> None:
-    assert (
-        gkx.isolated_eigenvalue_sensitivity_report
-        is isolated_eigenvalue_sensitivity_report
-    )
-
     def matrix_fn(x):
         return jnp.asarray(
             [
@@ -340,7 +333,6 @@ def test_isolated_eigenvalue_sensitivity_report_tracks_branch_derivatives() -> N
 def test_actual_linear_rhs_eigenvalue_derivative_gate() -> None:
     """Gate AD through a tiny GKX linear RHS dense fixture."""
 
-    assert gkx.explicit_complex_operator_matrix is explicit_complex_operator_matrix
     cfg = CycloneBaseCase(grid=GridConfig(Nx=1, Ny=4, Nz=4, Lx=6.0, Ly=6.0))
     grid = select_ky_grid(build_spectral_grid(cfg.grid), 1)
     geom = SAlphaGeometry.from_config(cfg.geometry)
@@ -415,9 +407,6 @@ def test_actual_linear_rhs_eigenvalue_derivative_gate() -> None:
 def test_actual_linear_rhs_branch_objective_derivative_gate() -> None:
     """Gate a phase-invariant reduced quasilinear objective on the RHS branch."""
 
-    assert gkx.isolated_eigenpair_observable_sensitivity_report is (
-        isolated_eigenpair_observable_sensitivity_report
-    )
     matrix_fn, objective_fn = _actual_linear_rhs_objective_functions()
 
     report = isolated_eigenpair_observable_sensitivity_report(
@@ -438,10 +427,6 @@ def test_actual_linear_rhs_branch_objective_derivative_gate() -> None:
 
 
 def test_implicit_eigenpair_observable_gate_matches_closed_form_branch() -> None:
-    assert gkx.implicit_eigenpair_observable_sensitivity_report is (
-        implicit_eigenpair_observable_sensitivity_report
-    )
-
     def matrix_fn(x):
         return jnp.asarray(
             [
@@ -716,16 +701,18 @@ def test_autodiff_finite_difference_report_rejects_bad_inputs() -> None:
 
 # ---- test_solver_objective_gradients.py ----
 
-from gkx import (
+from gkx.geometry import flux_tube_geometry_from_mapping
+from gkx.objectives import (
     AdaptiveLinearEigensolverConfig,
     SOLVER_OBJECTIVE_NAMES,
-    SolverScalarObjective,
-    dominant_eigenvalue_branch_locality_report,
-    dominant_real_eigenvalue,
     solver_linear_operator_matrix_from_geometry,
     solver_growth_rate_from_geometry,
     solver_objective_vector_from_geometry,
     solver_scalar_objective_from_vector,
+)
+from gkx.objectives.eigen import (
+    dominant_eigenvalue_branch_locality_report,
+    dominant_real_eigenvalue,
 )
 
 
@@ -768,7 +755,7 @@ def solver_ready_geometry_mapping(
 
 def test_solver_objective_vector_from_geometry_is_finite_and_exported() -> None:
     theta = jnp.linspace(-jnp.pi, jnp.pi, 4, endpoint=False)
-    geom = gkx.flux_tube_geometry_from_mapping(
+    geom = flux_tube_geometry_from_mapping(
         solver_ready_geometry_mapping(default_solver_geometry_design_params(), theta),
         validate_finite=False,
     )
@@ -781,10 +768,6 @@ def test_solver_objective_vector_from_geometry_is_finite_and_exported() -> None:
         selected_ky_index=1,
     )
 
-    assert (
-        gkx.solver_objective_vector_from_geometry
-        is solver_objective_vector_from_geometry
-    )
     assert vector.shape == (len(SOLVER_OBJECTIVE_NAMES),)
     assert np.all(np.isfinite(np.asarray(vector)))
     with pytest.raises(ValueError, match="selected_ky_index"):
@@ -795,7 +778,7 @@ def test_solver_objective_vector_from_geometry_is_finite_and_exported() -> None:
 
 def _sparse_direct_geometry(parameter: jnp.ndarray):
     theta = jnp.linspace(-jnp.pi, jnp.pi, 16, endpoint=False)
-    return gkx.flux_tube_geometry_from_mapping(
+    return flux_tube_geometry_from_mapping(
         solver_ready_geometry_mapping(parameter, theta), validate_finite=False
     )
 
@@ -871,7 +854,7 @@ def test_adaptive_solver_objective_matches_dense_and_implicit_gradient() -> None
         eigensolver: str,
         adaptive_config: AdaptiveLinearEigensolverConfig | None = None,
     ) -> jnp.ndarray:
-        geom = gkx.flux_tube_geometry_from_mapping(
+        geom = flux_tube_geometry_from_mapping(
             solver_ready_geometry_mapping(parameter, theta),
             validate_finite=False,
         )
@@ -961,16 +944,11 @@ def test_adaptive_solver_objective_matches_dense_and_implicit_gradient() -> None
             rel=2.0e-5 if dtype == jnp.float64 else 2.0e-2,
             abs=2.0e-7 if dtype == jnp.float64 else 2.0e-3,
         )
-    assert gkx.AdaptiveLinearEigensolverConfig is not None
 
 
 def test_solver_scalar_objective_selector_aliases_and_errors() -> None:
     vector = jnp.asarray([1.0, -0.5, 2.0, 3.0, 4.0, 5.0])
 
-    assert gkx.SolverScalarObjective is SolverScalarObjective
-    assert (
-        gkx.solver_scalar_objective_from_vector is solver_scalar_objective_from_vector
-    )
     assert float(
         solver_scalar_objective_from_vector(vector, "growth")
     ) == pytest.approx(1.0)
@@ -1013,7 +991,6 @@ def test_dominant_real_eigenvalue_both_modes_match_finite_difference() -> None:
     grad_ad = np.asarray(jax.grad(objective)(params), dtype=float)
     grad_fd = _central_difference_jacobian(objective, params, step)
 
-    assert gkx.dominant_real_eigenvalue is dominant_real_eigenvalue
     np.testing.assert_allclose(jax.jacfwd(objective)(params), grad_ad, rtol=rtol)
     assert np.all(np.isfinite(grad_ad))
     np.testing.assert_allclose(grad_ad, np.asarray(grad_fd), rtol=rtol, atol=atol)
@@ -1040,10 +1017,6 @@ def test_dominant_eigenvalue_branch_locality_report_accepts_isolated_branch() ->
         gap_floor=1.0e-3,
     )
 
-    assert (
-        gkx.dominant_eigenvalue_branch_locality_report
-        is dominant_eigenvalue_branch_locality_report
-    )
     assert report["passed"] is True
     assert report["classification"] == "dominant_branch_locally_consistent"
     assert report["base_selected_index"] == 0
@@ -1099,7 +1072,7 @@ def test_solver_growth_rate_from_geometry_has_finite_fd_checked_gradient() -> No
     theta = jnp.linspace(-jnp.pi, jnp.pi, 4, endpoint=False, dtype=dtype)
 
     def objective(x: jnp.ndarray) -> jnp.ndarray:
-        geom = gkx.flux_tube_geometry_from_mapping(
+        geom = flux_tube_geometry_from_mapping(
             solver_ready_geometry_mapping(x, theta),
             source_model="solver_growth_custom_vjp_gate",
             validate_finite=False,
@@ -1134,7 +1107,7 @@ def test_summed_ky_growth_rate_forward_gradient_and_descent_step() -> None:
     theta = jnp.linspace(-jnp.pi, jnp.pi, 8, endpoint=False)
 
     def objective(x: jnp.ndarray) -> jnp.ndarray:
-        geom = gkx.flux_tube_geometry_from_mapping(
+        geom = flux_tube_geometry_from_mapping(
             solver_ready_geometry_mapping(x, theta), validate_finite=False
         )
         return sum(
@@ -1147,7 +1120,10 @@ def test_summed_ky_growth_rate_forward_gradient_and_descent_step() -> None:
     x = default_solver_geometry_design_params()
     value = objective(x)
     grad = np.asarray(jax.jacfwd(objective)(x))
-    step = 1.0e-2
+    # ky index 2 is near marginal and curved in the drift scale: at 1e-2 the
+    # central difference is off by 87% (0.0041 vs 0.0310); it converges to the
+    # forward-mode value as 1e-3 -> 1e-4 (0.03076, 0.03100).
+    step = 1.0e-3
     fd = [
         float(objective(x + step * e) - objective(x - step * e)) / (2 * step)
         for e in jnp.eye(2, dtype=x.dtype)
@@ -1158,7 +1134,7 @@ def test_summed_ky_growth_rate_forward_gradient_and_descent_step() -> None:
 
 def test_solver_linear_operator_matrix_matches_growth_rate_path() -> None:
     theta = jnp.linspace(-jnp.pi, jnp.pi, 4, endpoint=False)
-    geom = gkx.flux_tube_geometry_from_mapping(
+    geom = flux_tube_geometry_from_mapping(
         solver_ready_geometry_mapping(default_solver_geometry_design_params(), theta),
         validate_finite=False,
     )
@@ -1178,10 +1154,6 @@ def test_solver_linear_operator_matrix_matches_growth_rate_path() -> None:
         selected_ky_index=1,
     )
 
-    assert (
-        gkx.solver_linear_operator_matrix_from_geometry
-        is solver_linear_operator_matrix_from_geometry
-    )
     assert matrix.shape == (4, 4)
     assert np.all(np.isfinite(np.asarray(matrix)))
     assert float(
@@ -1191,7 +1163,7 @@ def test_solver_linear_operator_matrix_matches_growth_rate_path() -> None:
 
 def test_solver_growth_rate_from_geometry_validates_small_grid_contracts() -> None:
     theta = jnp.linspace(-jnp.pi, jnp.pi, 4, endpoint=False)
-    geom = gkx.flux_tube_geometry_from_mapping(
+    geom = flux_tube_geometry_from_mapping(
         solver_ready_geometry_mapping(default_solver_geometry_design_params(), theta),
         source_model="solver_growth_contract_gate",
         validate_finite=False,
@@ -1393,15 +1365,14 @@ def test_objective_portfolio_mean_and_max_reductions_are_explicit() -> None:
     )
 
 
-def test_objective_portfolio_helpers_are_exported_at_package_top_level() -> None:
-    import gkx as sgk
+def test_objective_portfolio_helpers_aggregate_one_row() -> None:
+    from gkx.objectives import vmec_transport as vt
 
     rows = jnp.ones((1, 1, 2, 2))
-    contract = sgk.validate_objective_portfolio_contract(rows)
+    contract = vt.validate_objective_portfolio_contract(rows)
 
-    assert isinstance(contract, sgk.StellaratorObjectivePortfolioContract)
-    np.testing.assert_allclose(float(sgk.aggregate_objective_portfolio(rows)), 1.0)
-    assert not hasattr(sgk, "ReducedPortfolioArtifactGuardConfig")
+    assert isinstance(contract, vt.StellaratorObjectivePortfolioContract)
+    np.testing.assert_allclose(float(vt.aggregate_objective_portfolio(rows)), 1.0)
 
 
 # ---- test_stellarator_optimization.py ----
@@ -1444,14 +1415,14 @@ def test_transport_admission_is_not_installable_public_api() -> None:
 
 # ---- test_vmex_transport_objective.py ----
 
-"""Tests for VMEC-JAX to GKX transport objective plumbing."""
+"""Tests for VMEX to GKX transport objective plumbing."""
 
 
 from types import ModuleType
 
 
-from gkx import (
-    StellaratorITGSampleSet,
+from gkx.objectives.vmec_transport import StellaratorITGSampleSet
+from gkx.objectives import (
     VMEXGKXTransportObjective,
     VMEXTransportObjectiveConfig,
     vmex_transport_objective_from_state,
@@ -1524,7 +1495,7 @@ def test_vmex_transport_objective_reduces_fake_solver_rows(monkeypatch) -> None:
         object(),
         object(),
         object(),
-        SimpleNamespace(signgs=1, nfp=2, Aminor_p=1.0, phi=np.asarray([0.0, -np.pi])),
+        SimpleNamespace(signgs=-1, nfp=2, Aminor_p=1.0, phi=np.asarray([0.0, -np.pi])),
         cfg,
     )
 
@@ -1574,7 +1545,7 @@ def test_vmex_transport_surface_chunking_matches_unchunked_weighted_mean(
             object(),
             object(),
             SimpleNamespace(
-                signgs=1, nfp=2, Aminor_p=1.0, phi=np.asarray([0.0, -np.pi])
+                signgs=-1, nfp=2, Aminor_p=1.0, phi=np.asarray([0.0, -np.pi])
             ),
             cfg,
         )
@@ -1706,6 +1677,15 @@ def test_module_search_root_handles_paths_and_missing_modules(
     assert transport_config._module_search_root("missing_path_backend") is None
     assert transport_config._module_search_root("no_path_backend") is None
     assert transport_config._module_search_root("gkx_missing_backend_for_test") is None
+    # vmex and booz_xform_jax set jax_enable_x64 on import; finding them must not
+    # leave a float32 process in float64 (it did, for every later test).
+    (tmp_path / "x64_flipping_backend.py").write_text(
+        "import jax\njax.config.update('jax_enable_x64', not jax.config.jax_enable_x64)\n"
+    )
+    monkeypatch.syspath_prepend(str(tmp_path))
+    before = jax.config.read("jax_enable_x64")
+    assert transport_config._module_search_root("x64_flipping_backend") is not None
+    assert jax.config.read("jax_enable_x64") == before
 
 
 @pytest.mark.parametrize(
@@ -1729,14 +1709,14 @@ def test_static_grid_options_rejects_invalid_ky_values(
 @pytest.mark.parametrize(
     ("kwargs", "message"),
     (
-        ({"kind": "invalid"}, "unknown VMEC-JAX transport objective kind"),
+        ({"kind": "invalid"}, "unknown VMEX transport objective kind"),
         ({"ntheta": 3}, "ntheta must be >= 4"),
         ({"n_laguerre": 0}, "n_laguerre and n_hermite must be positive"),
         ({"ny": 2}, "nx must be positive and ny must be at least 3"),
         ({"growth_softplus_beta": 0.0}, "growth_softplus_beta must be positive"),
         (
             {"kind": "nonlinear_window_heat_flux"},
-            "removed; use kind='quasilinear_flux'",
+            "use kind='quasilinear_flux'",
         ),
         ({"surface_chunk_size": -1}, "surface_chunk_size must be non-negative"),
         (
@@ -1847,7 +1827,7 @@ def test_softplus_quasilinear_flux_matches_hand_value_and_stable_bound(
         assert flux <= np.log(2.0) * weight / (beta * kperp) * (1 + 1e-6)
 
 
-def test_removed_nonlinear_kind_names_its_replacement() -> None:
+def test_undefined_nonlinear_kind_names_quasilinear_flux() -> None:
     with pytest.raises(
         ValueError, match="nonlinear_window_heat_flux.*quasilinear_flux"
     ):
@@ -1863,7 +1843,7 @@ def test_quasilinear_flux_gradient_through_the_row_matches_central_differences()
     cfg = VMEXTransportObjectiveConfig(n_laguerre=1, n_hermite=2, ny=4)
 
     def flux(parameter: jnp.ndarray) -> jnp.ndarray:
-        geom = gkx.flux_tube_geometry_from_mapping(
+        geom = flux_tube_geometry_from_mapping(
             solver_ready_geometry_mapping(parameter, theta), validate_finite=False
         )
         row = transport_tables._transport_row_from_geometry(
@@ -1989,3 +1969,45 @@ def test_solver_objective_selector_and_geometry_context_refuse_bad_inputs():
             sampled(6),
             spectral_grid=one_ky,
         )
+
+
+def test_objective_frequency_has_the_sign_of_the_runtime_frequency() -> None:
+    """The objective vector's omega equals the runtime eigen solve's on one Cyclone
+    k_y (same geometry, grid, parameters and terms): both report -Im(lambda), so the
+    ITG mode propagates in the ion diamagnetic direction with omega > 0 (Dimits et
+    al., Phys. Plasmas 7, 969 (2000), Fig. 1)."""
+
+    from gkx.workflows.runtime.toml import load_runtime_from_toml
+    from gkx.workflows.linear import (
+        _prepare_linear_runtime_context,
+        run_runtime_linear,
+    )
+
+    cfg, _ = load_runtime_from_toml(REPO_ROOT / "examples/01_linear_tokamak/case.toml")
+    cfg = replace(cfg, grid=replace(cfg.grid, ntheta=8, nperiod=1))
+    kw = dict(n_laguerre=2, n_hermite=6)
+    ctx = _prepare_linear_runtime_context(
+        cfg,
+        ky_target=0.3,
+        solver="krylov",
+        fit_signal="phi",
+        return_state=False,
+        initial_state=None,
+        status_callback=None,
+        **kw,
+    )
+    runtime = run_runtime_linear(cfg, ky_target=0.3, Nl=2, Nm=6, solver="krylov")
+    vector = solver_objective_vector_from_geometry(
+        ensure_flux_tube_geometry_data(ctx.geom, ctx.grid.z),
+        spectral_grid=ctx.grid,
+        params_linear=ctx.params,
+        terms=ctx.terms,
+        **kw,
+    )
+    gamma, omega = (
+        float(vector[SOLVER_OBJECTIVE_NAMES.index(k)]) for k in ("gamma", "omega")
+    )
+    rel = 1e-4 if jax.config.read("jax_enable_x64") else 1e-2
+    assert runtime.omega > 0.0
+    assert gamma == pytest.approx(runtime.gamma, rel=rel)
+    assert omega == pytest.approx(runtime.omega, rel=rel)

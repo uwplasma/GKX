@@ -70,7 +70,6 @@ from gkx.solvers.nonlinear.diagnostics import (
     DIVERGENCE_KNEE_STEPS,
     ShearedTransportTrace,
     _identity_state,
-    _linear_rhs_jit_for_terms,
     _warn_if_window_exceeds_divergence_knee,
     nonlinear_rhs_cached,
 )
@@ -358,7 +357,6 @@ def _integrate_nonlinear_sheared_scan(
 
     term_cfg = terms or TermConfig()
     linear_cfg = replace(term_cfg, nonlinear=0.0)
-    linear_rhs_fn = _linear_rhs_jit_for_terms(linear_cfg)
     base_complex_dtype = jnp.complex128 if _x64_enabled() else jnp.complex64
     state_dtype = jnp.result_type(G0, base_complex_dtype)
     real_dtype = jnp.real(jnp.empty((), dtype=state_dtype)).dtype
@@ -519,12 +517,6 @@ def _integrate_nonlinear_sheared_scan(
                 guess,
                 rhs,
                 solve_stats,
-                linear_rhs_fn=linear_rhs_fn,
-                cache=endpoint_cache,
-                params=params,
-                linear_cfg=linear_cfg,
-                external_phi=None,
-                dt_val=operator.dt_val,
                 implicit_iters=implicit_iters,
                 implicit_relax=implicit_relax,
                 matvec=operator.matvec,

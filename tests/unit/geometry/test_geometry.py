@@ -6,7 +6,7 @@ import jax
 import jax.numpy as jnp
 import numpy as np
 import pytest
-from support.helpers import patch_attrs
+from support.helpers import by_precision, patch_attrs
 
 from gkx.config import GeometryConfig, GridConfig
 from gkx.geometry import (
@@ -28,6 +28,7 @@ from gkx.operators.linear.cache_builder import build_linear_cache
 from gkx.operators.linear.params import LinearParams
 import json
 from gkx.geometry.differentiable import observable_gradient_validation_report
+from gkx.geometry.autodiff_checks import _sensitivity_conditioning_metadata
 from gkx.geometry.kernels import (
     finite_diff_nonuniform,
     centered_reflected_difference,
@@ -52,7 +53,9 @@ from gkx.config import (
 )
 from gkx.workflows.runtime.toml import load_runtime_from_toml
 from gkx.geometry.vmec_eik import _convert_equilibrium as convert_equilibrium
-from gkx.geometry.vmec_eik import desc_to_wout, gvec_to_wout, write_wout
+from gkx.geometry.vmec_eik import gvec_to_wout, write_wout
+import gkx.geometry.gvec_state as gvec_state
+from gkx.geometry.backend_discovery import geometry_precision
 from gkx.geometry.vmec_eik import (
     build_vmec_geometry_request,
     generate_runtime_vmec_eik,
@@ -602,6 +605,45 @@ def test_observable_gradient_validation_rejects_invalid_mode_policy() -> None:
         observable_gradient_validation_report(
             fn, params, jacobian_mode="reverse", jacobian_chunk_size=1
         )
+    for bad, match in (
+        (dict(params=jnp.ones((3, 1))), "one-dimensional"),
+        (dict(params=jnp.ones(0)), "at least one parameter"),
+        (dict(fd_step=0.0), "fd_step"),
+        (dict(rtol=-1.0), "non-negative"),
+        (dict(relative_floor=0.0), "relative_floor"),
+        (dict(condition_number_max=0.0), "condition_number_max"),
+        (dict(observable_fn=lambda x: x[:0]), "at least one observable"),
+        (dict(observable_names=("a", "b")), "observable_names length"),
+        (dict(param_names=("a",)), "param_names length"),
+        (dict(tangent=jnp.ones(2)), "tangent must have"),
+        (dict(min_rank=-1), "min_rank"),
+    ):
+        with pytest.raises(ValueError, match=match):
+            observable_gradient_validation_report(
+                **{"observable_fn": fn, "params": params, **bad}
+            )
+    one = jnp.ones((1, 3))
+    for jac_ad, jac_fd, p, match in (
+        (jnp.ones(3), jnp.ones(3), params, "two-dimensional"),
+        (one, jnp.ones((2, 3)), params, "matching shapes"),
+        (one, one, jnp.ones(2), "parameter length"),
+    ):
+        with pytest.raises(ValueError, match=match):
+            _sensitivity_conditioning_metadata(jac_ad, jac_fd, p, fd_step=1e-4)
+
+
+def test_complex_observable_is_checked_as_real_and_imaginary_rows() -> None:
+    """A complex observable z(x) is validated as the stacked rows (Re z, Im z)."""
+
+    params = jnp.asarray([0.3, -0.2])
+    report = observable_gradient_validation_report(
+        lambda x: jnp.exp(1j * x) * x,
+        params,
+        fd_step=by_precision(1e-5, 3e-3),  # float32: h ~ eps32^(1/3)
+        condition_number_max=None,
+    )
+    assert report["conditioning"]["jacobian_shape"] == [4, 2]
+    assert report["derivative_tolerance_passed"] is True
 
 
 def test_observable_gradient_validation_report_fails_strict_json_on_nonfinite_data() -> (
@@ -699,16 +741,19 @@ def test_centered_reflected_difference_handles_1d_and_2d_axes() -> None:
 
 
 def test_weighted_centered_difference_handles_weighted_derivatives() -> None:
+    """The three-point nonuniform stencil is exact for a quadratic: d(g^2)/dg = 2g."""
+
     grid = np.array([0.0, 1.0, 2.0, 4.0])
     values = grid**2
     out_l = np.asarray(weighted_centered_difference(values, grid, axis="l", parity="o"))
-    assert out_l.shape == values.shape
-    assert np.isfinite(out_l).all()
+    np.testing.assert_allclose(out_l[1:-1], 2.0 * grid[1:-1])
+    even = np.asarray(weighted_centered_difference(values, grid, axis="l"))
+    assert even[0] == even[-1] == 0.0  # an even profile has zero slope at the ends
 
     arr2 = np.vstack([values, values + 1.0])
     grid2 = np.vstack([grid, grid])
-    out2 = np.asarray(weighted_centered_difference(arr2, grid2, axis="r"))
-    assert out2.shape == arr2.shape
+    out2 = np.asarray(weighted_centered_difference(arr2, grid2, axis="l"))
+    np.testing.assert_allclose(out2[:, 1:-1], 2.0 * grid2[:, 1:-1])
 
     with pytest.raises(ValueError):
         weighted_centered_difference(np.ones(3), np.ones(4), axis="l")
@@ -786,10 +831,21 @@ def test_cumulative_trapezoid_supports_1d_and_2d() -> None:
     np.testing.assert_allclose(out[0], [0.0, 0.5, 2.0])
     np.testing.assert_allclose(out[1], [0.0, 1.0, 4.0])
 
-    x2 = np.vstack([x, x + 0.5])
-    out2 = cumulative_trapezoid(y2, x2, axis=1)
-    assert out2.shape == y2.shape
+    from scipy.integrate import cumulative_trapezoid as scipy_cumtrapz
 
+    x2 = np.vstack([x, x**2 + 0.5])
+    np.testing.assert_allclose(
+        cumulative_trapezoid(y2, x2), scipy_cumtrapz(y2, x2, axis=1, initial=0.0)
+    )
+    assert cumulative_trapezoid(np.ones(1), np.ones(1)).tolist() == [0.0]
+    for y_bad, x_bad in (
+        (np.ones(2), np.ones(3)),
+        (y2, np.ones((2, 3, 1))),
+        (y2, np.ones(2)),
+        (y2, np.ones((2, 2))),
+    ):
+        with pytest.raises(ValueError):
+            cumulative_trapezoid(y_bad, x_bad, axis=-1)
     with pytest.raises(ValueError):
         cumulative_trapezoid(np.array([1.0, 2.0]), np.array([[0.0, 1.0]]))
     with pytest.raises(NotImplementedError):
@@ -822,6 +878,41 @@ def test_miller_collocation_preserves_signed_shift_derivative() -> None:
     d_rgeom_drho = np.gradient(r_midplane - rho, rho)[1]
 
     assert d_rgeom_drho == pytest.approx(params.shift, rel=1.0e-6)
+
+
+def test_circular_miller_reduces_to_s_alpha_at_small_inverse_aspect_ratio(
+    tmp_path: Path,
+) -> None:
+    """Unshaped, unshifted Miller at epsilon -> 0 is the s-alpha model at alpha = 0.
+
+    With kappa = 1, delta = 0, no Shafranov shift and no pressure gradient, the
+    Miller metric and drifts reduce at leading order in epsilon to the circular
+    s-alpha forms gds2 = 1 + (s theta)^2, gds21 = -s^2 theta, gds22 = s^2 and
+    cvdrift = gbdrift = (cos theta + s theta sin theta)/R (Miller et al., Phys.
+    Plasmas 5, 973 (1998), Sec. III; Beer, Cowley and Hammett, Phys. Plasmas 2,
+    2687 (1995)). At epsilon = 1e-3 what remains is the O(epsilon) correction and
+    the derivative error of the theta grid (second order: 5.7e-3 at 48 points,
+    3.6e-4 at 192), so 2.5e-3 at 192 points catches a sign, a factor of two (the
+    eik file stores twice the drift) or a swapped coefficient.
+    """
+
+    eps, r0 = 1.0e-3, 3.0
+    request = SimpleNamespace(
+        **{**vars(_request()), "ntheta": 192, "rhoc": eps * r0, "R0": r0, "R_geo": r0}
+    )
+    miller = load_imported_geometry_netcdf(
+        generate_miller_eik_internal(
+            output_path=tmp_path / "miller.eiknc.nc", request=request
+        )
+    )
+    s_alpha = SAlphaGeometry(q=1.4, s_hat=0.8, epsilon=eps, R0=r0)
+    theta = miller.theta
+    for coeffs in ("metric_coeffs", "drift_coeffs"):
+        for got, want in zip(
+            getattr(miller, coeffs)(theta), getattr(s_alpha, coeffs)(theta)
+        ):
+            got, want = np.asarray(got), np.asarray(want)
+            assert np.max(np.abs(got - want)) <= 2.5e-3 * np.max(np.abs(want))
 
 
 def test_generate_miller_eik_internal_writes_netcdf(tmp_path: Path) -> None:
@@ -967,6 +1058,30 @@ def test_generate_runtime_miller_eik_reuses_existing_output(
     mock_gen.assert_not_called()
 
 
+def test_concurrent_miller_eik_writers_leave_one_readable_file(tmp_path: Path) -> None:
+    """Scan workers regenerate one eik file: threads share a lock, processes an atomic rename."""
+    from concurrent.futures import ThreadPoolExecutor
+    from functools import partial
+
+    from gkx.geometry.flux_tube import load_imported_geometry_netcdf
+    from gkx.parallel import independent_map
+
+    out = tmp_path / "shared.eiknc.nc"
+    cfg = _miller_runtime_cfg(tmp_path)
+    write = partial(generate_runtime_miller_eik, output_path=out, force=True)
+    reference = load_imported_geometry_netcdf(write(cfg)).bmag_profile
+    with ThreadPoolExecutor(4) as pool:
+        assert set(pool.map(write, [cfg] * 8)) == {out.resolve()}
+    assert (
+        independent_map(write, [cfg] * 2, workers=2, executor="process")
+        == [out.resolve()] * 2
+    )
+    np.testing.assert_array_equal(
+        load_imported_geometry_netcdf(out).bmag_profile, reference
+    )
+    assert [p.name for p in tmp_path.iterdir()] == [out.name]
+
+
 # ---- from test_vmec_eik.py ----
 
 
@@ -1006,13 +1121,15 @@ def _vmec_runtime_cfg(
 def _write_minimal_eik_cache(path: Path) -> None:
     with nc.Dataset(path, "w") as ds:
         ds.createDimension("z", 1)
-        for name in ("theta", "bmag", "gradpar"):
+        for name in ("theta", "bmag", "gradpar", "zeta_plot"):
             ds.createVariable(name, "f8", ("z",))[:] = [1.0]
         ds.createVariable("q", "f8").assignValue(1.4)
         ds.createVariable("shat", "f8").assignValue(0.8)
 
 
-def test_build_vmec_geometry_request_creates_expected_request(tmp_path: Path) -> None:
+def test_build_vmec_geometry_request_creates_expected_request(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     cfg = _vmec_runtime_cfg(tmp_path)
     request = build_vmec_geometry_request(cfg)
 
@@ -1023,6 +1140,24 @@ def test_build_vmec_geometry_request_creates_expected_request(tmp_path: Path) ->
     assert request.alpha == 0.1
     assert request.y0 == pytest.approx(10.0)
     assert request.z == (1.0, -1.0)  # Ion + adiabatic electron
+
+    # npol defaults to the 2 nperiod - 1 poloidal turns of the GX deck; a relative
+    # wout path resolves against the working directory.
+    monkeypatch.chdir(tmp_path)
+    cfg = replace(cfg, geometry=replace(cfg.geometry, npol=None, vmec_file="w.nc"))
+    cfg = replace(cfg, grid=replace(cfg.grid, nperiod=2))
+    request = build_vmec_geometry_request(cfg)
+    assert (request.npol, request.vmec_file) == (3.0, str(tmp_path / "w.nc"))
+
+    for change, match in (
+        (dict(geometry=replace(cfg.geometry, model="miller")), "model must be 'vmec'"),
+        (dict(geometry=replace(cfg.geometry, vmec_file=None)), "vmec_file must be set"),
+        (dict(geometry=replace(cfg.geometry, torflux=None)), "torflux must be set"),
+        (dict(species=()), "at least one species"),
+        (dict(grid=replace(cfg.grid, ntheta=1)), "ntheta >= 2"),
+    ):
+        with pytest.raises(ValueError, match=match):
+            build_vmec_geometry_request(replace(cfg, **change))
 
 
 @pytest.mark.integration
@@ -1120,6 +1255,33 @@ def test_generate_runtime_vmec_eik_default_cache_policy(
     if cache_state == "missing":
         _, kwargs = mock_gen.call_args
         assert Path(kwargs["output_path"]) == expected_out
+
+
+def test_vmec_geometry_netcdf_access_from_threads(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """HDF5 is not thread-safe: thread scan workers on a VMEC deck share NETCDF_LOCK."""
+    from concurrent.futures import ThreadPoolExecutor
+
+    from gkx.workflows.runtime.wout import _wout_nfp, is_wout_file
+
+    def write(*, output_path, request):  # stands in for the eik writer
+        _write_minimal_eik_cache(Path(output_path))
+        return Path(output_path)
+
+    cfg = _vmec_runtime_cfg(tmp_path, geometry_file=None)
+    cached = tmp_path / "cached.eik.nc"
+    _write_minimal_eik_cache(cached)
+    _patch_default_vmec_cache(monkeypatch, cached, backend=True, mock_gen=write)
+
+    def worker(k: int) -> bool:
+        out = tmp_path / f"own{k % 8}.eik.nc"
+        assert generate_runtime_vmec_eik(cfg) == cached.resolve()  # cache read
+        assert generate_runtime_vmec_eik(cfg, output_path=out, force=True) == out
+        return is_wout_file(out) or _wout_nfp(out) is not None
+
+    with ThreadPoolExecutor(8) as pool:
+        assert not any(pool.map(worker, range(400)))
 
 
 @pytest.mark.parametrize(
@@ -1429,6 +1591,7 @@ def test_equal_arc_remap_returns_constant_gradpar() -> None:
         "grho": np.linspace(0.8, 1.2, theta.size),
         "Rplot": np.linspace(5.0, 6.0, theta.size),
         "Zplot": np.linspace(-1.0, 1.0, theta.size),
+        "zeta_plot": np.linspace(0.0, 1.0, theta.size),
         "grad_x": _rows(theta.size, 1.0, 2.0, 3.0),
         "grad_y": _rows(theta.size, 4.0, 5.0, 6.0),
     }
@@ -1466,6 +1629,7 @@ def _mock_geo_for_cut(
         grho=base[None, None, :],
         R_b=(base + 3.0)[None, None, :],
         Z_b=(base - 1.0)[None, None, :],
+        phi_cyl=base[None, None, :],
         grad_x=np.stack([base, base + 1.0, base + 2.0])[:, None, None, :],
         grad_y=np.stack([base + 3.0, base + 4.0, base + 5.0])[:, None, None, :],
         s_hat_input=0.5,
@@ -1882,7 +2046,7 @@ def test_electromagnetic_zonal_solve_is_continuous_in_beta() -> None:
     zonal_es = np.abs(electrostatic[..., 0, 1, :]).max()
     zonal_em = np.abs(infinitesimal[..., 0, 1, :]).max()
     assert zonal_es > 0.0
-    assert abs(zonal_em / zonal_es - 1.0) < 1.0e-9, (
+    assert abs(zonal_em / zonal_es - 1.0) < by_precision(1.0e-9, 1.0e-5), (
         f"zonal potential jumps by {zonal_em / zonal_es:.4f} between beta=0 and "
         "beta=1e-12; the ky=0 adiabatic correction is missing from the "
         "electromagnetic branch"
@@ -2641,7 +2805,6 @@ def test_vmec_field_reversal_is_a_radial_mirror_with_signed_outward_flux(
 
 DATA = Path(__file__).parents[2] / "support" / "data" / "stellarator_equilibria"
 DECK = """
-schema_version = 1
 [[species]]
 name = "ion"
 charge = 1.0
@@ -2673,13 +2836,14 @@ adiabatic_electrons = true
 # Landreman-Paul QA wout with mpol = ntor = 5, nfp = 2. DESC fits (L = 16, M = N = 5)
 # and GVEC converts that wout. Peak-normalised tolerances; the drift terms carry the
 # radial derivative of B, which a DESC fit of the VMEC surfaces reproduces least well.
+# GVEC measured: bmag 4.5e-5, gradpar 8.7e-6, gds2/21/22 1.6e-4/4.4e-4/4.6e-4, gbdrift 3.9e-3.
 REF = json.loads((DATA / "qa_small_vmec.json").read_text())
 TOL = {
     "desc": dict(
         bmag=1e-3, gradpar=1e-3, gds2=3e-3, gds21=3e-3, gds22=3e-3, gbdrift=0.08
     ),
     "gvec": dict(
-        bmag=5e-3, gradpar=3e-3, gds2=5e-3, gds21=5e-3, gds22=5e-3, gbdrift=1e-2
+        bmag=2e-4, gradpar=5e-5, gds2=1e-3, gds21=1e-3, gds22=1e-3, gbdrift=5e-3
     ),
 }
 FILES = {"desc": "qa_small.desc.h5", "gvec": "gvec/GVEC_State_0000_00000000.dat"}
@@ -2688,7 +2852,6 @@ FILES = {"desc": "qa_small.desc.h5", "gvec": "gvec/GVEC_State_0000_00000000.dat"
 @pytest.fixture(scope="module", params=["desc", "gvec"])
 def converted(request, tmp_path_factory: pytest.TempPathFactory):
     model = request.param
-    pytest.importorskip(model)
     cache = tmp_path_factory.mktemp(model)
     return model, convert_equilibrium(model, DATA / FILES[model], cache), cache
 
@@ -2736,12 +2899,302 @@ def test_gvec_signs_follow_vmec_convention(converted) -> None:
         assert 1.0 / float(w["iotas"][8]) == pytest.approx(REF["0.5"]["q"], rel=5e-2)
 
 
-def test_write_wout_of_a_circular_tokamak_gives_the_analytic_flux_tube(
-    tmp_path: Path,
-) -> None:
-    """Large-aspect circular tokamak (R0 = 6, a = 1, iota = 0.5): q = 1/iota, B ~ 1/R."""
+# ---- GVEC state files read natively (gkx.geometry.gvec_state) ----
+# GVEC's own evaluation (gvec 1.5.1, State.evaluate) of the shipped QA state at two
+# points (rho, theta, zeta): X1 = R, X2 = Z, LA = lambda, Jac, |B|, B_theta, B_zeta.
+GVEC_POINTS = {
+    (0.5, 0.1 + 4 * np.pi / 13, 0.05 + 3 * np.pi / 7): (
+        0.915895018961, 0.0179840408617, 0.0895538784589, 0.0128032497352,
+        0.980849645494, -0.0154040601654, -0.933486284164,
+    ),
+    (0.9, 0.1 + 18 * np.pi / 13, 0.05 + np.pi / 7): (
+        0.896670560857, -0.348827241278, -0.23949800143, 0.0232844446272,
+        1.05217319407, 0.0489831680317, -1.04704816088,
+    ),
+}  # fmt: skip
 
-    r0, a, iota = 6.0, 1.0, 0.5
+
+def test_gvec_state_evaluates_as_gvec_does() -> None:
+    st = gvec_state.read_gvec_state(DATA / FILES["gvec"])
+    names = ("X1", "X2", "LA", "Jac", "mod_B", "B_theta", "B_zeta")
+    with geometry_precision():
+        for (rho, th, ze), ref in GVEC_POINTS.items():
+            ev = gvec_state.evaluate_gvec_state(st, rho, th, ze)
+            got = [float(np.asarray(ev[k]).item()) for k in names]
+            # 12 digits in the table; |B| and B_theta also carry GVEC's iota from
+            # parameter.ini, here interpolated from the state's own samples (7e-8).
+            np.testing.assert_allclose(got, ref, rtol=2e-7, atol=1e-11)
+
+
+def _greville(sp: np.ndarray, deg: int, cont: int) -> np.ndarray:
+    """GVEC's interpolation points: Greville abscissae, or Lobatto nodes per element."""
+    if cont == -1:
+        xi = -np.cos(np.pi * np.arange(deg + 1) / max(deg, 1)) * (deg > 0)
+        return np.concatenate([a + (xi + 1) * (b - a) / 2 for a, b in zip(sp, sp[1:])])
+    t = np.r_[[sp[0]] * deg, sp, [sp[-1]] * deg]
+    return np.array([t[i + 1 : i + deg + 1].mean() for i in range(len(sp) - 1 + deg)])
+
+
+def _tokamak_state(
+    path: Path,
+    *,
+    deg: int = 3,
+    cont: int = 2,
+    nel: int = 4,
+    nfp: int = 1,
+    hmap: int = 1,
+    x2_kind: int = 1,
+    iota: float = 0.5,
+    r0: float = 6.0,
+    a: float = 1.0,
+    z_sign: float = 1.0,
+    la2: float = 0.0,
+) -> Path:
+    """GVEC state file of a circular tokamak, R = R0 + a rho cos(theta),
+    Z = a rho sin(theta), lambda = 0, Phi = -a^2 rho^2 / 2, in GVEC's layout (GVEC's
+    iota is minus VMEC's). Coefficients of rho in the radial basis are its
+    interpolation points, as for any degree >= 1 basis."""
+    sp = np.linspace(0.0, 1.0, nel + 1)
+    x = _greville(sp, deg, cont)
+    nb = len(x)
+
+    def fmt(row) -> str:
+        return ", ".join(f"{v:23.15E}" for v in row)
+
+    def base(
+        kind: int, modes: int = 1
+    ) -> str:  # nbase, deg, cont, modes, sin_cos, excl
+        return f"{nb},{deg},{cont},{modes},{kind},0"
+
+    one = np.ones(nb)
+    x1 = [f"0, 0, {fmt(r0 * one)}", f"1, 0, {fmt(a * x)}"]
+    lines = [
+        "## MHD3D Solution... outputLevel and fileID:", "0000,00000000",
+        "## grid: nElems, gridType ##", f"{nel},0", "## grid: sp(0:nElems)", fmt(sp),
+        "## global: nfp,degGP,mn_nyq(2),hmap ##", f"{nfp},{deg + 2},5,1,{hmap}",
+        "## X1_base: ##", base(2, 2), "## X2_base: ##", base(x2_kind),
+        "## LA_base: ##", base(1, 1 + (la2 != 0)), "## X1: m,n,X1(1:nbase,iMode) ##", *x1,
+        "## X2: m,n,X2(1:nbase,iMode) ##", f"1, 0, {fmt(z_sign * a * x)}",
+        "## LA: m,n,LA(1:nbase,iMode) ##", f"1, 0, {fmt(0 * x)}",
+        *([f"2, 0, {fmt(la2 * x)}"] if la2 else []),
+        "## at X1_base IP point positions (size nBase): spos,phi,chi,iota,pressure ##",
+        *(fmt([r, -(a**2) * r**2 / 2, 0.0, -iota, 0.0]) for r in x),
+        "## a_minor,r_major,volume ##", fmt([a, r0, 2 * np.pi**2 * r0 * a**2]),
+    ]  # fmt: skip
+    path.write_text("\n".join(lines) + "\n")
+    return path
+
+
+@pytest.mark.parametrize(("deg", "cont", "nfp"), [(3, 2, 1), (5, 4, 3), (2, -1, 1)])
+def test_gvec_state_of_a_circular_tokamak_gives_the_analytic_field(
+    tmp_path: Path, deg: int, cont: int, nfp: int
+) -> None:
+    """B-spline and discontinuous bases, nfp 1 and 3: J = a^2 rho R, B^zeta = -1/R,
+    B^theta = iota_VMEC / R, so the VMEC covariant B_v = R and B_u = iota r^2 / R
+    (theta-mean iota r^2 / sqrt(R0^2 - r^2)); q = 1/iota on the line."""
+    state = _tokamak_state(
+        tmp_path / "T_State_0000_00000000.dat", deg=deg, cont=cont, nfp=nfp
+    )
+    st = gvec_state.read_gvec_state(state)
+    rho, th = np.array([0.3, 0.8]), np.linspace(0, 2 * np.pi, 7)
+    with geometry_precision():
+        ev = {
+            k: np.asarray(v)
+            for k, v in gvec_state.evaluate_gvec_state(st, rho, th, [0.4]).items()
+        }
+    R = 6.0 + rho[:, None, None] * np.cos(th)[None, :, None]
+    np.testing.assert_allclose(ev["X1"], R, atol=1e-13)
+    np.testing.assert_allclose(ev["Jac"], rho[:, None, None] * R, rtol=1e-12)
+    np.testing.assert_allclose(ev["B_zeta"], -R, rtol=1e-12)
+    np.testing.assert_allclose(
+        ev["B_theta"], 0.5 * rho[:, None, None] ** 2 / R, rtol=1e-12
+    )
+    wout = gvec_to_wout(state, tmp_path / "wout.nc", ns=12)
+    with nc.Dataset(wout) as w:
+        s_half = (np.arange(1, 12) - 0.5) / 11
+        assert float(w["phi"][-1]) == pytest.approx(np.pi)
+        assert float(w["Aminor_p"][:]) == 1.0
+        assert float(w["raxis_cc"][0]) == pytest.approx(6.0, rel=1e-14)
+        assert int(w["nfp"][:]) == nfp
+        np.testing.assert_allclose(w["iotas"][1:], 0.5)
+        np.testing.assert_allclose(w["bsubvmnc"][1:, 0], 6.0, rtol=1e-12)
+        np.testing.assert_allclose(
+            w["bsubumnc"][1:, 0], 0.5 * s_half / np.sqrt(36 - s_half), rtol=1e-7
+        )
+    with _tube(wout, 0.5, tmp_path) as got:
+        assert float(got["q"][:]) == pytest.approx(2.0, rel=1e-6)
+
+
+def test_gvec_state_is_differentiable_in_its_coefficients() -> None:
+    st = gvec_state.read_gvec_state(DATA / FILES["gvec"])
+
+    def mean_b(c):
+        x1 = replace(st.X1, coef=c)
+        ev = gvec_state.evaluate_gvec_state(
+            replace(st, X1=x1), [0.5], [0.3, 1.1], [0.2]
+        )
+        return jnp.mean(ev["mod_B"])
+
+    with geometry_precision():
+        c = jnp.asarray(st.X1.coef)
+        dc = jnp.zeros_like(c).at[2, 1].set(1e-6)
+        fd = (mean_b(c + dc) - mean_b(c - dc)) / 2e-6
+        assert float(jax.grad(mean_b)(c)[2, 1]) == pytest.approx(float(fd), rel=1e-6)
+
+
+@pytest.mark.parametrize(
+    ("edit", "match"),
+    [
+        (dict(hmap=10), "knot map"),
+        (dict(hmap=21), "axis frame map"),
+        (dict(x2_kind=3), "not stellarator symmetric"),
+        (dict(cont=1), "radial basis is not GVEC's"),
+    ],
+)
+def test_gvec_state_refusals(tmp_path: Path, edit: dict, match: str) -> None:
+    state = _tokamak_state(tmp_path / "T_State_0000_00000000.dat", **edit)
+    with pytest.raises(ValueError, match=match):
+        gvec_state.read_gvec_state(state)
+
+
+def test_gvec_state_file_layout_is_checked(tmp_path: Path) -> None:
+    state = _tokamak_state(tmp_path / "T_State_0000_00000000.dat")
+    text = state.read_text()
+    state.write_text(text.replace("## LA_base", "## LB_base"))
+    with pytest.raises(ValueError, match="not a GVEC state file"):
+        gvec_state.read_gvec_state(state)
+    # Fortran writes 0.1-100 for 0.1E-100 and D exponents are legal input.
+    state.write_text(
+        text.replace("0.000000000000000E+00", "0.1-100").replace("E+00", "D+00")
+    )
+    assert gvec_state.read_gvec_state(state).nfp == 1
+    with pytest.raises(FileNotFoundError, match="does not exist"):
+        gvec_state.read_gvec_state(tmp_path / "none.dat")
+    (tmp_path / "run").mkdir()
+    with pytest.raises(FileNotFoundError, match="no GVEC state"):
+        gvec_state.read_gvec_state(tmp_path / "run")
+
+
+def test_gvec_run_directory_and_state_object_read_the_last_state(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A run directory gives its last state; the cache keys on that file only, so a
+    parameter.ini beside it is never read. gvec itself is not importable here."""
+    monkeypatch.setitem(sys.modules, "gvec", None)
+    _tokamak_state(tmp_path / "T_State_0000_00000001.dat", iota=0.25)
+    last = _tokamak_state(tmp_path / "T_State_0000_00000002.dat")
+    (tmp_path / "parameter.ini").write_text("iota_coefs = (/0.9/)")
+    assert gvec_state.gvec_state_file(tmp_path) == last
+    wout = convert_equilibrium("gvec", tmp_path, tmp_path / "cache")
+    with nc.Dataset(wout) as w:
+        np.testing.assert_allclose(w["iotas"][1:], 0.5)
+    (tmp_path / "parameter.ini").write_text("iota_coefs = (/0.1/)")
+    assert convert_equilibrium("gvec", last, tmp_path / "cache") == wout
+    obj = SimpleNamespace(statefile=last)
+    with nc.Dataset(gvec_to_wout(obj, tmp_path / "w2.nc", ns=6)) as w:
+        np.testing.assert_allclose(w["iotas"][1:], 0.5)
+    with pytest.raises(ValueError, match="call its save"):
+        gvec_to_wout(SimpleNamespace(statefile=None), tmp_path / "w3.nc")
+
+
+def test_left_handed_gvec_state_gives_the_same_flux_tube(tmp_path: Path) -> None:
+    """Z -> -Z reverses theta (J < 0 everywhere): read with u = -theta, as DESC's
+    VMECIO.save does, the wout is the right-handed one with iota and the flux of the
+    opposite sign, and the flux tube is the same. A Jacobian that changes sign (R < 0
+    inside the plasma) is refused."""
+    tubes = []
+    for sign in (1.0, -1.0):
+        state = _tokamak_state(
+            tmp_path / f"T{sign}_State_0000_00000000.dat", z_sign=sign
+        )
+        wout = gvec_to_wout(state, tmp_path / f"w{sign}.nc", ns=12)
+        with nc.Dataset(wout) as w:
+            tubes.append([np.asarray(w[k][:]) for k in ("rmnc", "zmns", "bmnc")])
+            tubes[-1] += [float(w["iotas"][5]), float(w["phi"][-1])]
+        with _tube(wout, 0.5, tmp_path) as got:
+            tubes[-1] += [np.asarray(got[k][:]) for k in ("bmag", "gds2", "gbdrift")]
+    right, left = tubes
+    for k in (0, 1, 2, 5, 6, 7):
+        np.testing.assert_allclose(left[k], right[k], atol=1e-10, rtol=1e-8)
+    assert (left[3], left[4]) == pytest.approx((-right[3], -right[4]))
+    state = _tokamak_state(tmp_path / "S_State_0000_00000000.dat", r0=0.5)
+    with pytest.raises(ValueError, match="Jacobian changes sign"):
+        gvec_to_wout(state, tmp_path / "w.nc", ns=6)
+
+
+def test_reversed_field_and_one_field_period_keep_the_gvec_flux_tube(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The wout-route invariants through the GVEC reader, on the QA state at alpha =
+    0.4 (no stellarator symmetry about the line's centre): theta -> -theta with
+    iota -> -iota (J < 0, read with u = -theta) is B -> -B, which negates gds21,
+    gbdrift0 and cvdrift0 only (GKX's x -> -x mirror, #332; 3e-13); NFP -> 1 changes
+    nothing beyond sampling. The wouts carry no ``signgs``, which a wout reader
+    takes as VMEC's -1: both handednesses are written in VMEC's frame."""
+
+    from gkx.workflows.runtime.startup import build_runtime_geometry
+
+    st = gvec_state.read_gvec_state(DATA / FILES["gvec"])
+
+    def flip(f, odd: float):  # f(-theta, zeta): (m, n) -> (m, -n), sines negated
+        key = {(m, n, s): i for i, (m, n, s) in enumerate(zip(f.m, f.n, f.sin))}
+        coef = np.zeros_like(np.asarray(f.coef))
+        for i, (m, n, s) in enumerate(zip(f.m, f.n, f.sin)):
+            j = key[(m, -n, s)] if m > 0 else i
+            coef[:, j] = (-1 if s and m > 0 else 1) * odd * np.asarray(f.coef)[:, i]
+        return replace(f, coef=coef)
+
+    profiles = np.array(st.profiles)
+    profiles[:, 3] *= -1
+    flipped = replace(
+        st, X1=flip(st.X1, 1), X2=flip(st.X2, 1), LA=flip(st.LA, -1), profiles=profiles
+    )
+    states = {"base": st, "flipped": flipped, "one": replace(st, nfp=1)}
+    monkeypatch.setattr(gvec_state, "read_gvec_state", lambda path: states[path])
+    monkeypatch.setenv("GKX_CACHE_DIR", str(tmp_path))
+    cfg, _ = load_runtime_from_toml(
+        REPO_ROOT / "examples/02_linear_stellarator/case_gvec.toml"
+    )
+    names = ("bmag", "bgrad", "gds2", "gds21", "gds22", "cv", "gb", "cv0", "gb0")
+    tubes = []
+    for key in states:
+        wout = gvec_to_wout(key, tmp_path / f"{key}.nc", ns=16)
+        geo = replace(cfg.geometry, model="vmec", vmec_file=str(wout), alpha=0.4)
+        g = build_runtime_geometry(replace(cfg, geometry=geo))
+        tubes.append({n: np.asarray(getattr(g, f"{n}_profile")) for n in names})
+    base, reversed_b, one_period = tubes
+    for n in names:
+        peak = np.abs(base[n]).max()
+        sign = -1 if n in ("gds21", "cv0", "gb0") else 1
+        np.testing.assert_allclose(reversed_b[n], sign * base[n], atol=1e-11 * peak)
+        # 6e-6 measured (bgrad): the per-period zeta sampling of |B| and B_u, B_v
+        # aliases differently over one period of nfp times the points.
+        np.testing.assert_allclose(one_period[n], base[n], atol=2e-5 * peak)
+    assert np.abs(base["gds21"]).max() > 1e-3  # the mirror is visible on this line
+
+
+def test_gvec_lambda_modes_beyond_x1_reach_the_wout(tmp_path: Path) -> None:
+    """lambda = c rho sin(2 theta) with X1 and X2 at m <= 1: the wout spectrum is the
+    union, so lmns(m = 2) = c sqrt(s) on the half grid."""
+    state = _tokamak_state(tmp_path / "T_State_0000_00000000.dat", la2=0.025)
+    with nc.Dataset(gvec_to_wout(os.fspath(state), tmp_path / "w.nc", ns=12)) as w:
+        m2 = (np.asarray(w["xm"][:]) == 2) & (np.asarray(w["xn"][:]) == 0)
+        s_half = (np.arange(1, 12) - 0.5) / 11
+        np.testing.assert_allclose(w["lmns"][1:, m2][:, 0], 0.025 * np.sqrt(s_half))
+
+
+@pytest.mark.parametrize("iota", [0.5, -0.5])
+def test_write_wout_of_a_circular_tokamak_gives_the_analytic_flux_tube(
+    tmp_path: Path, iota: float
+) -> None:
+    """Large-aspect circular tokamak (R0 = 6, a = 1, |iota| = 0.5): q = 1/|iota|, B ~ 1/R.
+
+    The stored 3-D line (Rplot, Zplot, zeta_plot) lies on the field line of the wout:
+    lambda = 0, so theta = atan2(Z, R - R0) and theta - iota * zeta is constant along it
+    (to the radial-spline accuracy of the Boozer transform at ns = 12).
+    """
+
+    r0, a = 6.0, 1.0
 
     def sample(fields, s, th, ze):
         r = a * np.sqrt(s)[:, None, None] * np.ones((1, len(th), len(ze)))
@@ -2765,12 +3218,64 @@ def test_write_wout_of_a_circular_tokamak_gives_the_analytic_flux_tube(
         raxis=r0,
     )
     with _tube(wout, 0.5, tmp_path) as got:
-        assert float(got["q"][:]) == pytest.approx(1 / iota, rel=1e-6)
+        assert float(got["q"][:]) == pytest.approx(1 / abs(iota), rel=1e-6)
         bmag = np.asarray(got["bmag"][:])
         rr = a * np.sqrt(0.5)
         assert np.max(bmag) / np.min(bmag) == pytest.approx(
             (r0 + rr) / (r0 - rr), rel=1e-3
         )
+        R, Z, zeta = (np.asarray(got[k][:]) for k in ("Rplot", "Zplot", "zeta_plot"))
+    assert np.allclose(np.hypot(R - r0, Z), rr, rtol=1e-2)
+    label = np.unwrap(np.arctan2(Z, R - r0)) - iota * zeta
+    assert np.ptp(label) < 1e-3  # 2.4e-4 rad measured over a 4 pi line
+
+
+def test_sheared_circular_vmec_tube_reduces_to_s_alpha(tmp_path: Path) -> None:
+    """A circular, pressureless wout with iota = 0.5 + 0.4 s at R0/a = 600 gives
+    the s-alpha metric and drifts at alpha = 0 with its own q and s_hat.
+
+    The VMEC route (wout -> Boozer -> flux tube) is checked against the
+    leading-order circular limit (Beer, Cowley and Hammett, Phys. Plasmas 2, 2687
+    (1995)). The difference is O(epsilon): measured 1.3-2.7e-1 at R0/a = 6,
+    1.2-2.4e-2 at 60 and 1.2-2.4e-3 at 600 (epsilon = 0.12, 0.012, 0.0012).
+    """
+
+    r0 = 600.0
+
+    def sample(fields, s, th, ze):
+        r = np.sqrt(s)[:, None, None] * np.ones((1, len(th), len(ze)))
+        R = r0 + r * np.cos(th[None, :, None])
+        iota = (0.5 + 0.4 * s)[:, None, None]
+        full = dict(R=R, Z=r * np.sin(th[None, :, None]), lam=0 * R, B=r0 / R)
+        full.update(Bv=r0 + 0 * R, Bu=r**2 * iota / r0)
+        return {k: full[k] for k in fields}
+
+    wout = write_wout(
+        tmp_path / "wout.nc",
+        nfp=1,
+        mpol=3,
+        ntor=0,
+        ns=24,
+        sample=sample,
+        iota=lambda s: 0.5 + 0.4 * s,
+        pres=lambda s: 0 * s,
+        phiedge=np.pi,
+        aminor=1.0,
+        raxis=r0,
+    )
+    with _tube(wout, 0.5, tmp_path) as got:
+        path = got.filepath()
+    tube = load_imported_geometry_netcdf(path)
+    s_alpha = SAlphaGeometry(
+        q=tube.q, s_hat=tube.s_hat, epsilon=np.sqrt(0.5) / r0, R0=r0
+    )
+    assert tube.q == pytest.approx(1 / 0.7) and tube.s_hat == pytest.approx(-4 / 7)
+    for coeffs in ("metric_coeffs", "drift_coeffs"):
+        for have, want in zip(
+            getattr(tube, coeffs)(tube.theta), getattr(s_alpha, coeffs)(tube.theta)
+        ):
+            have, want = np.asarray(have), np.asarray(want)
+            assert np.max(np.abs(have - want)) <= 5e-3 * np.max(np.abs(want))
 
 
 def test_conversion_is_cached_by_file_content(
@@ -2778,13 +3283,13 @@ def test_conversion_is_cached_by_file_content(
 ) -> None:
     calls = []
 
-    def fake(src: Path, out: Path) -> Path:
+    def fake(src: Path, out: Path, ns: int) -> Path:
+        assert ns == 64  # one surface count for every reader (WOUT_SURFACES)
         calls.append(out)
         out.write_text("wout")
         return out
 
     monkeypatch.setattr("gkx.geometry.vmec_eik.desc_to_wout", fake)
-    monkeypatch.setattr("gkx.geometry.vmec_eik.importlib.import_module", lambda m: None)
     src = tmp_path / "eq.h5"
     src.write_text("a")
     first = convert_equilibrium("desc", src, tmp_path)
@@ -2813,16 +3318,15 @@ def test_caches_live_in_the_user_cache_not_the_package(
 def test_conversion_restores_the_x64_flag(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Importing DESC turns x64 on; the run after the conversion keeps its precision."""
+    """A conversion that flips x64 leaves the run after it at its own precision."""
 
-    def fake(src: Path, out: Path) -> Path:
+    def fake(src: Path, out: Path, ns: int) -> Path:
         jax.config.update("jax_enable_x64", not before)
         out.write_text("wout")
         return out
 
     before = bool(jax.config.jax_enable_x64)
     monkeypatch.setattr("gkx.geometry.vmec_eik.desc_to_wout", fake)
-    monkeypatch.setattr("gkx.geometry.vmec_eik.importlib.import_module", lambda m: None)
     (tmp_path / "eq.h5").write_text("a")
     convert_equilibrium("desc", tmp_path / "eq.h5", tmp_path)
     assert bool(jax.config.jax_enable_x64) == before
@@ -2873,44 +3377,22 @@ def test_explicit_model_wins_over_the_suffix(tmp_path: Path) -> None:
     assert load_runtime_from_toml(deck)[0].geometry.model == "gvec"
 
 
-@pytest.mark.parametrize("inis", [[], ["a.ini", "b.ini"]])
-def test_gvec_parameter_file_must_be_unambiguous(
-    inis: list[str], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    monkeypatch.setitem(sys.modules, "gvec", SimpleNamespace())
-    for name in inis:
-        (tmp_path / name).write_text("")
-    with pytest.raises(ValueError, match="name it parameter.ini"):
-        gvec_to_wout(tmp_path / "GVEC_State_0.dat", tmp_path / "w.nc")
-
-
-def test_gvec_single_parameter_file_is_used(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    seen = []
-
-    def load_state(params, state):
-        seen.append(Path(params).name)
-        raise RuntimeError("stop")
-
-    monkeypatch.setitem(sys.modules, "gvec", SimpleNamespace(load_state=load_state))
-    (tmp_path / "qa.ini").write_text("")
-    with pytest.raises(RuntimeError, match="stop"):
-        gvec_to_wout(tmp_path / "GVEC_State_0.dat", tmp_path / "w.nc")
-    assert seen == ["qa.ini"]
-
-
 # VMEC growth rates of the QA deck (examples/02_linear_stellarator/case_desc.toml with
 # the vmex wout of the same mpol = ntor = 5 equilibrium the DESC and GVEC files fit).
-QA_VMEC_GAMMA = {0.2: 0.067817, 0.4: 0.167024}
+# ky 0.2: 0.067817 x 1.0111, the shift of the end layer on g on the mpol = ntor = 8
+# wout of examples/vmec (0.06818 -> 0.06894; ky 0.4 unchanged).
+QA_VMEC_GAMMA = {0.2: 0.068570, 0.4: 0.167024}
 QA_GAMMA_RTOL = {"desc": 3e-3, "gvec": 3e-3}  # measured: both within 0.1%
 
 
-@pytest.mark.parametrize("model", ["desc", "gvec"])
+# The DESC case (a file alone gives the VMEC growth rates) runs in CI: 10-30 s on a CPU.
+@pytest.mark.parametrize(
+    "model", ["desc", pytest.param("gvec", marks=pytest.mark.slow)]
+)
 def test_qa_growth_rates_match_vmec(
     model: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    pytest.importorskip(model)
+    monkeypatch.setitem(sys.modules, model, None)  # neither reader needs its package
     import gkx
 
     monkeypatch.setenv("GKX_CACHE_DIR", str(tmp_path))
@@ -2923,38 +3405,6 @@ def test_qa_growth_rates_match_vmec(
 def test_missing_equilibrium_file_is_an_error(tmp_path: Path) -> None:
     with pytest.raises(FileNotFoundError, match="nope.h5"):
         convert_equilibrium("desc", tmp_path / "nope.h5", tmp_path)
-
-
-@pytest.mark.parametrize("model", ["desc", "gvec"])
-def test_missing_optional_package_names_the_extra(
-    model: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    monkeypatch.setitem(sys.modules, model, None)
-    src = tmp_path / "eq"
-    src.write_text("x")
-    with pytest.raises(ImportError, match=rf"gkx\[{model}\]"):
-        convert_equilibrium(model, src, tmp_path)
-
-
-def test_asymmetric_desc_equilibrium_is_refused(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    pytest.importorskip("desc")
-    monkeypatch.setattr("desc.io.load", lambda path: SimpleNamespace(sym=False))
-    with pytest.raises(ValueError, match="stellarator-symmetric"):
-        desc_to_wout(DATA / FILES["desc"], tmp_path / "w.nc")
-
-
-def test_asymmetric_gvec_state_is_refused(tmp_path: Path) -> None:
-    pytest.importorskip("gvec")
-    state = tmp_path / "GVEC_State_0000_00000000.dat"
-    state.write_bytes((DATA / FILES["gvec"]).read_bytes())
-    ini = (DATA / "gvec" / "parameter.ini").read_text()
-    (tmp_path / "parameter.ini").write_text(
-        ini.replace("X1_sin_cos = _cos_", "X1_sin_cos = _sincos_")
-    )
-    with pytest.raises(ValueError, match="stellarator-symmetric"):
-        gvec_to_wout(state, tmp_path / "w.nc")
 
 
 def test_runtime_routes_desc_and_gvec_through_vmec(
@@ -2989,3 +3439,281 @@ def test_runtime_routes_desc_and_gvec_through_vmec(
 def test_missing_path_is_an_error(tmp_path: Path) -> None:
     with pytest.raises(ValueError, match="requires an equilibrium file"):
         convert_equilibrium("desc", None, tmp_path)
+
+
+# ---- Wout signs: B -> -B, left-handed angles, NFP relabelling ----
+# stella 85face1/acde68e (PR #266, tests 2g/2h). The gradpar < 0 case (GX PR #35) is
+# test_negative_gradpar_is_the_parallel_velocity_reversal in test_terms_fields.py.
+
+_PROFILES = ("bmag", "gradpar", "gds2", "gds22", "gbdrift", "cvdrift", "jacob", "grho")
+_ODD = ("gds21", "gbdrift0", "cvdrift0")  # odd in the radial (x) direction
+_DECK = """[[species]]
+name = "ion"
+charge = 1.0
+mass = 1.0
+density = 1.0
+temperature = 1.0
+tprim = 3.0
+fprim = 1.0
+nu = 0.0
+kinetic = true
+[grid]
+Nx = 1
+Ny = 4
+Nz = 32
+Lx = 62.8
+Ly = 62.8
+boundary = "linked"
+y0 = 5.0
+ntheta = 32
+[geometry]
+model = "vmec"
+vmec_file = "{path}"
+torflux = 0.5
+npol = 1.0
+alpha = {alpha}
+[physics]
+adiabatic_electrons = true
+"""
+
+
+def _read_wout(path):
+    import netCDF4 as nc
+
+    with nc.Dataset(path) as d:
+        dims = {k: len(v) for k, v in d.dimensions.items()}
+        arrays = {
+            k: (v.dimensions, np.array(v[:]))
+            for k, v in d.variables.items()
+            if v.dtype.kind != "S"
+        }
+    arrays.setdefault("signgs", ((), np.array(-1, dtype=np.int32)))
+    return dims, arrays
+
+
+def _write_wout(wout, path):
+    import netCDF4 as nc
+
+    dims, arrays = wout
+    with nc.Dataset(path, "w") as d:
+        for k, n in dims.items():
+            d.createDimension(k, n)
+        for k, (shape, value) in arrays.items():
+            d.createVariable(k, value.dtype, shape)[:] = value
+    return path
+
+
+def _transform_wout(wout, kind):
+    """Rewrite a stellarator-symmetric wout; every case is the same device.
+
+    VMEC basis ``cos/sin(m theta - n zeta)``, ``xn = n nfp``; checked on vmex wouts:
+    ``phips = signgs phipf / 2 pi`` and ``sqrt(g) B^zeta = phips (1 + lambda_theta)``.
+    ``reverse_b``: every B and flux component negated (|B|, sqrt(g), iota kept).
+    ``flip_zeta`` (theta, zeta -> theta, -zeta) and ``flip_theta`` (-> -theta, zeta):
+    mode (m, n) -> (m, -n); the angle's covariant and contravariant components,
+    sqrt(g), signgs and iota change sign; phi with zeta, chi with theta.
+    ``nfp_to_one``: the same xn written with nfp = 1.
+    """
+
+    dims, arrays = dict(wout[0]), {k: (s, v.copy()) for k, (s, v) in wout[1].items()}
+
+    def negate(*keys):
+        for k in keys:
+            if k in arrays:
+                arrays[k] = (arrays[k][0], -arrays[k][1])
+
+    def remap(build, only=None):
+        for nyq in only or ("", "_nyq"):
+            xm, xn = arrays["xm" + nyq][1], arrays["xn" + nyq][1]
+            for k, (shape, value) in list(arrays.items()):
+                if shape[-1:] == ("mn_mode" + nyq,) and len(shape) == 2:
+                    arrays[k] = (shape, build(k, value, xm, xn, nyq))
+
+    def mirror_n(sin_m, sin_m0, lam=1.0):
+        def build(k, c, xm, xn, _):
+            index = {(a, b): i for i, (a, b) in enumerate(zip(xm, xn))}
+            perm = [
+                index[(a, -b)] if a > 0 else i for i, (a, b) in enumerate(zip(xm, xn))
+            ]
+            sign = np.where(xm == 0, sin_m0, sin_m) if k.endswith("s") else 1.0
+            return c[:, perm] * sign * (lam if k == "lmns" else 1.0)
+
+        remap(build)
+
+    if kind == "reverse_b":
+        negate("bsubumnc", "bsubvmnc", "bsubsmns", "bsupumnc", "bsupvmnc", "currumnc")
+        negate("currvmnc", "phi", "phipf", "phips", "chi", "chipf", "buco", "bvco")
+    elif kind == "flip_zeta":
+        mirror_n(1.0, -1.0)
+        negate("gmnc", "bsubvmnc", "bsupvmnc", "currvmnc", "bvco", "signgs", "iotas")
+        negate("iotaf")
+        negate("phi", "phipf")
+    elif kind == "flip_theta":
+        mirror_n(-1.0, 1.0, lam=-1.0)
+        negate("gmnc", "bsubumnc", "bsupumnc", "currumnc", "buco", "signgs", "iotas")
+        negate("iotaf")
+        negate("phips", "chi", "chipf")
+    elif kind == "nfp_to_one":
+        nfp = int(arrays["nfp"][1])
+        for nyq, dim, ntor in (("", "mn_mode", "ntor"), ("_nyq", "mn_mode_nyq", None)):
+            xm, xn = arrays["xm" + nyq][1], arrays["xn" + nyq][1]
+            nmax = int(np.abs(xn).max())
+            modes = [(0, n) for n in range(nmax + 1)] + [
+                (m, n)
+                for m in range(1, int(xm.max()) + 1)
+                for n in range(-nmax, nmax + 1)
+            ]
+            old = {(a, b): i for i, (a, b) in enumerate(zip(xm, xn))}
+            dims[dim] = len(modes)
+
+            def build(k, c, _xm, _xn, _nyq, modes=modes, old=old):
+                out = np.zeros((c.shape[0], len(modes)))
+                for j, mn in enumerate(modes):
+                    if mn in old:
+                        out[:, j] = c[:, old[mn]]
+                return out
+
+            remap(build, only=(nyq,))
+            arrays["xm" + nyq] = ((dim,), np.array([m for m, _ in modes], float))
+            arrays["xn" + nyq] = ((dim,), np.array([n for _, n in modes], float))
+            if ntor:
+                arrays["ntor"] = ((), np.array(nmax * 1, dtype=np.int32))
+                arrays["mnmax"] = ((), np.array(len(modes), dtype=np.int32))
+            else:
+                arrays["mnmax_nyq"] = ((), np.array(len(modes), dtype=np.int32))
+        assert nfp > 1
+        arrays["nfp"] = ((), np.array(1, dtype=np.int32))
+    return dims, arrays
+
+
+def _synthetic_wout(path):
+    """Helically shaped large-aspect torus (nfp = 3, sheared iota) via write_wout."""
+
+    from gkx.geometry.vmec_eik import write_wout
+
+    r0, nfp, delta = 6.0, 3, 0.08
+
+    def sample(fields, s, th, ze):
+        r = np.sqrt(s)[:, None, None] * np.ones((1, len(th), len(ze)))
+        T, Zt = th[None, :, None], ze[None, None, :]
+        helix = T - nfp * Zt
+        R = r0 + r * np.cos(T) + delta * r * np.cos(helix)
+        full = dict(
+            R=R,
+            Z=r * np.sin(T) - delta * r * np.sin(helix),
+            lam=0.05 * r * np.sin(helix),
+            B=r0 / R,
+            Bu=r**2 * (0.42 + 0.25 * s[:, None, None]) / r0 + 0 * R,
+            Bv=r0 + 0 * R,
+        )
+        return {k: full[k] for k in fields}
+
+    return write_wout(
+        path,
+        nfp=nfp,
+        mpol=3,
+        ntor=2,
+        ns=12,
+        sample=sample,
+        iota=lambda s: 0.42 + 0.25 * s,
+        pres=lambda s: 0 * s,
+        phiedge=np.pi,
+        aminor=1.0,
+        raxis=r0,
+    )
+
+
+@pytest.fixture(scope="module", params=["synthetic", "vmex_qhs"])
+def wout_route(request, tmp_path_factory):
+    """A wout from GKX's writer and one from vmex. DESC and GVEC files reach the same
+    reader through a wout; their B -> -B and NFP -> 1 cases are in
+    ``test_equilibrium_files.py`` and ``test_geometry.py``."""
+
+    from support.paths import REPO_ROOT
+
+    if request.param == "synthetic":
+        tmp = tmp_path_factory.mktemp(request.param)
+        return _read_wout(_synthetic_wout(tmp / "wout_synthetic.nc"))
+    path = REPO_ROOT / "examples" / "vmec" / "wout_NuhrenbergZille_1988_QHS.nc"
+    if not path.is_file():
+        pytest.skip("solve examples/vmec/input.NuhrenbergZille_1988_QHS with vmex")
+    return _read_wout(path)
+
+
+def _flux_tube(wout, alpha, tmp_path, name):
+    import netCDF4 as nc
+
+    from gkx.geometry.vmec_eik import generate_runtime_vmec_eik
+    from gkx.workflows.runtime.toml import load_runtime_from_toml
+
+    path = _write_wout(wout, tmp_path / f"wout_{name}.nc")
+    deck = tmp_path / f"{name}.toml"
+    deck.write_text(_DECK.format(path=path, alpha=alpha))
+    cfg, _ = load_runtime_from_toml(deck)
+    out = generate_runtime_vmec_eik(
+        cfg, output_path=tmp_path / f"{name}.eik.nc", force=True
+    )
+    with nc.Dataset(out) as d:
+        tube = {k: np.ravel(np.asarray(d[k][:])) for k in _PROFILES + _ODD + ("theta",)}
+        tube |= {k: float(d[k][:]) for k in ("q", "shat")}
+    return tube
+
+
+@pytest.mark.parametrize("kind", ["reverse_b", "flip_zeta", "flip_theta", "nfp_to_one"])
+def test_wout_field_reversal_and_handedness_keep_the_flux_tube(
+    wout_route, kind, tmp_path
+):
+    """The same device in four disguises gives the same flux tube.
+
+    Field line alpha = 0.4 (no stellarator symmetry about its centre), s = 0.5.
+    ``flip_zeta``/``nfp_to_one``: identical arrays (same field line and angle theta).
+    ``flip_theta`` read at -alpha (alpha = theta - iota zeta changes sign): the
+    same line traversed backwards, every array reversed in z, gradpar > 0.
+    ``reverse_b`` (Phi, chi, all B and J components negated): even arrays equal,
+    gds21, gbdrift0, cvdrift0 negated, the x -> -x mirror that GKX uses for a
+    reversed field (#332). Before the reader took psi_t = signgs * phi, a
+    left-handed wout (signgs = +1) was read as a reversed field (odd arrays negated).
+    """
+
+    if kind == "nfp_to_one" and int(wout_route[1]["nfp"][1]) == 1:
+        pytest.skip("already nfp = 1")
+    base = _flux_tube(wout_route, 0.4, tmp_path, "base")
+    alpha = -0.4 if kind == "flip_theta" else 0.4
+    got = _flux_tube(_transform_wout(wout_route, kind), alpha, tmp_path, kind)
+    np.testing.assert_allclose(
+        [got["q"], got["shat"]], [base["q"], base["shat"]], rtol=1e-10
+    )
+    assert np.all(got["gradpar"] > 0.0)
+    if kind == "flip_theta":
+        np.testing.assert_allclose(got["theta"], -base["theta"][::-1], atol=1e-14)
+    for name in _PROFILES + _ODD:
+        want = base[name][::-1] if kind == "flip_theta" else base[name]
+        if kind == "reverse_b" and name in _ODD:
+            want = -want
+        scale = np.abs(want).max()
+        assert np.abs(got[name] - want).max() < 1e-9 * scale, name
+    if kind != "flip_theta":  # the field line is not up-down symmetric
+        assert (
+            np.abs(base["gds21"] + base["gds21"][::-1]).max()
+            > 1e-3 * np.abs(base["gds21"]).max()
+        )
+
+
+def test_vmex_in_memory_route_reads_signgs_as_the_wout_reader_does():
+    """The in-memory vmex route takes the same edge flux, signgs * phi / 2 pi, with
+    no signgs read as -1, so a left-handed vmex state is not a reversed field."""
+
+    from types import SimpleNamespace
+
+    from gkx.geometry.vmec_boozer_core import _resolve_reference_scales
+
+    def edge(**wout):
+        scales = _resolve_reference_scales(
+            SimpleNamespace(phi=np.array([0.0, 2.0 * np.pi]), **wout),
+            reference_length=None,
+            reference_b=None,
+        )
+        return scales.edge_toroidal_flux_over_2pi, scales.magnetic_field
+
+    assert edge(signgs=-1) == edge() == (-1.0, 2.0)
+    assert edge(signgs=1) == (1.0, 2.0)

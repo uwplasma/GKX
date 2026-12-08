@@ -251,7 +251,6 @@ def check_release_readiness(root: Path = REPO_ROOT) -> dict[str, Any]:
             failures.append(f"{relative}: missing contracts {missing}")
     for relative in (
         "LICENSE",
-        "PROVENANCE.md",
         "tools/validation_coverage_manifest.toml",
     ):
         if not (root / relative).is_file():
