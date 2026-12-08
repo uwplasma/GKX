@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import Iterable
+from typing import Any, Iterable
 
 import jax
 import jax.numpy as jnp
@@ -148,6 +148,114 @@ def resolve_species_hermite_sharding(
         mesh if mesh is not None else build_species_hermite_mesh(plan, devices=devices)
     )
     return NamedSharding(resolved, species_hermite_state_spec(int(G0.ndim)))
+
+
+def _pad_axis(a: jnp.ndarray, axis: int, pad: int) -> jnp.ndarray:
+    if pad == 0:
+        return a
+    widths = [(0, 0)] * a.ndim
+    widths[axis] = (0, pad)
+    return jnp.pad(a, widths, mode="edge")
+
+
+def _pad_factor(fac: tuple, pad: int) -> tuple:
+    dinv, d, lo, up, el, eu, *dense = fac  # dense: optional inverse, chain axis 0
+    return (
+        _pad_axis(dinv, 1, pad),
+        _pad_axis(d, 0, pad),
+        _pad_axis(lo, 1, pad),
+        _pad_axis(up, 1, pad),
+        el,
+        eu,
+        *(_pad_axis(inv, 0, pad) for inv in dense),
+    )
+
+
+def _factor_spec(fac: tuple) -> tuple:
+    _, _, _, _, el, eu, *dense = fac
+    return (
+        PartitionSpec(None, "c"),
+        PartitionSpec("c"),
+        PartitionSpec(None, "c"),
+        PartitionSpec(None, "c"),
+        PartitionSpec() if el is not None else None,
+        PartitionSpec() if eu is not None else None,
+        *(PartitionSpec("c") for _ in dense),
+    )
+
+
+def shard_chain_apply(
+    local_apply: Any, g: Any, x: jnp.ndarray, devices: Any = None
+) -> jnp.ndarray:
+    """Apply ``local_apply`` over decoupled twist-shift chains across ``devices``.
+
+    Without ``devices`` the chains are split only on a multi-process run, where
+    the factors already sit on every device. One process with several GPUs
+    keeps them on one: moving them per call cost 6 to 7 times the one-GPU
+    solve (A100, 144 and 272 chains).
+    """
+    force = devices is not None
+    dev_list = list(devices) if force else list(jax.devices())
+    n_chains = int(x.shape[0])
+    if not force and (jax.process_count() == 1 or n_chains < len(dev_list)):
+        return local_apply(g.factors, g.bu, g.w, g.cap, g.dr, g.dc, x)
+    pad = (-n_chains) % len(dev_list)
+    mesh = Mesh(np.asarray(dev_list, dtype=object), ("c",))
+    rep = NamedSharding(mesh, PartitionSpec())
+    args = (
+        tuple(_pad_factor(f, pad) for f in g.factors),
+        tuple(_pad_axis(b, 0, pad) for b in g.bu),
+        tuple(_pad_axis(wg, 0, pad) for wg in g.w),
+        _pad_axis(g.cap, 0, pad),
+        _pad_axis(g.dr, 0, pad),
+        _pad_axis(g.dc, 0, pad),
+        _pad_axis(x, 0, pad),
+    )
+    args = jax.tree_util.tree_map(
+        lambda a: (
+            jax.lax.with_sharding_constraint(a, rep) if isinstance(a, jax.Array) else a
+        ),
+        args,
+    )
+    in_specs = (
+        tuple(_factor_spec(f) for f in g.factors),
+        tuple(PartitionSpec("c") for _ in g.bu),
+        tuple(PartitionSpec("c") for _ in g.w),
+        PartitionSpec("c"),
+        PartitionSpec("c"),
+        PartitionSpec("c"),
+        PartitionSpec("c"),
+    )
+    smap: Any = jax.shard_map
+    out = smap(
+        local_apply,
+        mesh=mesh,
+        in_specs=in_specs,
+        out_specs=PartitionSpec("c"),
+        check_vma=False,
+    )(*args)
+    out = jax.lax.with_sharding_constraint(out, rep)
+    return out[:n_chains]
+
+
+def replicate_for_multiprocess(tree: Any) -> Any:
+    """Promote local arrays to replicated global arrays on multi-process runs."""
+    if jax.process_count() <= 1:
+        return tree
+    n_dev = jax.device_count()
+    rep = NamedSharding(
+        Mesh(np.asarray(jax.devices(), dtype=object), ("c",)), PartitionSpec()
+    )
+    return jax.tree_util.tree_map(
+        lambda a: (
+            jax.make_array_from_process_local_data(rep, np.asarray(a))
+            if isinstance(a, jax.Array)
+            and not isinstance(a, jax.core.Tracer)
+            and a.sharding.num_devices < n_dev
+            else a
+        ),
+        tree,
+    )
 
 
 __all__ = [
