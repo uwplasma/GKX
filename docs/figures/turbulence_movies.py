@@ -483,7 +483,7 @@ if "tokamak" in MOVIES:
         flux_axes(ax, loop[:1], itg_run["data"]["times"][i], 250, r"$Q_i/Q_{gB}$", True)
         return fig_image(fig)
 
-    movie("turbulence_loop", loop, (160,), loop_trace, range(99, 250, 3))
+    movie("turbulence_loop", loop, (160,), loop_trace, range(99, 250, 4))
 
 # ---- Stellarators: one deck on three quasi-symmetric or omnigenous equilibria ----
 if "stellarator" in MOVIES:

@@ -64,14 +64,17 @@ of the GX paper, run twice: ion-temperature-gradient (ITG) turbulence with
 Boltzmann electrons, and its electron-scale image (ETG) with Boltzmann ions. Both
 grow the same linear mode [Jenko et al. 2000]. Zonal flows break the ITG mode
 into eddies; ETG keeps radial streamers and does not saturate in this box. The
-ITG heat flux with the paper's collisions is Q_i = 6.98 +- 0.02 gyro-Bohm units,
+movie's ITG run (`benchmarks/cases/cyclone_nonlinear_miller.toml`, 192x64x24,
+(Nl, Nm) = (4, 8)) gives Q_i = 6.89 +- 0.27 gyro-Bohm units over t = 100-250.
+Eight seeds of the same deck to t = 1000 give Q_i = 6.98 +- 0.02,
 against 7.2 from GX and 7.2 +- 0.8 in the GX paper [Mandell et al. 2024]; with
 converged velocity and k_y resolution it is 8.2 +- 0.2 ([validation](docs/validation.rst)).
 
-<img src="docs/_static/turbulence_loop.webp" width="720" alt="Saturated ITG turbulence on a Cyclone flux tube, shown as a perpendicular cut and as the field-aligned tube">
+<img src="docs/_static/turbulence_loop.webp" width="720" alt="Animated: saturated Cyclone ITG turbulence, the potential at the outboard midplane and along the field line, above the ion heat flux against time">
 
-Saturated ITG turbulence on the Cyclone speed deck, time in c_s/a
-([full-rate movie](https://github.com/uwplasma/GKX/releases/download/v1.7.0/gkx-cyclone-itg-turbulence.mp4)).
+The saturated part of the same ITG run, at the outboard midplane and along the
+field line (`python docs/figures/turbulence_movies.py`; an older
+[full-rate movie](https://github.com/uwplasma/GKX/releases/download/v1.7.0/gkx-cyclone-itg-turbulence.mp4) shows a different run).
 
 ### Stellarator turbulence: QA, QH and QI
 

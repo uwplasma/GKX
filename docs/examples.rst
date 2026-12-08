@@ -377,7 +377,7 @@ Turbulence movies
 -----------------
 
 ``docs/figures/turbulence_movies.py`` draws the three README movies. Each puts
-runs on one flux tube side by side, one frame every 3 time units:
+runs on one flux tube side by side, one frame every 3 or 4 time units:
 
 * tokamak: Cyclone ITG with Boltzmann electrons
   (``benchmarks/cases/cyclone_nonlinear_miller.toml``) and its ETG image, the
@@ -398,11 +398,12 @@ The runs behind the movies:
   the outboard midplane over a third of the binormal box; ETG lengths are in
   ``rho_e`` and times in ``a/v_te``. Boltzmann electrons follow the potential
   minus its flux-surface average and Boltzmann ions all of it, which is the only
-  difference between the two runs. The ITG run shown has a quiet spell
-  dominated by the zonal flow over ``t = 145-175``, which an uninterrupted run
-  of the deck reproduces, and a burst after it; its mean over ``t = 100-250``,
-  ``8.6 +- 4.4``, is not converged. The ETG flux reaches about 470 in its own
-  gyro-Bohm units by ``t = 230`` without saturating.
+  difference between the two runs. The ITG run shown gives ``Q_i = 6.89 +- 0.27``
+  over ``t = 100-250``, against ``6.98 +- 0.02`` from eight seeds of the deck to
+  ``t = 1000``. The ETG flux reaches about 140 in its own gyro-Bohm units by
+  ``t = 250`` without saturating. The heat flux is drawn on a symmetric-log axis,
+  linear below 1. ``turbulence_loop.webp`` shows the saturated ITG run alone.
+  On a laptop CPU at 8 threads the ITG run took 52 minutes and the ETG run 62.
 * Stellarators, ``a/L_T = 3``, ``a/L_n = 1``, ``s = 0.64``, 96x96x48,
   ``(4, 8)``, one poloidal turn. The non-zonal potential is drawn on each
   surface along the simulated line, at most one toroidal turn. Over
