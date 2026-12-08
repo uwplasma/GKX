@@ -160,7 +160,7 @@ def _pad_axis(a: jnp.ndarray, axis: int, pad: int) -> jnp.ndarray:
 
 
 def _factor_spec(fac: tuple) -> tuple:
-    _, _, _, _, el, eu = fac
+    _, _, _, _, el, eu, *dense = fac
     return (
         PartitionSpec(None, "c"),
         PartitionSpec("c"),
@@ -168,6 +168,7 @@ def _factor_spec(fac: tuple) -> tuple:
         PartitionSpec(None, "c"),
         PartitionSpec() if el is not None else None,
         PartitionSpec() if eu is not None else None,
+        *(PartitionSpec("c") for _ in dense),
     )
 
 

@@ -7,6 +7,7 @@ from typing import Any
 
 import jax
 import jax.numpy as jnp
+import numpy as np
 
 from gkx.core_ky_layout import kept_block, kept_rows
 
@@ -115,6 +116,10 @@ class LinearCache:
     #: Sheath drop ``e phi_sh / T_e`` of ``grid.open_wall = "sheath"``; ``None``
     #: is the absorbing wall.
     sheath_lambda: float | None = None
+    #: Whether ``nu`` (or an e-i rate) and ``beta`` were non-zero, or unknown,
+    #: when the cache was built: static structure that ``pr3-cm`` reads when the
+    #: parameters themselves are traced.
+    rates_on: tuple[bool, bool] = (True, True)
     jtwist: int = 0
     #: Length of the two-sided ``ky`` axis behind ``ky``, or ``None`` when the
     #: cached rows are not a complete axis.  Carried from the grid because a
@@ -220,6 +225,7 @@ class LinearCache:
             self.nx_full,
             self.open_ends,
             self.sheath_lambda,
+            self.rates_on,
         )
         return children, aux_data
 
@@ -238,6 +244,7 @@ class LinearCache:
             nx_full,
             open_ends,
             sheath_lambda,
+            rates_on,
         ) = aux_data
         base_count = 50
         base_children = list(children[:base_count])
@@ -261,6 +268,7 @@ class LinearCache:
             nx_full=nx_full,
             open_ends=open_ends,
             sheath_lambda=sheath_lambda,
+            rates_on=rates_on,
             ky_cut=children[-5],
             ntft_m0=children[-4],
             landau_pairs=children[-3],
@@ -331,3 +339,13 @@ def compact_cache(cache: LinearCache) -> LinearCache:
         kx=kept_block(cache.kx[None], rows=None, nkx=nkx, axis=0)[0],
         nx_full=nx,
     )
+
+
+def with_rates(cache: LinearCache, params: Any) -> LinearCache:
+    """Record whether ``nu`` (or an e-i rate) and ``beta`` are non-zero; traced is on."""
+
+    def on(x: Any) -> bool:
+        return isinstance(x, jax.core.Tracer) or bool(np.any(np.asarray(x)))
+
+    rates = (on(params.nu) or params._nu_ei is not None, on(params.beta))
+    return replace(cache, rates_on=rates)

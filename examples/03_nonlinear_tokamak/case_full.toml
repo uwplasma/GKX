@@ -1,5 +1,3 @@
-schema_version = 1
-
 
 # Starts from examples/common_input.toml: the species, geometry, grid, resolution and horizon
 # below are the case; a departure from its stepper or end-damping choice has its own comment.
@@ -85,7 +83,6 @@ diagnostic_norm = "rho_star"
 ky = 0.3  # k_y rho_i of the selected mode, the nearest dealiased row (spacing 0.0355)
 Nl = 4  # Laguerre moments (v_perp); default 4
 Nm = 8  # Hermite moments (v_par); default 8
-steps = 200
 
 [output]
 # Optional saved-record cadence in the same time units as time.t_max.

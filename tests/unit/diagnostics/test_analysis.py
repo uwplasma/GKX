@@ -28,6 +28,7 @@ from gkx.diagnostics.analysis import (
     select_fit_window_stationary,
 )
 import json
+from gkx.diagnostics.growth_rates import invert_backward_euler
 from gkx.diagnostics import SimulationDiagnostics
 from gkx.diagnostics.analysis import (
     CFL_TERM_UNRESOLVED,
@@ -291,6 +292,16 @@ def test_select_ky_index_keeps_zonal_when_request_is_closer_to_zero() -> None:
     assert select_ky_index(ky, 1.0e-4) == 0
 
 
+@pytest.mark.parametrize("dtype", [np.float32, np.float64])
+def test_select_ky_index_breaks_a_halfway_tie_toward_the_larger_row(dtype) -> None:
+    """Example 02 (rows 0.2 apart, request 0.3) ran k_y 0.2 in float32 and 0.4 in
+    float64: the two distances differed only by round-off."""
+
+    ky = np.arange(7, dtype=dtype) * dtype(0.2)
+    with pytest.warns(RuntimeWarning, match=r"^ky=0.3 is halfway .* ky=0.4$"):
+        assert select_ky_index(ky, 0.3) == 2
+
+
 def test_select_ky_index_refuses_target_beyond_grid() -> None:
     # Full FFT grid: +1.5 is the largest positive row, -1.8 the Nyquist row.
     ky = np.fft.fftfreq(12, d=1.0 / (0.3 * 12))
@@ -403,6 +414,48 @@ def test_extract_eigenfunction_zero_signal():
     sel = ModeSelection(ky_index=0, kx_index=0, z_index=0)
     mode = extract_eigenfunction(phi_t, t, sel, method="svd")
     assert np.all(np.isfinite(mode))
+
+
+def test_invert_backward_euler_is_exact_for_a_scalar_ode_and_a_rotation() -> None:
+    """dG/dt = lambda G stepped by backward Euler is z^n, z = 1/(1 - dt lambda);
+    the fit then holds log(z)/dt and the inversion returns lambda to round-off:
+    growing, damped and purely oscillating, up to dt |lambda| = 4.5. The real
+    2x2 system x' = [[g, w], [-w, g]] x carries x0 + i x1 at g - i w: stepping
+    the matrix (not the scalar) gives the fit's sign of omega."""
+
+    n = np.arange(1, 13)
+    for lam in (0.3 - 0.8j, -2.0 + 0.0j, -1.5j, 0.1 + 0.05j):
+        for dt in (0.01, 0.5, 3.0):
+            fit = fit_growth_rate(dt * n, (1.0 - dt * lam) ** -n.astype(float))
+            gamma, omega, _ = invert_backward_euler(*fit, dt, dt)
+            assert gamma == pytest.approx(lam.real, abs=1e-9)
+            assert omega == pytest.approx(-lam.imag, abs=1e-9)
+    for g, w, dt in ((0.0, 1.3, 0.7), (0.2, -0.9, 0.4), (-0.5, 2.0, 1.1)):
+        step = np.linalg.inv(np.eye(2) - dt * np.array([[g, w], [-w, g]]))
+        x = [np.array([1.0, 0.0])]
+        for _ in n:
+            x.append(step @ x[-1])
+        sig = np.array([v[0] + 1j * v[1] for v in x[1:]])
+        assert invert_backward_euler(*fit_growth_rate(dt * n, sig), dt, dt)[
+            :2
+        ] == pytest.approx((g, w), abs=1e-9)
+
+    # One or two steps a sample: the branch is unique, also at dt gamma = 2 and
+    # at 1.75 rad a sample. Three: up to pi/2 a sample. Four or more: never
+    # unique (lambda = -5.8i, true advance 5.6 rad, fits as 0.68 rad).
+    def fit(lam, s):
+        k = s * n
+        return fit_growth_rate(k, (1.0 - lam) ** -k.astype(float))
+
+    for lam, s in ((2.0 - 0.1j, 1), (-1.2j, 2), (-0.3j, 3)):
+        assert invert_backward_euler(*fit(lam, s), 1, s)[:2] == pytest.approx(
+            (lam.real, -lam.imag), abs=1e-9
+        )
+    for lam, s in ((-0.8j, 3), (-5.8j, 4)):
+        with pytest.raises(ValueError, match="alias"):
+            invert_backward_euler(*fit(lam, s), 1, s)
+    with pytest.raises(ValueError, match="overflows"):  # dt gamma below -709
+        invert_backward_euler(-800.0, 0.0, 1.0, 1.0)
 
 
 def test_fit_growth_rate_validates_and_filters_nonfinite() -> None:
@@ -1156,10 +1209,10 @@ from gkx.artifacts.plotting import (
 def test_plotting_facade_dir_and_style():
     names = dir(plotting)
     assert "plot_saved_output" in names
-    assert "set_plot_style" in names
-
-    plotting.set_plot_style()
-    assert plt.rcParams["axes.grid"] is True
+    grid = plt.rcParams["axes.grid"]
+    with plotting.panel_style():
+        assert plt.rcParams["axes.grid"] is True
+    assert plt.rcParams["axes.grid"] is grid  # GKX never changes the user's defaults
 
 
 def test_cyclone_reference_figure(tmp_path):
@@ -1668,6 +1721,28 @@ def test_spectrum_cutoff_warning_names_resolution_action(tmp_path):
     assert "Nx/Ny convergence" in warnings[0]
 
 
+@pytest.mark.parametrize("saturated", [True, False, None])
+def test_run_figures_give_ky_cutoff_advice_only_for_a_saturated_window(
+    saturated, tmp_path, capsys, monkeypatch
+):
+    """Before saturation the spectrum is the initial condition: no resolution advice."""
+
+    from gkx.artifacts.run_figures import write_nonlinear_run_figures
+
+    path = _write_synthetic_out_nc(tmp_path / "case.out.nc", nky=9)
+    netcdf4 = pytest.importorskip("netCDF4")
+    with netcdf4.Dataset(path, "a") as root:
+        heat = root.groups["Diagnostics"].variables["HeatFlux_kyst"]
+        heat[:, :, :] = np.arange(9, dtype=float)[None, None, :]
+    monkeypatch.setattr("gkx.artifacts.run_figures._render", lambda *_a: None)
+
+    window = None if saturated is None else (3.0, 12.0)
+    write_nonlinear_run_figures(path, window=window, saturated=saturated)
+
+    warned = "ky cutoff is unresolved" in capsys.readouterr().err
+    assert warned is (saturated is True)
+
+
 def test_flux_spectrum_marks_unresolved_ky_cutoff():
     diag, ky, kx = _memory_nonlinear_diag(nky=9)
     heat = np.broadcast_to(
@@ -1877,7 +1952,8 @@ def test_run_summary_figure_draws_every_panel_from_a_bundle(tmp_path):
     _write_synthetic_out_nc(tmp_path / "case.out.nc")
     _write_final_field_bundle(base)
     (tmp_path / "case.toml").write_text(
-        '[geometry]\nmodel = "vmec"\nvmec_file = "wout_demo.nc"\ntorflux = 0.64\n'
+        '[geometry]\nmodel = "vmec"\nvmec_file = "wout_demo.nc"\n'
+        "torflux = 0.64\n"
         "[grid]\nNx = 8\nNy = 6\nNz = 4\n"
         "[run]\nNl = 2\nNm = 3\n",
         encoding="utf-8",

@@ -6,6 +6,7 @@ from support.helpers import patch_runtime
 from support.helpers import patch_nonlinear_setup, zero_field_diag
 
 from dataclasses import replace
+import argparse
 import json
 from gkx.artifacts.io import load_netcdf_restart_state, write_netcdf_restart_state
 from gkx.config import (
@@ -69,7 +70,10 @@ from gkx.workflows.runtime.chunks import (
     _next_elapsed_time,
     run_adaptive_runtime_chunk_loop,
 )
-from gkx.workflows.runtime.commands import run_linear_case, run_nonlinear_case
+from gkx.workflows.runtime.commands import (
+    run_runtime_linear_command,
+    run_runtime_nonlinear_command,
+)
 from gkx.workflows.runtime.diagnostic_arrays import (
     concat_runtime_diagnostics,
     slice_runtime_diagnostics,
@@ -97,7 +101,7 @@ from gkx.workflows.runtime.orchestration_scan import (
 from gkx.workflows.runtime.results import RuntimeParameterScanResult
 from gkx.workflows.runtime.toml import load_runtime_from_toml
 from pathlib import Path
-from support.helpers import requires_paired_solvax, uniform_moments
+from support.helpers import by_precision, requires_paired_solvax, uniform_moments
 from support.paths import REPO_ROOT
 from types import SimpleNamespace
 import gkx.workflows.runtime.startup as startup
@@ -371,32 +375,12 @@ def test_runtime_hypercollision_exponent(collisions, Nm, expected) -> None:
     assert float(build_runtime_linear_params(cfg, Nm=Nm).p_hyper_m) == expected
 
 
-@pytest.mark.parametrize(
-    "boundary,amp,expected",
-    [
-        ("linked", None, None),
-        ("linked", 0.0, 0.0),
-        ("periodic", 0.1, None),
-        ("linked", 0.1, "ambiguous"),
-    ],
-)
-def test_runtime_end_damping_default_and_legacy_amplitude(
-    boundary, amp, expected
-) -> None:
-    """No rate selects the default; the legacy amplitude is refused unless 0."""
-
+@pytest.mark.parametrize("boundary", ["linked", "periodic"])
+def test_runtime_end_damping_without_a_rate_takes_the_default(boundary) -> None:
     base = _base_runtime_cfg()
-    cfg = replace(
-        base,
-        grid=replace(base.grid, boundary=boundary),
-        collisions=RuntimeCollisionConfig(damp_ends_amp=amp),
-    )
-    if expected == "ambiguous":
-        with pytest.raises(ValueError, match="ambiguous.*damp_ends_rate"):
-            build_runtime_linear_params(cfg, Nm=8)
-        return
+    cfg = replace(base, grid=replace(base.grid, boundary=boundary))
     params = build_runtime_linear_params(cfg, Nm=8)
-    assert params.damp_ends_rate == expected
+    assert params.damp_ends_rate is None
     assert float(params.damp_ends_widthfrac) == pytest.approx(0.125)
 
 
@@ -417,104 +401,6 @@ def test_runtime_explicit_end_damping_rate(dt, rate, tmp_path) -> None:
 def test_runtime_end_damping_rejects_invalid_rate(rate) -> None:
     with pytest.raises(ValueError, match="finite and nonnegative"):
         replace(_base_runtime_cfg().time, damp_ends_rate=rate)
-
-
-@pytest.mark.parametrize("dt", [0.0, 0.2])
-@pytest.mark.parametrize("rate", [None, 0.0, 0.5])
-def test_runtime_end_damping_rejects_legacy_scaling(dt, rate, monkeypatch) -> None:
-    base = _base_runtime_cfg()
-    cfg = replace(
-        base,
-        time=replace(base.time, dt=dt, damp_ends_rate=rate),
-        collisions=RuntimeCollisionConfig(damp_ends_scale_by_dt=True),
-    )
-    monkeypatch.setattr(
-        startup, "build_runtime_geometry", lambda _: pytest.fail("unexpected geometry")
-    )
-    with pytest.raises(ValueError, match="removed.*damp_ends_rate"):
-        startup.build_runtime_linear_params(cfg, Nm=8)
-
-
-@pytest.mark.parametrize("scaled", [False, True])
-@pytest.mark.parametrize("route,step", [("fixed_linear", 0.05), ("timestep_free", 0.0)])
-def test_end_damping_reference_roundtrip(tmp_path, scaled, route, step):
-    import hashlib
-    from gkx.workflows.runtime.toml import load, migrate_end_damping_reference
-
-    source = tmp_path / "legacy.toml"
-    source.write_text(
-        f"[time]\ndt=0.2\n[collisions]\ndamp_ends_amp=0.1\n"
-        f"damp_ends_scale_by_dt={str(scaled).lower()}\n"
-    )
-    case = migrate_end_damping_reference(source, route=route, dt_step=step)
-    rate = (0.5 if scaled else 0.1) / (step if step else 1)
-    assert case.time.damp_ends_rate == pytest.approx(rate)
-    assert (
-        case.damping_reference.sha256 == hashlib.sha256(source.read_bytes()).hexdigest()
-    )
-    destination = tmp_path / "resolved.toml"
-    case.to_toml(destination)
-    reloaded = load(destination)
-    assert reloaded == case
-    assert not reloaded.collisions.damp_ends_scale_by_dt
-    params = build_runtime_linear_params(reloaded, Nm=8)
-    assert float(params.end_damping_rate(1.0, jnp.float64)) == pytest.approx(rate)
-    with pytest.raises(ValueError, match="already has"):
-        migrate_end_damping_reference(destination, route=route, dt_step=step)
-    with pytest.raises(ValueError, match="stale provenance"):
-        build_runtime_linear_params(
-            replace(case, time=replace(case.time, damp_ends_rate=rate + 1))
-        )
-
-
-@pytest.mark.parametrize(
-    "deck,route,step",
-    [
-        ("[time]\nfixed_dt=false", "fixed_linear", 0.1),
-        ("", "fixed_linear", 0.0),
-        ("", "fixed_linear", float("nan")),
-        ("", "adaptive_linear", 0.1),
-        ("", "timestep_free", 0.1),
-        ("[time]\ndt=0\n[collisions]\ndamp_ends_scale_by_dt=true", "timestep_free", 0),
-        ("[run]\ndt=0.2", "fixed_linear", 0.1),
-    ],
-)
-def test_end_damping_reference_rejects_ambiguous_conversion(
-    tmp_path, deck, route, step
-):
-    from gkx.workflows.runtime.toml import migrate_end_damping_reference
-
-    source = tmp_path / "legacy.toml"
-    source.write_text(deck)
-    with pytest.raises(ValueError):
-        migrate_end_damping_reference(source, route=route, dt_step=step)
-
-
-@pytest.mark.parametrize(
-    "changes",
-    [
-        {"sha256": "bad"},
-        {"amplitude": -1.0},
-        {"amplitude": float("inf")},
-        {"scale_by_dt": "false"},
-        {"dt_input": -0.1},
-        {"route": "timestep_free"},
-    ],
-)
-def test_end_damping_reference_rejects_invalid_metadata(changes):
-    from gkx.config import EndDampingReference
-
-    fields = dict(
-        source="source.toml",
-        sha256="0" * 64,
-        route="fixed_linear",
-        amplitude=0.1,
-        dt_input=0.2,
-        dt_step=0.1,
-        scale_by_dt=False,
-    )
-    with pytest.raises(ValueError):
-        EndDampingReference(**(fields | changes))
 
 
 def test_runtime_startup_reduced_model_and_species_validation(monkeypatch) -> None:
@@ -678,11 +564,56 @@ def test_runtime_scan_batch_matches_serial() -> None:
     assert np.allclose(serial.omega, batched.omega, rtol=5.0e-2, atol=1.0e-8)
 
 
+def test_a_scan_keeps_each_points_fit_quality_and_refuses_a_zero_signal() -> None:
+    """A time-solver scan reports each k_y's fit R^2 and settled flag, as a single
+    run does; a run whose mode signal is identically zero raises instead of
+    reporting gamma = omega = 0."""
+
+    cfg = _ion_cfg("none")
+    ky_vals = [float(k) for k in build_spectral_grid(cfg.grid).ky[1:3]]
+    kw = dict(Nl=4, Nm=6, solver="time", method="rk2", dt=0.005, steps=20)
+    scan = run_runtime_scan(cfg, ky_values=ky_vals, fit_signal="phi", **kw)
+    single = [
+        run_runtime_linear(cfg, ky_target=k, fit_signal="phi", **kw) for k in ky_vals
+    ]
+    np.testing.assert_array_equal(scan.fit_r2, [r.fit_r2 for r in single])
+    assert scan.fit_settled == tuple(r.fit_settled for r in single)
+    unsettled = [k for k, r in zip(ky_vals, single) if r.fit_settled is False]
+    assert scan.summary()["unsettled_ky"] == unsettled
+    dead = replace(cfg, init=replace(cfg.init, init_amp=0.0))
+    with pytest.raises(RuntimeError, match="identically zero"):
+        run_runtime_linear(dead, ky_target=ky_vals[0], fit_signal="phi", **kw)
+
+
+@pytest.mark.parametrize("solver", ["time", "auto"])
+def test_a_batch_scan_fits_each_ky_as_the_serial_scan_does(solver) -> None:
+    """The combined-k_y scan reports every point as the serial scan does: the
+    single-run fit (window, signal choice, beat check, fit quality) and, for
+    ``auto``, the Krylov fallback of a rejected fit. Example 01 at (Nl, Nm) =
+    (4, 16) and 1500 steps (t = 12): at k_y 0.1 the trace is a beat of damped
+    modes; the time fit reports the late-half rate -0.0182, not settled, and
+    "auto" falls back to the eigenvalue 0.0306 (the batch fit was 0.0119)."""
+
+    cfg, _ = load_runtime_from_toml(REPO_ROOT / "examples/01_linear_tokamak/case.toml")
+    kw = dict(ky_values=[0.1, 0.3], Nl=4, Nm=16, steps=1500, solver=solver)
+    serial = run_runtime_scan(cfg, **kw)
+    batch = run_runtime_scan(cfg, batch_ky=True, **kw)
+    np.testing.assert_allclose(batch.gamma, serial.gamma, rtol=1e-6, atol=1e-9)
+    np.testing.assert_allclose(batch.omega, serial.omega, rtol=1e-6, atol=1e-9)
+    assert batch.fit_settled == serial.fit_settled
+    np.testing.assert_allclose(batch.fit_r2, serial.fit_r2, rtol=1e-6)
+    if solver == "time":
+        assert batch.gamma[0] == pytest.approx(-0.0182, abs=5e-4)
+        assert batch.fit_settled[0] is False
+    else:
+        assert batch.gamma[0] == pytest.approx(0.0306, abs=5e-4)
+
+
 def test_runtime_linear_time_solver_can_return_state() -> None:
     cfg = _ion_cfg("none")
     res = run_runtime_linear(
         cfg,
-        ky_target=0.1,
+        ky_target=1.0,  # the first finite row (spacing 1); 0.1 picks k_y = 0, phi = 0
         Nl=3,
         Nm=4,
         solver="time",
@@ -701,7 +632,7 @@ def test_runtime_linear_records_fit_window_metadata() -> None:
     cfg = _ion_cfg("none")
     res = run_runtime_linear(
         cfg,
-        ky_target=0.1,
+        ky_target=1.0,
         Nl=3,
         Nm=4,
         solver="time",
@@ -716,6 +647,32 @@ def test_runtime_linear_records_fit_window_metadata() -> None:
     assert res.fit_signal_used == "phi"
     assert res.fit_window_tmin == pytest.approx(0.02)
     assert res.fit_window_tmax == pytest.approx(0.08)
+
+
+def test_a_dt_override_keeps_the_deck_sample_interval_and_fit_window() -> None:
+    """``sample_stride`` counts steps, so a new ``dt`` once moved the samples and the
+    automatic window: an implicit run at 4.8x the step stored 48 samples and fit
+    from t = 2, inside the transient. The deck's interval ``dt * sample_stride`` is
+    kept instead, so halving or doubling ``dt`` fits the same window."""
+
+    cfg = replace(
+        _base_runtime_cfg(),
+        grid=GridConfig(Nx=1, Ny=8, Nz=16, Lx=6.28, Ly=62.8),  # ky rows 0.1 apart
+        species=(RuntimeSpeciesConfig(name="ion", tprim=3.0, fprim=1.0),),
+        normalization=RuntimeNormalizationConfig(contract="cyclone"),
+        time=TimeConfig(t_max=8.0, dt=0.02, method="rk4", sample_stride=5),
+    )
+    runs = [
+        run_runtime_linear(cfg, ky_target=0.3, Nl=2, Nm=4, solver="time", dt=dt)
+        for dt in (0.02, 0.01, 0.05)
+    ]
+    assert runs[0].gamma > 0.05
+    for run in runs[1:]:
+        assert run.t == pytest.approx(runs[0].t)  # samples every 0.1
+        assert (run.fit_window_tmin, run.fit_window_tmax) == pytest.approx(
+            (runs[0].fit_window_tmin, runs[0].fit_window_tmax)
+        )
+        assert run.gamma == pytest.approx(runs[0].gamma, rel=1e-4)
 
 
 def test_runtime_linear_explicit_time_rejects_return_state() -> None:
@@ -819,9 +776,11 @@ def test_runtime_linear_auto_fit_prefers_density_signal(
     assert diagnostic_kwargs["implicit_preconditioner"] == "hermite-line"
 
 
+@pytest.mark.parametrize("eig", [0.3 + 0.4j, -0.05 + 0.1j])
 def test_runtime_linear_auto_solver_falls_back_to_krylov(
-    monkeypatch: pytest.MonkeyPatch,
+    monkeypatch: pytest.MonkeyPatch, eig: complex
 ) -> None:
+    """A damped fallback eigenvalue answers require_positive with NaN, not a rate."""
     cfg = _ion_cfg("none")
     grid = build_spectral_grid(cfg.grid)
     geom = SAlphaGeometry.from_config(cfg.geometry)
@@ -853,7 +812,7 @@ def test_runtime_linear_auto_solver_falls_back_to_krylov(
         monkeypatch,
         "dominant_eigenpair",
         lambda *args, **kwargs: (
-            np.asarray(0.3 + 0.4j, dtype=np.complex64),
+            np.asarray(eig, dtype=np.complex64),
             np.zeros((1, 3, 4, 1, 1, grid.z.size), dtype=np.complex64),
             EigenSolveStatus("adaptive", "adaptive", 1.0e-12, 1.0e-9, True),
         ),
@@ -864,20 +823,25 @@ def test_runtime_linear_auto_solver_falls_back_to_krylov(
         lambda gamma, omega, **kwargs: (gamma, omega),
     )
 
-    res = run_runtime_linear(
-        cfg,
-        ky_target=0.1,
-        Nl=3,
-        Nm=4,
-        solver="auto",
-        fit_signal="phi",
-        dt=0.01,
-        steps=3,
-        status_callback=status.append,
-    )
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        res = run_runtime_linear(
+            cfg,
+            ky_target=0.1,
+            Nl=3,
+            Nm=4,
+            solver="auto",
+            fit_signal="phi",
+            dt=0.01,
+            steps=3,
+            status_callback=status.append,
+        )
 
-    assert res.gamma == pytest.approx(0.3)
-    assert res.omega == pytest.approx(-0.4)
+    damped = [w for w in caught if "no growing mode" in str(w.message)]
+    if eig.real > 0:
+        assert (res.gamma, res.omega) == pytest.approx((0.3, -0.4)) and not damped
+    else:
+        assert np.isnan(res.gamma) and np.isnan(res.omega) and len(damped) == 1
     assert any("falling back to Krylov solve" in msg for msg in status)
     assert res.eigen_status is not None and res.eigen_status.route == "adaptive"
     assert res.summary()["eigen_certified"] is True
@@ -1002,10 +966,11 @@ def test_runtime_nonlinear_imex_final_state_fails_closed_on_unconverged_solves(
     assert captured["return_solve_stats"] is True
 
     stats.append(_runtime_implicit_stats(0))
-    out = run_runtime_nonlinear(
-        cfg, ky_target=0.2, Nl=3, Nm=4, diagnostics=False, laguerre_mode="spectral"
-    )
-    assert captured["time_config"].laguerre_nonlinear_mode == "spectral"
+    with pytest.raises(ValueError, match="needs Nl = 1"):
+        run_runtime_nonlinear(
+            cfg, ky_target=0.2, Nl=3, Nm=4, diagnostics=False, laguerre_mode="spectral"
+        )
+    out = run_runtime_nonlinear(cfg, ky_target=0.2, Nl=3, Nm=4, diagnostics=False)
     assert out.implicit_solve is not None and out.implicit_solve.converged
     assert out.summary()["implicit_max_relative_residual"] == pytest.approx(3.0e-7)
 
@@ -1066,7 +1031,8 @@ def test_prepare_runtime_nonlinear_reuses_existing_execution_contract(
     )
     for _ in range(2):
         t, diagnostics, state, _fields = simulation.run()
-        assert len(t) > 1 and float(t[-1]) == pytest.approx(0.1)
+        # the run ends on the first step at or past t_max, not on a shortened one
+        assert len(t) > 1 and 0.1 <= float(t[-1]) < 0.1 + float(diagnostics.dt_t[-1])
         np.testing.assert_allclose(t, direct.t)
         np.testing.assert_allclose(state, direct.state)
         np.testing.assert_allclose(
@@ -1575,21 +1541,20 @@ def test_runtime_nonlinear_adaptive_dt(method, monkeypatch) -> None:
 
     import gkx.solvers.nonlinear.diagnostics as backend
 
-    prepare = backend._cached_explicit_diagnostics
+    prepare = backend.prepare_nonlinear_explicit_diagnostics
     calls = []
 
     def observe(*args, **kwargs):
-        prepared = prepare(*args, **kwargs)
-        calls.append(id(prepared))
-        return prepared
+        calls.append(kwargs)
+        return prepare(*args, **kwargs)
 
-    monkeypatch.setattr(backend, "_cached_explicit_diagnostics", observe)
+    monkeypatch.setattr(backend, "prepare_nonlinear_explicit_diagnostics", observe)
     cfg = replace(
         cfg,
         time=replace(cfg.time, t_max=0.3, dt=0.001, dt_max=0.001, run_to="t_max"),
     )
     res = run_runtime_nonlinear(cfg, ky_target=0.2, Nl=3, Nm=4)
-    assert len(calls) >= 3 and len(set(calls)) == 1
+    assert len(calls) == 1 and len(res.t) >= 300  # three chunks, one compiled scan
     assert np.all(np.diff(res.t) > 0)
     assert res.t[-1] == pytest.approx(0.3)
 
@@ -1859,7 +1824,7 @@ def _adiabatic_ion_cfg(**overrides) -> RuntimeConfig:
     ("solver", "time_overrides"),
     [
         ("krylov", {}),
-        ("explicit_time", {"dt": 0.02, "t_max": 0.08, "sample_stride": 1}),
+        ("explicit_time", {"dt": 0.008, "t_max": 0.08, "sample_stride": 1}),
     ],
 )
 def test_runtime_linear_accepts_root_level_gx_eik_geometry(
@@ -1874,10 +1839,9 @@ def test_runtime_linear_accepts_root_level_gx_eik_geometry(
             cfg.geometry, model="imported-netcdf", geometry_file=str(path)
         ),
     )
-    # The eigensolver needs a finite row (ky = 1): ky = 0.2 selects the all-neutral
-    # (0, 0) mode; the time run keeps it, inside its CFL step.
-    ky = 1.0 if solver == "krylov" else 0.2
-    out = run_runtime_linear(cfg_nc, ky_target=ky, Nl=4, Nm=6, solver=solver)
+    # A finite row (ky = 1): ky = 0.2 selects the all-neutral (0, 0) mode, whose
+    # phi is zero and has no growth rate.
+    out = run_runtime_linear(cfg_nc, ky_target=1.0, Nl=4, Nm=6, solver=solver)
 
     assert np.isfinite(out.gamma)
     assert np.isfinite(out.omega)
@@ -2232,7 +2196,7 @@ def test_runtime_nonlinear_mode_selection_honors_kx_target(monkeypatch) -> None:
     assert captured["omega_kx_index"] == 3
 
 
-def test_run_linear_case_uses_toml_output_path(
+def test_run_command_uses_toml_output_path_for_a_linear_case(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     base = _base_runtime_cfg()
@@ -2247,15 +2211,16 @@ def test_run_linear_case_uses_toml_output_path(
     patch_runtime(monkeypatch, "load_runtime_from_toml", fake_load_runtime_from_toml)
     patch_runtime(monkeypatch, "run_runtime_linear", fake_run_runtime_linear)
 
-    rc = run_linear_case(tmp_path / "dummy.toml", show_progress=False)
+    args = argparse.Namespace(
+        config=str(tmp_path / "dummy.toml"), out=None, plots=False
+    )
+    rc = run_runtime_linear_command(args)
 
-    out = capsys.readouterr().out
     assert rc == 0
-    assert f"saved {tmp_path / 'linear_case.summary.json'}" in out
     assert (tmp_path / "linear_case.summary.json").exists()
 
 
-def test_run_linear_case_toml_velocity_auto_reaches_parallel_rhs(
+def test_solve_toml_velocity_auto_reaches_parallel_rhs(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     import gkx.solvers.linear.integrators as linear_integrators
@@ -2334,16 +2299,16 @@ fit_signal = "phi"
         linear_integrators, "linear_rhs_parallel_cached", _fake_parallel_rhs
     )
 
-    rc = run_linear_case(cfg_path, show_progress=False)
+    import gkx
 
-    out = capsys.readouterr().out
-    assert rc == 0
-    assert "ky=0.100000" in out
+    result = gkx.solve(gkx.load(cfg_path), fit_signal="phi")
+
+    assert result.ky == pytest.approx(0.1)
     assert calls
     assert set(calls) == {"velocity:hermite:auto"}
 
 
-def test_run_nonlinear_case_uses_toml_output_path(
+def test_run_command_uses_toml_output_path_for_a_nonlinear_case(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     import gkx.runtime as runtime
@@ -2395,42 +2360,15 @@ def test_run_nonlinear_case_uses_toml_output_path(
         fake_run_runtime_nonlinear_with_artifacts,
     )
 
-    rc = run_nonlinear_case(tmp_path / "dummy.toml", show_progress=False)
+    args = argparse.Namespace(
+        config=str(tmp_path / "dummy.toml"), out=None, plots=False
+    )
+    rc = run_runtime_nonlinear_command(args)
 
-    out = capsys.readouterr().out
     assert rc == 0
     assert captured["out"] == str(tmp_path / "nonlinear_case")
-    assert f"saved {tmp_path / 'nonlinear_case.summary.json'}" in out
     assert (tmp_path / "nonlinear_case.summary.json").exists()
     assert (tmp_path / "nonlinear_case.diagnostics.csv").exists()
-
-
-def test_run_nonlinear_case_without_output_path_and_without_diagnostics(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
-) -> None:
-    import gkx.runtime as runtime
-
-    cfg = _base_runtime_cfg()
-
-    def fake_load_runtime_from_toml(_path):
-        return cfg, {"run": {"ky": 0.3}, "time": {"dt": 0.1}}
-
-    captured: dict[str, object] = {}
-
-    def fake_run_runtime_nonlinear(*_args, **_kwargs):
-        captured.update(_kwargs)
-        return runtime.RuntimeNonlinearResult(
-            t=np.asarray([0.1]), diagnostics=None, ky_selected=None, kx_selected=0.0
-        )
-
-    patch_runtime(monkeypatch, "load_runtime_from_toml", fake_load_runtime_from_toml)
-    patch_runtime(monkeypatch, "run_runtime_nonlinear", fake_run_runtime_nonlinear)
-
-    rc = run_nonlinear_case(tmp_path / "dummy.toml", show_progress=False)
-    out = capsys.readouterr().out
-    assert rc == 0
-    assert captured["diagnostics"] is True
-    assert "completed without streamed diagnostics" in out
 
 
 def test_run_runtime_scan_batch_ky_rejects_krylov() -> None:
@@ -2442,13 +2380,12 @@ def test_run_runtime_scan_batch_ky_rejects_krylov() -> None:
 # ---- which [parallel] strategies a per-ky worker may inherit ----
 # strategy="batch" once reached the worker's own solve and killed the shipped
 # examples/11_parallel_scan deck with NotImplementedError, because the sharded
-# linear RHS implements only strategy="velocity". device_batch, pmap, pjit and
-# combined_ky (on the axes where it does not route to the combined-ky solver)
-# were then measured failing in that worker with the identical error. These pin
-# the classification that keeps all five out of the inner solve, and that keeps
-# the solver-level strategies in it.
+# linear RHS implements only strategy="velocity". combined_ky (on the axes where
+# it does not route to the combined-ky solver) was then measured failing in that
+# worker with the identical error. These pin the classification that keeps both
+# out of the inner solve, and that keeps the solver-level strategies in it.
 
-_SCAN_LEVEL_STRATEGIES = ("batch", "combined_ky", "device_batch", "pjit", "pmap")
+_SCAN_LEVEL_STRATEGIES = ("batch", "combined_ky")
 _SOLVER_LEVEL_STRATEGIES = ("serial", "shard_map", "state", "velocity")
 
 
@@ -2516,10 +2453,7 @@ def test_an_unclassified_strategy_fails_closed_instead_of_guessing() -> None:
         _worker_parallel_strategy("some_future_strategy")
 
 
-@pytest.mark.parametrize("strategy", ["batch", "device_batch", "pjit", "pmap"])
-def test_scan_level_strategy_solves_every_ky_point_exactly_like_serial(
-    strategy: str,
-) -> None:
+def test_scan_level_strategy_solves_every_ky_point_exactly_like_serial() -> None:
     """The regression gate: a real scan, no mocks, matching the serial answer.
 
     Deliberately the time solver with fit_signal="phi": that is the path whose
@@ -2532,20 +2466,21 @@ def test_scan_level_strategy_solves_every_ky_point_exactly_like_serial(
     Its fall-through axis is covered by the test below.
     """
 
+    strategy = "batch"
     cfg = replace(
         _base_runtime_cfg(),
         species=(RuntimeSpeciesConfig(name="ion", tprim=3.0, fprim=1.0),),
         normalization=RuntimeNormalizationConfig(contract="cyclone"),
     )
-    ky_values = [0.2, 0.4]
+    ky_values = [1.0, 2.0]  # rows 1 apart: 0.2 and 0.4 both picked k_y = 0
     shared = dict(
         Nl=2,
         Nm=4,
         solver="time",
         method="rk4",
-        dt=0.05,
-        steps=200,
-        sample_stride=2,
+        dt=0.025,  # under the CFL step 0.029 at k_y = 2
+        steps=400,
+        sample_stride=4,
         fit_signal="phi",
     )
 
@@ -2580,15 +2515,15 @@ def test_combined_ky_on_its_fall_through_axis_still_reaches_the_worker() -> None
         species=(RuntimeSpeciesConfig(name="ion", tprim=3.0, fprim=1.0),),
         normalization=RuntimeNormalizationConfig(contract="cyclone"),
     )
-    ky_values = [0.2, 0.4]
+    ky_values = [1.0, 2.0]  # rows 1 apart: 0.2 and 0.4 both picked k_y = 0
     shared = dict(
         Nl=2,
         Nm=4,
         solver="time",
         method="rk4",
-        dt=0.05,
-        steps=200,
-        sample_stride=2,
+        dt=0.025,  # under the CFL step 0.029 at k_y = 2
+        steps=400,
+        sample_stride=4,
         fit_signal="phi",
     )
     dispatched = run_runtime_scan(
@@ -3368,7 +3303,6 @@ def _restart_base_cfg() -> RuntimeConfig:
             collisions=False,
             hypercollisions=False,
         ),
-        collisions=RuntimeCollisionConfig(damp_ends_amp=0.0),
         normalization=RuntimeNormalizationConfig(
             contract="cyclone", diagnostic_norm="none"
         ),
@@ -3400,6 +3334,37 @@ def test_netcdf_restart_roundtrips_zonal_radial_modes(tmp_path: Path) -> None:
     loaded = load_netcdf_restart_state(path, nspecies=1, Nl=3, Nm=4, ny=8, nx=8, nz=6)
 
     np.testing.assert_array_equal(loaded, state)
+
+
+@pytest.mark.parametrize("steps", [8, None])
+def test_free_energy_budget_columns_close_in_a_nonlinear_run(tmp_path, steps):
+    """``[output] free_energy_budget``: fixed-step and adaptive-chunk runs write
+    the ``budget_*`` columns. Each row is the budget of the step that ends on
+    it; past the first row (the start-up transient, 3e-2 of the terms on the
+    adaptive route) the residual is at most 1e-3 of the summed terms here.
+    """
+
+    from gkx.diagnostics_contract import FREE_ENERGY_BUDGET_LABELS
+
+    base, _ = load_runtime_from_toml(
+        REPO_ROOT / "examples/03_nonlinear_tokamak/case.toml"
+    )
+    cfg = replace(
+        base,
+        time=replace(base.time, t_max=0.4, fixed_dt=steps is not None),
+        output=replace(base.output, free_energy_budget=True, plots=False),
+    )
+    kw = dict(ky_target=0.3, Nl=2, Nm=4, dt=0.05, steps=steps, diagnostics_stride=2)
+    result, paths = run_runtime_nonlinear_with_artifacts(
+        cfg, out=tmp_path / "run", **kw
+    )
+    table = np.genfromtxt(paths["diagnostics"], delimiter=",", names=True)
+    budget = np.stack([table[f"budget_{k}"] for k in FREE_ENERGY_BUDGET_LABELS], 1)
+    np.testing.assert_array_equal(
+        budget, np.asarray(result.diagnostics.free_energy_budget)
+    )
+    terms = np.abs(budget[:, 2:-1]).sum(axis=1)
+    assert np.all(np.abs(budget[1:, -1]) < 1e-2 * terms[1:])
 
 
 _RESTART_STEPS = (7, 9)
@@ -3916,7 +3881,7 @@ def test_zero_species_nu_admits_declared_custom_collisions() -> None:
     )
 
 
-def test_runtime_linear_kinetic_electron_time_route_without_dt_is_finite() -> None:
+def test_runtime_linear_kinetic_electron_time_route_step_limits() -> None:
     # No dt: the time route used dt = 0.1, far over the electron CFL (~700), and
     # overflowed; it takes the CFL-stable step. nperiod 1: the deck's 2 is unsettled by t=12.
     cfg, _ = load_runtime_from_toml(
@@ -3937,9 +3902,167 @@ def test_runtime_linear_kinetic_electron_time_route_without_dt_is_finite() -> No
     krylov = run_runtime_linear(cfg, solver="krylov", **kw)
     assert np.isfinite(time.gamma)
     assert time.gamma == pytest.approx(krylov.gamma, rel=0.08)
+    # Backward Euler is A-stable: dt = 0.026, 20x the measured streaming step 1.3e-3,
+    # is refused for rk2. The raw fit is off by the shift 1/(1 - dt lambda) (+0.3%,
+    # +1.6%); inverting it, lambda = (1 - exp(-dt lambda_fit))/dt, leaves 0.12%, 0.16%.
+    big = replace(cfg.time, dt=0.026, fixed_dt=True, sample_stride=1)
+    with pytest.raises(ValueError, match="CFL-stable step 0.001757"):
+        run_runtime_linear(replace(cfg, time=replace(big, method="rk2")), **kw)
+    implicit = run_runtime_linear(
+        replace(cfg, time=replace(big, method="implicit")), **kw
+    )
+    # Without dt, implicit doubles the CFL step while GMRES converges, then
+    # halves it while the mapped rate moves by more than 0.15% at dt / 2.
+    auto = run_runtime_linear(
+        replace(cfg, time=replace(cfg.time, method="implicit")), **kw
+    )
+    assert auto.implicit_dt > 10 * 1.3e-3
+    for run in (implicit, auto):
+        assert run.gamma == pytest.approx(time.gamma, rel=3e-3)
+        assert run.omega == pytest.approx(time.omega, rel=3e-3)
+    # imex-ars3 without dt: streaming, fields and the electron mirror implicit,
+    # the step set by the drifts (here the 0.1 cap, 27x rk4's); the same rate.
+    chain = replace(cfg, time=replace(cfg.time, method="imex-ars3"))
+    imex = run_runtime_linear(chain, solver="time", **kw)
+    assert imex.gamma == pytest.approx(time.gamma, rel=1e-3)
+    assert imex.omega == pytest.approx(time.omega, rel=1e-3)
+    assert float(np.diff(imex.t)[0]) > 2 * float(
+        np.diff(time.t)[0]
+    )  # every step vs every 10th
 
 
-def test_runtime_imex_chunks_share_one_scan_and_end_on_a_short_final_chunk() -> None:
+def test_implicit_runs_sample_at_most_every_second_step() -> None:
+    """Two steps a sample keep the backward-Euler phase branch unique; a stride of
+    10 becomes 2 with t_max rounded up to whole samples, other methods keep it."""
+
+    from gkx.workflows.linear import _implicit_sampling
+
+    deck = TimeConfig(t_max=1.1, dt=0.1, sample_stride=10, method="implicit")
+    dense = _implicit_sampling(deck)
+    assert dense.sample_stride == 2 and dense.t_max == pytest.approx(1.2)
+    assert _implicit_sampling(replace(deck, sample_stride=2)).t_max == 1.1
+    assert _implicit_sampling(replace(deck, method="rk4")).sample_stride == 10
+
+
+def test_implicit_cyclone_rate_is_the_inverted_fit_in_runs_scans_and_files(
+    tmp_path: Path,
+) -> None:
+    """Cyclone ITG at 40x its explicit step: backward Euler shifts the fit by
+    1/(1 - dt lambda) (gamma -12%, numerics.rst); the reported rate is the
+    inverted fit, within 0.3% of rk4, and the raw fit stays in the outputs. A
+    scan without dt probes one step and inverts each point; at a fixed dt the
+    combined-ky scan reports what the per-ky scan does."""
+
+    from gkx.artifacts.io import write_runtime_linear_scan_artifacts
+    from gkx.workflows.runtime.orchestration_scan import run_runtime_scan
+
+    cfg, _ = load_runtime_from_toml(REPO_ROOT / "examples/01_linear_tokamak/case.toml")
+    cfg = replace(cfg, grid=replace(cfg.grid, ntheta=8), time=TimeConfig(t_max=48.0))
+    kw = dict(Nl=4, Nm=8, solver="time", auto_window=False, tmin=24.0, tmax=48.0)
+    ref = run_runtime_linear(cfg, ky_target=0.3, **kw)  # rk4, CFL controller
+    big = TimeConfig(t_max=48.0, dt=0.4, method="implicit")
+    run = run_runtime_linear(replace(cfg, time=big), ky_target=0.3, **kw)
+    assert run.implicit_dt == 0.4
+    assert run.gamma_uncorrected == pytest.approx(0.88 * ref.gamma, rel=0.03)
+    assert run.gamma == pytest.approx(ref.gamma, rel=3e-3)
+    assert run.omega == pytest.approx(ref.omega, rel=3e-3)
+    assert run.summary()["gamma_uncorrected"] == run.gamma_uncorrected
+    auto = replace(cfg, time=TimeConfig(t_max=48.0, method="implicit"))
+    scan = run_runtime_scan(auto, [0.2, 0.3], **kw)
+    assert scan.implicit_dt > 0.05
+    assert scan.gamma[1] == pytest.approx(ref.gamma, rel=3e-3)
+    assert np.all(scan.gamma_uncorrected < scan.gamma)
+    paths = write_runtime_linear_scan_artifacts(tmp_path / "scan", scan)
+    header = Path(paths["scan"]).read_text().splitlines()[0]
+    assert header == "ky,gamma,omega,gamma_uncorrected,omega_uncorrected,fit_settled"
+    assert scan.to_dataset()["data_vars"]["fit_settled"][0] == "ky"
+    # One GMRES over both ky against one per ky: equal to the solve tolerance.
+    per = run_runtime_scan(replace(cfg, time=big), [0.2, 0.3], **kw)
+    both = run_runtime_scan(replace(cfg, time=big), [0.2, 0.3], batch_ky=True, **kw)
+    for name in ("gamma", "omega", "gamma_uncorrected", "omega_uncorrected"):
+        np.testing.assert_allclose(getattr(both, name), getattr(per, name), rtol=1e-6)
+    assert both.fit_settled == per.fit_settled
+
+
+def test_implicit_auto_falls_back_to_krylov_and_probes_the_run_operator() -> None:
+    """Diagonal GMRES fails at dt 8 on Cyclone, about 1000x the explicit step,
+    so solver = "time" refuses and solver = "auto" returns the Krylov eigenpair,
+    in a single run and in a combined-ky scan.
+    The probe's params_for_collision_operator is the identity on the runtime
+    params for every built-in operator (the Sugama model and the zero rates of
+    "none" are set at startup), so the probe and the run share one operator."""
+
+    from jax.tree_util import tree_leaves, tree_structure
+
+    from gkx.operators.linear.params import params_for_collision_operator
+    from gkx.solvers.linear.implicit import ImplicitSolveError
+
+    cfg, _ = load_runtime_from_toml(REPO_ROOT / "examples/01_linear_tokamak/case.toml")
+    big = TimeConfig(
+        t_max=48.0, dt=8.0, method="implicit", implicit_preconditioner="diagonal"
+    )
+    cfg = replace(cfg, grid=replace(cfg.grid, ntheta=8), time=big)
+    kw = dict(Nl=4, Nm=8, ky_target=0.3)
+    with pytest.raises(ImplicitSolveError, match="did not converge"):
+        run_runtime_linear(cfg, solver="time", **kw)
+    auto = run_runtime_linear(cfg, solver="auto", **kw)
+    eig = run_runtime_linear(cfg, solver="krylov", **kw)
+    assert auto.eigen_status is not None and auto.implicit_dt is None
+    assert (auto.gamma, auto.omega) == pytest.approx((eig.gamma, eig.omega), rel=1e-9)
+    # The combined-ky scan solves every ky in one GMRES: refused, or under "auto"
+    # scanned ky by ky, each falling back to Krylov.
+    scan_kw = dict(Nl=4, Nm=8, batch_ky=True)
+    with pytest.raises(ImplicitSolveError, match="combined-ky"):
+        run_runtime_scan(cfg, [0.3], solver="time", **scan_kw)
+    scan = run_runtime_scan(cfg, [0.3], solver="auto", **scan_kw)
+    assert scan.gamma[0] == pytest.approx(eig.gamma, rel=1e-9)
+    cfg = replace(cfg, species=[replace(sp, nu=0.01) for sp in cfg.species])
+    for op in ("none", "sugama", "improved_sugama", "landau"):
+        deck = replace(cfg, time=replace(big, collision_operator=op))
+        params = build_runtime_linear_params(deck, Nm=8)
+        probe = params_for_collision_operator(params, op)
+        assert tree_structure(probe) == tree_structure(params)
+        for a, b in zip(tree_leaves(probe), tree_leaves(params)):
+            np.testing.assert_array_equal(np.asarray(a), np.asarray(b))
+
+
+def test_combined_ky_scan_refuses_a_fixed_dt_over_the_cfl_step() -> None:
+    """rk4 at dt 1 on Cyclone is far over the explicit CFL estimate: the per-ky
+    scan refuses it at startup, and the combined-ky scan now does too."""
+
+    cfg, _ = load_runtime_from_toml(REPO_ROOT / "examples/01_linear_tokamak/case.toml")
+    time = TimeConfig(t_max=2.0, dt=1.0, method="rk4")
+    cfg = replace(cfg, grid=replace(cfg.grid, ntheta=8), time=time)
+    for batch_ky in (False, True):
+        with pytest.raises(ValueError, match="CFL-stable step"):
+            run_runtime_scan(cfg, [0.3], Nl=2, Nm=4, solver="time", batch_ky=batch_ky)
+
+
+def test_combined_ky_scan_passes_the_deck_implicit_options(monkeypatch) -> None:
+    """[time] implicit_restart and implicit_preconditioner reach the combined-ky
+    integrator, as they reach the single-run one (TimeConfig carries no other
+    implicit option)."""
+
+    import gkx.workflows.runtime.orchestration_scan as scan_mod
+
+    seen: dict = {}
+
+    def capture(*args, **kwargs):
+        seen.update(kwargs)
+        raise LookupError("captured")
+
+    monkeypatch.setattr(scan_mod, "integrate_linear_diagnostics", capture)
+    cfg, _ = load_runtime_from_toml(REPO_ROOT / "examples/01_linear_tokamak/case.toml")
+    time = TimeConfig(t_max=1.0, dt=0.5, method="implicit", implicit_restart=7)
+    time = replace(time, implicit_preconditioner="hermite-line")
+    cfg = replace(cfg, grid=replace(cfg.grid, ntheta=8), time=time)
+    with pytest.raises(LookupError, match="captured"):
+        run_runtime_scan(cfg, [0.3], Nl=2, Nm=4, solver="time", batch_ky=True)
+    assert seen["implicit_restart"] == 7
+    assert seen["implicit_preconditioner"] == "hermite-line"
+
+
+def test_runtime_imex_chunks_share_one_scan_and_end_past_t_max() -> None:
     # A chunk after the first reused no scan, rebuilt its own factor and then
     # failed on the retuned one (UnexpectedTracerError) from the third chunk on.
     cfg, _ = load_runtime_from_toml(
@@ -3961,17 +4084,83 @@ def test_runtime_imex_chunks_share_one_scan_and_end_on_a_short_final_chunk() -> 
     # Equal to rounding (2e-12 of the peak in float64; the factor is ill-conditioned).
     peak = float(np.abs(one.state).max())
     np.testing.assert_allclose(two.state, one.state, rtol=0, atol=1e-3 * peak)
-    # The step grows 0.1 -> 0.14 -> 0.22 between chunks; the fourth is short.
+    # The step grows 0.1 -> 0.14 -> 0.22 between chunks; the last chunk ends on
+    # its first whole step at or past t_max, as every adaptive run does.
     adaptive = replace(cfg.time, t_max=2.0, chunk_steps=4)
     short = run_runtime_nonlinear(
         replace(cfg, time=adaptive), Nl=2, Nm=4, return_state=True
     )
-    assert short.t[-1] == pytest.approx(2.0)
+    last = float(short.t[-1])
+    assert last >= 2.0 - 1e-12 > last - float(short.diagnostics.dt_t[-1])
     assert np.isfinite(short.state).all()
     # The factor's build residual and the rejected count reach the chunked summary.
     assert short.summary()["status"] == "ok"
-    assert short.summary()["chain_factor_residual"] < 1.0e-6
+    # complex64 leaves cond * eps of a factor that is ill-conditioned here: 8e-4
+    # (macOS CPU) and 3e-4 (A100) measured; float64 stays at its own gate.
+    assert short.summary()["chain_factor_residual"] < by_precision(1.0e-6, 5.0e-3)
     assert short.summary()["rejected_steps"] == 0
+
+
+def test_chunked_nonlinear_run_ends_at_its_step_cap_or_at_t_max(monkeypatch) -> None:
+    # A capped adaptive run counts its horizon as steps * dt, but its CFL steps are
+    # shorter: the budget ran out first and the next chunk, given no steps, raised
+    # "produced no time samples" (the Cyclone deck's stale [run] steps did this
+    # from the CLI, which reads it as --steps, at t = 16 of t_max = 400).
+    import gkx.workflows.nonlinear as nonlinear
+    import gkx.workflows.runtime.chunks as chunks
+
+    deck = REPO_ROOT / "benchmarks/cases/cyclone_nonlinear_miller.toml"
+    cfg, _ = load_runtime_from_toml(deck)
+    time = replace(cfg.time, t_max=1.0, chunk_steps=4, run_to="t_max")
+    cfg = replace(cfg, grid=replace(cfg.grid, Nx=8, Ny=8, Nz=8, ntheta=8), time=time)
+    capped = run_runtime_nonlinear(cfg, Nl=2, Nm=4, steps=6, dt=1.0)
+    assert 0.0 < capped.t[-1] < 1.0  # six CFL steps, far short of 6 * dt
+    full = run_runtime_nonlinear(cfg, Nl=2, Nm=4)  # ends on the step reaching t_max
+    assert 1.0 <= full.t[-1] < 1.0 + full.diagnostics.dt_t[-1]
+    # Steps longer than dt (rk4-pi without dt_max): the run ends at steps * dt.
+    short = run_runtime_nonlinear(cfg, Nl=2, Nm=4, steps=6, dt=1.0e-3)
+    assert short.t[-1] == pytest.approx(6.0e-3)
+    # One step, rejected: the run ends where it started, as the single scan does.
+    assert run_runtime_nonlinear(cfg, Nl=2, Nm=4, steps=1, dt=1.0).t[-1] == 0.0
+
+    # A budget spent by a chunk whose steps were all rejected ends the run there.
+    shift, calls = chunks._offset_chunk_diagnostics_time, []
+
+    def reject_second_chunk(diag, *, offset):
+        calls.append(offset)
+        if len(calls) == 2:  # every sample at the chunk's start time, dt 0
+            diag = replace(diag, t=0 * diag.t, dt_t=0 * diag.dt_t)
+        return shift(diag, offset=offset)
+
+    monkeypatch.setattr(chunks, "_offset_chunk_diagnostics_time", reject_second_chunk)
+    stalled = run_runtime_nonlinear(cfg, Nl=2, Nm=4, steps=8, dt=1.0)
+    assert len(calls) == 2 and stalled.t[-1] == pytest.approx(calls[1])
+    monkeypatch.undo()
+
+    # A spent budget is not a saturation verdict; a detector stop before the
+    # budget still is. Stand-in detector: saturated once t >= t_sat.
+    def detector(t_sat):
+        return lambda t, q, final: {"saturated": t[-1] >= t_sat, "stop": t[-1] >= t_sat}
+
+    sat_cfg = replace(cfg, time=replace(time, run_to="saturation"))
+    for t_sat, saturated in ((99.0, False), (0.05, True)):
+        monkeypatch.setattr(
+            nonlinear, "_saturation_stop_condition", lambda *a: detector(t_sat)
+        )
+        out = run_runtime_nonlinear(sat_cfg, Nl=2, Nm=4, steps=12, dt=1.0)
+        assert bool(out.saturation["saturated"]) is saturated
+        # the 12-step budget reaches t ~ 0.8; a stop ends the 4-step chunk past t_sat
+        assert bool(out.t[-1] < 0.4) is saturated
+    # Progress lines show the detector, but a t_max run never reports its verdict.
+    monkeypatch.undo()
+    monkeypatch.setattr(nonlinear, "_saturation_check", lambda *a: detector(0.0))
+    status = type(
+        "Status", (), {"__call__": lambda *a: None, "update": lambda *a: None}
+    )
+    out = run_runtime_nonlinear(
+        cfg, Nl=2, Nm=4, steps=12, dt=1.0, status_callback=status()
+    )
+    assert out.saturation is None and out.t[-1] > 0.1
 
 
 def test_chain_imex_accepted_above_the_float64_gate_is_reported_uncertified(
@@ -4105,3 +4294,69 @@ def test_collision_interval_rejects_checkpointing(tmp_path) -> None:
         run_runtime_nonlinear_with_artifacts(
             cfg, ky_target=0.2, Nl=2, Nm=2, steps=6, out=tmp_path / "test.out.nc"
         )
+
+
+def test_solve_and_gkx_run_read_the_same_fit_table(tmp_path, monkeypatch) -> None:
+    """``gkx.solve`` applies the deck's ``[fit]`` exactly as ``gkx run`` does."""
+
+    import sys
+
+    import gkx
+    import gkx.workflows.runtime.commands as commands
+    from gkx.cli import main
+    from support.helpers import runtime_deck
+
+    fit = '[run]\nky = 0.3\nNl = 2\nNm = 4\nsolver = "time"\n\n[fit]\n'
+    fit += 'fit_signal = "phi"\nwindow_method = "fixed"\ntmin = 0.2\ntmax = 0.5\n'
+    deck = tmp_path / "fit.toml"
+    deck.write_text(runtime_deck(t_max=1.0, tail=fit), encoding="utf-8")
+    case = gkx.load(deck)
+    assert dict(case.fit)["window_method"] == "fixed"
+
+    seen = []
+    real = commands.run_runtime_linear
+    monkeypatch.setattr(
+        commands,
+        "run_runtime_linear",
+        lambda *a, **k: seen.append(real(*a, **k)) or seen[-1],
+    )
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(
+        sys, "argv", ["gkx", "run", "--config", str(deck), "--no-plots"]
+    )
+    assert main() == 0
+    solved = gkx.solve(case)
+    assert (solved.gamma, solved.omega) == (seen[0].gamma, seen[0].omega)
+    default = gkx.solve(case.replace(fit=()))
+    assert default.gamma != solved.gamma  # the table changed the fit
+
+
+def test_linear_deck_selects_imex_ars3_through_the_loader(tmp_path: Path) -> None:
+    """A linear deck asking for imex-ars3 loads and solves (the loader's
+    per-route method set lists it) and gives rk4's rate at 10x its step."""
+
+    import gkx
+
+    text = (REPO_ROOT / "examples/01_linear_tokamak/case.toml").read_text()
+    text = text.replace("ntheta = 12", "ntheta = 8").replace(
+        "nperiod = 2", "nperiod = 1"
+    )
+    text = text.replace("t_max = 96.0", "t_max = 24.0").replace("Nl = 16", "Nl = 2")
+    text = text.replace("Nm = 48", "Nm = 4").replace(
+        "sample_stride = 50", "sample_stride = 1"
+    )
+    runs = {}
+    for method, dt in (("rk4", "0.01"), ("imex-ars3", "0.1")):
+        deck = tmp_path / f"{method}.toml"
+        deck.write_text(
+            text.replace('method = "rk4"', f'method = "{method}"').replace(
+                "dt = 0.008", f"dt = {dt}"
+            )
+        )
+        case = gkx.load(deck)
+        assert case.time.method == method
+        runs[method] = gkx.solve(
+            case, ky_target=0.3, auto_window=False, tmin=12.0, tmax=24.0
+        )
+    assert runs["imex-ars3"].gamma == pytest.approx(runs["rk4"].gamma, rel=2e-3)
+    assert runs["imex-ars3"].omega == pytest.approx(runs["rk4"].omega, rel=2e-3)

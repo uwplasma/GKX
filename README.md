@@ -28,16 +28,15 @@ pip install gkx
 
 Python 3.10 or newer. The wheel installs CPU JAX; for GPUs add an accelerator
 JAX wheel ([JAX install guide](https://docs.jax.dev/en/latest/installation.html)).
-`pip install "gkx[desc]"` and `"gkx[gvec]"` add the DESC and GVEC readers;
-[VMEX](https://github.com/uwplasma/vmex) (`pip install vmex`) solves the VMEC
-equilibria the stellarator examples use.
+Every input except DESC, GVEC and in-memory VMEX states works out of the box;
+those need one more package each ([Geometry](#geometry)).
 
 ## Quickstart
 
 ```bash
 gkx                                           # linear Cyclone ITG: prints gamma and omega
-gkx examples/01_linear_tokamak/case.toml      # any TOML deck
-gkx examples/03_nonlinear_tokamak/case.toml   # a short nonlinear run, to t = 10
+git clone https://github.com/uwplasma/GKX && cd GKX    # the example decks
+gkx examples/03_nonlinear_tokamak/case.toml --out tools_out/cyclone.out.nc  # nonlinear, to t = 10
 ```
 
 ```python
@@ -49,10 +48,12 @@ print(result.gamma, result.omega)
 ```
 
 A nonlinear run stops when heat flux, field energy and free energy are
-stationary, or reports that it did not, and writes figures, a restartable NetCDF
-bundle and the resolved deck. [Inputs](docs/inputs.rst) lists every deck key;
+stationary, or reports that it did not; with `--out` it writes figures, a restartable
+NetCDF bundle and the resolved deck. [Inputs](docs/inputs.rst) lists every deck key;
 [guidance](docs/guidance.rst) the defaults and the settings for kinetic electrons
-and electromagnetic runs.
+and electromagnetic runs. `gkx doctor case.toml` reports the machine, the
+packages and the devices for a support request
+([parallelization](docs/parallelization.rst)).
 
 ## What GKX does
 
@@ -63,9 +64,9 @@ of the GX paper, run twice: ion-temperature-gradient (ITG) turbulence with
 Boltzmann electrons, and its electron-scale image (ETG) with Boltzmann ions. Both
 grow the same linear mode [Jenko et al. 2000]. Zonal flows break the ITG mode
 into eddies; ETG keeps radial streamers and does not saturate in this box. The
-ITG heat flux is Q_i = 6.8 +- 0.2 gyro-Bohm units, against 6.6 +- 0.3 from GX
-and 7.2 +- 0.8 in the GX paper [Mandell et al. 2024]
-([validation](docs/validation.rst)).
+ITG heat flux with the paper's collisions is Q_i = 6.98 +- 0.02 gyro-Bohm units,
+against 7.2 from GX and 7.2 +- 0.8 in the GX paper [Mandell et al. 2024]; with
+converged velocity and k_y resolution it is 8.2 +- 0.2 ([validation](docs/validation.rst)).
 
 ### Stellarator turbulence: QA, QH and QI
 
@@ -97,98 +98,96 @@ loses its passing particles and keeps the trapped ones: 0.87 of the ions against
 this is the linear response of an open flux tube, not a confinement calculation.
 
 `gkx.geometry.from_vmex_mirror` takes a closed field line of a VMEX
-stellarator-mirror hybrid ([example 16](examples/16_mirror_hybrid/run.py)).
+stellarator-mirror hybrid, where ITG at a/L_T = 6 grows at 0.10-0.21 v_ti/a for
+k_y rho_i = 0.26-1.05 ([example 16](examples/16_mirror_hybrid/run.py)).
 
-<img src="docs/_static/mirror_hybrid.webp" width="860" alt="Field strength and curvature drift along a closed line of a VMEX stellarator-mirror hybrid; ITG growth rate and frequency against k_y">
-
-On its zero-current racetrack the ITG growth rate at a/L_T = 6 is
-0.10-0.21 v_ti/a for k_y rho_i = 0.26-1.05, converged to 0.1% in velocity space;
-with no gradients there is no growing mode.
-
-### Linear stability: kinetic electrons and electromagnetic modes
+### Linear stability against GX, GS2 and stella
 
 <img src="docs/_static/four_code_linear.png" width="860" alt="Growth rate, real frequency and growth-rate deviation from GKX for GKX, GX, GS2 and stella: Cyclone with adiabatic and kinetic electrons, a finite-beta scan, and W7-X">
 
-GKX, GX, GS2 and stella on the same flux tubes, each converged. The adiabatic
-Cyclone growth rate at k_y rho_i = 0.3 is 0.1255 (GKX, GX), 0.1254 (GS2) and
-0.1252 (stella). With kinetic electrons GS2 and stella stay within 6% of GKX;
-through the beta scan GS2 is within 1% up to beta = 0.01 and 5-6% lower on the
-kinetic ballooning branch.
-Settings and caveats are in [validation](docs/validation.rst).
+The adiabatic Cyclone growth rate at k_y rho_i = 0.3 is 0.1255 in GKX and GX,
+0.1254 in GS2 and 0.1252 in stella; at matched line length GS2 and stella are
+within 5% with kinetic electrons and GS2 within 7% at finite beta ([validation](docs/validation.rst)).
 
 ### Zonal flows
 
 <img src="docs/_static/zonal_flows.webp" width="760" alt="Flux-surface-averaged potential of a zonal flow against time: the geodesic acoustic mode oscillation and the Rosenbluth-Hinton residual, collisionless and with collisions">
 
-The Rosenbluth-Hinton test [Rosenbluth and Hinton 1998]: a zonal potential
-rings at the geodesic acoustic mode and settles to a residual that converges
-from above, 0.117, 0.100, 0.095 and 0.093 at (Nl, Nm) = (4, 8) to (12, 36),
-against 0.0916 from the formula ([validation](docs/validation.rst)). The figure
-is `python examples/14_zonal_flows/run.py` at (6, 16).
+A zonal flow rings at the geodesic acoustic mode and settles to the
+Rosenbluth-Hinton residual [Rosenbluth and Hinton 1998]: 0.096 at
+(Nl, Nm) = (6, 16) (`python examples/14_zonal_flows/run.py`) and 0.093 at (12, 36)
+([validation](docs/validation.rst)), against 0.0916 from theory.
 
 ### Collisions
 
 <img src="docs/_static/collision_validation.png" width="860" alt="Collisional trapped-electron mode growth rate against velocity resolution with GS2 and stella; zonal-flow damping of the GKX operators against theory">
 
-`collision_operator` selects linearized Landau (default), `sugama`,
-`improved_sugama`, `lenard_bernstein` (Dougherty) or the finite-k_perp
-`coulomb_finite_kperp` ([operators](docs/operators.rst)). On a collisional trapped-electron mode the
-`landau` growth rate converges to 0.2587 +- 0.0006, against 0.2666 from GS2 and
-0.2575 from stella. A zonal flow relaxes to 0.006 of its initial value for every
-operator, against 0.0051 from the Hinton-Rosenbluth formula
-([validation](docs/validation.rst)).
+GKX has five collision operators, linearized Landau by default ([operators](docs/operators.rst)).
+On a collisional trapped-electron mode Landau gives 0.2587 +- 0.0006 against
+0.2666 (GS2) and 0.2575 (stella), and every operator damps a zonal flow to
+0.0051-0.006 against 0.0051 from theory ([validation](docs/validation.rst)).
 
 ### Flow shear
 
 <img src="docs/_static/flow_shear.png" width="760" alt="Cyclone ion heat flux against constant shearing rate for GKX and GX at nx = 192 and 64, and against the peak shear of a four-period zonal flow for two seeds">
 
-`[physics] exb_shear` imposes a constant ExB shearing rate and `zonal_flow` a
-static zonal potential. On Cyclone at nx = 192 the heat flux falls to 7% of its
-unsheared value at gamma_E = 0.2 v_t/a, against 6% in GX; a four-period zonal
-flow of peak shear 0.2 halves it. Details are in [numerics](docs/numerics.rst).
+`[physics] exb_shear` and `zonal_flow` impose a sheared ExB flow. At
+gamma_E = 0.2 v_t/a the Cyclone heat flux falls to 7% of its unsheared value,
+against 6% in GX ([numerics](docs/numerics.rst)).
 
 ### Derivatives and optimization
 
 <img src="docs/_static/nonlinear_autodiff_validation.png" width="760" alt="Nonlinear adjoint memory against checkpointing, and the window-averaged heat-flux derivative from the adjoint and from finite differences">
 
-Eigenvalue derivatives use `dλ/dp = wᴴ(dA/dp)v / (wᴴv)` with residual, overlap
-and conditioning checks. Nonlinear heat-flux derivatives use a checkpointed
-discrete adjoint over a finite post-saturation window, compared in the figure
-with centered finite differences on Cyclone. Compare these derivatives with finite
-differences across perturbation sizes and window lengths; assess a design
-change with independent long simulations
-([nonlinear autodiff](docs/nonlinear_autodiff.rst)).
-
-With [VMEX](https://github.com/uwplasma/vmex), the
+Nonlinear heat-flux derivatives use a checkpointed discrete adjoint over a finite
+post-saturation window, compared in the figure with centered finite differences on
+Cyclone. Compare these derivatives with finite differences across perturbation
+sizes and window lengths; assess a design change with independent long simulations
+([nonlinear autodiff](docs/nonlinear_autodiff.rst)). With [VMEX](https://github.com/uwplasma/vmex) the
 [optimization example](examples/10_vmex_optimization/run.py) lowers a linear
 growth rate at fixed aspect ratio and mean iota in about 30 s on a laptop
-([stellarator optimization](docs/stellarator_optimization.rst)). Quasilinear flux
-needs calibration against nonlinear runs before it predicts absolute transport
-([quasilinear](docs/quasilinear.rst)).
+([stellarator optimization](docs/stellarator_optimization.rst)).
 
 ### Performance
 
-<img src="docs/_static/four_code_speed.png" width="860" alt="Wall time of one linear k_y at 1% growth-rate accuracy and of the nonlinear Cyclone run to t = 400 for GKX, GX, GS2 and stella, with hardware and heat flux">
+<img src="docs/_static/four_code_speed.png" width="860" alt="Wall time of one linear k_y at 1% growth-rate accuracy and of the nonlinear Cyclone run to t = 400: GKX and GX on one A100 GPU, GS2 and stella on AMD EPYC cores; heat flux of each run">
 
-On one RTX A4000, shared with other jobs, GKX takes 4.2 s for one linear k_y
-of Cyclone at 1% accuracy (10 s with compilation) and 523 s for the nonlinear
-Cyclone run to t = 400; GX takes 47 s and 1610 s on the same GPU. Hardware and
-the timing basis are in [validation](docs/validation.rst), multi-device runs in
+On one NVIDIA A100 of a NERSC Perlmutter GPU node, GKX takes 2.1 s for one
+linear k_y of Cyclone at 1% accuracy (11 s with compilation) and 35 s for the
+nonlinear Cyclone run to t = 400 (54 s with compilation); GX takes 15 s and
+136 s on the same GPU. Hardware and the timing basis are in
+[validation](docs/validation.rst), multi-device runs in
 [parallelization](docs/parallelization.rst).
 
 On a cluster, launch one process per GPU as one step and `gkx` joins it:
 `srun -N 2 -n 8 --gpus-per-node=4 --gpu-bind=none gkx case.toml`. The first
-task writes the outputs. Today the tasks share the kinetic-electron IMEX chain
+task writes the outputs. The tasks share the kinetic-electron IMEX chain
 solve (2.4 to 3.1 times faster on 8 A100s than on one); on a workstation XLA
 uses the cores by itself and `gkx scan --workers N` runs k_y points side by
 side. Limits and measurements are in
 [parallelization](docs/parallelization.rst).
 
+`[parallel] auto = true` chooses the device route for one nonlinear run (auto
+placement applies to nonlinear runs only): serial while the state fits one
+device, a multi-device mesh when it does not. The run prints the route it chose
+before it compiles; `num_devices = 1` forces serial and `num_devices = N` forces
+an N-device mesh ([placement](docs/parallelization.rst)). Without `auto`, and for
+linear and scan runs, the run is serial on the default device and prints that
+route.
+
 ## Geometry
 
-GKX reads a VMEC, VMEX, DESC or GVEC equilibrium or a GX-style `*.eik.nc`
-geometry file, or builds an analytic Miller, s-alpha, slab or mirror geometry
-([geometry](docs/geometry.rst)).
+| Input | Selected by | Install |
+|---|---|---|
+| s-alpha (default), Miller, slab, mirror cell | `model = "s-alpha"`, `"miller"`, `"slab"`, `"mirror"` | `pip install gkx` |
+| VMEC or VMEX wout (`.nc`) | `[geometry] equilibrium_file` | `pip install gkx` |
+| GX-style geometry file (`*.eik.nc`) | `model = "eik"`, `geometry_file` | `pip install gkx` |
+| DESC equilibrium (`.h5`), or in memory | `equilibrium_file`; `gkx.geometry.desc_to_wout(eq, path)` | `pip install gkx` |
+| GVEC state (`*_State_*.dat`), or its run directory with `model = "gvec"` | `equilibrium_file` | `pip install gkx` |
+| VMEX state in memory, differentiable; VMEX stellarator-mirror line | `gkx.geometry.from_vmex`, `from_vmex_mirror` | `pip install vmex` |
+
+DESC and GVEC files are converted once to a cached wout, so that path is not
+differentiable ([geometry](docs/geometry.rst)).
 
 ## Examples
 
@@ -208,7 +207,7 @@ present, is the literature-resolution deck ([examples/](examples)).
 | [08](examples/08_quasilinear) | quasilinear | spectrum and eigenpair derivatives |
 | [09](examples/09_autodiff) | derivatives | growth-rate Jacobian, an inverse problem |
 | [10](examples/10_vmex_optimization) | optimisation | VMEX boundary, linear growth rate |
-| [11](examples/11_parallel_scan) | parallel | `k_y` scan across devices |
+| [11](examples/11_parallel_scan) | parallel | `k_y` scan on worker threads |
 | [12](examples/12_restart_and_analysis) | nonlinear | restart, classify and average a run |
 | [13](examples/13_advanced_time_stepping) | numerics | pinned steppers, `gkx.prepare` |
 | [14](examples/14_zonal_flows) | linear | Rosenbluth-Hinton residual and GAM |

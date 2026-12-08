@@ -18,6 +18,7 @@ from gkx.core_ky_layout import HALF, half_ky_values, source_ky_layout, source_ny
 from gkx.diagnostics_contract import SimulationDiagnostics
 from gkx.geometry import FluxTubeGeometryLike, ensure_flux_tube_geometry_data
 from gkx.operators.fluxes import heat_flux_total, particle_flux_total
+from gkx.operators.linear.cache_arrays import collision_damping
 from gkx.operators.linear.cache_builder import build_linear_cache
 from gkx.operators.linear.cache_model import LinearCache
 from gkx.operators.linear.params import (
@@ -1388,40 +1389,44 @@ def warn_if_fixed_dt_exceeds_cfl(
 ) -> float | None:
     """Warn at startup when a fixed linear dt exceeds the explicit CFL estimate.
 
-    The fixed-step linear paths advance the whole physical RHS explicitly (the
-    imex methods only treat damping implicitly), so the explicit-time frequency
-    bound applies to them too. An over-CFL dt overflows the trajectory, and the
-    growth fit then fails loudly; this names the cause before the run starts.
-    A fixed step over ``FIXED_DT_CFL_WARN_RATIO`` times the bound raises.
+    ``imex``/``imex2`` treat only the diagonal damping implicitly, so the explicit
+    bound applies to them; ``implicit`` (backward Euler on the whole linear
+    operator, A-stable) is never warned or refused, but a run without ``dt``
+    still takes the returned step. A fixed step over ``FIXED_DT_CFL_WARN_RATIO``
+    times the bound raises.
     Returns the CFL-stable step, or None when it cannot be bounded. ``measure``
     adds the Arnoldi radius (one cache build) for kinetic-electron decks.
 
     Geometry is conformed to this grid and any failure is swallowed: an
     imported equilibrium carries a closed theta interval one point longer than
-    the grid, which made this hint abort every ``gkx wout.nc --linear`` run. A
-    diagnostic that can stop a working run is worse than no diagnostic.
+    the grid, which made this hint abort every ``gkx wout.nc --linear`` run.
     """
 
     from gkx.config import resolve_cfl_fac
     from gkx.geometry import ensure_flux_tube_geometry_data
 
+    # imex-ars3/ark3: drifts, drive and collisions are explicit; 2.5 is their
+    # measured interval. The collision rate is the largest diagonal damping.
+    chain = str(tcfg.method) in {"imex-ars3", "imex-ark3"}
     try:
         geom_eff = ensure_flux_tube_geometry_data(geom, grid.z)
-        wmax = float(
-            np.sum(
-                _linear_frequency_bound(
-                    grid, geom_eff, params, n_laguerre, n_hermite, measure=measure
-                )
-            )
+        bound = _linear_frequency_bound(
+            grid, geom_eff, params, n_laguerre, n_hermite, measure=measure and not chain
         )
+        wmax = float(np.sum(bound[:2] if chain else bound))
+        if chain and np.any(np.asarray(params.nu) != 0.0):
+            cache = build_linear_cache(grid, geom_eff, params, n_laguerre, n_hermite)
+            wmax += float(
+                jnp.max(jnp.abs(collision_damping(cache, params, np.dtype(float))))
+            )
     except Exception:  # noqa: BLE001 - a startup hint must never stop a run
         return None
     if not np.isfinite(wmax) or wmax <= 0.0:
         return None
-    cfl_fac = resolve_cfl_fac(str(tcfg.method), tcfg.cfl_fac)
+    cfl_fac = 2.5 if chain else resolve_cfl_fac(str(tcfg.method), tcfg.cfl_fac)
     dt_stable = cfl_fac * float(tcfg.cfl) / wmax
     ratio = float(tcfg.dt) / dt_stable
-    if ratio > 1.0:
+    if ratio > 1.0 and str(tcfg.method) != "implicit":
         msg = (
             f"requested dt={float(tcfg.dt):.4g} exceeds the estimated CFL-stable "
             f"step {dt_stable:.4g} (max linear frequency {wmax:.4g}, growing as "

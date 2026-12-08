@@ -1,4 +1,4 @@
-"""The ``pr3-cm`` structured preconditioner for shift-invert Krylov solves.
+"""The ``pr3-cm`` structured preconditioner, for shift-invert and the implicit step.
 
 The design
 ----------
@@ -7,63 +7,50 @@ linear operator into two halves that are each invertible in closed form and
 sweeps between them:
 
 ``S~``  streaming and hypercollisions, **plus the z-mean of the drift
-        diagonal**. This is exactly what :func:`gkx.solvers.linear.implicit.
-        _build_shifted_hermite_preconditioner` inverts when it is handed the
-        deck's terms with collisions switched off: its Hermite line solve is
-        spectral in the parallel coordinate and tridiagonal in the Hermite
-        index, and it already replaces the z-dependent drift diagonal by its
-        z-mean so that the principal symbol stays separable. Moving that mean
+        diagonal**: what :func:`gkx.solvers.linear.implicit.
+        _build_shifted_hermite_preconditioner` inverts with collisions off
+        (spectral in z, tridiagonal in the Hermite index). Moving that mean
         into this half is what the ``-cm`` suffix names.
 ``D~``  everything else at one z: drift with its exact ``omega_d(z)``, mirror,
         diamagnetic drive, end damping, collisions and the local field
-        response, minus the z-mean drift diagonal that ``S~`` took. This half
-        is z-local, so it is a batch of dense ``(l, m)`` blocks, one per
-        ``(species, ky, kx, z)``.
+        response, minus the z-mean drift that ``S~`` took. This half is
+        z-local: one dense ``(species l, m)`` block per ``(ky, kx, z)``.
 
-With ``s1 = sigma/2 - alpha`` (so ``2 s1 + 2 alpha = sigma``) one
-Peaceman-Rachford double sweep of ``(S~ - s1)`` and ``(D~ - s1)`` costs one
-solve of each half and no operator application at all; ``pr3-cm`` is three such
-sweeps started from zero.
+With ``s1 = sigma/2 - alpha`` one Peaceman-Rachford double sweep of
+``(S~ - s1)`` and ``(D~ - s1)`` costs one solve of each half and no operator
+application; ``pr3-cm`` is three sweeps started from zero. The implicit step
+solves ``(I - dt A) x = b``, i.e. ``-dt (A - 1/dt) x = b``, so it uses
+``-(1/dt) pr3(sigma = 1/dt)``.
 
 The z-local block
 -----------------
-At every build, :func:`check_block_structure` checks that the z-local block
-is block-tridiagonal in the Laguerre index
-with ``Nm x Nm`` blocks once the field term is removed, and that the field term
-itself is **exactly** rank one per ``(kx, z)``. So ``D~ - s1`` is solved exactly
-by block-Thomas in the Laguerre index plus one Sherman-Morrison correction,
-which preserves the dense preconditioner to round-off.
+Without collisions the field-free part of ``D~`` is block-tridiagonal in the
+(species-folded) Laguerre index with ``Nm x Nm`` blocks, and the field part is
+``R F``: ``F`` maps the state at one z to the active fields there and ``R``
+maps those fields back, rank one per active field. ``D~ - s1`` is then solved
+exactly by block-Thomas plus a rank-``r`` Woodbury correction
+(``r`` = number of active fields). Collisions couple the Laguerre index
+through their conserving moments, so with collisions on (or a nodal mu grid)
+the blocks are probed whole and inverted densely.
 
-Off-diagonal Laguerre couplings are banded in Hermite: their drift blocks
-preserve ``m``, while mirror blocks couple neighboring orders. The
-elimination stores ``Nl Nm^2`` Schur inverses plus ``2 Nl (2p+1) Nm``
-coupling diagonals rather than the ``3 Nl Nm^2`` of a dense-band factorization.
-The half-width is checked at setup; wide couplings select the dense fallback
-with the width recorded in metadata.
+Setup
+-----
+Everything is built on the device, in one jitted function of
+``(v0, cache, params, terms, sigma)``:
 
-:func:`solvax.block_thomas_factor_ops` owns the Schur elimination: that is the
-numerically delicate half, and its operator-coupling contract is exactly the
-banded form above. Only the substitution is written out here, unrolled over the
-Laguerre index; :func:`solvax.block_thomas_solve_ops` runs the same two
-recurrences as ``lax.scan``s, which is what keeps *its* solve transposable on
-JAX before 0.10, and the tests pin the two against each other bitwise. See
-:func:`_block_thomas_substitute` for why GKX does not simply call it.
+* the tridiagonal blocks from ``3 Nm`` probes of the field-free z-local
+  operator (columns coloured by Laguerre index mod 3; each row block meets one
+  column of each colour), the dense blocks from ``Nl Nm`` probes;
+* ``R`` from one unit field everywhere, ``F`` from the transpose of the field
+  solve against unit cotangents (both z-local, so one call covers every block);
+* the factorization from ``s1``, which is the only ``sigma``-dependent piece:
+  a traced ``dt`` reuses the compiled setup.
 
-That exactness is a property of the operator, not a law, so it is measured and
-not assumed. :func:`build_pr3_factors` verifies it and falls back to the dense
-batched inverse -- the same preconditioner, a costlier apply -- whenever it does
-not hold, recording why in the returned metadata. The z-locality of the block
-*representation* is checked too, against the operator itself on a random vector;
-that one is not a fallback but a refusal, because a z-coupled ``D~`` is not the
-operator this preconditioner splits.
-
-Setup and apply
----------------
-Building the blocks costs ``Nl * Nm`` probes of the z-local operator and a host
-factorization, so it happens once per shift, on the host, in
-:func:`build_pr3_factors`. The factors are handed to the jitted solve as an
-argument rather than captured as a constant, so the compiled graph does not
-carry them as literals. :func:`build_pr3_apply` is the traced side.
+The factors are wrapped in ``stop_gradient``: a derivative of a preconditioned
+solve never needs the derivative of the preconditioner. Eager callers also get
+a measured defect of the block model against the operator on a random vector,
+which refuses an operator that is not z-local and sends a structure the rule
+misjudged to the dense blocks.
 """
 
 from __future__ import annotations
@@ -75,155 +62,89 @@ from typing import Any, Callable, NamedTuple
 import jax
 import jax.numpy as jnp
 import numpy as np
-import solvax
-
-try:
-    from jax import enable_x64 as _enable_x64
-except ImportError:  # jax < 0.7
-    from jax.experimental import enable_x64 as _enable_x64  # type: ignore[attr-defined,no-redef]
 
 from gkx.operators.linear.cache_model import LinearCache
-from gkx.operators.linear.params import LinearParams
-from gkx.terms.assembly import assemble_rhs_cached
-from gkx.terms.config import TermConfig
+from gkx.operators.linear.params import (
+    PR3_PRECOND_NAMES,
+    LinearParams,
+    linear_terms_to_term_config,
+)
+from gkx.terms.assembly import (
+    assemble_rhs_cached,
+    assemble_rhs_cached_with_fields,
+    compute_fields_cached,
+)
+from gkx.terms.config import FieldState, TermConfig
 
 __all__ = [
-    "PR3_PRECOND_NAMES",
     "PR3_BLOCK_SOLVE_CHOICES",
-    "Pr3BlockThomasFactors",
-    "Pr3DenseFactors",
+    "PR3_MAX_FACTOR_BYTES",
+    "PR3_PRECOND_NAMES",
     "Pr3Factors",
     "build_pr3_apply",
     "build_pr3_factors",
-    "check_block_structure",
-    "pr3_alpha_from_symbol_bounds",
+    "pr3_factor_bytes",
+    "pr3_implicit_preconditioner",
+    "pr3_or",
 ]
 
-# Accepted spellings of this preconditioner, kept next to the implementation so
-# the shift-invert dispatcher has one source for both validation and routing.
-PR3_PRECOND_NAMES: frozenset[str] = frozenset(
-    {"pr3-cm", "pr3_cm", "pr3", "peaceman-rachford", "peaceman_rachford"}
-)
 PR3_BLOCK_SOLVE_CHOICES: tuple[str, ...] = ("auto", "block-thomas", "dense")
-
-# Number of Peaceman-Rachford double sweeps specified by the preconditioner name.
 PR3_SWEEPS: int = 3
-
-# Accept the structured solve only when off-tridiagonal couplings and the
-# second field singular value are negligible relative to their reference scales.
-_TRIDIAGONAL_RELATIVE_TOL: float = 1.0e-10
-_RANK_ONE_RATIO_TOL: float = 1.0e-8
-# The block representation must reproduce the z-local operator itself. This is
-# a refusal threshold, not a fallback one: a defect above it means the operator
-# is not z-local and the split this module implements does not describe it.
+# Factor storage above which pr3-cm is refused (and never picked by "auto").
+PR3_MAX_FACTOR_BYTES: int = 4 * 2**30
+# A block model within this relative error of the operator is accepted outright;
+# above it, it is held to 10x the dense model's defect (the round-off floor at
+# the working precision), and a dense defect above max(this, sqrt(eps)) means
+# the operator is not z-local (float32 GPU products default to TF32).
 _LOCALITY_DEFECT_TOL: float = 1.0e-8
-# A Laguerre coupling entry counts as present above this fraction of the block
-# norm. The mirror term puts every one of them on the Hermite diagonals 0 and
-# +-1. This threshold is also floored at the probe precision below, because at
-# float32 a structurally absent diagonal can carry probe round-off.
-_COUPLING_BAND_TOL: float = 1.0e-13
-# Probes use the ambient JAX precision. Floor structural tolerances at this
-# multiple of dtype epsilon so float32 round-off does not reject valid blocks.
-_ROUNDOFF_EPS_MULTIPLE: float = 64.0
-
-
-@jax.jit
-def _assemble_rhs_cached_novjp(
-    G: jnp.ndarray,
-    cache: LinearCache,
-    params: LinearParams,
-    term_cfg: TermConfig,
-) -> tuple[jnp.ndarray, object]:
-    return assemble_rhs_cached(G, cache, params, terms=term_cfg, use_custom_vjp=False)
-
-
-def _apply_operator(
-    v: jnp.ndarray,
-    cache: LinearCache,
-    params: LinearParams,
-    term_cfg: TermConfig,
-) -> jnp.ndarray:
-    dG, _fields = _assemble_rhs_cached_novjp(v, cache, params, term_cfg)
-    return dG
-
-
-def _refusal_tolerance(float64_value: float) -> float:
-    """``float64_value``, floored at the probe precision's round-off level."""
-
-    eps = float(np.finfo(jax.dtypes.canonicalize_dtype(np.complex128)).eps)
-    return max(float64_value, _ROUNDOFF_EPS_MULTIPLE * eps)
-
-
-class Pr3BlockThomasFactors(NamedTuple):
-    """Exact ``(D~ - s1)^-1``: SOLVAX block-Thomas in ``l``, plus Sherman-Morrison.
-
-    ``schur`` is :class:`solvax.OperatorBlockTridiagFactors` under
-    ``store="inverse"``: the Schur inverses ``Delta_a^-1`` stacked
-    ``(nblocks, Nl, Nm, Nm)``, carrying the Laguerre couplings as Hermite
-    diagonals in its ``params``. ``w`` and ``tu`` are the Sherman-Morrison row
-    and the solved rank-one column, and ``denom`` is ``1 + w . tu`` per block.
-    """
-
-    schur: Any
-    w: jnp.ndarray
-    tu: jnp.ndarray
-    denom: jnp.ndarray
-
-
-class Pr3DenseFactors(NamedTuple):
-    """Dense batched ``(D~ - s1)^-1``, one ``(Nl Nm, Nl Nm)`` inverse per block."""
-
-    inverse: jnp.ndarray
+_NOT_Z_LOCAL = (
+    "the pr3-cm preconditioner splits the operator into a spectral streaming "
+    "half and a z-local half, and this operator's non-streaming part is not "
+    "z-local (zonal rows under adiabatic electrons); use 'hermite-line' or the "
+    "diagonal preconditioner "
+)
 
 
 class Pr3Factors(NamedTuple):
     """Everything :func:`build_pr3_apply` needs, as one pytree argument.
 
-    ``blocks`` is either :class:`Pr3BlockThomasFactors` or
-    :class:`Pr3DenseFactors`; which one it is decides the traced apply, and the
-    choice is static because a pytree's structure is static under ``jit``.
+    ``blocks`` is the block-Thomas factorization of the field-free
+    ``D~ - s1`` (with ``tr = (D0 - s1)^-1 R``, ``f = F`` and ``cap`` the
+    inverse ``r x r`` Woodbury capacitance), or the dense inverse of the whole
+    ``D~ - s1`` with the three Woodbury leaves ``None``.
     """
 
-    alpha: jnp.ndarray
-    s1: jnp.ndarray
-    blocks: Pr3BlockThomasFactors | Pr3DenseFactors
-
-
-# --------------------------------------------------------------------------- #
-# block layout                                                                  #
-# --------------------------------------------------------------------------- #
-def _to_blocks(x: jnp.ndarray, shape: tuple[int, ...]) -> jnp.ndarray:
-    """``(ns, Nl, Nm, Ny, Nx, Nz)`` state -> ``(nblocks, Nl*Nm)`` z-local rows."""
-
-    ns, nl, nm, ny, nx, nz = shape
-    return jnp.transpose(x.reshape(shape), (0, 3, 4, 5, 1, 2)).reshape(
-        ns * ny * nx * nz, nl * nm
-    )
-
-
-def _from_blocks(y: jnp.ndarray, shape: tuple[int, ...]) -> jnp.ndarray:
-    """Inverse of :func:`_to_blocks`, returning a flat state vector."""
-
-    ns, nl, nm, ny, nx, nz = shape
-    return jnp.transpose(y.reshape(ns, ny, nx, nz, nl, nm), (0, 4, 5, 1, 2, 3)).reshape(
-        -1
-    )
+    alpha: jax.Array
+    s1: jax.Array
+    blocks: Any
+    tr: jax.Array | None
+    f: jax.Array | None
+    cap: jax.Array | None
 
 
 def _block_shape(state_shape: tuple[int, ...]) -> tuple[int, ...]:
-    """The six-axis ``(species, Nl, Nm, Ny, Nx, Nz)`` view of a state's shape.
-
-    A cache with one species stores the state without the species axis, and the
-    operator is built for exactly that layout. The block bookkeeping here wants
-    the axis present; adding a length-one leading axis changes no element and no
-    memory order, so the two views share one flat vector.
-    """
+    """``(1, species*Nl, Nm, Ny, Nx, Nz)``: fields couple species at one z."""
 
     if len(state_shape) == 5:
         return (1, *state_shape)
-    # Fields couple kinetic species at one z: fold species into the l axis.
     ns, nl, *rest = state_shape
     return (1, ns * nl, *rest)
+
+
+def _to_blocks(x: jnp.ndarray, shape: tuple[int, ...]) -> jnp.ndarray:
+    """One state -> ``(nblocks, L*Nm)`` z-local rows."""
+
+    _one, nl, nm, ny, nx, nz = shape
+    x = x.reshape(nl, nm, ny, nx, nz)
+    return jnp.transpose(x, (2, 3, 4, 0, 1)).reshape(ny * nx * nz, nl * nm)
+
+
+def _from_blocks(y: jnp.ndarray, shape: tuple[int, ...]) -> jnp.ndarray:
+    """Inverse of :func:`_to_blocks`, as a flat state vector."""
+
+    _one, nl, nm, ny, nx, nz = shape
+    y = y.reshape(ny, nx, nz, nl, nm)
+    return jnp.transpose(y, (3, 4, 0, 1, 2)).reshape(-1)
 
 
 def _z_local_terms(term_cfg: TermConfig) -> TermConfig:
@@ -233,65 +154,92 @@ def _z_local_terms(term_cfg: TermConfig) -> TermConfig:
 
 
 def _line_terms(term_cfg: TermConfig) -> TermConfig:
-    """The ``S~`` half's terms for the Hermite-line builder.
-
-    The builder reads only ``collisions``, ``hypercollisions`` and the drift
-    switches: it inverts the streaming ladder against a diagonal built from the
-    collision damping and the z-mean drift. Collisions belong to ``D~`` here, so
-    they are switched off; the drift switches stay on, which is what puts the
-    z-mean drift diagonal in this half.
-    """
+    """``S~``: the Hermite-line builder with collisions off (they are in ``D~``)."""
 
     return replace(term_cfg, collisions=0.0)
 
 
-# --------------------------------------------------------------------------- #
-# host-side construction                                                        #
-# --------------------------------------------------------------------------- #
-def _probe_z_local_blocks(
-    apply: Callable[[jnp.ndarray], jnp.ndarray],
-    shape: tuple[int, ...],
-    *,
-    batch: int,
-) -> np.ndarray:
-    """Dense ``(l, m)`` blocks of a z-local operator by ``Nl*Nm`` column probes.
+def _streaming_terms(term_cfg: TermConfig) -> TermConfig:
+    """Streaming alone, with the field switches: the line's field response."""
 
-    One probe sets a single ``(l, m)`` component to one at *every*
-    ``(ky, kx, z)`` and reads the whole column of every block at once, which is
-    only valid because the operator is z-local. The caller checks that.
+    off = "mirror curvature gradb diamagnetic collisions hypercollisions"
+    off += " hyperdiffusion end_damping nonlinear"
+    return replace(term_cfg, **dict.fromkeys(off.split(), 0.0))
 
-    ``shape`` is always the six-axis block shape; ``apply`` receives whatever
-    axis count the operator itself uses, which is one fewer when the cache
-    carries a single implicit species.
+
+def _on(value: Any, structural: bool) -> bool:
+    """Whether ``value`` is non-zero; a traced value takes the deck's structure.
+
+    A JVP tracer shows its primal; any other tracer hides its value, and then
+    ``structural`` (what the cache recorded when it was built) decides, so a
+    ``jit`` over the parameters keeps the deck's structured path.
     """
 
-    ns, nl, nm, ny, nx, nz = shape
-    block_size, nblocks = nl * nm, ns * ny * nx * nz
-    batched = jax.jit(jax.vmap(apply))
-    out = np.empty((nblocks, block_size, block_size), dtype=np.complex128)
-    for start in range(0, block_size, batch):
-        cols = np.arange(start, min(block_size, start + batch))
-        probe = np.zeros((cols.size, *shape), dtype=np.complex128)
-        probe[np.arange(cols.size), :, cols // nm, cols % nm] = 1.0
-        image = np.asarray(batched(jnp.asarray(probe))).reshape(cols.size, *shape)
-        image = image.transpose(0, 1, 4, 5, 6, 2, 3).reshape(cols.size, nblocks, -1)
-        out[:, :, cols] = np.transpose(image, (1, 2, 0))
-    return out
+    while isinstance(value, jax.core.Tracer) and hasattr(value, "primal"):
+        value = value.primal
+    if isinstance(value, jax.core.Tracer):
+        return structural
+    return bool(np.any(np.asarray(value) != 0.0))
 
 
-def _z_mean_drift_diagonal(
-    v0: jnp.ndarray,
-    cache: LinearCache,
-    params: LinearParams,
-    term_cfg: TermConfig,
-) -> np.ndarray:
-    """The drift diagonal's z-mean, exactly as the Hermite line solve uses it.
+def _magnetic(cache: LinearCache, params: LinearParams, term_cfg: TermConfig) -> bool:
+    """Whether A_par or B_par can be non-zero (beta and a magnetic switch on)."""
 
-    Read off the analytic diagonal the implicit preconditioner already builds
-    rather than off an assembled matrix, so the quantity subtracted from ``D~``
-    is bit-for-bit the quantity ``S~`` adds. With collisions and hypercollisions
-    both off the builder's ``precond_full`` is ``1 / (1 - drift_diagonal)`` at
-    ``dt = 1``, which inverts to the drift diagonal alone.
+    switches = _on(term_cfg.apar, True) or _on(term_cfg.bpar, True)
+    return switches and _on(params.beta, cache.rates_on[1])
+
+
+def _needs_dense(
+    cache: LinearCache, params: LinearParams, term_cfg: TermConfig
+) -> bool:
+    """Whether the z-block can leave the Laguerre-tridiagonal form.
+
+    Collision conservation and the nodal mu-grid operator couple every
+    Laguerre index.
+    """
+
+    rates = getattr(params, "_nu_ei", None) is not None or _on(
+        params.nu, cache.rates_on[0]
+    )
+    return bool(cache.mu_grid) or (_on(term_cfg.collisions, True) and rates)
+
+
+def pr3_factor_bytes(state_shape: tuple[int, ...], dtype: Any, dense: bool) -> int:
+    """Bytes of the stored factors (dense: one ``(L Nm)^2`` inverse per block)."""
+
+    _one, nl, nm, ny, nx, nz = _block_shape(tuple(state_shape))
+    per = (nl * nm) ** 2 if dense else 3 * nl * nm * nm + 8 * nl * nm + 9
+    return (ny * nx * nz * per + 2) * jnp.dtype(dtype).itemsize
+
+
+def _ladder_radius(nm: int) -> float:
+    """Largest root of He_Nm: spectral radius of the ladder (sqrt m, sqrt(m+1))."""
+
+    if nm < 2:
+        return 0.0
+    return float(np.linalg.eigvalsh(np.diag(np.sqrt(np.arange(1.0, nm)), 1), "U")[-1])
+
+
+def _probe(apply: Callable, columns: jnp.ndarray, shape, state_shape, dtype):
+    """Images of ``apply`` on unit states, as ``(ncols, nblocks, L*Nm)`` rows.
+
+    ``columns`` is a boolean ``(ncols, L, Nm)`` mask; each probe is that
+    ``(l, m)`` pattern set at every ``(ky, kx, z)``, which reads a whole column
+    of every block at once only because ``apply`` is z-local.
+    """
+
+    def one(mask: jnp.ndarray) -> jnp.ndarray:
+        probe = jnp.broadcast_to(mask[..., None, None, None], shape[1:]).astype(dtype)
+        return _to_blocks(apply(probe.reshape(state_shape)), shape)
+
+    return jax.lax.map(one, columns, batch_size=max(1, shape[2]))
+
+
+def _mean_drift(v0, cache, params, term_cfg, shape) -> jnp.ndarray:
+    """The z-mean drift diagonal the Hermite line adds to ``S~``, as block rows.
+
+    Read off the same analytic diagonal the line builder uses, so the quantity
+    removed from ``D~`` is the quantity ``S~`` carries.
     """
 
     from gkx.solvers.linear.implicit import (
@@ -302,277 +250,13 @@ def _z_mean_drift_diagonal(
     drift_only = replace(term_cfg, collisions=0.0, hypercollisions=0.0)
     state = _prepare_implicit_state(v0, 1.0, drift_only)
     data = _build_implicit_preconditioner_data(cache, params, state)
-    drift = np.asarray(1.0 - jnp.reciprocal(data.precond_full))
-    mean = np.broadcast_to(drift.mean(axis=-1, keepdims=True), drift.shape)
-    ns, nl, nm, ny, nx, nz = (int(v) for v in drift.shape)
-    return (
-        np.transpose(np.asarray(mean), (3, 4, 5, 0, 1, 2))
-        .reshape(ny * nx * nz, ns * nl * nm)
-        .astype(np.complex128)
-    )
+    drift = 1.0 - jnp.reciprocal(data.precond_full)
+    mean = jnp.broadcast_to(drift.mean(axis=-1, keepdims=True), drift.shape)
+    return _to_blocks(mean.astype(v0.dtype), shape)
 
 
-def check_block_structure(
-    with_phi: np.ndarray, no_phi: np.ndarray, nl: int, nm: int
-) -> dict[str, float]:
-    """Measure the two properties the exact z-block solve relies on.
-
-    ``off_tridiagonal_max`` is the largest entry of the field-free block outside
-    its Laguerre tridiagonal, and ``rank_one_ratio_max`` the largest
-    second-to-first singular-value ratio of the field part. Both are reported
-    against ``block_norm_max`` so a caller can judge them relatively.
-
-    ``coupling_halfwidth`` is the Hermite half-width of the two Laguerre
-    couplings: how far off its own diagonal the ``l -> l +- 1`` block reaches in
-    the Hermite index. The banded storage pays for itself while ``2p+1 <= Nm``,
-    so this is a third fallback condition as well as a diagnostic.
-    """
-
-    view = no_phi.reshape(no_phi.shape[0], nl, nm, nl, nm)
-    off = 0.0
-    for a in range(nl):
-        for b in range(nl):
-            if abs(a - b) > 1:
-                off = max(off, float(np.abs(view[:, a, :, b, :]).max()))
-    field = with_phi - no_phi
-    singular = np.linalg.svd(field, compute_uv=False)
-    norm = float(np.abs(no_phi).max())
-    _diag, lower, upper = _laguerre_bands(no_phi, nl, nm, 0.0)
-    return {
-        "off_tridiagonal_max": off,
-        "block_norm_max": norm,
-        "rank_one_s0_max": float(singular[:, 0].max()),
-        "rank_one_s1_max": float(singular[:, 1].max()),
-        "rank_one_ratio_max": float(
-            (singular[:, 1] / np.maximum(singular[:, 0], 1.0e-300)).max()
-        ),
-        "coupling_halfwidth": float(
-            _coupling_halfwidth(lower, upper, max(norm, 1.0e-300))
-        ),
-    }
-
-
-def _rank_one_factors(field: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
-    """``field[b] = u[b] w[b]^T`` taken from each block's largest-modulus pivot.
-
-    A block whose field part is identically zero has no pivot; it is not a
-    degenerate case but the ordinary one for every row the field solve masks
-    out (the dealiased band, and the zonal rows of a grid that carries them).
-    Such a block gets ``u = w = 0``, which makes the Sherman-Morrison
-    denominator exactly 1 and the correction exactly nothing -- the right
-    answer, where dividing by the absent pivot would produce a NaN and send the
-    whole build to the dense fallback.
-    """
-
-    nblocks = field.shape[0]
-    pivot = np.abs(field).reshape(nblocks, -1).argmax(axis=1)
-    rows, cols = np.unravel_index(pivot, field.shape[1:])
-    index = np.arange(nblocks)
-    peak = field[index, rows, cols]
-    safe = np.where(peak == 0.0, 1.0, peak)
-    u = field[index, :, cols]
-    w = field[index, rows, :] / safe[:, None]
-    return u, w
-
-
-def _shift(values: jnp.ndarray, offset: int, axis: int) -> jnp.ndarray:
-    """``v[i] -> v[i + offset]`` along ``axis``, zero filled at both ends."""
-
-    if offset == 0:
-        return values
-    index: list[Any] = [slice(None)] * values.ndim
-    index[axis] = slice(offset, None) if offset > 0 else slice(None, offset)
-    kept = values[tuple(index)]
-    pad_shape = list(values.shape)
-    pad_shape[axis] = abs(offset)
-    pad = jnp.zeros(pad_shape, values.dtype)
-    parts = [kept, pad] if offset > 0 else [pad, kept]
-    return jnp.concatenate(parts, axis=axis)
-
-
-@functools.lru_cache(maxsize=None)
-def _coupling_action(halfwidth: int) -> Callable[..., jnp.ndarray]:
-    """SOLVAX's coupling contract for Hermite-banded Laguerre couplings.
-
-    ``couple(params, a, Z, which=..., transpose=...)`` returns ``L_a Z`` or
-    ``U_a Z`` for a 2-D ``Z``, reading the coupling as ``2p+1`` Hermite
-    diagonals: ``(C Z)[i] = sum_o band[p+o, i] Z[i+o]``, and transposed
-    ``(C^T Z)[i] = sum_o band[p-o, i+o] Z[i+o]``.
-
-    Cached on the half-width so that repeated builds hand ``jit`` the *same*
-    function object. SOLVAX carries ``couple`` as static pytree metadata, so a
-    fresh closure per shift would recompile the factorization every time.
-    """
-
-    def couple(
-        bands: tuple[jnp.ndarray, jnp.ndarray],
-        index: jnp.ndarray,
-        operand: jnp.ndarray,
-        *,
-        which: str,
-        transpose: bool,
-    ) -> jnp.ndarray:
-        band = bands[0] if which == "lower" else bands[1]
-        row = band[index]
-        out = jnp.zeros_like(operand)
-        for offset in range(-halfwidth, halfwidth + 1):
-            weight = (
-                _shift(row[halfwidth - offset], offset, 0)
-                if transpose
-                else row[halfwidth + offset]
-            )
-            out = out + weight[:, None] * _shift(operand, offset, 0)
-        return out
-
-    return couple
-
-
-def _laguerre_bands(
-    no_phi: np.ndarray, nl: int, nm: int, shift: complex
-) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
-    """``T - shift I`` as diagonal blocks and the two Laguerre couplings."""
-
-    nblocks = no_phi.shape[0]
-    view = no_phi.reshape(nblocks, nl, nm, nl, nm)
-    eye = np.eye(nm, dtype=np.complex128)
-    diag = np.stack([view[:, a, :, a, :] for a in range(nl)], axis=1) - shift * eye
-    lower = np.zeros((nblocks, nl, nm, nm), dtype=np.complex128)
-    upper = np.zeros_like(lower)
-    for a in range(1, nl):
-        lower[:, a] = view[:, a, :, a - 1, :]
-    for a in range(nl - 1):
-        upper[:, a] = view[:, a, :, a + 1, :]
-    return diag, lower, upper
-
-
-def _coupling_halfwidth(lower: np.ndarray, upper: np.ndarray, scale: float) -> int:
-    """Smallest ``p`` holding every coupling entry inside ``|i - j| <= p``."""
-
-    nm = lower.shape[-1]
-    out = 0
-    for offset in range(-(nm - 1), nm):
-        for band in (lower, upper):
-            entry = float(
-                np.abs(np.diagonal(band, offset=offset, axis1=-2, axis2=-1)).max()
-            )
-            if entry > _refusal_tolerance(_COUPLING_BAND_TOL) * scale:
-                out = max(out, abs(offset))
-    return out
-
-
-def _hermite_band(blocks: np.ndarray, halfwidth: int) -> np.ndarray:
-    """``(..., Nm, Nm)`` -> ``(..., 2p+1, Nm)`` with ``band[p+o, i] = C[i, i+o]``."""
-
-    nm = blocks.shape[-1]
-    out = np.zeros((*blocks.shape[:-2], 2 * halfwidth + 1, nm), dtype=np.complex128)
-    rows = np.arange(nm)
-    for offset in range(-halfwidth, halfwidth + 1):
-        cols = rows + offset
-        inside = (cols >= 0) & (cols < nm)
-        out[..., halfwidth + offset, rows[inside]] = blocks[
-            ..., rows[inside], cols[inside]
-        ]
-    return out
-
-
-def _block_thomas_factors(
-    no_phi: np.ndarray, nl: int, nm: int, shift: complex, halfwidth: int
-) -> Any:
-    """SOLVAX's Schur elimination of the l-tridiagonal part, one shift.
-
-    ``store="inverse"`` is the storage that matches what this preconditioner
-    does with the factors: every application is a matrix product against
-    ``Delta_a^-1`` rather than a pair of triangular solves, which is what the
-    superseded host factorization stored and measurably the cheaper of the two
-    here. It costs SOLVAX a transposed coupling action per elimination step,
-    which the banded action supplies.
-    """
-
-    diag, lower, upper = _laguerre_bands(no_phi, nl, nm, shift)
-    couple = _coupling_action(halfwidth)
-
-    def factor(blocks: jnp.ndarray, bands: tuple[jnp.ndarray, ...]) -> Any:
-        return solvax.block_thomas_factor_ops(blocks, couple, bands, store="inverse")
-
-    # SOLVAX eliminates in the precision of the arrays it is handed, and a GKX
-    # runtime that has not switched on x64 canonicalizes complex128 down to
-    # complex64 at the ``jnp.asarray`` boundary. The superseded host
-    # factorization was complex128 whatever the runtime precision was, so the
-    # elimination is pinned to it here and its result is re-canonicalized on
-    # the way out: the stored factors keep exactly the dtype they had before,
-    # and only the arithmetic that produces them is protected.
-    with _enable_x64(True):
-        factors = jax.jit(jax.vmap(factor))(
-            jnp.asarray(diag),
-            (
-                jnp.asarray(_hermite_band(lower, halfwidth)),
-                jnp.asarray(_hermite_band(upper, halfwidth)),
-            ),
-        )
-        factors = jax.tree.map(np.asarray, factors)
-    factors = jax.tree.map(jnp.asarray, factors)
-    return replace(factors, work_dtype=factors.blocks.dtype)
-
-
-def _block_thomas_substitute(
-    factors: Any, nl: int, nm: int
-) -> Callable[[jnp.ndarray], jnp.ndarray]:
-    """``x -> (T - shift)^-1 x``, SOLVAX's substitution unrolled over ``l``.
-
-    These are exactly the two recurrences :func:`solvax.block_thomas_solve_ops`
-    documents and runs -- a downward sweep forming
-    ``sigma_a = b_a - U_a Delta_{a+1}^-1 sigma_{a+1}`` and an upward one forming
-    ``x_a = Delta_a^-1 (sigma_a - L_a x_{a-1})`` -- against the same factors, and
-    the two agree bitwise, which a test pins.
-
-    SOLVAX runs them as ``lax.scan``s because that is what keeps *its* solve
-    transposable on JAX releases before 0.10. GKX only ever applies this
-    preconditioner forwards and never differentiates through it, so it does not
-    need that property. Unrolling avoids scan overhead for the small, static
-    Laguerre block count.
-    """
-
-    inverses = factors.blocks  # (nblocks, Nl, Nm, Nm), Delta_a^-1
-    lower, upper = factors.params  # (nblocks, Nl, 2p+1, Nm)
-    halfwidth = (lower.shape[-2] - 1) // 2
-
-    def coupled(band: jnp.ndarray, a: int, rows: jnp.ndarray) -> jnp.ndarray:
-        out = jnp.zeros_like(rows)
-        for offset in range(-halfwidth, halfwidth + 1):
-            out = out + band[:, a, halfwidth + offset] * _shift(rows, offset, -1)
-        return out
-
-    def solve(x: jnp.ndarray) -> jnp.ndarray:
-        rows = x.reshape(x.shape[0], nl, nm)
-        sigma = [rows[:, nl - 1]]
-        for a in range(nl - 2, -1, -1):
-            forward = jnp.einsum("bij,bj->bi", inverses[:, a + 1], sigma[-1])
-            sigma.append(rows[:, a] - coupled(upper, a, forward))
-        sigma.reverse()
-        out = [jnp.einsum("bij,bj->bi", inverses[:, 0], sigma[0])]
-        for a in range(1, nl):
-            out.append(
-                jnp.einsum(
-                    "bij,bj->bi", inverses[:, a], sigma[a] - coupled(lower, a, out[-1])
-                )
-            )
-        return jnp.stack(out, axis=1).reshape(x.shape[0], nl * nm)
-
-    return solve
-
-
-def pr3_alpha_from_symbol_bounds(
-    v0: jnp.ndarray,
-    cache: LinearCache,
-    params: LinearParams,
-    term_cfg: TermConfig,
-    blocks: np.ndarray,
-) -> tuple[float, dict[str, float]]:
-    """Scalar rule ``alpha = -sqrt(s1 d)`` from the two halves' symbols.
-
-    ``s1`` is the streaming-plus-hypercollision symbol bound at the smallest
-    non-zero ``|kz|`` and ``d`` the spectral radius of the ``D~`` blocks.
-    """
+def _symbol_bound(cache, params, term_cfg, v0) -> jnp.ndarray:
+    """``S~``'s symbol at the smallest non-zero ``|kz|`` (streaming + hyper)."""
 
     from gkx.solvers.linear.implicit import (
         _build_implicit_preconditioner_data,
@@ -581,43 +265,243 @@ def pr3_alpha_from_symbol_bounds(
 
     state = _prepare_implicit_state(v0, 1.0, _line_terms(term_cfg))
     data = _build_implicit_preconditioner_data(cache, params, state)
-    sqrt_m = np.asarray(data.sqrt_m_line)
-    sqrt_p = np.asarray(data.sqrt_p_line).copy()
-    sqrt_p[-1] = 0.0
-    ladder = np.diag(sqrt_m[1:], -1) + np.diag(sqrt_p[:-1], 1)
-    x_max = float(np.abs(np.linalg.eigvals(ladder)).max())
-    coefficient = abs(
-        float(np.asarray(data.w_stream))
-        * float(np.asarray(params.kpar_scale))
-        * float(np.asarray(data.vth).reshape(-1)[0])
+    coefficient = jnp.abs(
+        data.w_stream * params.kpar_scale * jnp.reshape(data.vth, (-1,))[0]
     )
-    hyper_max = float(np.asarray(data.hyper_kz).max())
-    kz = np.abs(np.asarray(cache.kz))
-    symbol = coefficient * kz * x_max + hyper_max * kz
-    unique = np.sort(np.unique(symbol))
-    s1_bound = float(unique[1] if unique.size > 1 else unique[0])
-    d_rho = _spectral_radius(blocks)
-    alpha = -float(np.sqrt(max(s1_bound * d_rho, 0.0)))
-    if not np.isfinite(alpha) or alpha == 0.0:
-        alpha = -1.0
-    return alpha, {
-        "symbol_s1": s1_bound,
-        "symbol_s_max": float(symbol.max()),
-        "block_spectral_radius": d_rho,
-        "hermite_ladder_radius": x_max,
-    }
+    kz = jnp.abs(cache.kz.astype(state.real_dtype))
+    symbol = (
+        coefficient * _ladder_radius(state.shape[2]) + jnp.max(data.hyper_kz)
+    ) * kz
+    return jnp.min(jnp.where(kz > 0.0, symbol, jnp.inf), initial=jnp.inf)
 
 
-def _spectral_radius(blocks: np.ndarray, iterations: int = 60) -> float:
-    """Power iteration on the stacked blocks; the largest per-block Rayleigh."""
+def _assemble(v0, cache, params, term_cfg, dense: bool):
+    """The ``sigma``-free pieces: blocks, Woodbury factors, alpha's ``d``, defect."""
 
-    rng = np.random.default_rng(0)
-    v = rng.standard_normal(blocks.shape[:2]) + 0j
-    for _ in range(iterations):
-        v = np.einsum("bij,bj->bi", blocks, v)
-        norm = np.linalg.norm(v, axis=1, keepdims=True)
-        v = v / np.where(norm > 0.0, norm, 1.0)
-    return float(np.abs(np.einsum("bi,bij,bj->b", v.conj(), blocks, v)).max())
+    state_shape = tuple(int(s) for s in v0.shape)
+    shape = _block_shape(state_shape)
+    _one, nl, nm, ny, nx, nz = shape
+    dtype = v0.dtype
+    local = _z_local_terms(term_cfg)
+    zero = jnp.zeros(state_shape, dtype)
+    mean = _mean_drift(v0, cache, params, term_cfg, shape)
+    l_idx = jnp.arange(nl)[:, None]
+    m_idx = jnp.arange(nm)[None, :]
+
+    def full(g: jnp.ndarray) -> jnp.ndarray:
+        return assemble_rhs_cached(g, cache, params, terms=local, use_custom_vjp=False)[
+            0
+        ]
+
+    test = jax.random.normal(jax.random.PRNGKey(0), state_shape, dtype)
+    exact = _to_blocks(full(test), shape)
+    rows = _to_blocks(test, shape)
+    if dense:
+        cols = jnp.arange(nl * nm)
+        images = _probe(
+            full,
+            (l_idx * nm + m_idx)[None] == cols[:, None, None],
+            shape,
+            state_shape,
+            dtype,
+        )
+        blocks = jnp.moveaxis(images, 0, -1)  # (nblocks, rows, cols)
+        model = jnp.einsum("bij,bj->bi", blocks, rows)
+        idx = jnp.arange(nl * nm)
+        blocks = blocks.at[:, idx, idx].add(-mean)
+        pieces: tuple[Any, ...] = (blocks, None, None, None, None)
+        apply_d = lambda x: jnp.einsum("bij,bj->bi", blocks, x)  # noqa: E731
+    else:
+        fields0 = compute_fields_cached(
+            zero, cache, params, terms=local, use_custom_vjp=False
+        )
+        names = [n for n in ("phi", "apar", "bpar") if getattr(fields0, n) is not None]
+
+        def free(g: jnp.ndarray) -> jnp.ndarray:
+            return assemble_rhs_cached_with_fields(
+                g, cache, params, fields0, terms=local
+            )
+
+        colour = jnp.arange(3)[:, None, None, None]
+        masks = (l_idx[None, None] % 3 == colour) & (
+            m_idx[None, None] == jnp.arange(nm)[None, :, None, None]
+        )
+        images = _probe(free, masks.reshape(3 * nm, nl, nm), shape, state_shape, dtype)
+        images = images.reshape(
+            3, nm, ny * nx * nz, nl, nm
+        )  # [colour, col m, b, row l, row m]
+        a = jnp.arange(nl)
+
+        def band(offset: int) -> jnp.ndarray:
+            picked = images[(a + offset) % 3, :, :, a, :]  # (row l, col m, b, row m)
+            return jnp.transpose(picked, (2, 0, 3, 1))  # (b, row l, row m, col m)
+
+        diag, lower, upper = band(0), band(-1), band(1)
+        diag = diag - jnp.einsum(
+            "bli,ij->blij", mean.reshape(-1, nl, nm), jnp.eye(nm, dtype=dtype)
+        )
+
+        # R: the response to a unit field everywhere; F: the field solve's
+        # transpose against unit cotangents. Both are z-local, so one call
+        # gives the column (row) of every block.
+        r = jnp.stack(
+            [
+                _to_blocks(
+                    assemble_rhs_cached_with_fields(
+                        zero, cache, params, _only(fields0, n), terms=local
+                    ),
+                    shape,
+                )
+                for n in names
+            ],
+            axis=-1,
+        )
+        transpose = jax.linear_transpose(
+            lambda g: compute_fields_cached(
+                g, cache, params, terms=local, use_custom_vjp=False
+            ),
+            zero,
+        )
+        f = jnp.stack(
+            [_to_blocks(transpose(_only(fields0, n))[0], shape) for n in names], axis=1
+        )
+
+        def apply_d(x: jnp.ndarray) -> jnp.ndarray:
+            x3 = x.reshape(x.shape[0], nl, nm)
+            y = jnp.einsum("blij,blj->bli", diag, x3)
+            y = y.at[:, 1:].add(jnp.einsum("blij,blj->bli", lower[:, 1:], x3[:, :-1]))
+            y = y.at[:, :-1].add(jnp.einsum("blij,blj->bli", upper[:, :-1], x3[:, 1:]))
+            return y.reshape(x.shape) + (r @ (f @ x[..., None]))[..., 0]
+
+        model = apply_d(rows) + mean * rows
+        pieces = (diag, lower, upper, r, f)
+    scale = jnp.maximum(jnp.linalg.norm(exact), jnp.finfo(jnp.real(exact).dtype).tiny)
+    defect = jnp.linalg.norm(model - exact) / scale
+
+    # Largest per-block Rayleigh quotient of D~ by power iteration.
+    def power(_i, v):
+        w = apply_d(v)
+        n = jnp.linalg.norm(w, axis=1, keepdims=True)
+        return w / jnp.where(n > 0.0, n, 1.0)
+
+    v = jax.lax.fori_loop(
+        0, 60, power, rows / jnp.linalg.norm(rows, axis=1, keepdims=True)
+    )
+    radius = jnp.max(jnp.abs(jnp.einsum("bi,bi->b", v.conj(), apply_d(v))))
+    return pieces, radius, defect
+
+
+def _only(fields: FieldState, name: str) -> FieldState:
+    """Unit field ``name`` everywhere, the other active fields zero."""
+
+    def pick(n: str) -> jnp.ndarray | None:
+        value = getattr(fields, n)
+        if value is None:
+            return None
+        return jnp.ones_like(value) if n == name else jnp.zeros_like(value)
+
+    phi = pick("phi")
+    assert phi is not None
+    return FieldState(phi=phi, apar=pick("apar"), bpar=pick("bpar"))
+
+
+def _thomas_factor(diag, lower, upper, s1):
+    """Block-Thomas in the Laguerre index from the top, storing inverses.
+
+    ``Delta_{L-1} = D_{L-1} - s1``, ``Delta_a = D_a - s1 - U_a Delta_{a+1}^-1
+    L_{a+1}``. Kept as ``Delta_a^-1``, ``W_a = U_a Delta_{a+1}^-1`` and
+    ``V_a = Delta_a^-1 L_a`` so a solve is three batched products per row
+    block and no triangular solve (1.7x faster than SOLVAX's normalized LU
+    solve on CPU at production size).
+    """
+
+    eye = jnp.eye(diag.shape[-1], dtype=diag.dtype)
+    last = jnp.linalg.inv(diag[:, -1] - s1 * eye)
+
+    def step(inv_next, a):
+        inv = jnp.linalg.inv(
+            diag[:, a] - s1 * eye - upper[:, a] @ inv_next @ lower[:, a + 1]
+        )
+        return inv, inv
+
+    _, invs = jax.lax.scan(step, last, jnp.arange(diag.shape[1] - 2, -1, -1))
+    inv = jnp.concatenate([invs[::-1], last[None]]).swapaxes(0, 1)
+    return inv, upper[:, :-1] @ inv[:, 1:], inv[:, 1:] @ lower[:, 1:]
+
+
+def _thomas_solve(factors, b: jnp.ndarray) -> jnp.ndarray:
+    """``(T - s1)^-1 b`` for ``b`` of shape ``(nblocks, L, Nm, k)``.
+
+    The two sweeps are ``lax.scan``s on CPU and unrolled over the (static,
+    small) Laguerre count elsewhere: unrolled is 3.4-4.1x faster on an A100
+    (launch bound) and 3.4x slower on an EPYC host, with identical results.
+    """
+
+    inv, w, v = factors
+    L = b.shape[1]
+    if L == 1:
+        return (inv[:, 0] @ b[:, 0])[:, None]
+
+    def scanned(b: jnp.ndarray) -> jnp.ndarray:
+        def down(s_next, a):
+            s = b[:, a] - w[:, a] @ s_next
+            return s, s
+
+        _, sig = jax.lax.scan(down, b[:, -1], jnp.arange(L - 2, -1, -1))
+        sig = jnp.concatenate([sig[::-1], b[:, -1][None]])
+
+        def up(x_prev, a):
+            x = inv[:, a] @ sig[a] - v[:, a - 1] @ x_prev
+            return x, x
+
+        x0 = inv[:, 0] @ sig[0]
+        _, xs = jax.lax.scan(up, x0, jnp.arange(1, L))
+        return jnp.concatenate([x0[None], xs]).swapaxes(0, 1)
+
+    def unrolled(b: jnp.ndarray) -> jnp.ndarray:
+        sig = [b[:, L - 1]]
+        for a in range(L - 2, -1, -1):
+            sig.append(b[:, a] - w[:, a] @ sig[-1])
+        sig.reverse()
+        x = [inv[:, 0] @ sig[0]]
+        for a in range(1, L):
+            x.append(inv[:, a] @ sig[a] - v[:, a - 1] @ x[-1])
+        return jnp.stack(x, axis=1)
+
+    return jax.lax.platform_dependent(b, cpu=scanned, default=unrolled)
+
+
+def _factor(pieces, s1: jax.Array, dense: bool):
+    """``(D~ - s1)^-1`` from the ``sigma``-free pieces: the only ``sigma`` work."""
+
+    if dense:
+        blocks = pieces[0]
+        eye = jnp.eye(blocks.shape[-1], dtype=blocks.dtype)
+        return jnp.linalg.inv(blocks - s1 * eye), None, None, None
+    diag, lower, upper, r, f = pieces
+    tf = _thomas_factor(diag, lower, upper, s1)
+    nb, nl, nm = diag.shape[:3]
+    tr = _thomas_solve(tf, r.reshape(nb, nl, nm, -1)).reshape(nb, nl * nm, -1)
+    cap = jnp.linalg.inv(jnp.eye(r.shape[-1], dtype=r.dtype) + f @ tr)
+    return tf, tr, f, cap
+
+
+@functools.partial(jax.jit, static_argnames=("dense", "explicit_alpha"))
+def _build(
+    v0, cache, params, term_cfg, sigma, alpha, *, dense: bool, explicit_alpha: bool
+):
+    pieces, radius, defect = _assemble(v0, cache, params, term_cfg, dense)
+    if not explicit_alpha:
+        # alpha = -sqrt(s d): s the S~ symbol at the smallest non-zero |kz|,
+        # d the spectral radius of the D~ blocks.
+        alpha = -jnp.sqrt(
+            jnp.maximum(_symbol_bound(cache, params, term_cfg, v0) * radius, 0.0)
+        )
+        alpha = jnp.where(jnp.isfinite(alpha) & (alpha != 0.0), alpha, -1.0)
+    alpha = jnp.asarray(alpha, v0.dtype)
+    s1 = jnp.asarray(sigma, v0.dtype) / 2.0 - alpha
+    factors = Pr3Factors(alpha, s1, *_factor(pieces, s1, dense))
+    return jax.lax.stop_gradient(factors), defect, radius
 
 
 def build_pr3_factors(
@@ -629,12 +513,15 @@ def build_pr3_factors(
     *,
     alpha: float | complex | None = None,
     block_solve: str = "auto",
-    probe_batch: int = 16,
 ) -> tuple[Pr3Factors, dict[str, Any]]:
-    """Build ``pr3-cm``'s host-side factors for one shift.
+    """Build ``pr3-cm``'s factors for one shift, on the device.
 
-    Returns the factor pytree and a metadata dictionary recording the structural
-    measurements, which solve was chosen and why, and the factors' size.
+    Traceable in every argument. ``block_solve="auto"`` takes the tridiagonal
+    blocks unless collisions or the nodal mu grid are on (or cannot be seen to
+    be off). When the inputs are concrete the block model is checked against
+    the operator: a misjudged structure falls back to the dense blocks
+    (``"auto"``) or raises (``"block-thomas"``), and an operator that is not
+    z-local raises.
     """
 
     if block_solve not in PR3_BLOCK_SOLVE_CHOICES:
@@ -645,214 +532,114 @@ def build_pr3_factors(
     if v0.ndim not in (5, 6):
         raise ValueError(
             "the pr3-cm preconditioner needs a (species, Nl, Nm, Ny, Nx, Nz) "
-            "state, or the same without the species axis; got shape "
-            f"{tuple(v0.shape)}"
+            f"state, or the same without the species axis; got shape {tuple(v0.shape)}"
         )
-    state_shape = tuple(int(s) for s in v0.shape)
-    shape = _block_shape(state_shape)
-    ns, nl, nm, ny, nx, nz = shape
-    nblocks = ns * ny * nx * nz
-    seed = v0
-    local_cfg = _z_local_terms(term_cfg)
-
-    def local_apply(state: jnp.ndarray) -> jnp.ndarray:
-        return _apply_operator(state.reshape(state_shape), cache, params, local_cfg)
-
-    with_phi = _probe_z_local_blocks(local_apply, shape, batch=probe_batch)
-    locality = _block_representation_defect(local_apply, with_phi, shape)
-    locality_tol = _refusal_tolerance(_LOCALITY_DEFECT_TOL)
-    if not (locality <= locality_tol):
-        raise ValueError(
-            "the pr3-cm preconditioner splits the operator into a spectral "
-            "streaming half and a z-local half, and this operator's non-"
-            "streaming part is not z-local: a dense block representation "
-            f"reproduces it only to relative {locality:.3e} against a "
-            f"{locality_tol:.1e} tolerance. Use shift_preconditioner="
-            "'hermite-line' or 'field-corrected' instead."
-        )
-    mean_drift = _z_mean_drift_diagonal(seed, cache, params, term_cfg)
-    diagonal = np.arange(nl * nm)
-    with_phi[:, diagonal, diagonal] -= mean_drift
-
-    alpha_meta: dict[str, float] = {}
-    alpha_value: complex
-    if alpha is None:
-        scalar, alpha_meta = pr3_alpha_from_symbol_bounds(
-            seed, cache, params, term_cfg, with_phi
-        )
-        alpha_value = complex(scalar)
-    else:
-        alpha_value = complex(alpha)
-    if alpha_value == 0:
+    if alpha is not None and complex(alpha) == 0:
         raise ValueError("the pr3-cm parameter alpha must be non-zero")
-    sigma_value = complex(np.asarray(sigma))
-    s1 = sigma_value / 2.0 - alpha_value
-
-    structure: dict[str, float] | None = None
-    blocks_pytree: Pr3BlockThomasFactors | Pr3DenseFactors | None = None
-    reason = "dense batched inverse requested"
-    if block_solve != "dense":
-        no_phi = _probe_z_local_blocks(
-            lambda state: _apply_operator_without_fields(
-                state.reshape(state_shape), cache, params, local_cfg
-            ),
-            shape,
-            batch=probe_batch,
+    rule = _needs_dense(cache, params, term_cfg)
+    dense = block_solve == "dense" or (block_solve == "auto" and rule)
+    reason = (
+        "requested"
+        if block_solve != "auto"
+        else (
+            "collisions or the mu grid couple the Laguerre index"
+            if rule
+            else "block is l-tridiagonal plus the active fields"
         )
-        no_phi[:, diagonal, diagonal] -= mean_drift
-        structure = check_block_structure(with_phi, no_phi, nl, nm)
-        scale = max(structure["block_norm_max"], 1.0e-300)
-        halfwidth = int(structure["coupling_halfwidth"])
-        tridiagonal_tol = _refusal_tolerance(_TRIDIAGONAL_RELATIVE_TOL) * scale
-        rank_one_tol = _refusal_tolerance(_RANK_ONE_RATIO_TOL)
-        exact = (
-            structure["off_tridiagonal_max"] <= tridiagonal_tol
-            and structure["rank_one_ratio_max"] <= rank_one_tol
-            and 2 * halfwidth + 1 <= nm
-        )
-        broken = (
-            "the z-local block is not l-tridiagonal in the Laguerre index plus "
-            f"a rank-one field part with Hermite-banded couplings: largest "
-            f"off-tridiagonal entry {structure['off_tridiagonal_max']:.3e} "
-            f"against block norm {structure['block_norm_max']:.3e}, largest "
-            f"rank-one singular-value ratio {structure['rank_one_ratio_max']:.3e}"
-            f", Laguerre coupling Hermite half-width {halfwidth} against Nm={nm}"
-        )
-        if not exact and block_solve == "block-thomas":
-            raise ValueError(
-                f"shift_precond_block_solve='block-thomas' was requested but "
-                f"{broken}. Use 'auto', which falls back to the dense batched "
-                "inverse and reports that it did."
-            )
-        if exact:
-            u, w = _rank_one_factors(with_phi - no_phi)
-            schur = _block_thomas_factors(no_phi, nl, nm, s1, halfwidth)
-            solve = jax.jit(_block_thomas_substitute(schur, nl, nm))
-            tu = np.asarray(solve(jnp.asarray(u)))
-            denom = 1.0 + np.einsum("bi,bi->b", w, tu)
-            if np.all(np.isfinite(denom)) and float(np.abs(denom).min()) > 0.0:
-                reason = "block is l-tridiagonal plus rank one"
-                blocks_pytree = Pr3BlockThomasFactors(
-                    schur=schur,
-                    w=jnp.asarray(w),
-                    tu=jnp.asarray(tu),
-                    denom=jnp.asarray(denom),
-                )
-            else:
-                reason = (
-                    "dense batched inverse: the Sherman-Morrison denominator "
-                    "of the rank-one field part is singular"
-                )
-        else:
-            reason = f"dense batched inverse: {broken}"
-        del no_phi
-    if blocks_pytree is None:
-        eye = np.eye(nl * nm, dtype=np.complex128)
-        blocks_pytree = Pr3DenseFactors(
-            inverse=jnp.asarray(np.linalg.inv(with_phi - s1 * eye))
-        )
-    del with_phi
-
-    factors = Pr3Factors(
-        alpha=jnp.asarray(np.complex128(alpha_value)),
-        s1=jnp.asarray(np.complex128(s1)),
-        blocks=blocks_pytree,
     )
-    nbytes = int(sum(np.asarray(a).nbytes for a in jax.tree.leaves(factors)))
+    inputs = jax.tree.leaves((v0, cache, params, term_cfg, sigma, alpha))
+    if any(isinstance(x, jax.core.Tracer) for x in inputs) and min(v0.shape[-3:-1]) > 1:
+        # Traced inputs cannot be checked against the operator, so the one
+        # known non-z-local case is refused by shape: ky = 0 rows with kx != 0.
+        raise ValueError(_NOT_Z_LOCAL + "(a traced build with several ky and kx).")
+    floor = max(_LOCALITY_DEFECT_TOL, float(jnp.finfo(jnp.real(v0).dtype).eps) ** 0.5)
+    while True:
+        nbytes = pr3_factor_bytes(v0.shape, v0.dtype, dense)
+        if nbytes > PR3_MAX_FACTOR_BYTES:
+            raise ValueError(
+                f"pr3-cm would store {nbytes / 2**30:.2f} GiB of factors "
+                f"(limit {PR3_MAX_FACTOR_BYTES / 2**30:.0f} GiB); use the "
+                "'hermite-line' or diagonal preconditioner at this size"
+            )
+        a = jnp.asarray(0.0 if alpha is None else alpha)
+        args = (v0, cache, params, term_cfg, sigma, a)
+        factors, defect, radius = _build(
+            *args, dense=dense, explicit_alpha=alpha is not None
+        )
+        traced = any(
+            isinstance(x, jax.core.Tracer)
+            for x in jax.tree.leaves((factors, defect, radius))
+        )
+        if traced or float(defect) <= _LOCALITY_DEFECT_TOL:
+            break
+        # The dense blocks are exact up to round-off: their defect is the noise
+        # floor a structured model is held to, at the working precision.
+        affordable = pr3_factor_bytes(v0.shape, v0.dtype, True) <= PR3_MAX_FACTOR_BYTES
+        noise = (
+            float(defect)
+            if dense
+            else float(_build(*args, dense=True, explicit_alpha=True)[1])
+            if affordable
+            else floor / 10.0
+        )
+        if noise > floor:
+            raise ValueError(_NOT_Z_LOCAL + f"(relative {noise:.3e} > {floor:.1e}).")
+        if dense or float(defect) <= max(_LOCALITY_DEFECT_TOL, 10.0 * noise):
+            break
+        if block_solve == "block-thomas":
+            raise ValueError(
+                "shift_precond_block_solve='block-thomas' was requested but the "
+                "z-local block is not l-tridiagonal plus the field part: the model "
+                f"misses the operator by relative {float(defect):.3e}"
+            )
+        dense = True
+        reason = f"dense: the tridiagonal model missed by {float(defect):.2e}"
     meta: dict[str, Any] = {
-        "block_solve": (
-            "block-thomas"
-            if isinstance(blocks_pytree, Pr3BlockThomasFactors)
-            else "dense"
-        ),
+        "block_solve": "dense" if dense else "block-thomas",
         "block_solve_reason": reason,
-        "alpha": [alpha_value.real, alpha_value.imag],
         "alpha_source": "symbol-bounds" if alpha is None else "explicit",
-        "s1": [s1.real, s1.imag],
         "sweeps": PR3_SWEEPS,
-        "blocks": nblocks,
-        "block_size": nl * nm,
-        "locality_defect": locality,
-        "locality_tolerance": locality_tol,
-        "factor_bytes": nbytes,
-        "structure": structure,
+        "blocks": int(np.prod(v0.shape[-3:])),
+        "block_size": int(np.prod(_block_shape(tuple(v0.shape))[1:3])),
+        "factor_bytes": sum(
+            x.size * x.dtype.itemsize for x in jax.tree.leaves(factors)
+        ),
     }
-    meta.update(alpha_meta)
+    if not traced:
+        alpha_c, s1_c = complex(factors.alpha), complex(factors.s1)
+        meta.update(
+            alpha=[alpha_c.real, alpha_c.imag],
+            s1=[s1_c.real, s1_c.imag],
+            locality_defect=float(defect),
+            block_spectral_radius=float(radius),
+        )
     return factors, meta
 
 
-def _apply_operator_without_fields(
-    state: jnp.ndarray,
-    cache: LinearCache,
-    params: LinearParams,
-    term_cfg: TermConfig,
-) -> jnp.ndarray:
-    """``term_cfg`` applied with the self-consistent field response cancelled.
+def _frozen(tree: Any) -> Any:
+    """``stop_gradient`` on every array leaf: the preconditioner is not differentiated."""
 
-    Feeding ``external_phi = -phi(G)`` leaves the assembler's total field
-    exactly zero, so what comes back is the field-free part of the operator and
-    the difference against the full apply is the field term alone.
-    """
-
-    from gkx.terms.assembly import assemble_rhs_cached, compute_fields_cached
-
-    fields = compute_fields_cached(
-        state, cache, params, terms=term_cfg, use_custom_vjp=False
+    return jax.tree.map(
+        lambda x: jax.lax.stop_gradient(x) if isinstance(x, jax.Array) else x, tree
     )
-    image, _fields = assemble_rhs_cached(
-        state,
-        cache,
-        params,
-        terms=term_cfg,
-        use_custom_vjp=False,
-        external_phi=-fields.phi,
-    )
-    return image
 
 
-def _block_representation_defect(
-    apply: Callable[[jnp.ndarray], jnp.ndarray],
-    blocks: np.ndarray,
-    shape: tuple[int, ...],
-) -> float:
-    """Relative error of the dense z-local blocks against the operator itself."""
-
-    rng = np.random.default_rng(0)
-    size = int(np.prod(np.asarray(shape)))
-    probe = (rng.standard_normal(size) + 1j * rng.standard_normal(size)).astype(
-        np.complex128
-    )
-    exact = np.asarray(apply(jnp.asarray(probe).reshape(shape))).reshape(-1)
-    rows = np.asarray(_to_blocks(jnp.asarray(probe), shape))
-    modelled = np.asarray(
-        _from_blocks(
-            jnp.asarray(np.einsum("bij,bj->bi", blocks, rows)),
-            shape,
-        )
-    )
-    scale = float(np.linalg.norm(exact))
-    return float(np.linalg.norm(modelled - exact) / max(scale, 1.0e-300))
-
-
-# --------------------------------------------------------------------------- #
-# traced apply                                                                  #
-# --------------------------------------------------------------------------- #
 def _block_solver(
-    blocks: Pr3BlockThomasFactors | Pr3DenseFactors, nl: int, nm: int
+    factors: Pr3Factors, nl: int, nm: int
 ) -> Callable[[jnp.ndarray], jnp.ndarray]:
-    """``(D~ - s1)^-1`` on stacked ``(nblocks, Nl*Nm)`` rows."""
+    """``(D~ - s1)^-1`` on stacked ``(nblocks, L*Nm)`` rows."""
 
-    if isinstance(blocks, Pr3DenseFactors):
-        inverse = blocks.inverse
-        return lambda rows: jnp.einsum("bij,bj->bi", inverse, rows)
-
-    tridiagonal = _block_thomas_substitute(blocks.schur, nl, nm)
-    w, tu, denom = blocks.w, blocks.tu, blocks.denom
+    if factors.tr is None:
+        return lambda rows: jnp.einsum("bij,bj->bi", factors.blocks, rows)
+    tr, cap, f = factors.tr, factors.cap, factors.f
+    assert cap is not None and f is not None
 
     def solve(rows: jnp.ndarray) -> jnp.ndarray:
-        y = tridiagonal(rows)
-        weight = jnp.einsum("bi,bi->b", w, y) / denom
-        return y - weight[:, None] * tu
+        y = _thomas_solve(factors.blocks, rows.reshape(-1, nl, nm, 1)).reshape(
+            rows.shape
+        )
+        weights = cap @ (f @ y[..., None])  # (nblocks, r, 1)
+        return y - (tr @ weights)[..., 0]
 
     return solve
 
@@ -871,20 +658,26 @@ def build_pr3_apply(
     that no residual has to be recomputed.
     """
 
-    from gkx.solvers.linear.implicit import _build_shifted_hermite_preconditioner
+    from gkx.solvers.linear import implicit
 
     shape = _block_shape(tuple(int(s) for s in v0.shape))
     nl, nm = shape[1], shape[2]
-    line = _build_shifted_hermite_preconditioner(
-        v0, cache, params, _line_terms(term_cfg), factors.s1
-    )
-    block = _block_solver(factors.blocks, nl, nm)
-    two_alpha = 2.0 * factors.alpha
-
-    def dsolve(x_flat: jnp.ndarray) -> jnp.ndarray:
-        return _from_blocks(block(_to_blocks(x_flat, shape)), shape).reshape(
-            x_flat.shape
+    params, cache = _frozen((params, cache))
+    if _magnetic(cache, params, term_cfg):
+        # The streaming half keeps its A_par (and B_par) coupling through a
+        # Woodbury correction over the line's field points (Appendix C of
+        # arXiv:2611.00675): without it the shielded electron m = 1
+        # response is a near-zero eigenvalue of the preconditioned operator.
+        line = implicit._build_field_corrected_shifted_preconditioner(
+            v0, cache, params, _line_terms(term_cfg), factors.s1,
+            response_terms=_streaming_terms(term_cfg),
+        )  # fmt: skip
+    else:
+        line = implicit._build_shifted_hermite_preconditioner(
+            v0, cache, params, _line_terms(term_cfg), factors.s1
         )
+    block = _block_solver(factors, nl, nm)
+    two_alpha = 2.0 * factors.alpha
 
     def apply(x_flat: jnp.ndarray) -> jnp.ndarray:
         x = x_flat.reshape(-1).astype(jnp.result_type(x_flat.dtype, factors.s1.dtype))
@@ -893,8 +686,82 @@ def build_pr3_apply(
         for _ in range(PR3_SWEEPS):
             half = line(x - carry)
             residual = carry + two_alpha * half
-            y = dsolve(residual)
+            y = _from_blocks(block(_to_blocks(residual, shape)), shape)
             carry = residual - two_alpha * y
         return y.reshape(x_flat.shape).astype(x_flat.dtype)
 
     return apply
+
+
+def pr3_implicit_preconditioner(
+    state: Any,
+    cache: LinearCache,
+    params: LinearParams,
+    take: jax.Array | None = None,
+) -> Callable[[jnp.ndarray], jnp.ndarray]:
+    """``-(1/dt) pr3(sigma = 1/dt)`` ~ ``(I - dt A)^-1`` for an implicit state.
+
+    A traced ``take`` builds the factors inside ``lax.cond``, so a step that
+    does not take pr3-cm does not compute them (it still holds zeros of their
+    size; under ``vmap`` with a batched ``take`` both branches run).
+    """
+
+    tc = linear_terms_to_term_config(state.terms)
+    sigma = jax.lax.stop_gradient(1.0 / jnp.asarray(state.dt_val, state.G.dtype))
+    G, cache, params = _frozen((state.G, cache, params))
+
+    def build(_: Any) -> Pr3Factors:
+        return build_pr3_factors(G, cache, params, tc, sigma)[0]
+
+    if take is None:
+        factors = build(None)
+    else:
+        zeros = jax.tree.map(
+            lambda a: jnp.zeros(a.shape, a.dtype), jax.eval_shape(build, None)
+        )
+        factors = jax.lax.cond(take, build, lambda _: zeros, None)
+    apply = build_pr3_apply(G, cache, params, tc, factors)
+    return lambda x_flat: (-sigma * apply(x_flat)).astype(x_flat.dtype)
+
+
+# ``auto`` takes pr3-cm where the diagonal it would pick leaves out dt-scaled
+# streaming above AUTO_PR3_LEFT_OUT[0], or the line a dt-scaled drift spread
+# above AUTO_PR3_LEFT_OUT[1]: a heuristic set on examples 01, 02, 05-07, 15 and
+# the TEM benchmark (docs/numerics.rst).
+AUTO_PR3_LEFT_OUT: tuple[float, float] = (1.5, 4.3)
+
+
+def pr3_or(
+    cheap: Callable[[jnp.ndarray], jnp.ndarray],
+    line: jax.Array,
+    left_out: jax.Array,
+    state: Any,
+    cache: LinearCache,
+    params: LinearParams,
+) -> Callable[[jnp.ndarray], jnp.ndarray]:
+    """``auto``: pr3-cm when ``left_out`` exceeds the bound for the ``cheap`` pick
+    (``line`` true: the Hermite line), ``cheap`` otherwise.
+
+    pr3-cm needs one ``kx`` (zonal rows couple z) and factors under the memory
+    limit; a traced ``left_out`` picks with ``lax.cond``.
+    """
+
+    G, tc = state.G, linear_terms_to_term_config(state.terms)
+    take = left_out > jnp.where(line, *AUTO_PR3_LEFT_OUT[::-1])
+    concrete = not isinstance(take, jax.core.Tracer)
+    dense = _needs_dense(cache, params, tc)
+    if (
+        G.shape[-2] != 1
+        or pr3_factor_bytes(G.shape, G.dtype, dense) > PR3_MAX_FACTOR_BYTES
+        or (concrete and not bool(take))
+    ):
+        return cheap
+    try:
+        pr3 = pr3_implicit_preconditioner(
+            state, cache, params, None if concrete else take
+        )
+    except ValueError:  # refused: not z-local
+        return cheap
+    if concrete:
+        return pr3
+    return lambda x_flat: jax.lax.cond(take, pr3, cheap, x_flat)

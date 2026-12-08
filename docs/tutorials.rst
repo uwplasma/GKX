@@ -77,7 +77,7 @@ The same decks run from the shell; ``examples/README.md`` lists the ``gkx run``,
 .. code-block:: bash
 
    python examples/02_linear_stellarator/run.py
-   gkx wout_circular_tokamak.nc --estimate    # print the chosen grid
+   gkx estimate wout_circular_tokamak.nc      # print the chosen grid
    gkx wout_circular_tokamak.nc               # run to saturation
    gkx plot wout_circular_tokamak/gkx.out.nc  # replot the saved bundle
 
@@ -91,6 +91,11 @@ a CPU; ``pip install vmex``) and stops with a message if ``vmex`` is absent.
 ``examples/vmec/generate_wouts.sh`` builds all bundled ones. ``gkx wout_*.nc``
 builds a nonlinear deck for any equilibrium and writes the resolved deck so the
 run can be repeated with ``gkx <deck>.toml``.
+
+The script then runs one Landreman-Paul QA equilibrium from a VMEC ``wout``, a
+DESC output (``case_desc.toml``) and a GVEC state (``case_gvec.toml``) and prints
+the three growth rates; they agree to 0.6% (:doc:`geometry`). GKX reads the
+DESC and GVEC files itself.
 
 3. Nonlinear turbulence, tokamak
 --------------------------------
@@ -155,7 +160,8 @@ At :math:`\beta=0.015` the parallel vector potential, from Ampère's law
 :math:`k_\perp^2A_\parallel\propto\beta\,j_\parallel`, bends field lines and
 modifies the ITG. The tutorial deck uses adiabatic electrons and settles in a
 few seconds. The kinetic ballooning mode (KBM) needs kinetic electrons and
-:math:`(N_l,N_m)=(16,48)`: ``case_full.toml`` (Nz 96; a GPU run) is the deck for
+:math:`(N_l,N_m)=(16,48)`: ``case_full.toml`` (GX's KBM input: circular Miller,
+Nz 96; a GPU run) is the deck for
 any KBM number, and :doc:`guidance` lists what to check.
 
 7. Collisions

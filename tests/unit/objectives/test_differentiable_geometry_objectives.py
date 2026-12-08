@@ -15,7 +15,6 @@ import jax.numpy as jnp
 import numpy as np
 import pytest
 
-import gkx
 import gkx.geometry.autodiff_checks as diff_autodiff
 import gkx.geometry.differentiable as diff_geom
 import gkx.geometry.vmec_boozer_core as vmec_boozer_core
@@ -29,7 +28,6 @@ from gkx.geometry.differentiable import (
     booz_xform_spectral_sensitivity_report,
     geometry_inverse_design_report,
     geometry_sensitivity_report,
-    vmec_boundary_aspect_sensitivity_report,
 )
 from gkx.geometry.flux_tube_contract import (
     flux_tube_geometry_from_mapping,
@@ -43,6 +41,7 @@ from gkx.geometry.numerics import (
     _radial_derivative_array,
     _radial_derivative_profile,
 )
+from support.helpers import by_precision
 from support.reference_physics import (
     _array_parity_metrics,
     _scalar_parity_metrics,
@@ -107,13 +106,6 @@ def _sample_mapping() -> dict[str, object]:
 
 
 def test_flux_tube_geometry_from_mapping_builds_solver_contract() -> None:
-    assert gkx.flux_tube_geometry_from_mapping is flux_tube_geometry_from_mapping
-    assert (
-        gkx.flux_tube_geometry_from_vmec_boozer_state
-        is flux_tube_geometry_from_vmec_boozer_state
-    )
-    assert gkx.geometry_observable_names is geometry_observable_names
-    assert gkx.flux_tube_geometry_observables is flux_tube_geometry_observables
     geom = flux_tube_geometry_from_mapping(_sample_mapping(), source_model="vmex:test")
 
     assert geom.source_model == "vmex:test"
@@ -291,7 +283,7 @@ def test_flux_tube_geometry_from_mapping_refuses_vanishing_gradpar() -> None:
     assert np.all(np.isfinite(out))
     assert out[-1] == pytest.approx(0.0345, rel=1e-6)
     geom = flux_tube_geometry_from_mapping(_vacuum_torus_mapping(0.0345))
-    assert geom.gradpar() == pytest.approx(0.0345, rel=1e-12)
+    assert geom.gradpar() == pytest.approx(0.0345, rel=by_precision(1e-12, 1e-6))
 
 
 def test_vmex_discovery_finds_a_checkout_named_after_the_repository(
@@ -312,7 +304,6 @@ def test_vmex_discovery_finds_a_checkout_named_after_the_repository(
     monkeypatch.setattr(discovery.Path, "home", lambda: tmp_path)
     monkeypatch.setattr(discovery, "_find_importable_module", lambda name, paths: None)
     monkeypatch.delenv("GKX_VMEX_PATH", raising=False)
-    monkeypatch.delenv("VMEX_PATH", raising=False)
 
     paths = discovery.discover_differentiable_geometry_backends()["vmex_paths"]
 
@@ -336,7 +327,6 @@ def test_vmex_discovery_keeps_a_vmex_imported_from_a_lowercase_checkout(
     monkeypatch.setattr(discovery, "__file__", str(source))
     monkeypatch.setattr(discovery.Path, "home", lambda: tmp_path)
     monkeypatch.delenv("GKX_VMEX_PATH", raising=False)
-    monkeypatch.delenv("VMEX_PATH", raising=False)
     for name in [m for m in sys.modules if m == "vmex" or m.startswith("vmex.")]:
         monkeypatch.delitem(sys.modules, name)
     monkeypatch.syspath_prepend(str(checkout))
@@ -375,66 +365,21 @@ def test_differentiable_backend_path_helpers_prefer_configured_checkout(
     assert str(local_pkg) in str(module.__file__)
 
 
-def test_vmec_boundary_aspect_sensitivity_report_uses_discovered_jax_api(
-    tmp_path: Path, monkeypatch
-) -> None:
-    vmec_root = tmp_path / "vmex" / "src" / "vmex"
-    vmec_root.mkdir(parents=True)
-    (vmec_root / "__init__.py").write_text(
-        "import jax.numpy as jnp\n"
-        "class BoundaryCoeffs:\n"
-        "    def __init__(self, R_cos, R_sin, Z_cos, Z_sin):\n"
-        "        self.R_cos = R_cos; self.R_sin = R_sin; self.Z_cos = Z_cos; self.Z_sin = Z_sin\n"
-        "class _Modes:\n"
-        "    K = 2\n"
-        "def vmec_mode_table(*args, **kwargs): return _Modes()\n"
-        "def make_angle_grid(*args, **kwargs): return object()\n"
-        "def build_helical_basis(*args, **kwargs): return object()\n"
-        "def boundary_aspect_ratio(boundary, basis):\n"
-        "    return 2.0 * boundary.R_cos[1] + 0.5 * boundary.Z_sin[1]\n",
-        encoding="utf-8",
-    )
-    sys.modules.pop("vmex", None)
-    monkeypatch.setenv("GKX_VMEX_PATH", str(tmp_path / "vmex"))
-
-    report = vmec_boundary_aspect_sensitivity_report(
-        jnp.asarray([0.08, 0.2]), fd_step=1.0e-3
-    )
-
-    assert report["available"] is True
-    assert report["backend_info"]["vmex_boundary_api_available"] is True
-    assert float(report["max_abs_ad_fd_error"]) < 2.0e-5
-    conditioning = report["conditioning"]
-    assert conditioning["jacobian_shape"] == [1, 2]
-    assert conditioning["sensitivity_map_rank"] == 1
-    assert conditioning["worst_abs_error"]["observable_name"] == "aspect_ratio"
-    assert conditioning["finite_difference_step_by_parameter"][0]["parameter_name"] == (
-        "ripple"
-    )
-
-
-def test_vmec_boundary_aspect_sensitivity_report_validates_parameter_shape() -> None:
-    with pytest.raises(ValueError, match="length-2"):
-        vmec_boundary_aspect_sensitivity_report(jnp.ones(3))
-
-
 def test_booz_xform_spectral_sensitivity_report_is_bounded_when_available() -> None:
     for name in ("booz_xform_jax", "booz_xform_jax.jax_api"):
         sys.modules.pop(name, None)
 
-    report = booz_xform_spectral_sensitivity_report(ripple=0.05, fd_step=2.0e-5)
+    # float32: a step near eps32^(1/3) keeps the centred difference out of rounding.
+    step = by_precision(2.0e-5, 3.0e-3)
+    report = booz_xform_spectral_sensitivity_report(ripple=0.05, fd_step=step)
 
-    assert (
-        gkx.booz_xform_spectral_sensitivity_report
-        is booz_xform_spectral_sensitivity_report
-    )
     assert "available" in report
     if not report["available"]:
         assert report["objective"] is None
         return
 
     assert float(report["objective"]) > 0.0
-    assert float(report["max_abs_ad_fd_error"]) < 1.0e-7
+    assert float(report["max_abs_ad_fd_error"]) < by_precision(1.0e-7, 1.0e-4)
     assert np.asarray(report["bmnc_b"]).shape == (1, 2)
 
 
@@ -477,6 +422,39 @@ def test_from_vmex_preserves_geometry_vjp(monkeypatch) -> None:
         )
     )(jnp.asarray(0.05))
     assert derivative == pytest.approx(float(jnp.sum(jnp.cos(theta) ** 2)))
+
+
+def test_vmex_adapters_name_the_install_when_vmex_is_absent(monkeypatch) -> None:
+    class Missing:  # these imports fail as for modules that are not installed
+        names = {"vmex": "vmex"}  # import -> the module reported missing
+
+        def find_spec(self, name, *args):
+            if name in self.names:
+                missing = self.names[name]
+                raise ModuleNotFoundError(f"No module named {missing!r}", name=missing)
+
+    for name in [n for n in sys.modules if n == "vmex" or n.startswith("vmex.")]:
+        monkeypatch.delitem(sys.modules, name)
+    monkeypatch.setattr(sys, "meta_path", [Missing(), *sys.meta_path])
+    calls = (
+        lambda: vmec_tensor_mapping.from_vmex(object(), object()),
+        lambda: vmec_tensor_mapping.from_vmex_mirror(object(), object(), object()),
+    )
+    for call in calls:
+        with pytest.raises(ImportError, match="pip install vmex "):
+            call()
+    # VMEX present without the adapter modules, as an older release: upgrade.
+    Missing.names = {"vmex.core": "vmex.core", "vmex.mirror": "vmex.mirror"}
+    monkeypatch.setitem(sys.modules, "vmex", types.ModuleType("vmex"))
+    sys.modules["vmex"].__path__ = []
+    for call in calls:
+        with pytest.raises(ImportError, match="pip install -U vmex"):
+            call()
+    # A dependency missing inside VMEX is reported as itself.
+    Missing.names = {"vmex.core": "vmex_dep", "vmex.mirror": "vmex_dep"}
+    for call in calls:
+        with pytest.raises(ImportError, match="^No module named 'vmex_dep'$"):
+            call()
 
 
 def test_from_vmex_mirror_is_a_thin_lazy_adapter(monkeypatch) -> None:
@@ -525,18 +503,6 @@ def test_from_vmex_mirror_is_a_thin_lazy_adapter(monkeypatch) -> None:
         )
     ]
     np.testing.assert_allclose(geometry.bmag_profile, 1.0 + 0.2 * jnp.cos(theta))
-
-
-def test_from_vmex_mirror_missing_owner_is_actionable(monkeypatch) -> None:
-    monkeypatch.setattr(
-        vmec_tensor_mapping.importlib,
-        "import_module",
-        lambda _name: (_ for _ in ()).throw(ImportError("absent")),
-    )
-    with pytest.raises(RuntimeError, match="closed-mirror geometry"):
-        vmec_tensor_mapping.from_vmex_mirror(
-            object(), object(), object(), axial_flux_derivative=0.02
-        )
 
 
 def test_vmex_boozer_equal_arc_core_profiles_supports_surface_stencil(
@@ -598,7 +564,7 @@ def test_vmex_boozer_equal_arc_core_profiles_supports_surface_stencil(
     state = types.SimpleNamespace(R_cos=jnp.ones((6, 2), dtype=jnp.float64))
     runtime = object()  # no .resolution: forces the from-inputs constants path
     wout = types.SimpleNamespace(
-        signgs=1, Aminor_p=1.0, phi=np.asarray([0.0, -np.pi]), nfp=4
+        signgs=-1, Aminor_p=1.0, phi=np.asarray([0.0, -np.pi]), nfp=4
     )
     mapping = vmex_boozer_equal_arc_core_profiles_from_state(
         state,
@@ -619,7 +585,7 @@ def test_vmex_boozer_equal_arc_core_profiles_supports_surface_stencil(
         runtime,
         inp=object(),
         wout=types.SimpleNamespace(
-            signgs=1, Aminor_p=1.0, phi=np.asarray([0.0, 0.0]), nfp=4
+            signgs=-1, Aminor_p=1.0, phi=np.asarray([0.0, 0.0]), nfp=4
         ),
         ntheta=8,
         surface_stencil_width=3,
@@ -764,7 +730,6 @@ def test_flux_tube_geometry_from_mapping_is_tracer_safe_for_geometry_sensitiviti
         _differentiable_mapping, params, fd_step=fd_step
     )
 
-    assert gkx.geometry_sensitivity_report is geometry_sensitivity_report
     assert report["observable_names"] == list(geometry_observable_names())
     assert np.asarray(report["jacobian_ad"]).shape == (
         len(geometry_observable_names()),
@@ -799,7 +764,6 @@ def test_geometry_tracer_detection_recurses_through_containers() -> None:
 
 
 def test_finite_difference_jacobian_matches_closed_form_linear_map() -> None:
-    assert gkx.finite_difference_jacobian is finite_difference_jacobian
     x64_enabled = bool(jax.config.jax_enable_x64)
     fd_step = 1.0e-5 if x64_enabled else 1.0e-3
     rtol = 1.0e-10 if x64_enabled else 2.0e-4
@@ -908,20 +872,6 @@ def test_parity_metric_helpers_report_shape_and_error_scales() -> None:
     assert scalar["rel"] == pytest.approx(0.5)
 
 
-def test_optional_vmec_boundary_report_unavailable_path(monkeypatch) -> None:
-    monkeypatch.setattr(
-        diff_geom,
-        "discover_differentiable_geometry_backends",
-        lambda: {"vmex_boundary_api_available": False},
-    )
-
-    report = vmec_boundary_aspect_sensitivity_report(jnp.asarray([0.1, 0.2]))
-
-    assert report["available"] is False
-    assert report["aspect"] is None
-    assert report["grad_ad"] is None
-
-
 def test_evaluate_boozer_bmag_on_field_line_matches_axisymmetric_series() -> None:
     theta = jnp.linspace(-jnp.pi, jnp.pi, 16, endpoint=False)
     bmag, dbmag = diff_geom.evaluate_boozer_bmag_on_field_line(
@@ -974,7 +924,6 @@ def test_geometry_inverse_design_report_recovers_selected_observables() -> None:
         fd_step=fd_step,
     )
 
-    assert gkx.geometry_inverse_design_report is geometry_inverse_design_report
     assert report["observable_names"] == [
         "relative_bmag_ripple",
         "metric_frobenius_rms",

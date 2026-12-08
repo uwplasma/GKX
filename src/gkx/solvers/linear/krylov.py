@@ -36,7 +36,6 @@ from gkx.solvers.linear.krylov_algorithms import (
     InnerSolveStats,
     _arnoldi,
     _shift_invert_eigenpair_with_inner_stats,
-    _validate_shift_solve_method,
     build_shift_invert_preconditioner,
     _mode_family_sign,
     _omega_scale,
@@ -76,18 +75,15 @@ class KrylovConfig:
     shift_tol: float = 1.0e-4
     shift_maxiter: int = 50
     shift_restart: int = 20
-    # Compatibility alias: "batched", "incremental" and "flexible" are validated
-    # but all run the one SOLVAX FGMRES solve; the label is not a compile key.
-    shift_solve_method: str = "batched"
     shift_preconditioner: str | None = "auto"
     # Only ``pr3-cm`` reads the two fields below. ``shift_precond_alpha`` is its
     # Peaceman-Rachford parameter; None takes the scalar symbol-bound rule
     # ``alpha = -sqrt(s1 d)``, which that row measured as good as a per-rung scan
     # at Nz=96. ``shift_precond_block_solve`` picks how its z-local block is
-    # inverted: "auto" takes the exact block-Thomas plus Sherman-Morrison solve
-    # when the block really is l-tridiagonal plus rank one and the dense batched
-    # inverse when it is not, "block-thomas" refuses instead of falling back, and
-    # "dense" is the control the fallback measures against.
+    # inverted: "auto" takes block-Thomas plus a Woodbury correction of rank one
+    # per active field unless collisions or the mu grid couple the Laguerre
+    # index (then the dense batched inverse), "block-thomas" refuses instead of
+    # falling back, and "dense" is the control the fallback measures against.
     shift_precond_alpha: float | complex | None = None
     shift_precond_block_solve: str = "auto"
     shift_selection: str = "targeted"
@@ -190,7 +186,6 @@ def _normalized_config(options: Mapping[str, Any]) -> KrylovConfig:
         shift_tol=float(value("shift_tol")),
         shift_maxiter=max(int(value("shift_maxiter")), 1),
         shift_restart=max(int(value("shift_restart")), 1),
-        shift_solve_method=str(value("shift_solve_method")),
         shift_preconditioner=value("shift_preconditioner"),
         shift_precond_alpha=value("shift_precond_alpha"),
         shift_precond_block_solve=str(value("shift_precond_block_solve")),
@@ -571,7 +566,6 @@ def _shift_invert_branch(
     *,
     select_overlap: bool,
 ) -> tuple[jnp.ndarray, jnp.ndarray, EigenSolveStatus]:
-    _validate_shift_solve_method(cfg.shift_solve_method)
     residual_tol = certifiable_residual_tolerance(
         cfg.shift_outer_residual_tol, v0.dtype
     )
@@ -610,9 +604,8 @@ def _shift_invert_branch(
     for attempt, mode in enumerate(preconditioners):
         precond_factors = None
         if str(mode).strip().lower() in PR3_PRECOND_NAMES:
-            # pr3-cm is the one preconditioner with host-side setup: Nl*Nm probes
-            # of the z-local operator and a factorization, built once per shift
-            # outside the jit and handed in as an operand.
+            # pr3-cm is built once per shift, on the device, and handed to the
+            # jitted Arnoldi as an operand.
             _status(status_callback, "building pr3-cm factors")
             precond_factors, precond_meta = build_pr3_factors(
                 v_init,
@@ -827,6 +820,9 @@ def _sparse_shift_invert_branch(
     )
 
 
+_ROUNDING = 10.0  # multiple of eps ||A|| / |lambda| a certified residual may reach
+
+
 def _pick_certified(
     values,
     vectors,
@@ -858,7 +854,20 @@ def _pick_certified(
             for value, vector in zip(values, vectors, strict=True)
         ]
     )
-    certified = converged & np.isfinite(residuals) & (residuals <= residual_tol)
+    # A pair's residual cannot fall below the rounding of A v: about eps ||A|| / |lambda|
+    # relative (float32 TEM: the true pair sits at 0.9 of it, spurious ones at 25-80);
+    # capped at sqrt(eps), half the working digits.
+    eps = float(np.finfo(np.dtype(vectors.dtype)).eps)
+    probe = jnp.asarray(np.random.default_rng(0).standard_normal(vectors.shape[1:]))
+    probe = probe.astype(vectors.dtype)
+    norm = float(
+        jnp.linalg.norm(_apply_operator(probe, cache, params, term_cfg))
+        / jnp.linalg.norm(probe)
+    )
+    with np.errstate(divide="ignore"):
+        floor = _ROUNDING * eps * norm / np.abs(np.asarray(values))
+    gates = np.maximum(residual_tol, np.minimum(floor, np.sqrt(eps)))
+    certified = converged & np.isfinite(residuals) & (residuals <= gates)
     _targeted, select_growth = _shift_selection_flags(cfg.shift_selection)
     if select_overlap:
         scores = np.abs(
@@ -872,7 +881,7 @@ def _pick_certified(
     if not np.any(certified):
         raise RuntimeError(
             f"{route} returned no original-operator-certified eigenpair "
-            f"(best residual {np.nanmin(residuals):.3g}, tolerance {residual_tol:.3g})"
+            f"(best residual {np.nanmin(residuals):.3g}, tolerance {np.min(gates):.3g})"
         )
     selected = int(np.argmax(np.where(certified, scores, -np.inf)))
     _status(status_callback, f"{route} residual={residuals[selected]:.3g}")
@@ -880,7 +889,7 @@ def _pick_certified(
         method=cfg.method,
         route=route,
         residual=float(residuals[selected]),
-        tolerance=residual_tol,
+        tolerance=float(gates[selected]),
         certified=True,
     )
     return values[selected], vectors[selected], status
@@ -1062,7 +1071,6 @@ def dominant_eigenpair(
     shift_tol: float = 1.0e-4,
     shift_maxiter: int = 50,
     shift_restart: int = 20,
-    shift_solve_method: str = "batched",
     shift_preconditioner: str | None = "auto",
     shift_precond_alpha: float | complex | None = None,
     shift_precond_block_solve: str = "auto",
