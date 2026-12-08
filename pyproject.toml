@@ -19,15 +19,16 @@ classifiers = [
   "Programming Language :: Python :: 3",
   "Programming Language :: Python :: 3.10",
   "Programming Language :: Python :: 3.11",
+  "Programming Language :: Python :: 3.12",
+  "Programming Language :: Python :: 3.13",
   "Topic :: Scientific/Engineering :: Physics",
 ]
 
 dependencies = [
-  # Python 3.10 tops out at jax 0.6.2, the last release with cp310 wheels.
-  "jax>=0.10.1; python_version >= '3.11'",
-  "jaxlib>=0.10.1; python_version >= '3.11'",
-  "jax>=0.6.2; python_version < '3.11'",
-  "jaxlib>=0.6.2; python_version < '3.11'",
+  # One floor on every Python: 0.6.2 is the last release with cp310 wheels.
+  # equinox (through solvax) excludes jax 0.7.0 and 0.7.1.
+  "jax>=0.6.2",
+  "jaxlib>=0.6.2",
   "tomli; python_version < '3.11'",
   "numpy",
   "matplotlib",
@@ -60,7 +61,6 @@ Issues = "https://github.com/uwplasma/GKX/issues"
 docs = [
   "sphinx",
   "sphinx-rtd-theme",
-  "matplotlib",
 ]
 release = [
   "build",
@@ -79,21 +79,12 @@ dev = [
   "gmpy2",
   "pandas",
   "Pillow",
-  "mkdocs",
+  # tests/release reads the CI workflow with yaml.safe_load.
+  "pyyaml",
   "sphinx",
   "sphinx-rtd-theme",
-  "matplotlib",
   "build",
   "twine",
-]
-assets = [
-  "Pillow",
-]
-# Geometry inputs: a DESC equilibrium (.h5) or a GVEC state, see docs/geometry.rst.
-desc = ["desc-opt"]
-gvec = ["gvec"]
-validation = [
-  "pandas",
 ]
 
 [project.scripts]
@@ -165,9 +156,6 @@ exclude = ["legacy_archive", "examples", "docs"]
 module = [
   "booz_xform",
   "booz_xform_jax",
-  "desc",
-  "desc.*",
-  "gvec",
   "netCDF4",
   "pandas",
   "scipy",

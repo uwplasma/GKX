@@ -19,11 +19,12 @@ DECK = "examples/03_nonlinear_tokamak/case.toml"
 def _leg(
     tmp_path: Path,
     name: str,
-    steps: int,
+    steps: int | None,
     *,
     method: str = "rk4-pi",
-    dt: float = 0.5,
+    dt: float | None = 0.5,
     deck: str = DECK,
+    t_max: float | None = None,
 ) -> tuple[np.ndarray, float | None]:
     """One command-line-like leg that resumes from ``name``'s restart file if it exists."""
 
@@ -32,6 +33,8 @@ def _leg(
         cfg,
         output=replace(cfg.output, save_for_restart=True, restart_if_exists=True),
     )
+    if t_max is not None:
+        cfg = replace(cfg, time=replace(cfg.time, t_max=t_max))
     run_runtime_nonlinear_with_artifacts(
         cfg,
         out=tmp_path / name / "run.out.nc",
@@ -79,6 +82,21 @@ def test_split_run_equals_uninterrupted_run(tmp_path, whole, legs):
         G, dt_next = _leg(tmp_path, "run", steps)
     np.testing.assert_array_equal(G, whole[0])
     assert dt_next == whole[1]
+
+
+def test_legs_ended_at_t_max_continue_the_uninterrupted_run(tmp_path):
+    """Legs to t_max = 4/3, 8/3, 4 give the state of one run to 4, bit for bit.
+
+    The last step of a leg is not shortened onto t_max, so the leg ends on a step
+    of the uninterrupted run and the stored controller step is that run's next
+    one. Shortening it (the earlier rule) left a 6% difference in the state.
+    """
+
+    whole, dt_whole = _leg(tmp_path, "whole", None, dt=None, t_max=4.0)
+    for k in (1, 2, 3):
+        G, dt_next = _leg(tmp_path, "legs", None, dt=None, t_max=4.0 * k / 3)
+    np.testing.assert_array_equal(G, whole)
+    assert dt_next == dt_whole
 
 
 @pytest.mark.parametrize(

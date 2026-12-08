@@ -84,6 +84,17 @@ When ``[output].path`` or ``--out`` is a plain prefix such as
 A target that already ends in ``.json`` or ``.csv`` is used as that file's
 exact name, and the other sidecars take its stem.
 
+A ``method = "implicit"`` run reports in ``gamma`` and ``omega`` the
+eigenvalue recovered from its backward-Euler trace (:doc:`numerics`). The fit
+before that map is kept as ``gamma_uncorrected`` and ``omega_uncorrected``,
+with the step as ``implicit_dt``: in ``*.summary.json`` and
+``RuntimeLinearResult``, and for a scan as two more ``*.scan.csv`` columns and
+the ``RuntimeLinearScanResult`` arrays. They are ``null`` (absent from the CSV)
+for every other method. A time-fit scan records per ky whether its fit settled,
+as a single run's ``fit_settled`` does: the ``fit_settled`` tuple, the summary
+list and a ``*.scan.csv`` column (1, 0, or ``nan`` where the fit could not be
+checked).
+
 On an open line (``grid.boundary = "open"``) the linear diagnostics record, every
 sample, the particle, energy and free-energy flux out through each wall
 (``RuntimeLinearResult.wall_flux``, shape ``(t, quantity, wall, s, ky, kx)``, wall 0
@@ -102,6 +113,40 @@ species.
    "``energy_q_si``", ":math:`n_s T_s v_{ti}/a`, per unit of :math:`z`"
    "``free_energy_q_si``", ":math:`\sum |W|^2/2` times :math:`v_{ti}/a`, per unit of :math:`z`"
 
+Free-energy budget
+------------------
+
+``[output] free_energy_budget = true`` adds, at every diagnostic row of a
+nonlinear run, the budget of the step that ends on that row
+(``SimulationDiagnostics.free_energy_budget``, laid out as
+``gkx.diagnostics_contract.FREE_ENERGY_BUDGET_LABELS``) as ``budget_*`` columns
+of ``*.diagnostics.csv``. The equation and its discrete form are in
+:ref:`free-energy-budget`.
+
+.. csv-table:: ``budget_*`` columns
+   :header: "column", "meaning"
+
+   "``budget_W``", ":math:`W`, the free energy (``Wg`` plus the field energy of the field solve)"
+   "``budget_dWdt``", ":math:`(W_{n+1}-W_n)/\Delta t` over the step"
+   "``budget_drive``", "gradient drive, :math:`\sum_s (a/L_{Ts} Q_s + a/L_{ns} T_s\Gamma_s)` in the volume average"
+   "``budget_streaming``", "zero on periodic and linked lines; minus the wall outflow on open lines"
+   "``budget_mirror``, ``budget_curvature``, ``budget_gradb``", "zero (round-off)"
+   "``budget_collisions``", "collisional dissipation, :math:`\le 0`"
+   "``budget_hypercollisions``", "Hermite/Laguerre hypercollisions and the reflectionless closure, :math:`\le 0`"
+   "``budget_hyperdiffusion``", "perpendicular hyperdiffusion, :math:`\le 0`"
+   "``budget_end_damping``", "linked-chain end layers, :math:`\le 0`"
+   "``budget_nonlinear``", "zero up to the Laguerre-grid truncation of the bracket"
+   "``budget_residual``", "``dWdt`` minus the sum of the terms"
+
+All rates are in :math:`W\,v_{ti}/a`. The residual is what the stepper does
+differently from the midpoint rule, plus anything that changes the state outside
+the right-hand side (state projection, split collision steps, a restart); it is
+second order in ``dt`` for any stepper of order two or more. A rejected step
+(``dt = 0``) leaves ``dWdt`` and ``residual`` NaN. A restart appends to the
+NetCDF record; rows from a leg that ran without the budget are NaN. The cost is one more
+right-hand side per diagnostic row, which is why it is off by default; an
+adaptive run diagnoses every step (see "Physical-time" above).
+
 Nonlinear NetCDF bundle
 -----------------------
 
@@ -114,12 +159,6 @@ When the nonlinear output target ends in ``.out.nc`` (recommended) or another
 
 This is the format for nonlinear parity, restart, and external
 post-processing.
-
-Each file carries the root attribute ``schema_version = 1``. Readers accept
-files without the attribute (as written by GKX 1.8.2) as legacy schema 0 and
-refuse any other version with an upgrade/migration error. Schema 0 and 1 share
-the same groups, variables, dimensions, dtypes, complex ``ri`` convention,
-dealiased axes, and restart transpose.
 
 The equilibrium shorthand ``gkx wout_XXX.nc`` writes this bundle by default:
 a nonlinear run groups its artifacts under ``./<wout-stem>/`` with
@@ -147,6 +186,8 @@ The diagnostic group includes the main history series:
 - ``HeatFlux_st``
 - ``ParticleFlux_st``
 - ``TurbulentHeating_st`` when available
+- ``FreeEnergyBudget_t`` (``time``, ``budget``) with ``[output] free_energy_budget``,
+  columns in the order of the ``budget_*`` CSV columns
 
 It also carries resolved reductions used by the parity tooling, including
 ``*_kxst``, ``*_kyst``, ``*_kxkyst``, ``*_zst``, and ``Wg_lmst``.
@@ -157,12 +198,12 @@ publishes the pair sum, twice these values for ``ky > 0``), so their totals
 are the sum with weight 2 on every ``ky > 0`` row; the ``kx`` spectra, the
 flux spectra and every ``*_t``/``*_st`` total already include both partners.
 
-``Wg + Wphi`` (plus ``Wapar`` when electromagnetic) is not a discretely
-conserved functional of the dissipation-free discretization: the
-curvature/grad-B measure weights drive bounded transient excursions of order
-30--40 per cent, with no secular production — a zero-drive configuration has
-exactly ``gamma = 0``. Drift in ``Wg + Wphi`` is therefore not a solver-error
-meter.
+``Wg + Wphi`` (plus ``Wapar`` when electromagnetic) is not a conserved
+functional: ``Wphi`` weights :math:`|\phi|^2` by :math:`1-\Gamma_0` only and
+leaves out the Boltzmann-electron energy, so the drifts move free energy in and
+out of the sum (bounded excursions of 30--40 per cent with no secular
+production). A zero-drive configuration has exactly ``gamma = 0``. The
+:ref:`free-energy-budget` tracks the discrete balance.
 
 ``*.big.nc``
 ^^^^^^^^^^^^
@@ -218,6 +259,7 @@ the restart file are unchanged. The table below is the source
    "``y``","``rho_i``"
    "``theta``","``1``"
    "``dt_t``","``a/v_ti``"
+   "``FreeEnergyBudget_t``","``W_gB (W), W_gB v_ti/a (rates)``"
    "``bmag``","``1``"
    "``bgrad``","``1``"
    "``gbdrift``","``1``"
@@ -356,13 +398,28 @@ restart layout together with the final time. ``G`` is stored as ``f8`` when
 the run is in float64 and as ``f4`` otherwise, so a fixed-step run split at a
 restart equals the uninterrupted run bit for bit in either precision; GX's
 ``f4`` files still load. An adaptive ``rk4-pi`` run also stores the controller's
-next step as the scalar ``dt_next``, so legs counted in steps (``--steps``) take
-the steps of the uninterrupted run; a leg ended by ``t_max`` ends on a shortened
-step and does not. A file without ``dt_next``, or with one that is not a finite
+next step as the scalar ``dt_next``. An adaptive run does not shorten its last
+step onto ``t_max``; it ends on the first step at or past it, as GX does. Legs
+counted in steps (``--steps``) or ended by ``t_max`` therefore take the steps of
+the uninterrupted run and continue it bit for bit on the same hardware. A file without ``dt_next``, or with one that is not a finite
 positive number, starts from the CFL limit, as before. GKX can reload this file directly through either:
 
 - the explicit ``[init] init_file`` path, or
 - the higher-level ``[output] restart*`` controls.
+
+The file has GX's restart layout: ``G`` has dimensions
+``(Nspecies, Nm, Nl, Nz, Nkx, Nky, ri)`` on the dealiased block, ``ky >= 0``
+only, with ``kx`` in FFT order (zero, the positive rows, then the negative
+rows) and the real and imaginary parts on ``ri``; ``time`` is the final time.
+GKX also writes the wavenumbers of the two axes as ``kx`` and ``ky`` and
+refuses a file whose wavenumbers differ from the run's (another ``Lx`` or
+``Ly``). This is the layout of ``restart_write`` and ``restart_read`` in GX's
+``moments.cu`` (checked at GX commit ``3865a537``): a GX restart file starts a
+GKX run, and GX reads a GKX file written in float32 (GX reads ``G`` in the
+file's own type, so not an ``f8`` file). A GKX 2.x restart file (root attribute
+``schema_version``, no ``kx`` variable) stores ``kx`` as negative then positive
+rows and is refused; a file with neither is read as a GX file, so a GKX 1.x
+restart file must be regenerated too.
 
 Restart workflow
 ----------------
@@ -390,7 +447,14 @@ Behavior of the main restart controls:
 - ``restart_scale``: scale the loaded state
 - ``restart_with_perturb``: add a new analytic perturbation on top of the
   loaded state instead of replacing it
-- ``append_on_restart``: keep prior ``*.out.nc`` history and append new samples
+- ``append_on_restart``: keep prior ``*.out.nc`` history and append new samples;
+  without that history (the file is gone, the key is ``false``, or
+  ``restart_from_file`` names another run's file) the clock continues from the
+  ``time`` stored in the restart file. Either way ``t_max`` is the end time on
+  that clock, as in GX, not a duration: a restart already at or past it runs
+  nothing; pass ``steps`` to run a given number of steps more. A sheared run
+  (``exb_shear != 0``) is the exception: it restarts its clock and shearing
+  origin at t = 0, so its ``t_max`` counts from the restart
 - ``save_for_restart``: emit the checkpoint file during nonlinear runs
 - ``time.nstep_restart`` or ``output.nsave``: choose checkpoint cadence in steps
 
@@ -471,7 +535,6 @@ command:
    gkx plot tools_out/cyclone_release.out.nc
    gkx plot gx_run.out.nc --out gx_run_panel.png
 
-``gkx --plot FILE`` is the legacy spelling of the same command.
 ``gkx plot`` recognizes GX output as well as GKX's own and draws whatever the
 file carries -- ``Phi^2(t)``, the fluxes, and the ``ky`` spectrum when present
 -- with a title that names GX, so a panel lifted into a slide cannot be

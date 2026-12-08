@@ -37,7 +37,7 @@ from gkx.solvers.linear.krylov import KrylovConfig
 from gkx.geometry.miller_eik import generate_runtime_miller_eik
 from gkx.diagnostics.normalization import get_normalization_contract
 from gkx.artifacts.io import load_netcdf_restart_state
-from gkx.config import RuntimeConfig, RuntimeSpeciesConfig
+from gkx.config import RuntimeConfig, RuntimeSpeciesConfig, open_line_errors
 from gkx.terms.config import TermConfig
 from gkx.geometry.vmec_eik import generate_runtime_vmec_eik
 from gkx.core_grid import SpectralGrid
@@ -427,22 +427,12 @@ def build_runtime_linear_params(
     *,
     Nm: int | None = None,
     geom: FluxTubeGeometryLike | None = None,
+    nonlinear: bool = False,
 ) -> LinearParams:
-    """Build `LinearParams` from a unified runtime config."""
+    """Build `LinearParams` from a unified runtime config; ``nonlinear`` for that runtime."""
 
-    if (
-        cfg.damping_reference is not None
-        and cfg.time.damp_ends_rate != cfg.damping_reference.rate
-    ):
-        raise ValueError(
-            "damp_ends_rate disagrees with damping_reference; clear stale provenance"
-        )
-    if cfg.collisions.damp_ends_scale_by_dt:
-        raise ValueError(
-            "damp_ends_scale_by_dt=true removed; use [time] damp_ends_rate. "
-            "Remove flag. Old rates: linear A/(dt_input*dt_step), timestep-free "
-            "A/dt_input. Adaptive steps: no constant equivalent. See docs/inputs.rst."
-        )
+    if errors := open_line_errors(cfg, nonlinear=nonlinear):
+        raise ValueError(f"case is not runnable: {'; '.join(errors)}")
     _require_full_gk_runtime_model(cfg)
     if geom is None:
         geom = build_runtime_geometry(cfg)
@@ -530,34 +520,10 @@ def build_runtime_linear_params(
         nu_hermite=float(cfg.collisions.nu_hermite),
         nu_laguerre=float(cfg.collisions.nu_laguerre),
         damp_ends_widthfrac=float(cfg.collisions.damp_ends_widthfrac),
-        damp_ends_rate=_runtime_damp_ends_rate(cfg),
+        damp_ends_rate=cfg.time.damp_ends_rate,
         mu_vperp_max=cfg.run.mu_vperp_max,
         collision_model=model,
         sheath_lambda=sheath_drop(cfg.grid, species),
-    )
-
-
-def _runtime_damp_ends_rate(cfg: RuntimeConfig) -> float | None:
-    """Return ``[time] damp_ends_rate``, refusing the ambiguous legacy spelling.
-
-    ``None`` selects the default rate of :meth:`LinearParams.end_damping_rate`.
-    """
-
-    rate, amp = cfg.time.damp_ends_rate, cfg.collisions.damp_ends_amp
-    if rate is not None or amp is None:
-        return rate
-    if amp == 0.0:
-        return 0.0
-    if cfg.grid.boundary == "periodic":
-        return None
-    dt = float(cfg.time.dt)
-    raise ValueError(
-        f"[collisions] damp_ends_amp = {amp:g} without [time] damp_ends_rate is "
-        "ambiguous: GKX < 2.6 damped the field-line ends at damp_ends_amp/dt on "
-        f"the time route ({amp / dt:g} at dt = {dt:g}) and at damp_ends_amp on "
-        "the timestep-free and nonlinear routes. Set [time] damp_ends_rate to "
-        "the rate you mean, or delete damp_ends_amp to use the default rate "
-        "(docs/inputs.rst, end damping)."
     )
 
 
@@ -751,6 +717,8 @@ def _load_initial_state_from_file(
     nx: int,
     nz: int,
     ky_layout: KyLayout = FULL,
+    kx: np.ndarray | None = None,
+    ky: np.ndarray | None = None,
 ) -> np.ndarray:
     """Load a restart or seed file onto ``ky_layout``.
 
@@ -775,6 +743,8 @@ def _load_initial_state_from_file(
             nx=nx,
             nz=nz,
             ky_layout=ky_layout,
+            kx=kx,
+            ky=ky,
         )
     nyc = nyc_from_ny(ny)
     expected_nyc = nspecies * Nl * Nm * nyc * nx * nz
@@ -891,6 +861,8 @@ def _scaled_restart_state(
         nx=grid.kx.size,
         nz=grid.z.size,
         ky_layout=source_ky_layout(grid),
+        kx=np.asarray(grid.kx),
+        ky=np.asarray(grid.ky),
     )
     return np.asarray(loaded_state) * float(cfg.init.init_file_scale)
 

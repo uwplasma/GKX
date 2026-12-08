@@ -58,7 +58,10 @@ recursive = true
 # 129 -> 130: gkx.case_paths (deck-relative overrides, field-line length checks).
 # 130 -> 131: gkx/__main__.py so that python -m gkx runs the CLI.
 # 131 -> 132: operators/linear/open_boundary.py, characteristic streaming between open-line walls.
-baseline = 132
+# 132 -> 133: gkx/doctor.py, the environment report behind gkx doctor.
+# 132 -> 133: geometry/gvec_state.py, GVEC state files read without GVEC.
+# 134 -> 133: the gkx/api package (188-name root table) becomes the module gkx/api.py.
+baseline = 133
 target = 45
 
 [[topology_policy.counts]]
@@ -78,7 +81,8 @@ name = "tool_python_files"
 path = "tools"
 pattern = "*.py"
 recursive = true
-baseline = 64726
+# 64726 -> 0: tools/ holds no Python; the old value was a copy of a line count.
+baseline = 0
 target = 0
 
 [[topology_policy.counts]]
@@ -104,7 +108,8 @@ name = "flat_tool_python_files"
 path = "tools"
 pattern = "*.py"
 recursive = false
-baseline = 64726
+# 64726 -> 0: tools/ holds no Python; the old value was a copy of a line count.
+baseline = 0
 target = 0
 
 [layer_policy]
@@ -130,6 +135,7 @@ benchmarking_shared = 6
 workflows = 7
 runtime = 7
 cli = 8
+doctor = 8
 api = 8
 
 [cohesion_policy]
@@ -149,13 +155,20 @@ description = "Catch runaway modules. This is a tripwire, not a design target: c
 default_max_lines = 1200
 public_facade_max_lines = 500
 public_facades = [
-  "api/__init__.py",
   "benchmarks.py",
   "linear.py",
   "nonlinear.py",
   "quasilinear.py",
   "runtime.py",
 ]
+
+[[complexity_policy.exceptions]]
+path = "solvers/linear/implicit.py"
+# 1200 -> 1204: the pr3-cm preconditioner and its auto rule (merge of main).
+# 1204 -> 1223: record the two rate-fit signals over a dynamic number of steps.
+baseline_lines = 1223
+target_lines = 1200
+reason = "The backward-Euler inversion, its preconditioner choice and the GMRES refusal share one module so every implicit route reports the same convergence status."
 
 [[complexity_policy.exceptions]]
 path = "config.py"
@@ -165,7 +178,13 @@ path = "config.py"
 # 1225 -> 1229: geometry.mirror_ratio and its load-time check.
 # 1229 -> 1241: grid.boundary validated; boundary = "open" refusals at load.
 # 1241 -> 1247: grid.open_wall and grid.sheath_lambda (linearised conducting sheath).
-baseline_lines = 1259
+# 1259 -> 1276: DECK_CHOICES, every enumerated deck option checked at load from one table; EndDampingReference removed.
+# 1276 -> 1282: the deck's [fit] table kept on the case (Case.fit, FIT_KEYS), read by gkx.solve and gkx run; no version constant.
+# 1282 -> 1286: LINEAR_METHODS and NONLINEAR_METHODS, the steppers each route runs, checked at load.
+# 1286 -> 1302: one open-line refusal check for validate and every runtime route (after merging main).
+# 1286 -> 1288: imex-ars3 and imex-ark3 in the linear deck's method set.
+# 1302 -> 1303: free-energy budget at diagnostic rows.
+baseline_lines = 1303
 target_lines = 1200
 reason = "Each deck dataclass checks its own values at construction, so the load-time checks sit beside the fields they check."
 
@@ -173,7 +192,8 @@ reason = "Each deck dataclass checks its own values at construction, so the load
 path = "operators/linear/cache_builder.py"
 # 1200 -> 1201: the open-line cache mark and its refusals (open_boundary.open_cache).
 # 1201 -> 1202: the mirror coefficient comes from the streaming derivative (skew_mirror_bgrad).
-baseline_lines = 1202
+# 1202 -> 1204: a one-point field line is refused instead of failing on z[1].
+baseline_lines = 1204
 target_lines = 1200
 reason = "The cache builder resolves the parallel boundary once, so the open-line mark sits beside the twist-shift policy."
 
@@ -181,7 +201,9 @@ reason = "The cache builder resolves the parallel boundary once, so the open-lin
 path = "workflows/runtime/startup.py"
 # 1200 -> 1203: collision_operator = "none" zeroes the species rates and the collision term.
 # 1203 -> 1205: the sheath drop of grid.open_wall = "sheath" passed to LinearParams.
-baseline_lines = 1205
+# 1205 -> 1208: the open-line refusals run on every runtime route, gkx.solve and gkx run included.
+# 1205 -> 1211: the init-file loader passes the grid's kx and ky to the restart reader.
+baseline_lines = 1208
 target_lines = 1200
 reason = "The runtime builds LinearParams and LinearTerms from the deck in one place, so every solver path sees the same collision switch."
 
@@ -189,8 +211,8 @@ reason = "The runtime builds LinearParams and LinearTerms from the deck in one p
 path = "solvers/nonlinear/imex.py"
 # 1966 -> 1967: the host dt probe cuts a full-grid state to the kept block.
 # 1967 -> 1971: rejected steps and chain residual.
-# 1971 -> 1976: cached B^-1 U in the chain solve keeps its measured docstring.
-baseline_lines = 1976
+# 1971 -> 2003: dense chain inverse for GPU linear runs; transposable chain scatters (reverse mode).
+baseline_lines = 2003
 target_lines = 1200
 reason = "The chain factor, its probes and its solve share one block layout; splitting the mirror blocks out would leave a helper with one consumer."
 
@@ -207,15 +229,33 @@ path = "solvers/nonlinear/diagnostics.py"
 # 2848 -> 2921: time.compact_modes, the kept-mode explicit step; the Landau refusal names the operator.
 # 2921 -> 2933: the kept block for every operator and stepper; eligibility replaces the refusals.
 # 2933 -> 2937: rejected steps and chain residual.
-baseline_lines = 2937
+# 2937 -> 2951: a short last chunk runs the cached full-length scan with a step limit.
+# 2937 -> 2945: the final-state IMEX route passes the implicit preconditioner and restart length.
+# 2951 -> 2961: the static land_on_horizon option of a step-capped run, threaded through four entry points (merge of #604).
+# 2961 -> 2962: the mesh step is digest-cached with its traces replicated inside it (merge of main).
+# 2937 -> 2943: stiff_linear_split takes the fast-species mask for traced params (linear imex-ars3).
+# 2951 -> 2956: merge of main (#604) with linear imex-ars3.
+# 2961 -> 2967: stiff_linear_split takes the fast-species mask for traced params (after merging main).
+# 2962 -> 2968: stiff_linear_split takes the fast-species mask for traced params (after merging main, #625).
+# 2968 -> 3012: free-energy budget at diagnostic rows.
+baseline_lines = 3012
 target_lines = 1200
 reason = "The explicit and IMEX diagnostic drivers, the state integrators and the cached RHS share one set of kernels and options; the split modules only forwarded names to each other."
+
+[[complexity_policy.exceptions]]
+path = "solvers/linear/integrators.py"
+# 1114 -> 1280: linear imex-ars3/imex-ark3: chain factor, its tangent rule, dense GPU inverse, run plumbing.
+# 1280 -> 1296: a factor of another dt or method is refused; dense budget from free memory; the factor rides in the scan carry.
+baseline_lines = 1296
+target_lines = 1200
+reason = "The linear time integrators share one scan, sampler and RHS binding; the chain step is one more advance of the same scan."
 
 [[complexity_policy.exceptions]]
 path = "solvers/time_explicit.py"
 # 1701 -> 1703: open lines take the upwind stencil's CFL bound.
 # 1703 -> 1712: open walls with kinetic electrons bound the step by the wall discharge.
-baseline_lines = 1712
+# 1712 -> 1717: the chain step bound counts the largest collision rate.
+baseline_lines = 1717
 target_lines = 1200
 reason = "The CFL estimate, the one-step kernels and the linear explicit drivers are one integrator; the offcuts had a single consumer."
 
@@ -225,22 +265,23 @@ path = "artifacts/nonlinear_netcdf.py"
 # 1185 -> 1189: rejected steps and chain residual.
 # 1189 -> 1196: restart controller state.
 # 1196 -> 1200: NetCDF units.
-baseline_lines = 1200
+# 1200 -> 1208: restart files carry their kx and ky wavenumbers.
+# 1208 -> 1212: free-energy budget at diagnostic rows.
+baseline_lines = 1212
 target_lines = 1000
 reason = "One NetCDF schema owner keeps dimensions, geometry, diagnostics, restart, and final-field variables consistent; reduce helper repetition without splitting the schema again."
 
 [[complexity_policy.exceptions]]
 path = "artifacts/io.py"
 # 1151 -> 1155: open-line wall-flux sidecar.
-baseline_lines = 1155
+# 1155 -> 1160: implicit runs save the fit before the backward-Euler inversion.
+# 1160 -> 1174: a restarted run appends the uninterrupted run's history, spectra included, also after a second restart (after merging main).
+# 1174 -> 1195: restart files in GX's kx order, stored kx and ky checked against the run grid (merge of main).
+# 1195 -> 1202: record the per-ky fit status in scan summaries and tables.
+# 1202 -> 1207: free-energy budget at diagnostic rows.
+baseline_lines = 1207
 target_lines = 1000
 reason = "One runtime I/O owner keeps summaries, tables, restart packing, and diagnostic reload consistent; reduce repeated serializers without restoring format-specific modules."
-
-[[complexity_policy.exceptions]]
-path = "runtime.py"
-baseline_lines = 1120
-target_lines = 500
-reason = "Public runtime facade; the overage is the exploded __all__ list, so shrink it by removing exports rather than by splitting the facade."
 
 [[complexity_policy.exceptions]]
 path = "workflows/nonlinear.py"
@@ -264,7 +305,15 @@ path = "workflows/nonlinear.py"
 # 1468 -> 1507: restart controller state.
 # 1507 -> 1516: checkpoints in memory.
 # 1516 -> 1519: state_sharding with diagnostics is refused.
-baseline_lines = 1519
+# 1519 -> 1520: an explicit steps < 1 names the value given.
+# 1520 -> 1528: a chain IMEX chunk crossing t_max never has its step clipped; adaptive imex-ars3 refused.
+# 1520 -> 1521: a step-capped chunk asks the scan to land on its budget.
+# 1528 -> 1577: mesh start, restart and returned state placed per process; the fixed-step CFL report falls back to the analytic bound when the streaming estimate cannot run.
+# 1528 -> 1530: real-row Nyquist sink, its warning, the spectral Laguerre refusal and the two-sided projection, measured after merging main.
+# 1580 -> 1591: [parallel] auto chooses serial or the mesh and prints its route.
+# 1591 -> 1594: serial nonlinear runs print their route.
+# 1594 -> 1595: free-energy budget at diagnostic rows.
+baseline_lines = 1595
 target_lines = 1000
 reason = "One nonlinear-runtime dispatcher keeps the solver branches reporting the same result contract; reduce the per-branch duplication rather than splitting the dispatcher."
 
@@ -349,7 +398,54 @@ recursive = true
 # 72570 -> 72574: a process scan worker prints its own ky lines.
 # 72574 -> 72577: state_sharding with diagnostics is refused.
 # 72008 -> 72038: mirror coefficient from the streaming derivative; Nyquist projection before the B^(1/2) factor.
-baseline = 72607
+# 72607 -> 72644: backward-Euler map, probed implicit step and two-step implicit sampling (merge of main).
+# 72704 -> 72725: the CFL Arnoldi basis stays on the host when it does not fit on the device (after merging main).
+# 72725 -> 73042: gkx doctor without GPUs, anonymized output, exit status, warnings, cache/NCCL/install-kind lines (after merging main).
+# 72607 -> 72201: deprecated run-runtime-* commands, --vmec/--vmex and gkx --plot FILE, R_over_L* aliases, removed-key table.
+# 72201 -> 72243: removed spellings and missing inputs fail with one message naming the fix; plot listed in --help.
+# 72243 -> 72249: merge of main (#604).
+# 72704 -> 72496: merge of main (#618) into the removal of deprecated commands and aliases.
+# 72607 -> 72674: DESC .h5 files read natively (Fourier-Zernike series, profiles, B); the desc-package converter is removed.
+# 72674 -> 72695: DESC reader names an unreadable path; one surface count (64) for every reader.
+# 72695 -> 72706: merge of main (#604).
+# 72704 -> 72953: merge of main (#618) with the native DESC reader tests.
+# 72695 -> 72880: geometry/gvec_state.py reads GVEC states; the gvec-package converter and the last reader-import branch are removed.
+# 72706 -> 72891: merge of feat/desc-native-reader (main #604) with the GVEC state reader.
+# 72953 -> 73138: merge of feat/desc-native-reader (main #618) with the GVEC reader.
+# 73267 -> 72715: GKX 1.x root names and their table, run_*_case helpers, end-damping migration, deck/file version marker, set_plot_style, shift_solve_method, vmex boundary report, --estimate; deck choices table, per-route method sets and Case.fit added.
+# 73267 -> 73293: chain IMEX end-of-run rule and ars3 refusal, restart clock from the restart file, Nz = 1 refusal (merge of main).
+# 72704 -> 72721: an adaptive leg ends on the step reaching t_max; a step-capped run still lands on steps * dt.
+# 72757 -> 72773: objective omega sign; scan fit quality; zero signal raises (after merging main).
+# 72773 -> 72789: a restarted run appends the uninterrupted run's history, spectra included, also after a second restart (after merging main).
+# 72773 -> 72977: mesh state, Krylov basis and gathers held per process; agreed basis-memory check; CFL report fallback.
+# 72789 -> 72782: field solve rematerialised by jax.checkpoint; removed device_batch/pmap/pjit.
+# 72789 -> 72792: Boltzmann-ion switch of the ETG deck and its contract test, measured after merging main.
+# 72789 -> 72872: real-row Nyquist sink, its warning, the spectral Laguerre refusal and the two-sided projection, measured after merging main.
+# 72994 -> 72995: the collision rate is measured for the stages too; traced params count as collisional (after merging main).
+# 72994 -> 73013: open-line refusals on every route, one test per refusal (after merging main).
+# 73074 -> 73128: Cayley dominance check (defective pairs, non-finite state), zero drift frequency, rounding-floor residual gate, NaN for a damped auto fallback.
+# 72994 -> 73031: restart files in GX's kx order, with their kx and ky wavenumbers checked against the run grid (merge of main).
+# 72994 -> 72993: re-measured after merging main (#643) with the end layer on g.
+# 72994 -> 73009: help(gkx) example; deck-load errors and the shorthand deck read end in one line; widest-float refinement; ky-cutoff advice gated on a measured window.
+# 72607 -> 72639: CPU placement: one L3 domain per linear run and per pinned scan process.
+# 72639 -> 72673: merge of main (#604).
+# 72673 -> 72676: placement keeps a Slurm-bound mask and says how to opt in, once.
+# 72704 -> 72923: merge of main (#618) with the CPU placement tests.
+# 72923 -> 72896: lock files removed; gkx run placed only by --cpu-threads; scan workers split the mask.
+# 72789 -> 72979: merge of main (#620, #627, #632, #639, #641, #644, #645) with the CPU placement fixes (worker shares beyond the CPU count, refused affinity calls, cgroup v1 and parent quotas, rank and allocation checks).
+# 72994 -> 73184: merge of main (#625) with the CPU placement tests.
+# 72994 -> 73177: merge of main (#631) with the CPU placement tests.
+# 72994 -> 73180: merge of main (#643) with the CPU placement tests.
+# 72607 -> 72704: linear imex-ars3/imex-ark3 with exact tangents and a dense GPU chain inverse; nested cached_jit key.
+# 72704 -> 72925: merge of main (#618) with linear imex-ars3.
+# 72789 -> 73053: merge of main (#627-#645) with linear imex-ars3 and its review fixes (loader route, factor checks, collision bound, dense budget).
+# 72994 -> 73258: merge of main (#625) with linear imex-ars3.
+# 72994 -> 73251: merge of main (#631) with linear imex-ars3.
+# 72994 -> 73254: merge of main (#643) with linear imex-ars3.
+# 73667 -> 73763: [parallel] auto placement rule (serial unless the state needs a mesh) and its printed route.
+# 73763 -> 73798: itemsize-aware auto placement, once-per-process serial route lines, flushed compile line for cached steps.
+# 73803 -> 73935: free-energy budget at diagnostic rows.
+baseline = 74078
 target = 45000
 
 [[line_budget_policy.counts]]
@@ -411,9 +507,93 @@ recursive = true
 # 64989 -> 65017: a beat of damped modes is not reported as settled growth.
 # 64989 -> 65026: recorded wall flux against particle conservation, and its CSV sidecar.
 # 64987 -> 65251: DESC and GVEC converters through API stand-ins on an analytic tokamak; refusal tables; cumulative_trapezoid against SciPy; GX ky spectrum.
-# 65097 -> 65177: chain sharding and distributed startup tests.
-# 65564 -> 65580: a task with one visible GPU binds to it and keeps NCCL off P2P and shared memory.
-baseline = 65580
+# 65095 -> 65107: implicit fixed step at 20x the electron-streaming limit; IMEX margin.
+# 65496 -> 65517: least-residual GMRES start against the diverging fixed-point sweep.
+# 65484 -> 65525: two real processes share one species-Hermite mesh and match the serial run.
+# 65525 -> 65576: chunk diagnostics split across two processes reach the host (real processes and in-process).
+# 65576 -> 65619: test processes clear JAX's caches above 3 GB resident, once per GB of growth; the species-Hermite jit is reused (re-measured after merging main).
+# 65576 -> 65630: a capped chunked nonlinear run ends at its step budget or at t_max; only the detector reports saturation; deck step caps reach t_max.
+# 65630 -> 65645: merge of main (#611); a capped run ends on a rejected chunk, at steps * dt, or refuses when every step was rejected.
+# 65576 -> 65605: missing, older and failing VMEX/DESC/GVEC imports each get their own error.
+# 65605 -> 65600: re-measured after merging main (#611).
+# 65576 -> 65610: merge of main (#606) with the implicit step-limit and GMRES-start tests.
+# 65610 -> 65661: implicit start on neutral modes and across its switch; nonlinear IMEX shares that start.
+# 65661 -> 65656: re-measured after merging main (#611) and the review fixes.
+# 65576 -> 65652: concurrent geometry loads and Miller/VMEC eik writers (threads, processes), the memory check across processes and with no device, the closure coefficient across M = 344.
+# 65883 -> 65923: a chunked run, serial and on the mesh, lowers its chunk scan once (after merging main).
+# 65883 -> 66111: implicit "auto" choice and its edge cases, sweep/batched equality of the line solve (Nm = 2 included), rows outside the chain cover, IMEX preconditioner routing (merge of main).
+# 65883 -> 65978: backward-Euler inversion on a scalar ODE and a rotation, its phase-branch rule by steps per sample, two-step sampling; implicit Cyclone run, scan and files (merge of main).
+# 66246 -> 66265: the CFL Arnoldi basis stays on the host when it does not fit on the device (after merging main).
+# 66265 -> 66267: banded_fits reads a device this process owns (after merging main).
+# 66267 -> 66374: gkx doctor without GPUs, anonymized output, exit status, warnings, cache/NCCL/install-kind lines (after merging main).
+# 66374 -> 66395: batch_map: unhashable callables, integer batch_size on every path (after merging main).
+# 65576 -> 65457: tests of the removed deprecated commands and aliases migrated to gkx run / gkx scan / gkx plot (and #611).
+# 65457 -> 65474: removed-spelling messages, missing input and a command-named directory.
+# 65807 -> 65710: merge of main (#601-#605) into the removal of deprecated commands and aliases.
+# 65883 -> 65786: merge of main (#610) into the removal of deprecated commands and aliases.
+# 65923 -> 65826: merge of main (#612) into the removal of deprecated commands and aliases.
+# 66151 -> 66054: merge of main (#604) into the removal of deprecated commands and aliases.
+# 66246 -> 66149: merge of main (#618) into the removal of deprecated commands and aliases.
+# 65600 -> 65858: native DESC reader against DESC's own values, analytic tokamaks, file layouts, a wout alone; the desc API stand-ins are removed.
+# 65807 -> 66065: merge of main (#601-#605) with the native DESC reader tests.
+# 66065 -> 66076: a non-cubic2 DESC spline is refused naming the method; the DESC growth-rate test runs in CI.
+# 65883 -> 66152: merge of main (#610) with the native DESC reader tests.
+# 65923 -> 66192: merge of main (#612) with the native DESC reader tests.
+# 66192 -> 66253: B -> -B and NFP -> 1 through the DESC reader on a line with alpha = 0.4.
+# 66151 -> 66481: merge of main (#604) with the native DESC reader tests.
+# 66246 -> 66576: merge of main (#618) with the native DESC reader tests.
+# 65858 -> 65918: GVEC states read natively: GVEC's own values, an analytic tokamak state in three bases, left-handed states, lambda beyond X1, refusals; the gvec API stand-ins and the missing-extra test are removed.
+# 66192 -> 66252: merge of feat/desc-native-reader (main through #612, the DESC review fixes) with the native GVEC reader tests.
+# 66253 -> 66364: merge of feat/desc-native-reader (the DESC sign test) with the GVEC reader tests, and B -> -B and NFP -> 1 through the GVEC reader at alpha = 0.4.
+# 66481 -> 66592: merge of feat/desc-native-reader (main #604) with the GVEC reader tests.
+# 66576 -> 66687: merge of feat/desc-native-reader (main #618) with the GVEC reader.
+# 65576 -> 65599: no shipped deck asks for a k_y halfway between two grid rows.
+# 65883 -> 65906: merge of main (#601-#605, #610).
+# 65906 -> 65916: the k_y gate counts the zonal row, refuses a linear request beyond the grid, takes |k_y| and skips an explicit k_y = 0.
+# 65923 -> 65956: merge of main (#612) with the k_y tie gate.
+# 66151 -> 66184: merge of main (#604) with the k_y tie gate.
+# 66246 -> 66279: merge of main (#618) with the k_y tie gate.
+# 66279 -> 66304: the k_y gate's helper is tested on the zonal-row tie and the grid end; nonlinear decks held to their dealiased rows.
+# 66797 -> 66443: tests of those removals; deck-choices, route-method, fit-table and shipped-deck round-trip gates added.
+# 66797 -> 66995: chain IMEX first chunk ends at the first step at or past t_max, refactored factor against a fresh one, the twist-and-shift chain against the ballooning line, a public lowering count for the species-Hermite RHS, resume without the output file (merge of main).
+# 66246 -> 66315: restart legs ended by t_max; Cyclone deck nu against GX's Dougherty vnewk (merge of #618).
+# 66712 -> 66775: objective omega sign; scan fit quality; zero signal raises (after merging main).
+# 66775 -> 66816: a restarted run appends the uninterrupted run's history, spectra included, also after a second restart (after merging main).
+# 66775 -> 66954: the mesh never holds a whole state on one device; two processes place and gather their shards.
+# 66816 -> 66907: dt-invariant fit window, halfway k_y tie, jvp = grad through integrate_linear, removed strategy values, OpenBLAS threads per xdist worker.
+# 66816 -> 66817: Boltzmann-ion switch of the ETG deck and its contract test, measured after merging main.
+# 66816 -> 66920: real-row Nyquist sink, its warning, the spectral Laguerre refusal and the two-sided projection, measured after merging main.
+# 66995 -> 67029: Lenard-Bernstein Hermite decay keeps each explicit stepper's order; adaptive collision cap in the stages and split (after merging main).
+# 66995 -> 67027: open-line refusals on every route, one test per refusal (after merging main).
+# 67225 -> 67342: Krylov auto dominance regression on the TEM spectrum, a defective rightmost pair, zero drift frequency, float32 gate and scan fallback; em_run pins s-alpha now example 06 is Miller.
+# 67087 -> 67160: GX restart layout (every mode at its wavenumber, Nx odd/even/1), bitwise round trip, another Lx or Ly refused (merge of main).
+# 67087 -> 67148: merge of main (#643); the end layer damps g, its spectrum against the closed form of the g and h layers.
+# 67086 -> 67159: one solver list for the deck, --solver and gkx.solve; load errors on stderr; x64-off banded refinement dtype test; ky-cutoff advice only for a saturated window.
+# 65576 -> 65669: CPU shares, pinning before the backend starts (gkx.cli starts none), and the scan/run placement defaults.
+# 65807 -> 65905: merge of main (#601-#605) with the CPU placement tests.
+# 65905 -> 65956: placement only on a whole-host mask, one lock per cache domain, no-sysfs cores, test processes never pinned, --cpu-threads 0.
+# 65883 -> 66032: merge of main (#610) with the CPU placement tests.
+# 65923 -> 66072: merge of main (#612) with the CPU placement tests.
+# 66151 -> 66300: merge of main (#604) with the CPU placement tests.
+# 66300 -> 66383: placement with real affinity calls and locks in fresh processes (Linux), a Slurm binding kept, scan executors where pinning exists.
+# 66246 -> 66478: merge of main (#618) with the CPU placement tests.
+# 66478 -> 66439: placement tests without lock files; cgroup quota and rank checks on real files.
+# 66816 -> 67069: merge of main (#620, #627, #632, #639, #641, #644, #645) with the CPU placement fixes (worker shares beyond the CPU count, refused affinity calls, cgroup v1 and parent quotas, rank and allocation checks).
+# 66995 -> 67249: merge of main (#625) with the CPU placement tests; worker-share test independent of the host topology.
+# 67086 -> 67340: merge of main (#631) with the CPU placement tests.
+# 67087 -> 67341: merge of main (#643) with the CPU placement tests.
+# 65883 -> 66050: merge of main (#601); linear imex-ars3 tests and the nested cached_jit key.
+# 65923 -> 66090: merge of main (#612) with linear imex-ars3.
+# 66151 -> 66318: merge of main (#604) with linear imex-ars3.
+# 66246 -> 66413: merge of main (#618) with linear imex-ars3.
+# 66816 -> 67072: merge of main (#627-#645) with linear imex-ars3 and its review fixes (loader route, factor checks, collision bound, dense budget).
+# 66995 -> 67251: merge of main (#625) with linear imex-ars3.
+# 67086 -> 67342: merge of main (#631) with linear imex-ars3.
+# 67087 -> 67343: merge of main (#643) with linear imex-ars3.
+# 68091 -> 68148: the auto placement rule and its announced route are tested.
+# 68148 -> 68170: itemsize case and the once-per-process serial route prints are tested.
+# 69214 -> 69224: velocity-sharded streaming compared with serial at non-unit gradpar.
+baseline = 69321
 target = 35000
 
 [[line_budget_policy.counts]]
@@ -421,7 +601,8 @@ name = "tool_python_lines"
 path = "tools"
 pattern = "*.py"
 recursive = true
-baseline = 64726
+# 64726 -> 0: tools/ holds no Python; the old value was a copy of the test count.
+baseline = 0
 target = 0
 
 [[line_budget_policy.counts]]

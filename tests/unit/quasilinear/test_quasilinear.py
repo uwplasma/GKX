@@ -8,8 +8,6 @@ import jax.numpy as jnp
 import numpy as np
 import pytest
 
-import gkx as public_quasilinear
-from gkx.diagnostics import quasilinear_transport
 from gkx.geometry import SAlphaGeometry, apply_geometry_grid_defaults
 from gkx.core_grid import build_spectral_grid, select_ky_grid
 from gkx.operators.linear.cache_builder import build_linear_cache
@@ -88,26 +86,6 @@ def _tiny_linear_objects():
     state = rng.normal(size=shape) + 1j * rng.normal(size=shape)
     state = state.astype(np.complex64)
     return cfg, geom, grid, params, terms, cache, state
-
-
-def test_top_level_api_preserves_named_quasilinear_diagnostics() -> None:
-    """Legacy named imports remain available outside the advertised facade."""
-
-    domain_exports = set(quasilinear_transport.__all__)
-    assert domain_exports.isdisjoint(public_quasilinear.__all__)
-    legacy_exports = {
-        "QuasilinearTransportResult",
-        "compute_quasilinear_from_linear_state",
-        "effective_kperp2",
-        "mixing_length_amplitude2_jax",
-        "phi_norm2",
-        "quasilinear_feature_objective",
-        "saturation_amplitude2",
-        "saturated_flux_from_linear_weight",
-    }
-    assert legacy_exports <= domain_exports
-    for name in legacy_exports:
-        assert getattr(public_quasilinear, name) is getattr(quasilinear_transport, name)
 
 
 def test_saturation_amplitude_rules_are_explicit() -> None:
