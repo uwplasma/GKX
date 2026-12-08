@@ -616,13 +616,12 @@ def _run_artifact_checkpoint_loop(
     options: _NonlinearArtifactRunOptions,
     cumulative_diag: SimulationDiagnostics | None,
     history_from_file: bool,
+    start_time: float = 0.0,
 ) -> tuple[RuntimeNonlinearResult, dict[str, str]]:
     """Run all nonlinear chunks needed by the resolved artifact policy."""
 
     remaining_steps = policy.remaining_steps
-    time_offset = 0.0
-    if cumulative_diag is not None and np.asarray(cumulative_diag.t).size:
-        time_offset = float(np.asarray(cumulative_diag.t)[-1])
+    time_offset = start_time
 
     result_final: RuntimeNonlinearResult | None = None
     paths: dict[str, str] = {}
@@ -749,16 +748,33 @@ def run_runtime_nonlinear_with_artifacts(
         resume_requested=resume_requested,
     )
     t_history = np.asarray([] if cumulative_diag is None else cumulative_diag.t)
-    if steps is None and t_history.size and float(t_history[-1]) > 0.0:
+    t_start = float(t_history[-1]) if t_history.size else 0.0
+    resumed = cfg_run.init.init_file if cfg.init.init_file is None else None
+    if resumed is not None and cfg.physics.exb_shear != 0.0:
+        resumed = None  # a sheared run restarts its shearing origin at t = 0
+    if not t_history.size and resumed is not None and Path(resumed).suffix == ".nc":
+        # No output history to append to (deleted, or append_on_restart off):
+        # the clock continues from the time the restart file holds.
+        from netCDF4 import Dataset
+
+        try:
+            with Dataset(Path(resumed)) as root:
+                stored = np.asarray(
+                    root["time"][...] if "time" in root.variables else []
+                )
+            t_start = float(stored.reshape(-1)[-1]) if stored.size else 0.0
+        except OSError:  # not a NetCDF restart file: the state reader reports it
+            pass
+    if steps is None and t_start > 0.0:
         # t_max is the end time on the appended history's axis; only an explicit
         # step count is relative. Half a step absorbs restart-time round-off.
         dt_run = float(cfg.time.dt if dt is None else dt)
-        t_left = float(cfg.time.t_max) - float(t_history[-1])
+        t_left = float(cfg.time.t_max) - t_start
         if t_left < 0.5 * dt_run:
             (status_callback or print)(
-                f"t = {float(t_history[-1]):.6g} already reaches "
-                f"t_max = {float(cfg.time.t_max):.6g}; nothing to run "
-                "(raise t_max or pass steps to continue)"
+                f"the run resumes at t = {t_start:.6g}, which already reaches "
+                f"t_max = {float(cfg.time.t_max):.6g} (an end time, not a duration); "
+                "nothing to run: raise t_max, or pass steps to run that many more"
             )
             return RuntimeNonlinearResult(t=t_history, diagnostics=None), {}
         if bool(cfg.time.fixed_dt):
@@ -772,6 +788,7 @@ def run_runtime_nonlinear_with_artifacts(
         options=options,
         cumulative_diag=cumulative_diag,
         history_from_file=history_from_file,
+        start_time=t_start,
     )
 
 

@@ -1,5 +1,3 @@
-schema_version = 1
-
 # VMEC-backed circular tokamak nonlinear ITG example.
 # Generate the equilibrium with:
 #   cd examples/vmec && vmex input.circular_tokamak
@@ -81,7 +79,6 @@ diagnostic_norm = "rho_star"
 ky = 0.3
 Nl = 4
 Nm = 8
-steps = 200
 
 [output]
 path = "../../tools_out/circular_vmec_nonlinear_runtime"

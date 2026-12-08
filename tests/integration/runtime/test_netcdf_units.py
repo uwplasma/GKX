@@ -6,6 +6,7 @@ import re
 import sys
 from collections import Counter
 
+import numpy as np
 import pytest
 
 from gkx.artifacts.io import load_nonlinear_netcdf_diagnostics
@@ -42,7 +43,11 @@ CASES = {
     ),
     "two_species": (
         _ELECTRON,
-        ["physics.adiabatic_electrons=false", "time.method=rk3"],
+        [
+            "physics.adiabatic_electrons=false",
+            "time.method=rk3",
+            "output.free_energy_budget=true",
+        ],
     ),
 }
 
@@ -155,6 +160,26 @@ def test_files_written_without_units_still_restart_and_load(bundles) -> None:
         assert main() == 0
     finally:
         sys.argv = old
+
+
+def test_a_restart_appends_the_free_energy_budget(tmp_path) -> None:
+    """A leg that switches the budget on appends NaN rows for the legs before it;
+    the next leg keeps every recorded row."""
+
+    old, on = sys.argv, ["output.free_energy_budget=true"]
+    try:
+        for extra in ((), on, on):
+            sys.argv = _run("es_one_species", tmp_path, steps=2, extra=extra)
+            assert main() == 0
+            diag = load_nonlinear_netcdf_diagnostics(tmp_path / "run.out.nc")
+            if not extra:
+                assert diag.free_energy_budget is None
+                first = len(diag.t)
+    finally:
+        sys.argv = old
+    budget = np.asarray(diag.free_energy_budget)
+    assert budget.shape[0] == len(diag.t) > first
+    assert np.isnan(budget[:first]).all() and np.isfinite(budget[first:, 0]).all()
 
 
 def test_units_table_and_outputs_page_list_the_same_names() -> None:

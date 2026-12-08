@@ -1,7 +1,7 @@
 """IMEX nonlinear solve policies.
 
 The public nonlinear facade builds operators and diagnostics.  This module owns
-the small, reusable fixed-point predictor and GMRES solve step used by cached
+the GMRES solve step (least-residual start) used by cached
 and diagnostic IMEX paths.
 """
 
@@ -13,7 +13,7 @@ import jax.numpy as jnp
 import numpy as np
 from dataclasses import dataclass
 from functools import partial
-from solvax import KrylovSolution, gmres, linear_solve
+from solvax import KrylovSolution, linear_solve
 from typing import Any, Callable, Sequence, cast
 from gkx.diagnostics_contract import CHAIN_RESIDUAL_GATE
 from gkx.parallel.state import replicate_for_multiprocess as _rep, shard_chain_apply
@@ -22,7 +22,7 @@ from gkx.solvers.linear.implicit import (
     _GmresStatus,
     _empty_implicit_solve_stats,
     _fold_implicit_solve_stats,
-    _gmres_iteration_budget,
+    _implicit_gmres_solution,
 )
 from gkx.solvers.nonlinear.explicit import (
     _SSPX3_ADT,
@@ -47,75 +47,38 @@ DiagnosticScanOutput = tuple[jnp.ndarray, tuple[Any, Any]]
 CachedImexCarry = tuple[jnp.ndarray, ImplicitSolveStats]
 
 
-def imex_fixed_point_guess(
-    G_in: jnp.ndarray,
-    G_rhs: jnp.ndarray,
-    *,
-    linear_rhs_fn: LinearRhsFn,
-    cache: Any,
-    params: Any,
-    linear_cfg: object,
-    external_phi: jnp.ndarray | float | None,
-    dt_val: jnp.ndarray,
-    implicit_iters: int,
-    implicit_relax: float,
-) -> jnp.ndarray:
-    """Build the fixed-point predictor used as the GMRES initial guess."""
-
-    def body(_i, g):
-        dG, _fields = linear_rhs_fn(
-            g, cache, params, linear_cfg, external_phi=external_phi
-        )
-        g_next = G_rhs + dt_val * dG
-        return (1.0 - implicit_relax) * g + implicit_relax * g_next
-
-    return jax.lax.fori_loop(0, max(int(implicit_iters), 0), body, G_in)
-
-
 def _imex_gmres_solver(
     G_in: jnp.ndarray,
-    G_rhs: jnp.ndarray,
     *,
-    linear_rhs_fn: LinearRhsFn,
-    cache: object,
-    params: object,
-    linear_cfg: object,
-    external_phi: jnp.ndarray | float | None,
-    dt_val: jnp.ndarray,
     implicit_iters: int,
     implicit_relax: float,
     implicit_tol: float,
     implicit_maxiter: int,
     implicit_restart: int,
     precond_op: PreconditionerFn | None,
-) -> Callable[[MatvecFn, jnp.ndarray], KrylovSolution]:
-    """Return the predictor-seeded FGMRES solve shared by both IMEX step forms."""
+) -> Callable[..., KrylovSolution]:
+    """Return the FGMRES solve shared by both IMEX step forms.
 
-    restart, max_restarts = _gmres_iteration_budget(implicit_maxiter, implicit_restart)
+    The start is the least-residual of 0, ``G_in`` and relaxed sweeps from it, as
+    in the linear implicit step (:func:`~gkx.solvers.linear.implicit._implicit_gmres_solution`).
+    The transposed (reverse-mode) solve passes ``guess=False`` and starts from 0.
+    """
 
-    G_guess = imex_fixed_point_guess(
-        G_in,
-        G_rhs,
-        linear_rhs_fn=linear_rhs_fn,
-        cache=cache,
-        params=params,
-        linear_cfg=linear_cfg,
-        external_phi=external_phi,
-        dt_val=dt_val,
-        implicit_iters=implicit_iters,
-        implicit_relax=implicit_relax,
-    )
-
-    def solve(operator: MatvecFn, rhs: jnp.ndarray) -> KrylovSolution:
-        return gmres(
-            operator,
+    def solve(
+        operator: MatvecFn, rhs: jnp.ndarray, guess: bool = True
+    ) -> KrylovSolution:
+        return _implicit_gmres_solution(
             rhs,
-            x0=G_guess.reshape(-1),
-            precond=precond_op,
-            restart=restart,
-            rtol=implicit_tol,
-            atol=0.0,
-            max_restarts=max_restarts,
+            size=rhs.size,
+            matvec=operator,
+            precond_op=precond_op,
+            implicit_tol=implicit_tol,
+            implicit_maxiter=implicit_maxiter,
+            implicit_iters=implicit_iters,
+            implicit_relax=implicit_relax,
+            implicit_restart=implicit_restart,
+            start=G_in.reshape(-1),
+            guess=guess,
         )
 
     return solve
@@ -125,12 +88,6 @@ def solve_imex_step(
     G_in: jnp.ndarray,
     G_rhs: jnp.ndarray,
     *,
-    linear_rhs_fn: LinearRhsFn,
-    cache: object,
-    params: object,
-    linear_cfg: object,
-    external_phi: jnp.ndarray | float | None,
-    dt_val: jnp.ndarray,
     implicit_iters: int,
     implicit_relax: float,
     matvec: MatvecFn,
@@ -140,7 +97,7 @@ def solve_imex_step(
     implicit_restart: int,
     precond_op: PreconditionerFn | None = None,
 ) -> jnp.ndarray:
-    """Solve one IMEX system with a predictor and an implicit solve VJP.
+    """Solve one IMEX system with an implicit solve VJP.
 
     The primal and transpose solves use the same tolerance-controlled FGMRES
     policy. Reverse mode differentiates the converged linear system through
@@ -151,13 +108,6 @@ def solve_imex_step(
 
     gmres_solve = _imex_gmres_solver(
         G_in,
-        G_rhs,
-        linear_rhs_fn=linear_rhs_fn,
-        cache=cache,
-        params=params,
-        linear_cfg=linear_cfg,
-        external_phi=external_phi,
-        dt_val=dt_val,
         implicit_iters=implicit_iters,
         implicit_relax=implicit_relax,
         implicit_tol=implicit_tol,
@@ -166,10 +116,12 @@ def solve_imex_step(
         precond_op=precond_op,
     )
 
-    def solver(operator: MatvecFn, rhs: jnp.ndarray) -> jnp.ndarray:
-        return gmres_solve(operator, rhs).x
+    def solver(operator: MatvecFn, rhs: jnp.ndarray, guess: bool = True) -> jnp.ndarray:
+        return gmres_solve(operator, rhs, guess).x
 
-    solution = linear_solve(matvec, G_rhs.reshape(-1), solver)
+    solution = linear_solve(
+        matvec, G_rhs.reshape(-1), solver, transpose_solver=partial(solver, guess=False)
+    )
     return solution.reshape(shape)
 
 
@@ -178,12 +130,6 @@ def solve_imex_step_with_stats(
     G_rhs: jnp.ndarray,
     stats: ImplicitSolveStats,
     *,
-    linear_rhs_fn: LinearRhsFn,
-    cache: object,
-    params: object,
-    linear_cfg: object,
-    external_phi: jnp.ndarray | float | None,
-    dt_val: jnp.ndarray,
     implicit_iters: int,
     implicit_relax: float,
     matvec: MatvecFn,
@@ -202,13 +148,6 @@ def solve_imex_step_with_stats(
 
     gmres_solve = _imex_gmres_solver(
         G_in,
-        G_rhs,
-        linear_rhs_fn=linear_rhs_fn,
-        cache=cache,
-        params=params,
-        linear_cfg=linear_cfg,
-        external_phi=external_phi,
-        dt_val=dt_val,
         implicit_iters=implicit_iters,
         implicit_relax=implicit_relax,
         implicit_tol=implicit_tol,
@@ -218,15 +157,21 @@ def solve_imex_step_with_stats(
     )
 
     def solver(
-        operator: MatvecFn, rhs: jnp.ndarray
+        operator: MatvecFn, rhs: jnp.ndarray, guess: bool = True
     ) -> tuple[jnp.ndarray, _GmresStatus]:
-        result = gmres_solve(operator, rhs)
+        result = gmres_solve(operator, rhs, guess)
         return result.x, _GmresStatus(
             result.residual_norm, result.iterations, result.converged
         )
 
     rhs_flat = G_rhs.reshape(-1)
-    solution, info = linear_solve(matvec, rhs_flat, solver, has_aux=True)
+    solution, info = linear_solve(
+        matvec,
+        rhs_flat,
+        solver,
+        transpose_solver=partial(solver, guess=False),
+        has_aux=True,
+    )
     return solution.reshape(shape), _fold_implicit_solve_stats(stats, info, rhs_flat)
 
 
@@ -270,12 +215,6 @@ def make_imex_nonlinear_term(
 
 def _imex_solve_policy(
     *,
-    linear_rhs_fn: LinearRhsFn,
-    cache: object,
-    params: object,
-    linear_cfg: object,
-    external_phi: jnp.ndarray | float | None,
-    dt_val: jnp.ndarray,
     implicit_iters: int,
     implicit_relax: float,
     matvec: MatvecFn,
@@ -288,12 +227,6 @@ def _imex_solve_policy(
     """Collect the solve keywords both IMEX step closures forward verbatim."""
 
     return {
-        "linear_rhs_fn": linear_rhs_fn,
-        "cache": cache,
-        "params": params,
-        "linear_cfg": linear_cfg,
-        "external_phi": external_phi,
-        "dt_val": dt_val,
         "implicit_iters": implicit_iters,
         "implicit_relax": implicit_relax,
         "matvec": matvec,
@@ -307,12 +240,6 @@ def _imex_solve_policy(
 
 def make_imex_solve_step(
     *,
-    linear_rhs_fn: LinearRhsFn,
-    cache: object,
-    params: object,
-    linear_cfg: object,
-    external_phi: jnp.ndarray | float | None,
-    dt_val: jnp.ndarray,
     implicit_iters: int,
     implicit_relax: float,
     matvec: MatvecFn,
@@ -326,12 +253,6 @@ def make_imex_solve_step(
     """Return the GMRES solve-step closure used by IMEX scan policies."""
 
     policy = _imex_solve_policy(
-        linear_rhs_fn=linear_rhs_fn,
-        cache=cache,
-        params=params,
-        linear_cfg=linear_cfg,
-        external_phi=external_phi,
-        dt_val=dt_val,
         implicit_iters=implicit_iters,
         implicit_relax=implicit_relax,
         matvec=matvec,
@@ -350,12 +271,6 @@ def make_imex_solve_step(
 
 def make_imex_solve_step_with_stats(
     *,
-    linear_rhs_fn: LinearRhsFn,
-    cache: object,
-    params: object,
-    linear_cfg: object,
-    external_phi: jnp.ndarray | float | None,
-    dt_val: jnp.ndarray,
     implicit_iters: int,
     implicit_relax: float,
     matvec: MatvecFn,
@@ -376,12 +291,6 @@ def make_imex_solve_step_with_stats(
     """
 
     policy = _imex_solve_policy(
-        linear_rhs_fn=linear_rhs_fn,
-        cache=cache,
-        params=params,
-        linear_cfg=linear_cfg,
-        external_phi=external_phi,
-        dt_val=dt_val,
         implicit_iters=implicit_iters,
         implicit_relax=implicit_relax,
         matvec=matvec,
@@ -538,12 +447,6 @@ def _make_cached_imex_scan_step(
             G_in,
             rhs,
             solve_stats,
-            linear_rhs_fn=linear_rhs_fn,
-            cache=cache,
-            params=params,
-            linear_cfg=linear_cfg,
-            external_phi=external_phi,
-            dt_val=setup.dt_val,
             implicit_iters=implicit_iters,
             implicit_relax=implicit_relax,
             matvec=setup.matvec,
@@ -931,7 +834,7 @@ def _gather(ky: np.ndarray, kx: np.ndarray, G: jnp.ndarray) -> jnp.ndarray:
 
 def _scatter(ky, kx, X: jnp.ndarray, out: jnp.ndarray) -> jnp.ndarray:
     x = X.reshape(*X.shape[:4], ky.shape[1], out.shape[-1])
-    return out.at[:, :, :, ky, kx, :].set(jnp.moveaxis(x, 0, 3))
+    return out.at[:, :, :, ky, kx, :].set(jnp.moveaxis(x, 0, 3), unique_indices=True)
 
 
 def _chains(lin: Callable, shape: tuple[int, ...], modes: np.ndarray, dtype) -> list:
@@ -1046,6 +949,10 @@ def _thomas_factor(diag, d, a_lo, a_up, e_lo, e_up, gdt) -> tuple[Any, ...]:
 
 
 def _thomas_solve(factors: tuple[Any, ...], x: jnp.ndarray) -> jnp.ndarray:
+    if len(factors) > 6:  # the dense inverse (_densify): one product, no m sweep
+        v = x.reshape(*factors[6].shape[:3], -1)
+        out = jnp.einsum("cslij,cslj->csli", factors[6], v, precision=_HI)
+        return out.reshape(x.shape)
     dinv, d, lo, up, e_lo, e_up = factors
     c, ns, nl, nm, n = x.shape
     shape = (c, ns, dinv.shape[3], -1)
@@ -1335,6 +1242,40 @@ def _put(full: jnp.ndarray, part: jnp.ndarray, i: int, axis: int) -> jnp.ndarray
     return jax.lax.dynamic_update_slice_in_dim(full, part, i, axis)
 
 
+def _dense_bytes(fac: tuple[Any, ...]) -> int:
+    nm, c, ns, lb, kn = fac[0].shape[:5]
+    return c * ns * lb * (nm * kn) ** 2 * fac[0].dtype.itemsize
+
+
+def _densify(fac: tuple[Any, ...]) -> tuple[Any, ...]:
+    """``fac`` plus its dense inverse per ``(chain, s, Laguerre block)``: a solve
+    is then one batched product instead of 2 Nm sequential block steps
+    (launch-bound on a GPU)."""
+    nm, c, ns, lb, kn = fac[0].shape[:5]
+    size = nm * kn
+    shape = (c, ns, lb * (kn // fac[1].shape[-1]), nm, fac[1].shape[-1])
+
+    def column(j):
+        unit = jnp.zeros((c, ns, lb, size), fac[0].dtype).at[..., j].set(1.0)
+        return _thomas_solve(fac, unit.reshape(shape)).reshape(c, ns, lb, size)
+
+    cols = jax.lax.map(column, jnp.arange(size), batch_size=64)
+    return (*fac, jnp.moveaxis(cols, 0, -1))
+
+
+def densify_chain(op: ChainImplicitLinear, budget: float) -> ChainImplicitLinear:
+    """``op`` with every factor's dense inverse if all of them fit in ``budget``
+    bytes, else ``op`` unchanged (the build holds about twice that)."""
+    facs = [f for g in op.groups for f in g.factors]
+    if any(len(f) > 6 for f in facs) or sum(map(_dense_bytes, facs)) > budget:
+        return op
+    groups = tuple(
+        dataclasses.replace(g, factors=tuple(_densify(f) for f in g.factors))
+        for g in op.groups
+    )
+    return dataclasses.replace(op, groups=groups)
+
+
 def _factor_chunked(sel, e, gdt, chunk_bytes: float = 4e8):
     """``_thomas_factor`` over chain slices of the host blocks, into preallocated
     outputs: the peak is the factor plus one slice (10 GB for 7 GB at 64x64, (8, 16))."""
@@ -1534,6 +1475,7 @@ def build_chain_implicit_linear(
     the collision sub-step acts, at their own counts.
     """
     ns, nl, nm, _nky, _nkx, nz = shape
+    dtype = jax.dtypes.canonicalize_dtype(dtype)  # complex128 is complex64 without x64
     split, fld = cached_jit(split_rhs), cached_jit(fields)
     coll = None if collision_rhs is None else cached_jit(collision_rhs)
     zero = jnp.zeros(shape, dtype)
@@ -1957,13 +1899,13 @@ __all__ = [
     "ARS_TABLEAUX",
     "ChainImplicitLinear",
     "collisions_bind",
+    "densify_chain",
     "IMEX_CHAIN_METHODS",
     "ImexDtControl",
     "StatsSolveStepFn",
     "advance_imex_nonlinear_state",
     "advance_imex_nonlinear_state_with_stats",
     "build_chain_implicit_linear",
-    "imex_fixed_point_guess",
     "integrate_cached_imex_scan",
     "make_imex_diagnostic_step",
     "make_imex_nonlinear_term",

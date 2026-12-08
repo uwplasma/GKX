@@ -14,6 +14,7 @@ import jax.numpy as jnp
 import numpy as np
 from dataclasses import asdict
 
+from gkx.geometry.backend_discovery import geometry_precision
 from gkx.geometry.vmec_boozer_core import (
     flux_tube_geometry_from_vmec_boozer_state,
 )
@@ -417,7 +418,8 @@ def _module_search_root(module_name: str) -> Path | None:
     """Return the import root for an already importable optional backend."""
 
     try:
-        module = importlib.import_module(module_name)
+        with geometry_precision():  # importing vmex or booz_xform_jax sets x64
+            module = importlib.import_module(module_name)
     except Exception:
         return None
     raw_file = getattr(module, "__file__", None)
@@ -442,18 +444,14 @@ def _pin_current_optional_backend_paths() -> None:
     preference can otherwise evict the vmex module that owns the traced
     optimization state.  Pinning the currently importable backend paths makes
     the vmex/GKX objective reproducible without requiring users to
-    hand-set environment variables (the historical ``*_VMEX_PATH``
-    environment-variable names are retained).
+    hand-set ``GKX_VMEX_PATH`` or ``GKX_BOOZ_XFORM_JAX_PATH``.
     """
 
-    if not (os.environ.get("GKX_VMEX_PATH") or os.environ.get("VMEX_PATH")):
+    if not os.environ.get("GKX_VMEX_PATH"):
         root = _module_search_root("vmex")
         if root is not None:
             os.environ.setdefault("GKX_VMEX_PATH", str(root))
-    if not (
-        os.environ.get("GKX_BOOZ_XFORM_JAX_PATH")
-        or os.environ.get("BOOZ_XFORM_JAX_PATH")
-    ):
+    if not os.environ.get("GKX_BOOZ_XFORM_JAX_PATH"):
         root = _module_search_root("booz_xform_jax")
         if root is not None:
             os.environ.setdefault("GKX_BOOZ_XFORM_JAX_PATH", str(root))
@@ -541,7 +539,7 @@ def _reference_wout_from_context(ctx: Any) -> Any:
     cfg = getattr(getattr(ctx, "static", None), "cfg", None)
     nfp = int(getattr(cfg, "nfp", 1))
     return SimpleNamespace(
-        signgs=int(getattr(ctx, "signgs", 1)),
+        signgs=int(getattr(ctx, "signgs", -1)),
         nfp=nfp,
         Aminor_p=1.0,
         phi=np.asarray([0.0, -np.pi], dtype=float),
