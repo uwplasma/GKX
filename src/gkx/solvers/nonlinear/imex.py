@@ -16,6 +16,7 @@ from functools import partial
 from solvax import KrylovSolution, linear_solve
 from typing import Any, Callable, Sequence, cast
 from gkx.diagnostics_contract import CHAIN_RESIDUAL_GATE
+from gkx.parallel.state import replicate_for_multiprocess as _rep, shard_chain_apply
 from gkx.solvers.linear.implicit import (
     ImplicitSolveStats,
     _GmresStatus,
@@ -651,7 +652,7 @@ IMEX_CHAIN_METHODS = frozenset(ARS_TABLEAUX)
 
 @partial(
     jax.tree_util.register_dataclass,
-    data_fields=["factors", "u", "w", "cap", "dr", "dc"],
+    data_fields=["factors", "u", "bu", "w", "cap", "dr", "dc"],
     meta_fields=["ky", "kx"],
 )
 @dataclass(frozen=True)
@@ -660,6 +661,7 @@ class _ChainGroup:
     kx: tuple  # (chains, L) column indices
     factors: Any  # per species group: (dinv, D, ladder scalars, mirror) of I - gdt S
     u: Any  # per species group: (chains, s, l, rows_m, N, nf*N), fields -> RHS rows
+    bu: Any  # per species group: (chains, s, l, m, N, nf*N), B^-1 U on every moment
     w: Any  # per species group: (chains, nf, s, l, cols_m, N), moments -> fields
     cap: jnp.ndarray  # (chains, nf*N, nf*N): (Dr (I - gamma dt Q B^-1 U) Dc)^-1
     dr: jnp.ndarray  # (chains, nf*N) row equilibration
@@ -711,7 +713,7 @@ class ChainImplicitLinear:
     @property
     def nbytes(self) -> int:
         leaves = jax.tree_util.tree_leaves(
-            [(g.factors, g.u, g.w, g.cap, g.dr, g.dc) for g in self.groups]
+            [(g.factors, g.u, g.bu, g.w, g.cap, g.dr, g.dc) for g in self.groups]
         )
         return sum(int(x.nbytes) for x in leaves)
 
@@ -727,22 +729,24 @@ class ChainImplicitLinear:
         return [_ix(sp, *dm) for sp, dm in zip(self.spec, dims)]
 
     def _apply_inverse(self, g: _ChainGroup, x: jnp.ndarray) -> jnp.ndarray:
-        ixs, rows, cols = self._ix(x), list(self.rows_m), list(self.cols_m)
-        x0 = [_thomas_solve(f, x[i]) for f, i in zip(g.factors, ixs)]
-        f: Any = sum(
-            jnp.einsum("cfslmn,cslmn->cfn", w, v[:, :, :, cols], precision=_HI)
-            for w, v in zip(g.w, x0)
-        )
-        y = g.dc * jnp.einsum(
-            "cij,cj->ci", g.cap, g.dr * f.reshape(f.shape[0], -1), precision=_HI
-        )
-        out = x
-        for fac, i, v, u in zip(g.factors, ixs, x0, g.u):
-            uy = jnp.einsum("cslmni,ci->cslmn", u, y, precision=_HI)
-            full = jnp.zeros_like(v).at[:, :, :, rows].set(uy, unique_indices=True)
-            r = v + self.gamma_dt * _thomas_solve(fac, full)
-            out = r if len(ixs) == 1 else out.at[i].set(r)
-        return out
+        ixs, cols, gdt = self._ix(x), list(self.cols_m), self.gamma_dt
+
+        def _local_apply(factors, bu, w, cap, dr, dc, x_in):
+            x0 = [_thomas_solve(f, x_in[i]) for f, i in zip(factors, ixs)]
+            f: Any = sum(
+                jnp.einsum("cfslmn,cslmn->cfn", wg, v[:, :, :, cols], precision=_HI)
+                for wg, v in zip(w, x0)
+            )
+            y = dc * jnp.einsum(
+                "cij,cj->ci", cap, dr * f.reshape(f.shape[0], -1), precision=_HI
+            )
+            out = x_in
+            for i, v, bug in zip(ixs, x0, bu):
+                r = v + gdt * jnp.einsum("cslmni,ci->cslmn", bug, y, precision=_HI)
+                out = r if len(ixs) == 1 else out.at[i].set(r)
+            return out
+
+        return shard_chain_apply(_local_apply, g, x)
 
     def solve(self, R: jnp.ndarray) -> jnp.ndarray:
         """``(I - gamma dt L)^{-1} R`` on the chains (identity elsewhere).
@@ -1223,7 +1227,7 @@ def _factor_chain_group(
         ws.append(wq.reshape(c, len(act), len(sp), gl, len(cols_m), n))
     return _refactor_group(
         _ChainGroup(
-            _static(k), _static(x), (), tuple(us), tuple(ws), *[jnp.zeros(())] * 3
+            _static(k), _static(x), (), tuple(us), (), tuple(ws), *[jnp.zeros(())] * 3
         ),
         tuple(raw),
         gdt,
@@ -1296,8 +1300,8 @@ def _factor_chunked(sel, e, gdt, chunk_bytes: float = 4e8):
 
 def _refactor_group(g: _ChainGroup, raw, gdt, rows_m, cols_m, dims) -> _ChainGroup:
     factors = tuple(_factor_chunked(blocks, e, gdt) for blocks, e in raw)
-    cap, dr, dc = _capacitance(factors, g.u, g.w, gdt, rows_m, cols_m, dims)
-    return dataclasses.replace(g, factors=factors, cap=cap, dr=dr, dc=dc)
+    cap, dr, dc, bu = _capacitance(factors, g.u, g.w, gdt, rows_m, cols_m, dims)
+    return _rep(dataclasses.replace(g, factors=factors, bu=bu, cap=cap, dr=dr, dc=dc))
 
 
 def refactor_chain_implicit_linear(
@@ -1405,26 +1409,27 @@ def _static(a: np.ndarray) -> tuple:
 
 @partial(jax.jit, static_argnames=("rows_m", "cols_m", "dims"))
 def _capacitance(factors, u, wq, gdt, rows_m, cols_m, dims):
-    """Equilibrated ``(I - gdt Q B^-1 U)^-1`` and its row/column scalings."""
-    c, n, k = u[0].shape[0], u[0].shape[4], u[0].shape[-1]
-    dtype = u[0].dtype
+    """Equilibrated ``(I - gdt Q B^-1 U)^-1``, scalings, and cached ``B^-1 U``."""
+    c, n, k, dtype = u[0].shape[0], u[0].shape[4], u[0].shape[-1], u[0].dtype
 
     def column(i):
-        tot = 0.0
+        tot, bu_cols = 0.0, []
         for fac, ug, w, (_gl, gm) in zip(factors, u, wq, dims):
             ui = (
                 jnp.zeros((c, *ug.shape[1:3], gm, n), dtype)
                 .at[:, :, :, list(rows_m)]
                 .set(ug[..., i])
             )
-            y = _thomas_solve(fac, ui)[:, :, :, list(cols_m)]
-            tot = tot + jnp.einsum("cfslmn,cslmn->cfn", w, y, precision=_HI)
-        return tot.reshape(c, -1)
+            full_y = _thomas_solve(fac, ui)
+            bu_cols.append(full_y)
+            tot = tot + jnp.einsum(
+                "cfslmn,cslmn->cfn", w, full_y[:, :, :, list(cols_m)], precision=_HI
+            )
+        return tot.reshape(c, -1), tuple(bu_cols)
 
-    qbu = jnp.moveaxis(
-        jax.lax.map(column, jnp.arange(k), batch_size=_PROBE_BATCH), 0, -1
-    )
-    cap = jnp.eye(k, dtype=dtype) - gdt * qbu
+    qbu_raw, bu_raw = jax.lax.map(column, jnp.arange(k), batch_size=_PROBE_BATCH)
+    bu = tuple(jnp.moveaxis(b, 0, -1) for b in bu_raw)
+    cap = jnp.eye(k, dtype=dtype) - gdt * jnp.moveaxis(qbu_raw, 0, -1)
     # Equilibrate before inverting: near-zonal chains carry field blocks four
     # orders apart (A_par against phi), cond 2e8 raw and ~1e3 balanced.
     dr = jnp.ones(cap.shape[:2], jnp.real(cap).dtype)
@@ -1433,7 +1438,7 @@ def _capacitance(factors, u, wq, gdt, rows_m, cols_m, dims):
         dr = dr / jnp.sqrt(jnp.abs(dr[:, :, None] * cap * dc[:, None]).max(2))
         dc = dc / jnp.sqrt(jnp.abs(dr[:, :, None] * cap * dc[:, None]).max(1))
     cap = jnp.linalg.inv(dr[:, :, None] * cap * dc[:, None])
-    return cap, dr.astype(dtype), dc.astype(dtype)
+    return cap, dr.astype(dtype), dc.astype(dtype), bu
 
 
 def build_chain_implicit_linear(
