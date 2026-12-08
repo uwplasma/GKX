@@ -68,12 +68,31 @@ def grad_z_periodic(
     return _real_fft_nyquist_derivative(_ifft_last(df_hat), ny_full)
 
 
-def _real_fft_nyquist_derivative(out: jnp.ndarray, ny_full: int | None) -> jnp.ndarray:
+def skew_mirror_bgrad(xp, bmag, gradpar, theta):
+    """Mirror coefficient ``-2 gradpar B^{1/2} D(B^{-1/2})`` on the solver grid.
+
+    ``D`` is the real periodic spectral derivative of :func:`grad_z_periodic`.
+    In the continuum this is ``gradpar d ln B / d theta``; on the grid its
+    ``+1/2`` share in the mirror term cancels the ``-(1/2) d ln B / dz`` of the
+    skew streaming derivative ``B^{1/2} D B^{-1/2}`` exactly, so z-constant
+    functions of energy are stationary (discrete geometric conservation law,
+    Thomas & Lombard, AIAA J. 17, 1030, 1979).
+    """
+    root = xp.sqrt(bmag)
+    kz = 2 * np.pi * xp.fft.fftfreq(theta.shape[-1], d=theta[1] - theta[0])
+    d = xp.real(xp.fft.ifft(1j * kz * xp.fft.fft(1.0 / root)))
+    return (-2.0 * gradpar * root * d).astype(bmag.dtype)
+
+
+def _real_fft_nyquist_derivative(
+    out: jnp.ndarray, ny_full: int | None, post: jnp.ndarray | float | None = None
+) -> jnp.ndarray:
     """Zero the even-``Nz`` Nyquist derivative on self-conjugate real-FFT rows.
 
     Rows ``ky=0`` (and ``ky=Ny/2``) are real in ``(x, z)``: the sampled Nyquist
     cosine has zero derivative, but ``i k_nyq`` makes it imaginary.
     Generic complex arrays (``ny_full=None``) keep the signed derivative.
+    ``out = post * D f`` drops the Nyquist part of ``D f``, not of ``out``.
     """
     if (
         ny_full is None
@@ -87,8 +106,10 @@ def _real_fft_nyquist_derivative(out: jnp.ndarray, ny_full: int | None) -> jnp.n
     alternating = jnp.asarray((-1.0) ** np.arange(out.shape[-1]), jnp.real(out).dtype)
     rows = [0] + ([ny // 2] if ny % 2 == 0 and ny // 2 < out.shape[-3] else [])
 
-    def component(part):
-        return jnp.mean(part * alternating, axis=-1, keepdims=True) * alternating
+    def component(part, w=1.0 if post is None else post):
+        return (
+            w * jnp.mean(part / w * alternating, axis=-1, keepdims=True) * alternating
+        )
 
     def scatter(out):  # XLA:CPU turns a concatenate here into a slow copy fusion
         return out.at[..., rows, :, :].add(-component(out[..., rows, :, :]))
@@ -172,7 +193,7 @@ def _restore_linked_real_fft_conjugates(
 
     On a half-spectrum state there are no negative rows and this
     is the identity, returning the *same object* so the graph is unchanged. The
-    fill has to be recognized as inapplicable, not just skipped: ``(-j) % Nyc``
+    fill has to be recognized as inapplicable, since skipping it is not enough: ``(-j) % Nyc``
     is a different positive row, not a partner, so running the two-sided rule on
     a half axis would conjugate-mirror one physical mode onto another. Telling
     the two apart needs ``ny_full``; see :mod:`gkx.core_ky_layout`.
@@ -566,11 +587,19 @@ def _linked_fft_apply(
             out, covered_rows=covered_rows, ny_full=ny_full
         )
     if isinstance(operator, str):
-        return _real_fft_nyquist_derivative(out, ny_full) if operator == "grad" else out
+        return (
+            _real_fft_nyquist_derivative(out, ny_full, post)
+            if operator == "grad"
+            else out
+        )
+    posts = [
+        post[i] if isinstance(post, jnp.ndarray) and post.ndim else post
+        for i in range(len(f))
+    ]
     return jnp.stack(
         [
-            _real_fft_nyquist_derivative(part, ny_full) if op == "grad" else part
-            for part, op in zip(out, operator)
+            _real_fft_nyquist_derivative(part, ny_full, w) if op == "grad" else part
+            for part, op, w in zip(out, operator, posts)
         ]
     )
 

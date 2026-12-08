@@ -341,7 +341,7 @@ _KY1_DAMPING_MISS = pytest.mark.xfail(
         "k_y rho_i = 1 at (Nl, Nm, Nz) = (16, 64, 16): the fitted damping is 15 % below the root "
         "(8.5 to 15 % over the fit windows), +1.4 % at Nm = 32 and +7 to +18 % at Nm = 128, so the "
         "standing-wave fit does not resolve it; the signal also holds the slow-wave roots "
-        "(1.65, -1.36) of the same relation. See the pull request."
+        "(1.65, -1.36) of the same relation."
     ),
 )
 
@@ -372,7 +372,7 @@ def test_temperature_ratio_not_one():
     # T_i / T_e = 2 (T_e = 0.5 T_i, rho_s^2 halved). The frequency is asserted; the damping is
     # not: it comes out 6 to 9 % below the root over the fit windows (-0.0171 to -0.0176 against
     # -0.0188), the same Hermite-closure sensitivity as the T_i = T_e damping, and it was not
-    # laddered in Nm for this ratio. Reported in the pull request, not pinned here.
+    # laddered in Nm for this ratio. Not pinned here.
     root, (omega, _) = _point(0.1, 2.0)
     assert omega == pytest.approx(root[0], rel=0.01)
 
@@ -405,7 +405,7 @@ def test_gx_golden_frequency():
         "the GX damping is 17 % above GKX's at the same deck (GKX -2.77e-4, GX -3.24e-4, root "
         "-2.69e-4); GKX's own value moves from -2.81e-4 (Nm = 32) to -2.32e-4 (Nm = 128), so the "
         "damping is set by the Hermite closure at this resolution and the 2 % comparison is not a "
-        "converged statement. See the pull request."
+        "converged statement."
     ),
 )
 def test_gx_golden_damping():

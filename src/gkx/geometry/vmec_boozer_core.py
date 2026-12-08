@@ -323,7 +323,9 @@ def _resolve_reference_scales(
     )
     length = raw_length if np.isfinite(raw_length) and abs(raw_length) > 0.0 else 1.0
     phi_profile = np.asarray(getattr(wout, "phi", [0.0, np.pi]), dtype=float)
-    edge_toroidal_flux_over_2pi = -float(phi_profile[-1]) / (2.0 * np.pi)
+    # Right-handed edge flux signgs * phi / 2 pi; a wout without signgs reads as -1.
+    signgs = float(getattr(wout, "signgs", -1))
+    edge_toroidal_flux_over_2pi = signgs * float(phi_profile[-1]) / (2.0 * np.pi)
     if reference_b is None:
         raw_b = 2.0 * abs(edge_toroidal_flux_over_2pi) / (length * length)
         magnetic_field = raw_b if np.isfinite(raw_b) and abs(raw_b) > 0.0 else 1.0

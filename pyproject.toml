@@ -9,7 +9,7 @@ description = "JAX gyrokinetic solver with Hermite-Laguerre velocity space"
 readme = "README.md"
 requires-python = ">=3.10"
 license = "MIT"
-license-files = ["LICENSE", "PROVENANCE.md"]
+license-files = ["LICENSE"]
 authors = [{name = "GKX team"}]
 keywords = ["gyrokinetics", "jax", "plasma-physics", "tokamak", "stellarator", "turbulence"]
 classifiers = [
@@ -19,15 +19,16 @@ classifiers = [
   "Programming Language :: Python :: 3",
   "Programming Language :: Python :: 3.10",
   "Programming Language :: Python :: 3.11",
+  "Programming Language :: Python :: 3.12",
+  "Programming Language :: Python :: 3.13",
   "Topic :: Scientific/Engineering :: Physics",
 ]
 
 dependencies = [
-  # Python 3.10 tops out at jax 0.6.2, the last release with cp310 wheels.
-  "jax>=0.10.1; python_version >= '3.11'",
-  "jaxlib>=0.10.1; python_version >= '3.11'",
-  "jax>=0.6.2; python_version < '3.11'",
-  "jaxlib>=0.6.2; python_version < '3.11'",
+  # One floor on every Python: 0.6.2 is the last release with cp310 wheels.
+  # equinox (through solvax) excludes jax 0.7.0 and 0.7.1.
+  "jax>=0.6.2",
+  "jaxlib>=0.6.2",
   "tomli; python_version < '3.11'",
   "numpy",
   "matplotlib",
@@ -60,7 +61,6 @@ Issues = "https://github.com/uwplasma/GKX/issues"
 docs = [
   "sphinx",
   "sphinx-rtd-theme",
-  "matplotlib",
 ]
 release = [
   "build",
@@ -79,21 +79,12 @@ dev = [
   "gmpy2",
   "pandas",
   "Pillow",
-  "mkdocs",
+  # tests/release reads the CI workflow with yaml.safe_load.
+  "pyyaml",
   "sphinx",
   "sphinx-rtd-theme",
-  "matplotlib",
   "build",
   "twine",
-]
-assets = [
-  "Pillow",
-]
-# Geometry inputs: a DESC equilibrium (.h5) or a GVEC state, see docs/geometry.rst.
-desc = ["desc-opt"]
-gvec = ["gvec"]
-validation = [
-  "pandas",
 ]
 
 [project.scripts]
@@ -111,6 +102,12 @@ gkx = ["data/*.csv", "data/*.json", "data/*.npy", "data/*.npz", "data/*.toml"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+# The default deselection is ``slow``, not ``integration``: deselecting
+# ``integration`` dropped the gyro-moment hierarchy check, the collision
+# free-energy identities and the finite-difference gradient contracts from a bare
+# ``pytest``. ``slow`` is also the filter the wide coverage shards apply, so the
+# local default and the CI package-coverage lane select the same set.
+addopts = '-q --maxfail=1 --disable-warnings -m "not slow"'
 markers = [
   "gpu: tests that require or exercise GPU/device-specific execution paths",
   "integration: broader end-to-end or workflow tests",
@@ -159,9 +156,6 @@ exclude = ["legacy_archive", "examples", "docs"]
 module = [
   "booz_xform",
   "booz_xform_jax",
-  "desc",
-  "desc.*",
-  "gvec",
   "netCDF4",
   "pandas",
   "scipy",

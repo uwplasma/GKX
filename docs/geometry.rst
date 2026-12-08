@@ -1,6 +1,44 @@
 Geometry
 ========
 
+Inputs and what each one needs
+------------------------------
+
+``pip install gkx`` reads every input below except the last row, which needs
+``vmex``.
+
+.. list-table::
+   :header-rows: 1
+   :widths: 45 30 25
+
+   * - Input
+     - Selected by
+     - Install
+   * - s-alpha (default), Miller, slab, mirror cell
+     - ``geometry.model``
+     - ``pip install gkx``
+   * - VMEC or VMEX wout (``.nc``)
+     - ``geometry.equilibrium_file``
+     - ``pip install gkx``
+   * - GX-style geometry file (``*.eik.nc``)
+     - ``model = "eik"``, ``geometry_file``
+     - ``pip install gkx``
+   * - DESC equilibrium (``.h5``), or a DESC ``Equilibrium`` in memory
+     - ``geometry.equilibrium_file``; ``gkx.geometry.desc_to_wout(eq, path)``
+     - ``pip install gkx``
+   * - GVEC state (``*_State_*.dat``), its run directory, or a ``gvec.State``
+     - ``geometry.equilibrium_file`` (a directory with ``model = "gvec"``);
+       ``gvec_to_wout(state, path)``
+     - ``pip install gkx``
+   * - VMEX state in memory (differentiable), VMEX stellarator-mirror line
+     - ``gkx.geometry.from_vmex``, ``from_vmex_mirror``
+     - ``pip install vmex``
+
+Without ``vmex``, an in-memory VMEX state stops with an ``ImportError`` that names
+the command to run. GKX reads DESC and GVEC files itself: ``gvec`` 1.5.1 has no
+wheels on PyPI and builds from Fortran source, which needs a Fortran compiler,
+CMake and the netCDF library.
+
 S-alpha flux-tube model
 -----------------------
 
@@ -129,7 +167,8 @@ with on-axis field and flux-conserving tube radius
 
 where :math:`R` is ``mirror_ratio``, :math:`z_0` is ``z0`` (``gradpar = 1/z0``)
 and :math:`r_0` is ``rhoc``, all lengths in :math:`a`; :math:`r(z)` conserves
-the flux :math:`r^2B/2` (Kotelnikov & Zeng, arXiv:2011.14555, Eq. (2)). With :math:`x\propto\psi`
+the flux :math:`r^2B/2` (Kotelnikov, Lizunov & Zeng, Plasma Sci. Technol. 24,
+015102 (2022); arXiv:2011.14555, Eq. (2)). With :math:`x\propto\psi`
 and :math:`y=-r_0\varphi`, :math:`|\nabla x|^2=|\nabla y|^2=b` and
 :math:`\nabla x\cdot\nabla y=0`, so ``gds2 = gds22 = bmag``, ``gds21 = 0`` and
 ``s_hat = 0``. The paraxial field :math:`B_r=-rB'/2`, :math:`B_z=B-r^2B''/4`
@@ -141,9 +180,10 @@ positive (unfavourable) around the midplane, negative near the throats
 (2011)). ``bgrad = gradpar d ln b/dz`` and ``cvdrift0 = gbdrift0 = 0``. At
 ``mirror_ratio = 1`` the arrays are those of the shear-free slab.
 
-The parallel boundary is periodic: the cell is one of a closed chain of
-identical mirrors. Open mirrors, with end losses, a loss-cone distribution and
-sheath or ambipolar boundaries, are not modelled (see below).
+The parallel boundary is periodic by default: the cell is one of a closed chain
+of identical mirrors. ``grid.boundary = "open"`` ends the line at absorbing or
+sheath walls instead (:ref:`open-boundary`); the background stays a Maxwellian,
+so a loss-cone equilibrium and its ambipolar potential are not modelled.
 ``tests/unit/geometry/test_mirror.py`` checks the coefficients against the
 field line :math:`r(z)` and the slab, and the growth rate of the ion
 temperature-gradient interchange against
@@ -228,12 +268,19 @@ The shipped runtime decks point to relative ``wout_*.nc`` paths under
 ``examples/vmec/generate_wouts.sh`` or a single ``vmex input.<case>`` command;
 ``--vmec-file`` overrides the path for a machine-specific equilibrium.
 
+The wout's ``signgs`` gives the handedness of its angles: the edge toroidal flux
+is ``signgs * phi / (2 pi)``, as in GX and stella, and a wout without
+``signgs`` is read as VMEC's ``-1``. Only a left-handed file (``signgs = +1``)
+reads differently from a reader that ignores ``signgs``: its ``gds21``,
+``gbdrift0`` and ``cvdrift0`` and the sign of ``theta0`` (``k_x``) flip, while
+``gamma`` and ``omega`` at ``k_x = 0`` do not change.
+
 DESC and GVEC equilibria
 ~~~~~~~~~~~~~~~~~~~~~~~~
 
 One key takes all three equilibrium formats; the model follows from the suffix
-(``.nc`` VMEC wout, ``.h5`` DESC output, ``.dat`` GVEC state with its
-``parameter.ini`` beside it) unless ``geometry.model`` is set:
+(``.nc`` VMEC wout, ``.h5`` DESC output, ``.dat`` GVEC state) unless
+``geometry.model`` is set:
 
 .. code-block:: toml
 
@@ -248,43 +295,115 @@ One key takes all three equilibrium formats; the model follows from the suffix
    case = gkx.load("examples/02_linear_stellarator/case_desc.toml")
    scan = gkx.scan(case, [0.2, 0.4])
 
-``geometry.vmec_file`` with ``model = "desc"`` or ``"gvec"`` still works. A GVEC
-directory with no ``parameter.ini`` and several ``.ini`` files is an error. The
+``geometry.vmec_file`` with ``model = "desc"`` or ``"gvec"`` still works. The
 other ``[geometry]`` keys (``torflux``, ``alpha``, ``npol``) mean what they mean
 for VMEC. ``examples/02_linear_stellarator`` runs one QA equilibrium from all three
 files; at ``ky = 0.4`` the growth rates are 0.16762 (VMEC), 0.16712 (DESC, -0.3%)
-and 0.16710 (GVEC, -0.3%). GKX samples the equilibrium on 16 flux surfaces in the code's own
-straight-field-line angles, Fourier analyses ``R``, ``Z``, ``lambda``, ``|B|`` and
-the covariant ``B`` components in the VMEC convention, and writes a
+and 0.16712 (GVEC, -0.3%), the frequencies 0.08502, 0.08512 (+0.1%) and 0.08463
+(-0.5%).
+
+A DESC file is read by GKX itself; DESC need not be installed. ``netCDF4``
+opens DESC's HDF5 output (one group per saved attribute, ``__class__`` naming
+the class), and GKX evaluates the stored Fourier-Zernike series of ``R``, ``Z``
+and ``lambda``: mode ``(l, m, n)`` multiplies the Zernike radial polynomial
+:math:`R_l^{|m|}(\rho)` (normalised to 1 at :math:`\rho = 1`), :math:`\cos m\theta`
+(:math:`\sin|m|\theta` for :math:`m < 0`) and :math:`\cos n N_{fp}\zeta`
+(:math:`\sin` for :math:`n < 0`), with :math:`\zeta = \phi` and
+:math:`\theta^* = \theta + \lambda` (Dudt and Kolemen, Phys. Plasmas 27, 102513
+(2020)). The field is
+
+.. math::
+
+   \mathbf{B} = \frac{\psi'(\rho)}{\sqrt{g}}\big[(\iota - \lambda_\zeta)\,\mathbf{e}_\theta
+   + (1 + \lambda_\theta)\,\mathbf{e}_\zeta\big],\qquad
+   \psi = \frac{\Psi\rho^2}{2\pi},\qquad
+   \sqrt{g} = R\,(R_\theta Z_\rho - R_\rho Z_\theta).
+
+When the file stores the enclosed toroidal current :math:`I(\rho)` instead of
+:math:`\iota`, :math:`\iota` follows from Ampere's law: the surface average of
+:math:`B_\theta` is :math:`\mu_0 I / 2\pi`, which is linear in :math:`\iota`.
+Pressure comes from the pressure profile or from the kinetic profiles,
+:math:`p = e(n_e T_e + n_i T_i)`. Power-series, two-power and spline (DESC's
+``cubic2``) profiles are read; other profile classes stop with an error naming
+the class. GKX samples these fields on 64 flux surfaces in VMEC's angles as
+DESC's own ``VMECIO.save`` does (VMEC's :math:`u = -\theta` for a right-handed
+equilibrium, which flips the signs of :math:`\lambda`, :math:`B_u` and
+:math:`\iota`; a left-handed equilibrium keeps :math:`u = \theta`, and its
+reversed toroidal field gives a negative flux), Fourier analyses ``R``,
+``Z``, ``lambda``, ``|B|`` and the covariant ``B`` components and writes a
 stellarator-symmetric WOUT in the user cache (``$GKX_CACHE_DIR``, else
-``$XDG_CACHE_HOME/gkx`` or ``~/.cache/gkx``), keyed on the file content. From there the VMEC bridge above produces
-every coefficient, so DESC and GVEC runs use the same Boozer transform, the
-same flux-tube cut and the same equal-arc remapping as VMEC runs. GVEC runs
-with ``zeta = -phi``; the converter flips the signs of iota, the toroidal flux
-and the covariant ``B_zeta`` to match. Both packages are optional
-(``pip install "gkx[desc]"`` or ``"gkx[gvec]"``) and are imported only when the
-model is selected. Asymmetric equilibria are not supported.
+``$XDG_CACHE_HOME/gkx`` or ``~/.cache/gkx``), keyed on the file content. A
+saved ``EquilibriaFamily`` gives its last member. An in-memory DESC
+``Equilibrium`` goes through the same reader:
 
-Validated on the Landreman-Paul precise QA (nfp 2, s = 0.5) and a finite-beta
+.. code-block:: python
+
+   from gkx.geometry import desc_to_wout
+
+   wout = desc_to_wout(eq, "wout_eq.nc")  # then geometry.equilibrium_file = wout
+
+From the WOUT the VMEC bridge above produces every coefficient, so DESC and
+GVEC runs use the same Boozer transform, the same flux-tube cut and the same
+equal-arc remapping as VMEC runs. GVEC runs with ``zeta = -phi``; the converter
+flips the signs of iota, the toroidal flux and the covariant ``B_zeta`` to
+match. Asymmetric equilibria are not supported, by this path or from a WOUT with
+``lasym``.
+
+The reader agrees with DESC's own ``eq.compute`` to rounding: ``R``, ``Z``,
+``lambda``, ``|B|``, ``B_theta`` and ``B_zeta`` within 4e-15 (relative to the
+peak) on 12 equilibria (11 shipped with DESC: D-shaped and Solov'ev tokamaks,
+the precise QA and QH, W7-X, NCSX, HSX, ESTELL, HELIOTRON and a reactor QA with
+kinetic profiles; and the QA fixture of the tests). Where the file stores the
+current, iota and ``B_theta`` agree within 5e-8, the resolution of DESC's own
+surface average. Files written by DESC 0.4.13 through
+0.17.4 give the same numbers as DESC 0.17.4 evaluating them; files from DESC
+0.3 (no ``__class__``) are refused.
+
+GKX reads a GVEC state itself (``gkx.geometry.gvec_state``); GVEC need not be
+installed. The state file holds the radial basis (B-splines of degree ``p`` and
+continuity ``p - 1``, or discontinuous Lagrange polynomials) and Fourier coefficients
+of ``X1 = R``, ``X2 = Z`` and ``lambda``, and the profiles at the interpolation points
+of the ``X1`` basis, in the one layout GVEC has written from release 0.1 to 1.5.
+``parameter.ini`` is not read, so the cache key (the state file) is the whole input.
+A run directory (with ``model = "gvec"``) gives its last state; an in-memory ``gvec.State`` is converted with
+``gkx.geometry.vmec_eik.gvec_to_wout(state, "wout.nc")``, which reads its
+``statefile``. Only GVEC's default map (``which_hmap = 1``, ``X1 = R``, ``X2 = Z``) is
+read: the periodic-cylinder, knot, Frenet and axis-frame maps, non-symmetric states and
+a Jacobian that changes sign stop with a message. GVEC itself stops on a left-handed
+state; one written by hand (Jacobian negative everywhere) is read with VMEC's
+``u = -theta``, which gives the same surfaces, as for DESC above. On GVEC 1.5.1 states of GVEC's own
+test cases (nfp 1, 2 and 4, degree 3 and 5, a discontinuous basis, a non-uniform radial
+grid, both VMEC handednesses) ``R``, ``Z``, ``lambda``, the metric and the Jacobian
+agree with GVEC's evaluation to 3e-10 and ``|B|`` to 4e-7. What remains is iota, which
+GVEC evaluates from ``parameter.ini`` and the state keeps only at the interpolation
+points, read back as GVEC's own post-processing reads it (2e-5 for a spline iota taken
+from a VMEC wout, 7e-8 for the QA state).
+
+Validated on the Landreman-Paul precise QA (nfp 2) and a finite-beta
 D-shaped tokamak against the VMEC wout the DESC fit (L = 16) and the GVEC state
-were made from. Peak-normalised differences: GVEC 1e-3 to 2.5e-3 in ``bmag``,
-``gradpar``, the metric and the drifts for the QA, below 7e-4 for the tokamak;
-DESC 5e-4 to 1.5e-3 in ``bmag``, ``gradpar`` and the metric, but 9% (QA) and 3%
-(tokamak) in ``gbdrift`` and ``cvdrift``. The drifts carry the radial derivative
-of ``|B|``, which the DESC fit of the VMEC surfaces reproduces least well, so
-that is the accuracy of the fit, not of the converter. Sixteen surfaces are
-enough: 16, 32 and 48 differ by less than 3e-4. The linear growth rate at
-``ky = 0.3`` agrees to 0.01% with GVEC and to 0.5% (tokamak) and 2.4% (QA) with DESC.
-The tests run on small fixtures and are skipped when the optional packages are
-missing.
+were made from. Peak-normalised differences at s = 0.5: GVEC 9e-6 (``gradpar``)
+to 5e-4 in ``bmag``, ``gradpar`` and the metric and 3.9e-3 in the drifts for the QA,
+below 7e-4 for the tokamak; DESC 1e-4 in ``bmag`` and ``gradpar``, 4e-3 to 3e-2 in the metric and
+5% in ``gbdrift`` and ``cvdrift`` (21% at s = 0.9, and 30% in the shear at
+s = 0.1). The drifts and the shear carry radial derivatives, which the DESC fit
+of the VMEC surfaces reproduces least well; since the reader matches DESC to
+rounding, that is the accuracy of the fit, not of the reader. The coefficients
+are converged in the number of surfaces at 64 (32, 64 and 128 give the same
+differences to 2e-3; 16 is up to 10x worse near the axis). Against the
+``mpol = ntor = 5`` VMEC wout the DESC and GVEC files were fit to, the QA linear
+growth rates agree within 0.1% at ``ky`` = 0.2 and 0.4 (a test) and within 0.34%
+from DESC up to ``ky = 0.8``; the -0.3% above is against the example's
+``mpol = ntor = 8`` wout.
 
-The path is not differentiable: the equilibrium is converted once, outside JAX,
-to a wout file, so gradients with respect to the DESC or GVEC equilibrium
-parameters do not flow through it. Gradients with respect to the flux-tube and
-physics inputs of the VMEC bridge are unchanged.
+The GKX geometry built from the WOUT is not differentiable with respect to the
+DESC or GVEC equilibrium: the equilibrium is converted once, outside JAX.
+``gkx.geometry.vmec_eik.desc_fields`` itself is written in ``jax.numpy``, so
+:math:`|B|`, the metric and the covariant field on any grid can be
+differentiated with respect to the DESC coefficients. Gradients with respect
+to the flux-tube and physics inputs of the VMEC bridge are unchanged.
 
 When ``booz_xform_jax`` is not installed into the active environment, point
-GKX at it through ``BOOZ_XFORM_JAX_PATH`` or ``GKX_BOOZ_XFORM_JAX_PATH``. The
+GKX at it through ``GKX_BOOZ_XFORM_JAX_PATH``. The
 JAX backend is preferred; a ``booz_xform`` install is used only as an automatic
 fallback reader. Differentiable VMEC/Boozer transport-gradient audits require a
 ``booz_xform_jax`` checkout at or after upstream commit ``1d5e8c``. That
@@ -416,6 +535,11 @@ largest real part of the full spectrum is below :math:`-10^{-5}`, and below
 :math:`a/L_T=2.49` the mode is weak (:math:`\gamma\lesssim0.04`) and is not
 converged at :math:`(24,24)`.
 
+.. image:: _static/mirror_hybrid.webp
+   :alt: Field strength and curvature drift along a closed line of a VMEX
+         stellarator-mirror hybrid; ITG growth rate and frequency against k_y
+   :width: 100%
+
 The racetrack before the equilibrium solve (mirror ratio 1.78, sharp
 leg-to-return transitions) has a drive-free floor of 0.015-0.065 with
 hypercollisions off at :math:`(N_l,N_m)=(4,8)` to :math:`(4,12)`. It is the
@@ -539,7 +663,7 @@ Differentiable stellarator optimization must stay on the in-memory path:
 
 .. code-block:: python
 
-   from gkx import flux_tube_geometry_from_vmec_boozer_state
+   from gkx.geometry.vmec_boozer_core import flux_tube_geometry_from_vmec_boozer_state
 
    geom = flux_tube_geometry_from_vmec_boozer_state(
        state,

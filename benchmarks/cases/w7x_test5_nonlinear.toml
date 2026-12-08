@@ -1,0 +1,60 @@
+# Gonzalez-Jerez et al., J. Plasma Phys. 88, 905880310 (2022), test 5: nonlinear ITG
+# in the bean flux tube (alpha = 0, s = 0.64) of the W7-X high-mirror equilibrium
+# with <beta> ~ 3% (its Appendix A): `cd examples/vmec && vmex input.W7X_high_mirror`
+# writes the wout, which equals GX's benchmark wout_w7x.nc.
+# Boltzmann electrons, T_i = T_e, a/L_T = 3, a/L_n = 1, collisionless, one poloidal
+# turn with Nz = 128 (the paper's table 2).
+# GKX units v_t = sqrt(T/m) against the paper's sqrt(2T/m): rho_paper = sqrt(2) rho,
+# t_paper = sqrt(2) t, Q_paper = Q/(2 sqrt(2)). The paper's stella box (table 3),
+# Ly = 62.8 rho_paper and Nky = 64, is y0 = 14.14 and Ny = 192; Nkx = 51 is Nx = 76.
+# jtwist = 3 gives their kx_min = 0.067/rho_paper (Lx = 94.5 rho_paper). Their table
+# also lists lx = 99.9 rho_paper, which is not 2 pi/0.067 = 93.8; kx_min is matched. Their
+# average window t_paper = 1500-1900 is t = 1061-1344 here (docs/validation.rst).
+
+[[species]]
+tprim = 3.0
+fprim = 1.0
+nu = 0.0
+
+[grid]
+Nx = 76
+Ny = 192
+Nz = 128
+boundary = "linked"
+jtwist = 3
+y0 = 14.142136
+ntheta = 128
+nperiod = 1
+
+[time]
+t_max = 1344.0
+run_to = "t_max"
+sample_stride = 10
+diagnostics_stride = 10
+
+[geometry]
+model = "vmec"
+vmec_file = "../../examples/vmec/wout_W7X_high_mirror.nc"
+torflux = 0.64
+alpha = 0.0
+npol = 1.0
+
+[init]
+init_amp = 1.0e-3
+init_single = false
+
+[physics]
+linear = false
+nonlinear = true
+
+[collisions]
+D_hyper = 0.05
+
+[terms]
+hyperdiffusion = 1.0
+nonlinear = 1.0
+
+[run]
+ky = 0.5
+Nl = 4
+Nm = 8

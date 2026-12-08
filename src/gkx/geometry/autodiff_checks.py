@@ -251,11 +251,6 @@ def observable_gradient_validation_report(
         else jax.jacrev(flat_fn)(p)
     )
     jac_fd = finite_difference_jacobian(flat_fn, p, step=step)
-    if jac_ad.ndim != 2 or jac_fd.ndim != 2 or jac_ad.shape != jac_fd.shape:
-        raise ValueError(
-            "AD and finite-difference jacobians must be two-dimensional and "
-            "shape-aligned"
-        )
     obs_names, par_names = _resolve_report_names(
         int(jac_ad.shape[0]),
         int(jac_ad.shape[1]),
