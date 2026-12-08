@@ -39,6 +39,7 @@ from gkx.solvers.nonlinear.diagnostics import (
 )
 from gkx.solvers.nonlinear.transport_window import nonlinear_heat_flux_window
 from gkx.solvers.time_explicit import _linear_frequency_bound
+from solvax import KrylovSolution
 from gkx.terms.config import FieldState
 from gkx.terms.config import TermConfig
 from types import SimpleNamespace
@@ -173,8 +174,36 @@ def test_nonlinear_imex_state_gradient_matches_finite_difference(
     )
 
 
-def test_nonlinear_imex_parameter_gradient_rebuilds_operator() -> None:
-    """Implicit VJPs should include parameter dependence of the matrix operator."""
+@pytest.mark.parametrize(
+    ("name", "used"),
+    [(None, "diag"), ("auto", "diag"), (" Auto ", "diag"), ("pas", "pas")],
+)
+def test_nonlinear_imex_unset_and_auto_preconditioner_are_diagonal(name, used) -> None:
+    """Nonlinear IMEX keeps the diagonal for unset and ``auto`` in any case and
+    padding, as the linear resolver reads it (the Hermite line measured slower
+    there); a named preconditioner passes through."""
+
+    seen = []
+
+    def build(*args):
+        seen.append(args[-1])
+        return jnp.zeros(1), (1,), 1, 0.1, None, None, False
+
+    build_nonlinear_imex_operator(
+        None,
+        None,
+        None,
+        0.1,
+        implicit_preconditioner=name,
+        build_implicit_operator_fn=build,
+    )
+    assert seen == [used]
+
+
+@pytest.mark.parametrize("preconditioner", ["damping", "hermite-line"])
+def test_nonlinear_imex_parameter_gradient_rebuilds_operator(preconditioner) -> None:
+    """Implicit VJPs should include parameter dependence of the matrix operator,
+    whichever preconditioner (the factored Hermite line included) the solve uses."""
 
     grid_cfg = GridConfig(Nx=2, Ny=2, Nz=4, Lx=6.0, Ly=6.0)
     cfg = CycloneBaseCase(grid=grid_cfg)
@@ -195,7 +224,7 @@ def test_nonlinear_imex_parameter_gradient_rebuilds_operator() -> None:
             params,
             dt=0.05,
             terms=terms,
-            implicit_preconditioner="damping",
+            implicit_preconditioner=preconditioner,
         )
         final_state, _fields = integrate_nonlinear_imex_cached(
             initial_state,
@@ -329,7 +358,10 @@ def test_integrate_nonlinear_explicit_diagnostics_shapes():
 
 
 def test_adaptive_chunk_compile_cache_matches_fresh_compile_bitwise():
-    """Chunked adaptive runs reuse one graph; the horizon is an operand."""
+    """Chunked adaptive runs reuse one graph; the horizon is an operand.
+
+    A shorter chunk runs the longer cached scan with its last steps skipped.
+    """
 
     cfg = CycloneBaseCase(grid=GridConfig(Nx=2, Ny=2, Nz=4, Lx=6.0, Ly=6.0))
     grid = build_spectral_grid(cfg.grid)
@@ -345,7 +377,8 @@ def test_adaptive_chunk_compile_cache_matches_fresh_compile_bitwise():
         resolved_diagnostics=False,
     )
     cache: dict = {}
-    for horizon in (None, 0.25, 0.15):
+    for horizon, steps in ((None, 3), (0.25, 3), (0.15, 3), (0.25, 2)):
+        kwargs["steps"] = steps
         fresh = integrate_nonlinear_explicit_diagnostics_state(
             state, grid, geom, LinearParams(), time_horizon=horizon, **kwargs
         )
@@ -367,7 +400,7 @@ def test_adaptive_chunk_compile_cache_matches_fresh_compile_bitwise():
         ]
         for a, b in pairs:
             np.testing.assert_array_equal(np.asarray(a), np.asarray(b))
-    # One entry without a horizon, one shared by both horizons.
+    # One entry without a horizon, one shared by both horizons and lengths.
     assert len(cache) == 2
 
 
@@ -391,8 +424,10 @@ def test_nonlinear_diagnostics_honors_time_horizon():
         resolved_diagnostics=False,
     )
 
-    np.testing.assert_allclose(np.asarray(t), [0.1, 0.2, 0.25, 0.25])
-    np.testing.assert_allclose(np.asarray(diag.dt_t), [0.1, 0.1, 0.05, 0.0])
+    # The step that crosses the horizon is taken whole (as in GX), so a restart
+    # from this state continues the run without a shortened step; then it stops.
+    np.testing.assert_allclose(np.asarray(t), [0.1, 0.2, 0.3, 0.3])
+    np.testing.assert_allclose(np.asarray(diag.dt_t), [0.1, 0.1, 0.1, 0.0])
 
 
 def test_prepared_nonlinear_diagnostics_preserves_adaptive_default_path():
@@ -806,7 +841,7 @@ def test_nonlinear_split_applies_conserving_collisions_once_per_step():
         method="rk3",
         cache=cache,
         terms=terms,
-        collision_split=None,  # the deck default
+        collision_split=True,
     )
 
     expected = G + 0.05 * nonlinear_rhs_cached(G, cache, params, terms)[0]
@@ -836,13 +871,14 @@ def test_collision_rate_bound_finds_the_largest_eigenvalue():
     assert collision_rate_bound(lambda v: 0.0 * v, like) == 0.0
 
 
-def test_collision_split_adaptive_step_stays_inside_forward_euler_limit():
-    """Strong collisions cap the step at 1 / rate; the run stays finite and decays."""
+@pytest.mark.parametrize("split", [False, True])
+def test_adaptive_step_stays_inside_the_collision_limit(split):
+    """Strong collisions cap the step at 1 / rate, in the stages or split."""
 
     grid, geom, params, cache, G, terms = _collision_only_setup(nu=40.0)
     t, _diag, G_final, _ = integrate_nonlinear_explicit_diagnostics_state(
         G, grid, geom, params, dt=0.1, steps=4, method="rk4", cache=cache,
-        terms=terms, fixed_dt=False, collision_split=None,
+        terms=terms, fixed_dt=False, collision_split=split,
     )  # fmt: skip
     rate = collision_rate_bound(
         lambda v: nonlinear_rhs_cached(v, cache, params, terms)[0], G
@@ -855,12 +891,12 @@ def test_collision_split_adaptive_step_stays_inside_forward_euler_limit():
 
 
 def test_rk4_pi_without_dt_max_still_obeys_the_collision_limit():
-    """An unset dt_max does not lift the forward-Euler bound of the collision split."""
+    """An unset dt_max does not lift the collision bound of the step."""
 
     grid, geom, params, cache, G, terms = _collision_only_setup(nu=40.0)
     t, _diag, G_final, _ = integrate_nonlinear_explicit_diagnostics_state(
         G, grid, geom, params, dt=0.1, steps=4, method="rk4-pi", cache=cache,
-        terms=terms, fixed_dt=False, collision_split=None,
+        terms=terms, fixed_dt=False,
     )  # fmt: skip
     rate = collision_rate_bound(
         lambda v: nonlinear_rhs_cached(v, cache, params, terms)[0], G
@@ -870,33 +906,66 @@ def test_rk4_pi_without_dt_max_still_obeys_the_collision_limit():
     assert np.isfinite(np.asarray(G_final)).all()
 
 
-def test_collision_split_fixed_step_over_the_limit_stays_in_the_stages_or_refuses():
-    """Default: the stages carry collisions; ``collision_split = true``: refuse."""
+def test_collision_split_fixed_step_over_the_euler_limit_is_refused():
+    """The stages carry collisions at any fixed step; the opt-in split refuses."""
 
     grid, geom, params, cache, G, terms = _collision_only_setup(nu=40.0)
     kw = dict(dt=0.1, steps=1, method="rk4", cache=cache, terms=terms, fixed_dt=True)
     _t, _d, G_stage, _ = integrate_nonlinear_explicit_diagnostics_state(
-        G, grid, geom, params, collision_split=None, **kw
+        G, grid, geom, params, **kw
     )
-    _t, _d, G_ref, _ = integrate_nonlinear_explicit_diagnostics_state(
-        G, grid, geom, params, collision_split=False, **kw
-    )
-    np.testing.assert_allclose(np.asarray(G_stage), np.asarray(G_ref))
+    assert np.isfinite(np.asarray(G_stage)).all()
     with pytest.raises(ValueError, match="forward Euler"):
         integrate_nonlinear_explicit_diagnostics_state(
             G, grid, geom, params, collision_split=True, **kw
         )
 
 
-def test_collision_split_without_collisions_or_with_mild_ones_is_unchanged():
-    """nu = 0 has no split operator; a small nu*dt takes the split, uncapped."""
+def test_collision_split_without_collisions_is_unchanged():
+    """nu = 0 leaves the state unchanged, split or not."""
 
     grid, geom, params, cache, G, terms = _collision_only_setup(nu=0.0)
     _t, _d, G_out, _ = integrate_nonlinear_explicit_diagnostics_state(
         G, grid, geom, params, dt=0.1, steps=2, method="rk4", cache=cache,
-        terms=terms, fixed_dt=True, collision_split=None,
+        terms=terms, fixed_dt=True, collision_split=True,
     )  # fmt: skip
     np.testing.assert_allclose(np.asarray(G_out), np.asarray(G))
+
+
+@pytest.mark.parametrize(
+    "method,order,split",
+    [("rk3", 3, False), ("sspx3", 3, False), ("rk4", 4, False), ("rk4", 1, True)],
+)
+def test_lenard_bernstein_hermite_decay_keeps_the_stepper_order(method, order, split):
+    """A pure Hermite moment decays at the Lenard-Bernstein rate nu (m + 2 l + b).
+
+    Its moments m <= 2 and l <= 1 vanish, so the conserving corrections are zero
+    and ``g(t) = g(0) exp(-nu (m + 2 l + b) t)`` exactly. In the stages each
+    stepper keeps its order; the opt-in split applies forward Euler once a step.
+    """
+
+    nu, m, T = 0.5, 3, 1.0
+    grid = build_spectral_grid(GridConfig(Nx=2, Ny=2, Nz=4, Lx=6.0, Ly=6.0))
+    geom = SAlphaGeometry.from_config(CycloneBaseCase().geometry)
+    params = LinearParams(nu=nu, collision_model="dougherty")
+    cache = build_linear_cache(grid, geom, params, Nl=2, Nm=4)
+    G = jnp.zeros((2, 4, 2, 2, 4), dtype=jnp.complex128).at[0, m].set(1.0 + 0.5j)
+    off = dict.fromkeys(TermConfig.__dataclass_fields__, 0.0)
+    terms = TermConfig(**{**off, "collisions": 1.0})
+    exact = np.asarray(G) * np.exp(-nu * (m + np.asarray(cache.b)[0]) * T)
+    errs = [
+        np.linalg.norm(
+            np.asarray(
+                integrate_nonlinear_explicit_diagnostics_state(
+                    G, grid, geom, params, dt=T / n, steps=n, method=method,
+                    cache=cache, terms=terms, collision_split=split,
+                )[2]
+            )
+            - exact
+        )
+        for n in (8, 16)
+    ]  # fmt: skip
+    assert abs(np.log2(errs[0] / errs[1]) - order) < 0.2
 
 
 def test_nonlinear_adaptive_default_dt_max_matches_requested_dt():
@@ -1090,7 +1159,9 @@ def test_nonlinear_off_stride_final_sample_is_the_final_state(
 
     shape = (2, 2, cfg.grid.Ny, cfg.grid.Nx, cfg.grid.Nz)
     base = np.arange(np.prod(shape), dtype=np.float32).reshape(shape)
-    G = jnp.asarray(base + 1.0j * (base + 1.0), dtype=jnp.complex64)
+    # The precision in force: a complex64 state under x64 met the float64 bound
+    # on CPU only because both runs fused alike; on an A100 they part at 1e-7.
+    G = jnp.asarray(base + 1.0j * (base + 1.0), dtype=jnp.result_type(complex))
     options = {"dt": 0.02, "steps": 8, "method": method, "terms": TermConfig()}
 
     _t_dense, diag_dense = integrate_nonlinear_explicit_diagnostics(
@@ -1616,10 +1687,10 @@ def test_make_nonlinear_diagnostic_tuple_fn_preserves_scalar_contract() -> None:
         inputs["dt_step"],
     )
 
-    assert len(out) == 13
+    assert len(out) == 14 and out[-1] == ()  # no budget
     np.testing.assert_allclose(np.asarray(out[0]), 2.0)
     np.testing.assert_allclose(np.asarray(out[5]), 9.0)
-    assert out[-1] == ()
+    assert out[-2] == ()
 
 
 def test_compute_nonlinear_diagnostic_tuple_resolved_packs_marker_order() -> None:
@@ -1673,7 +1744,7 @@ def test_compute_nonlinear_diagnostic_tuple_resolved_packs_marker_order() -> Non
         kernels=kernels,
     )
 
-    resolved = out[-1]
+    resolved = out[-2]
     assert len(resolved) == 58
     assert calls == {"heat": 1, "particle": 1}
     np.testing.assert_allclose(np.asarray(out[2]), [110.0])
@@ -2175,7 +2246,8 @@ from gkx.workflows.runtime.chunks import run_adaptive_runtime_chunk_loop
 from pathlib import Path
 import gc
 import pytest
-from support.helpers import only_terms, patch_attrs, spectral_grid, uniform_moments
+from support.helpers import by_precision, only_terms, patch_attrs, spectral_grid
+from support.helpers import uniform_moments
 
 
 _SPECIES_PARAMS = SimpleNamespace(tz=jnp.asarray([1.0]), vth=jnp.asarray([1.0]))
@@ -2237,7 +2309,7 @@ def test_sampled_scan_intervals_and_runner_retain_final_step() -> None:
 
 def test_finalize_nonlinear_scan_diagnostics_applies_output_sampling() -> None:
     series = tuple(jnp.arange(5, dtype=jnp.float32) + offset for offset in range(12))
-    diag = (*series, ())
+    diag = (*series, (), ())
     t = jnp.linspace(0.1, 0.5, 5, dtype=jnp.float32)
     dt = jnp.ones((5,), dtype=jnp.float32) * 0.1
 
@@ -2420,8 +2492,11 @@ def test_linked_sheared_integrator_has_exact_zero_shear_trajectory_identity(
         compressed_real_fft=False,
     )
 
-    np.testing.assert_allclose(sheared_state, reference_state, atol=2.0e-7)
-    np.testing.assert_allclose(sheared_fields.phi, reference_fields.phi, atol=2.0e-7)
+    # Same arithmetic on two routes, but a GPU fuses them differently: in float32
+    # the identity holds to about 20 ulp of the 0.2 peak (2.7e-7 on an A100).
+    atol = by_precision(2.0e-7, 1.0e-6)
+    np.testing.assert_allclose(sheared_state, reference_state, atol=atol)
+    np.testing.assert_allclose(sheared_fields.phi, reference_fields.phi, atol=atol)
 
 
 def test_linked_sheared_cache_preserves_chains_and_has_correct_tangent() -> None:
@@ -3148,12 +3223,13 @@ def test_integrate_nonlinear_imex_cached_shape_mismatch_and_zero_nonlinear(
 
     gmres_calls: list[int] = []
     monkeypatch.setattr(
-        "gkx.solvers.nonlinear.imex.gmres",
-        lambda matvec, rhs, **kwargs: SimpleNamespace(
-            x=gmres_calls.append(rhs.size) or rhs,
-            converged=True,
-            residual_norm=jnp.zeros((), dtype=jnp.float32),
-            iterations=jnp.asarray(0, dtype=jnp.int32),
+        "gkx.solvers.linear.implicit.gmres",
+        lambda matvec, rhs, **kwargs: KrylovSolution(
+            gmres_calls.append(rhs.size) or rhs,
+            jnp.zeros((), dtype=jnp.float32),
+            jnp.asarray(0, dtype=jnp.int32),
+            True,
+            None,
         ),
     )
     patch_attrs(
@@ -3884,8 +3960,26 @@ def _ke_dense(op, shape, dtype):
     return np.asarray(jax.lax.map(op, eye)).reshape(n, n).T
 
 
-def test_measured_streaming_frequency_is_the_operator_spectral_radius():
+@pytest.mark.parametrize("on_host", [True, False])
+def test_measured_streaming_frequency_is_the_operator_spectral_radius(
+    monkeypatch, on_host
+):
+    """The radius matches a dense eigensolve with the Krylov basis in host memory
+    (a CPU backend reports no free memory) or on the device. In host memory each
+    operator call sees no more state-sized device arrays than the first one."""
+    import gkx.operators.nonlinear.policies as policies
+
+    assert policies._krylov_basis_module(1) is np
     _, params, cache, shape = _tiny_kinetic_electron_box()
+    held, apply = [], policies._streaming_operator
+
+    def counting(G, **kw):
+        held.append(sum(a.shape == G.shape for a in jax.live_arrays()))
+        return apply(G, **kw)
+
+    xp = np if on_host else jnp
+    monkeypatch.setattr(policies, "_krylov_basis_module", lambda _nbytes: xp)
+    monkeypatch.setattr(policies, "_streaming_operator", counting)
     terms = TermConfig(
         **dict.fromkeys(
             "mirror curvature gradb diamagnetic collisions hypercollisions".split(), 0.0
@@ -3901,6 +3995,7 @@ def test_measured_streaming_frequency_is_the_operator_spectral_radius():
     measured = measured_streaming_frequency(params, cache, nl=KE_NL, nm=KE_NM)
     assert measured > 0.0
     np.testing.assert_allclose(measured, radius, rtol=1e-3)
+    assert len(held) == 30 and (max(held) == held[0]) == on_host
 
 
 def test_measured_streaming_frequency_skips_adiabatic_like_decks():
@@ -3909,10 +4004,58 @@ def test_measured_streaming_frequency_skips_adiabatic_like_decks():
     assert measured_streaming_frequency(heavy, cache, nl=KE_NL, nm=KE_NM) == 0.0
 
 
-def test_measured_streaming_frequency_includes_the_amplified_end_absorber():
-    """The absorber damps h, so the field solve lifts its radius far above ``nu_end``."""
+def test_end_layer_damps_g_at_nu_end_where_h_would_be_amplified():
+    """Spectrum of the end layer alone on a kinetic-electron box (derived here).
+
+    Damping ``g`` gives ``-nu_end d`` per damped point. Damping ``h = (I + P Q) g``
+    (``Q`` the electrostatic field solve, ``P`` the ``(Z/T) J_l phi`` term) gives
+    ``-nu_end d (1 + Q P)``, ``1 + Q P = sum Z^2 n/T / sum Z^2 n/T (1 - Gamma_0)``,
+    about ``2/b_i`` with kinetic electrons (GX PR #77: ``1 + 2/b_i``).
+    """
+    from gkx.operators.linear.dissipation import end_damping_contribution
+    from gkx.operators.linear.moments import build_H
+
+    cfg, params, cache, shape = _tiny_kinetic_electron_box()
+    params = replace(params, damp_ends_rate=100.0, beta=0.0)
+    off = "streaming mirror curvature gradb diamagnetic collisions hypercollisions"
+    terms = TermConfig(**dict.fromkeys(off.split(), 0.0), apar=0.0)
+    layer = dict(
+        ky=cache.ky,
+        damp_profile=cache.damp_profile,
+        linked_damp_profile=cache.linked_damp_profile,
+        damp_amp=jnp.asarray(100.0),
+        weight=jnp.asarray(1.0),
+    )
+
+    def damp_h(G):
+        phi = compute_fields_cached(G, cache, params, terms=terms).phi
+        return end_damping_contribution(build_H(G, cache.Jl, phi, params.tz), **layer)
+
+    def op(G):
+        return assemble_rhs_cached(G, cache, params, terms=terms)[0]
+
+    d = np.asarray(cache.linked_damp_profile)
+    on_g = np.sort(np.linalg.eigvals(_ke_dense(op, shape, jnp.complex128)).real)
+    expected = np.sort(
+        -100.0 * np.broadcast_to(d, (int(np.prod(shape[:3])), *d.shape)).ravel()
+    )
+    np.testing.assert_allclose(on_g, expected, atol=1e-6)
+    gamma0 = np.sum(np.asarray(cache.Jl) ** 2, axis=1)
+    w = np.asarray(params.density * params.charge_sign / params.tz)[:, None, None, None]
+    with np.errstate(invalid="ignore"):  # 0/0 on the undamped zonal row
+        gain = np.sum(w, 0) / np.sum(w * (1.0 - gamma0), 0)  # w = Z^2 n / T
+    on_h = np.abs(np.linalg.eigvals(_ke_dense(damp_h, shape, jnp.complex128))).max()
+    np.testing.assert_allclose(
+        on_h, 100.0 * np.max(np.where(d > 0, d * gain, 0)), rtol=1e-6
+    )
+    assert on_h > 50.0 * 100.0 * d.max()
+
+
+def test_measured_streaming_frequency_includes_the_end_absorber():
+    """The Arnoldi radius of streaming plus the absorber is the dense one; at a
+    rate above the streaming radius (350 here) the rate sets it."""
     _, params, cache, shape = _tiny_kinetic_electron_box()
-    params = replace(params, damp_ends_rate=100.0)
+    params = replace(params, damp_ends_rate=1000.0)
     terms = TermConfig(
         **dict.fromkeys(
             "mirror curvature gradb diamagnetic collisions hypercollisions".split(), 0.0
@@ -3926,7 +4069,7 @@ def test_measured_streaming_frequency_includes_the_amplified_end_absorber():
     measured = measured_streaming_frequency(
         params, cache, nl=KE_NL, nm=KE_NM, absorber_vs=0.0
     )
-    assert measured > 100.0
+    assert measured > 0.99e3
     np.testing.assert_allclose(measured, radius, rtol=1e-3)
     # a periodic box has no absorber and keeps the streaming-only radius
     quiet = replace(cache, damp_profile=jnp.zeros_like(cache.damp_profile))
@@ -3936,11 +4079,11 @@ def test_measured_streaming_frequency_includes_the_amplified_end_absorber():
     )
 
 
-def test_measured_streaming_frequency_skips_the_absorber_below_the_gain_bound():
+def test_measured_streaming_frequency_skips_the_absorber_below_the_streaming_bound():
     _, params, cache, _ = _tiny_kinetic_electron_box()
-    params = replace(params, damp_ends_rate=100.0)
+    params = replace(params, damp_ends_rate=1000.0)
     base = measured_streaming_frequency(params, cache, nl=KE_NL, nm=KE_NM)
-    # rate * gain (5000, light species) stays below the analytic bound: no absorber
+    # twice the rate stays below the analytic bound: no absorber
     skipped = measured_streaming_frequency(
         params, cache, nl=KE_NL, nm=KE_NM, absorber_vs=1.0e12
     )
@@ -3965,10 +4108,15 @@ def test_measured_streaming_frequency_zero_damp_profile_keeps_streaming_only():
 
 @pytest.mark.parametrize("method", ["rk4", "rk4-pi"])
 def test_explicit_step_respects_a_large_end_damping_rate(method):
-    """A stiff absorber keeps the adaptive explicit run finite and inside RK4's real axis."""
+    """A stiff absorber keeps the adaptive explicit run finite and inside RK4's real axis.
+
+    The layer damps g, so the step follows streaming plus the rate itself: the
+    radius stays below their sum (damping h put it 56 times above the rate).
+    """
     import gkx
 
-    cfg, *_ = _tiny_kinetic_electron_box()
+    cfg, params, cache, _ = _tiny_kinetic_electron_box()
+    stream = measured_streaming_frequency(params, cache, nl=KE_NL, nm=KE_NM)
     time = replace(
         cfg.time, method=method, damp_ends_rate=600.0, t_max=2.0e-4, run_to="t_max"
     )
@@ -3976,18 +4124,44 @@ def test_explicit_step_respects_a_large_end_damping_rate(method):
     d = out.diagnostics
     assert np.isfinite(np.asarray(d.heat_flux_species_t)).all()
     radius = float(np.asarray(d.cfl_scales)[2])  # streaming + absorber, measured
-    assert radius > 600.0
+    assert 600.0 < radius <= 600.0 + stream
     cap = 2.785 * (
         2.0 if method.endswith("pi") else 1.0
     )  # rk4-pi may take 2x the CFL step
     assert float(np.max(np.asarray(d.dt_t))) * radius <= cap
 
 
+def test_fixed_step_cfl_report_falls_back_when_the_estimate_does_not_fit(monkeypatch):
+    """The estimate refused (a mesh device too small for its Krylov basis): the
+    report says so, warns, and still gives the analytic margin, which omits the
+    field-solve gain on the absorber."""
+    from gkx.operators.nonlinear import policies
+    from gkx.workflows.nonlinear import _prepare_context, _report_nonlinear_cfl_margin
+
+    cfg, *_ = _tiny_kinetic_electron_box()
+    time = replace(cfg.time, method="rk4", fixed_dt=True, damp_ends_rate=600.0)
+    cfg = cfg.replace(time=replace(time, dt=1.0e-6, run_to="t_max"))
+    ctx, _ = _prepare_context(
+        cfg, ky_target=cfg.run.ky, kx_target=None, Nl=KE_NL, Nm=KE_NM,
+        dt=None, steps=1, status=lambda _line: None,
+    )  # fmt: skip
+
+    def refused(*_args, **_kwargs):
+        raise MemoryError("the estimate needs 85 GB per device")
+
+    monkeypatch.setattr(policies, "measured_streaming_frequency", refused)
+    lines: list[str] = []
+    with pytest.warns(RuntimeWarning, match="could not be computed"):
+        total = _report_nonlinear_cfl_margin(cfg, ctx, Nl=KE_NL, Nm=KE_NM, status=lines.append)  # fmt: skip
+    assert total is not None and total < 600.0  # analytic: no absorber gain
+    assert "estimate not run (MemoryError" in lines[-1]
+
+
 def test_fixed_step_cfl_bound_counts_the_end_absorber():
     """rk4 at the reported fixed-step bound stays finite on a kinetic-electron box.
 
-    The field solve amplifies the end absorber far past its rate, so the analytic
-    streaming estimate alone reports a step that overflows within a few steps.
+    At rate 600 the absorber's eigenvalue exceeds the analytic streaming estimate,
+    which alone would report a step that overflows within a few steps.
     """
     import gkx
     from gkx.workflows.nonlinear import _nonlinear_cfl_margin, _prepare_context
@@ -4001,6 +4175,9 @@ def test_fixed_step_cfl_bound_counts_the_end_absorber():
     )  # fmt: skip
     bound, _ratio, omega = _nonlinear_cfl_margin(cfg, ctx, Nl=KE_NL, Nm=KE_NM)
     assert omega[2] > 600.0
+    for method in ("imex-ars3", "imex"):  # streaming implicit, no absorber term
+        imex = cfg.replace(time=replace(cfg.time, method=method))
+        assert _nonlinear_cfl_margin(imex, ctx, Nl=KE_NL, Nm=KE_NM)[2][2] == 0.0
     run = cfg.replace(time=replace(cfg.time, dt=bound, t_max=200 * bound))
     out = gkx.solve(run, ky_target=cfg.run.ky, Nl=KE_NL, Nm=KE_NM)
     wg = np.asarray(out.diagnostics.Wg_t)
@@ -4123,7 +4300,8 @@ def test_chain_factor_follows_each_species_moment_count():
     G = jax.random.normal(key, shape) + 1j * jax.random.normal(key + 1, shape)
     G = keep_moments(G, params.moments)
     ref = padded.solve(G)
-    assert float(jnp.abs(grouped.solve(G) - ref).max() / jnp.abs(ref).max()) < 1e-12
+    error = float(jnp.abs(grouped.solve(G) - ref).max() / jnp.abs(ref).max())
+    assert error < by_precision(1e-12, 1e-5)  # float32: 2.1e-6 on an A100
     again = refactor_chain_implicit_linear(grouped, 0.1)
     assert again.dims == grouped.dims
     cols = grouped.collisions, padded.collisions
@@ -4157,18 +4335,31 @@ def test_chain_collisions_are_a_conserving_local_implicit_substep():
     y = op.collisions.apply(G, op.collisions.factor(tau), tau)
     # It solves (I - tau C_H) y = G with C_H the operator acting on H(G).
     residual = y - tau * coll(y, fields(y)) - G
-    assert float(jnp.linalg.norm(residual) / jnp.linalg.norm(G)) < 1e-12
+    # float32: about 80 ulp; 4e-7 (residual) and 8e-7 (invariants) measured on CPU.
+    bound = by_precision(1e-12, 1e-5)
+    assert float(jnp.linalg.norm(residual) / jnp.linalg.norm(G)) < bound
     # Particle number, total momentum and total energy are untouched.
     rates = multispecies_collision_invariant_rates(
         y - G, density=params.density, mass=params.mass, temperature=params.temp
     )
     for rate in rates:
-        assert float(jnp.abs(rate).max()) < 1e-9 * float(jnp.abs(G).max())
+        bound = by_precision(1e-9, 1e-5)
+        assert float(jnp.abs(rate).max()) < bound * float(jnp.abs(G).max())
     assert float(jnp.linalg.norm(y - G)) > 0.1 * float(jnp.linalg.norm(G))
     # A new dt refactors the sub-step too, keeping the pytree structure.
     again = refactor_chain_implicit_linear(op, 4 * 0.05)
     assert jax.tree.structure(again) == jax.tree.structure(op)
     assert not np.allclose(again.cfac[0], op.cfac[0])
+    # ... and equals the factor built at that dt from scratch (stella test 3d).
+    fresh = build_chain_implicit_linear(
+        split, fields, shape, 4 * 0.05, modes=np.ones(shape[3:5], bool),
+        scheme="imex-ars3", dtype=jnp.complex128, mirror_rhs=mirror, collision_rhs=coll,
+    )  # fmt: skip
+    # float32: the two factorizations round apart, 4.5e-5 measured on CPU.
+    bound = by_precision(1e-12, 4e-4)
+    for apply in (lambda o: o.solve(G), lambda o: o.collide(G)):
+        ref = apply(fresh)
+        assert float(jnp.abs(apply(again) - ref).max() / jnp.abs(ref).max()) < bound
 
 
 def test_collision_substep_is_used_only_when_explicit_collisions_would_bind():
@@ -4314,6 +4505,45 @@ def test_adaptive_chain_imex_grows_dt_between_chunks(
     assert float(d.t[-1]) == pytest.approx(horizon)
     if horizon > 1.0:
         assert dt[-1] > 1.2 * dt[0]  # the linear phase allows far more than 0.05
+
+
+def test_adaptive_chain_imex_ends_on_the_first_step_past_t_max_with_its_state():
+    """An adaptive chain IMEX run ends on its first whole step at or past t_max.
+
+    The chain step advances its factor's dt whatever the clock says: a horizon
+    that clipped the last step left the clock at t_max = 0.054 and the state
+    one full step later, at 0.06. Now the clock and the state both read 0.06,
+    as for the other adaptive methods. ``imex-ars3`` has no embedded pair to
+    choose dt with, and is refused for ``fixed_dt = false``.
+    """
+    import gkx
+
+    deck = uniform_moments(
+        gkx.load(REPO_ROOT / "examples/05_kinetic_electrons/case.toml")
+    )
+    case = deck.replace(
+        grid=replace(deck.grid, Nx=4, Ny=4, Nz=8, ntheta=8),
+        time=replace(
+            deck.time, method="imex-ark3", dt=0.01, t_max=0.054, chunk_steps=8
+        ),
+    )
+
+    def run(steps=None, **time):
+        timed = case.replace(time=replace(case.time, **time))
+        return gkx.solve(
+            timed, ky_target=case.run.ky, Nl=2, Nm=3, steps=steps, return_state=True
+        )
+
+    adaptive = run(fixed_dt=False)
+    fixed = run(6, fixed_dt=True)
+    tol = 1e-12 if jax.config.jax_enable_x64 else 1e-5
+    np.testing.assert_allclose(adaptive.t, fixed.t, rtol=tol)
+    assert float(adaptive.t[-1]) == pytest.approx(0.06, rel=tol)
+    np.testing.assert_allclose(
+        adaptive.state, fixed.state, rtol=0, atol=tol * np.abs(fixed.state).max()
+    )
+    with pytest.raises(ValueError, match="set fixed_dt = true or use imex-ark3"):
+        run(fixed_dt=False, method="imex-ars3")
 
 
 def test_fixed_step_budget_ending_short_of_t_max_adds_no_empty_chunk():
@@ -4677,6 +4907,8 @@ def test_auto_stepper_follows_the_drift_share_and_the_step_cap(
     )
     assert out.time.method == method
     assert method in messages[0]
+    # a mesh run that would take lawson says why its steps differ from serial
+    assert ("differ from a serial auto run" in messages[0]) == sharded
 
 
 def test_auto_stepper_without_a_bound_takes_rk4_pi():
@@ -4733,7 +4965,6 @@ _FIXED_STEP_NONLINEAR_DECKS = (
     "kbm_nonlinear",
     "kbm_nonlinear_seed",
     "kbm_nonlinear_short",
-    "kbm_nonlinear_short_lockin",
     "kbm_nonlinear_t100",
     "kbm_nonlinear_t100_nx4ny8_dt9e4",
     "cyclone_nonlinear_short",
@@ -4884,9 +5115,19 @@ def _compact_and_full(cfg, nl=2, nm=4, monkeypatch=None):
     return run(False), run(True)
 
 
-def _assert_same_run(full, compact, tol=1e-12):
-    """State, heat flux, free energy and the ky spectra agree to ``tol`` of their scale."""
+def _assert_same_run(full, compact, tol=1e-11):
+    """State, heat flux, free energy and the ky spectra agree to ``tol`` of their scale.
 
+    Adaptive steps differ by about 1e-14 between the paths (the CFL Arnoldi of
+    streaming plus the end layer sums in another order), which 30 steps carry to
+    about 1e-12; at a fixed step the two paths agree exactly (Landau case).
+
+    In float32 the two paths round differently (their FFTs and sums run on
+    different layouts); the adaptive step and the stiff kinetic-electron IMEX
+    factor amplify that to 8e-5 (measured), so the bound there is ``3e-4``.
+    """
+
+    tol = by_precision(tol, 3.0e-4)
     assert compact.state.shape == full.state.shape
     pairs = [(full.state, compact.state)]
     for d_full, d_compact in ((full.diagnostics, compact.diagnostics),):
@@ -4997,7 +5238,7 @@ def test_compact_modes_step_is_identical_across_steppers_and_grids(case):
     full, compact = _compact_and_full(cfg, nm=3 if "electrons" in case else 4)
     # Kinetic electrons: a heat flux 1e-10 of its own terms in the linear phase,
     # and for imex the chain factor eliminated in a different order.
-    _assert_same_run(full, compact, tol=1e-10 if "electrons" in case else 1e-12)
+    _assert_same_run(full, compact, tol=1e-10 if "electrons" in case else 1e-11)
 
 
 def test_compact_modes_step_is_identical_electromagnetic():
@@ -5169,3 +5410,25 @@ def test_collision_operator_none_with_electron_ion_is_refused():
     )
     with pytest.raises(ValueError, match="electron_ion"):
         cfg._electron_ion_rates()
+
+
+def test_full_complex_route_projects_a_two_sided_state_onto_the_reality_condition():
+    """Without the projection the anti-Hermitian part of a two-sided state, an
+    imaginary real-space field, evolves unprojected on the full-complex route."""
+    from gkx.operators.nonlinear.projection import _make_nonlinear_state_projector
+
+    grid = build_spectral_grid(GridConfig(Nx=6, Ny=8, Nz=4, ky_layout="full"))
+    project = _make_nonlinear_state_projector(
+        None,
+        ky_vals=np.asarray(grid.ky),
+        nx=grid.kx.size,
+        compressed_real_fft=False,
+        fixed_mode_ky_index=None,
+        fixed_mode_kx_index=None,
+    )
+    rng = np.random.default_rng(3)
+    shape = (1, 1, 2, grid.ky.size, grid.kx.size, grid.z.size)
+    G = project(jnp.asarray(rng.normal(size=shape) + 1j * rng.normal(size=shape)))
+    flip = np.roll(np.flip(np.asarray(G), axis=(-3, -2)), 1, axis=(-3, -2))
+    np.testing.assert_allclose(np.asarray(G), np.conj(flip), atol=1e-6)
+    np.testing.assert_allclose(np.asarray(project(G)), np.asarray(G), atol=1e-6)

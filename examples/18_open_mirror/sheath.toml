@@ -1,5 +1,3 @@
-schema_version = 1
-
 # The open mirror cell of absorbing.toml with kinetic electrons (m_i/m_e = 100,
 # T_e = T_i) and the linearised conducting sheath on the walls (grid.open_wall =
 # "sheath", e phi_sh / T_e = ln[m_i / (2 pi m_e (1 + T_i/T_e))] / 2 = 1.04). At k_perp = 0

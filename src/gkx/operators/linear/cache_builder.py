@@ -24,7 +24,7 @@ from gkx.operators.linear.cache_arrays import (
     _build_gyroaverage_cache_arrays,
     _build_low_rank_moment_cache_arrays,
 )
-from gkx.operators.linear.cache_model import LinearCache
+from gkx.operators.linear.cache_model import LinearCache, with_rates
 from gkx.operators.linear.open_boundary import open_cache
 from gkx.operators.linear.linked import (
     _build_linked_end_damping_profile,
@@ -192,6 +192,8 @@ def _build_grid_cache_arrays(
     )
     real_dtype = jnp.float64 if _x64_enabled() else jnp.float32
     z_raw = xp.asarray(grid.z)
+    if int(z_raw.shape[0]) < 2:
+        raise ValueError("the linear operator needs Nz >= 2 points on the field line")
     dz = xp.asarray(z_raw[1] - z_raw[0], dtype=real_dtype)
     kz = xp.asarray(
         2.0 * np.pi * _fft_frequencies(xp, int(grid.z.size), dz, real_dtype),
@@ -1124,7 +1126,7 @@ def build_linear_cache(
         linked_cache=linked_cache,
     )
     cache = open_cache(cache, twist.boundary, grid, geom_arrays.geom_data, params)
-    cache = with_mu_grid(cache, params)
+    cache = with_rates(with_mu_grid(cache, params), params)
     from gkx.operators.linear.collision_tables import landau_blocks_for
 
     landau = landau_blocks_for(params, Nl, Nm, grid_arrays.real_dtype)

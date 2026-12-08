@@ -142,7 +142,8 @@ class NonlinearCollisionSplitPolicy:
     active: bool
     rhs_terms: TermConfig
     damping: jnp.ndarray | None
-    # The collision operator alone, applied once per step (explicit steppers).
+    # The collision operator alone (explicit steppers): applied once per step when
+    # split; its rate bounds the step either way.
     collision_terms: TermConfig | None = None
     # Bound on the largest |eigenvalue| of that operator (0: not measured).
     rate: float = 0.0
@@ -208,33 +209,38 @@ def build_nonlinear_collision_split_policy(
     real_dtype: jnp.dtype,
     *,
     squeeze_species: bool,
-    collision_split: bool | None,
+    collision_split: bool,
     collision_damping_fn: Callable[..., jnp.ndarray] = _collision_damping,
     split_collisions: bool = False,
 ) -> NonlinearCollisionSplitPolicy:
     """Build collision splitting weights and RHS terms for nonlinear scans.
 
-    ``True`` splits the diagonal hypercollisions. With ``split_collisions`` (the
-    explicit steppers) ``True`` or ``None`` also takes the conserving collision
-    operator out of the stages, to be applied once per step (Lie split).
+    ``True`` splits the diagonal hypercollisions and, with ``split_collisions``
+    (the explicit steppers), the conserving collision operator, applied once per
+    step after the stages (Lie split, first order in time). ``collision_terms``
+    is set whenever an explicit stepper carries collisions, split or not: its
+    spectral radius bounds the step.
     """
 
-    hyper = collision_split is True and float(term_cfg.hypercollisions) != 0.0
+    hyper = collision_split and float(term_cfg.hypercollisions) != 0.0
     coll = (
-        collision_split is not False
-        and split_collisions
+        split_collisions
         and float(term_cfg.collisions) != 0.0
-        and (bool(np.any(np.asarray(params.nu) != 0.0)) or params._nu_ei is not None)
+        and (
+            isinstance(params.nu, jax.core.Tracer)  # traced params: no rate measured
+            or bool(np.any(np.asarray(params.nu) != 0.0))
+            or params._nu_ei is not None
+        )
     )
     rhs_terms = replace(
         term_cfg,
         hypercollisions=0.0 if hyper else term_cfg.hypercollisions,
-        collisions=0.0 if coll else term_cfg.collisions,
+        collisions=0.0 if coll and collision_split else term_cfg.collisions,
     )
     keep = ("collisions", "apar", "bpar")
     off = {f: 0.0 for f in rhs_terms.__dataclass_fields__ if f not in keep}
     return NonlinearCollisionSplitPolicy(
-        active=hyper or coll,
+        active=hyper or (coll and collision_split),
         rhs_terms=rhs_terms,
         damping=collision_damping_fn(
             cache, params, term_cfg, real_dtype, squeeze_species=squeeze_species

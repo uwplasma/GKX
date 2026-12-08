@@ -159,7 +159,7 @@ def _pad_axis(a: jnp.ndarray, axis: int, pad: int) -> jnp.ndarray:
 
 
 def _pad_factor(fac: tuple, pad: int) -> tuple:
-    dinv, d, lo, up, el, eu = fac
+    dinv, d, lo, up, el, eu, *dense = fac  # dense: optional inverse, chain axis 0
     return (
         _pad_axis(dinv, 1, pad),
         _pad_axis(d, 0, pad),
@@ -167,11 +167,12 @@ def _pad_factor(fac: tuple, pad: int) -> tuple:
         _pad_axis(up, 1, pad),
         el,
         eu,
+        *(_pad_axis(inv, 0, pad) for inv in dense),
     )
 
 
 def _factor_spec(fac: tuple) -> tuple:
-    _, _, _, _, el, eu = fac
+    _, _, _, _, el, eu, *dense = fac
     return (
         PartitionSpec(None, "c"),
         PartitionSpec("c"),
@@ -179,6 +180,7 @@ def _factor_spec(fac: tuple) -> tuple:
         PartitionSpec(None, "c"),
         PartitionSpec() if el is not None else None,
         PartitionSpec() if eu is not None else None,
+        *(PartitionSpec("c") for _ in dense),
     )
 
 

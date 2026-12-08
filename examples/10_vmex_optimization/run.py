@@ -21,6 +21,7 @@ import time
 from dataclasses import replace
 from pathlib import Path
 
+import jax
 import matplotlib.pyplot as plt
 import numpy as np
 import vmex as vj
@@ -29,6 +30,9 @@ from vmex import optimize as opt
 from vmex.core.turbulence import turbulent_growth_rate
 
 import gkx
+
+print(f"GKX {gkx.__version__} on {jax.devices()}", flush=True)
+
 
 SEED = Path(__file__).parents[1] / "vmec" / "input.LandremanPaul2021_QA_lowres"
 OUTPUT = Path("outputs/10_vmex_optimization")
@@ -92,7 +96,7 @@ problem = opt.VmecProblem.from_tuples(
     max_mode=MAX_MODE,
     restart_from=seed,
 )
-print(f"varied coefficients: {problem.dof_names}")
+print(f"varied coefficients: {problem.dof_names}", flush=True)
 
 # ---- Finite-difference check of one Jacobian column ----
 x0 = np.asarray(problem.x0)
@@ -103,8 +107,11 @@ fd = (np.asarray(problem.residual(x0 + dx)) - np.asarray(problem.residual(x0 - d
     2 * FD_STEP
 )
 fd_error = np.linalg.norm(jac - fd) / np.linalg.norm(fd)
-print(f"d residual / d {problem.dof_names[FD_INDEX]}: autodiff {jac}, central FD {fd}")
-print(f"relative error {fd_error:.2e}")
+print(
+    f"d residual / d {problem.dof_names[FD_INDEX]}: autodiff {jac}, central FD {fd}",
+    flush=True,
+)
+print(f"relative error {fd_error:.2e}", flush=True)
 
 # ---- Optimize ----
 cost = []
@@ -121,14 +128,17 @@ gamma1 = float(growth_rate(final.state, final.runtime))
 aspect1 = float(opt.aspect_ratio(final.state, final.runtime))
 iota1 = float(opt.mean_iota(final.state, final.runtime))
 print(
-    f"growth rate sum {gamma0:.4f} -> {gamma1:.4f} ({100 * (gamma1 / gamma0 - 1):+.1f}%)"
+    f"growth rate sum {gamma0:.4f} -> {gamma1:.4f} ({100 * (gamma1 / gamma0 - 1):+.1f}%)",
+    flush=True,
 )
 print(
-    f"aspect ratio {aspect0:.3f} -> {aspect1:.3f}, mean iota {iota0:.4f} -> {iota1:.4f}"
+    f"aspect ratio {aspect0:.3f} -> {aspect1:.3f}, mean iota {iota0:.4f} -> {iota1:.4f}",
+    flush=True,
 )
 print(
     f"{result.nfev} residual and {result.njev} Jacobian evaluations, "
-    f"{time.perf_counter() - start:.0f} s"
+    f"{time.perf_counter() - start:.0f} s",
+    flush=True,
 )
 
 # ---- Outputs ----
@@ -142,7 +152,6 @@ summary = {
     "residual_evaluations": int(result.nfev),
 }
 (OUTPUT / "summary.json").write_text(json.dumps(summary, indent=2) + "\n")
-gkx.set_plot_style()
 fig, (ax_cost, ax_shape) = plt.subplots(1, 2, figsize=(8.0, 3.2))
 ax_cost.semilogy(cost, "o-")
 ax_cost.set(xlabel="iteration", ylabel=r"$\sum r_i^2$", title="Objective")
@@ -159,4 +168,4 @@ ax_shape.set(
 ax_shape.legend(frameon=False, loc="center")
 fig.tight_layout()
 fig.savefig(OUTPUT / "vmex_optimization.png", dpi=110)
-print(f"wrote {OUTPUT}/summary.json and vmex_optimization.png")
+print(f"wrote {OUTPUT}/summary.json and vmex_optimization.png", flush=True)
