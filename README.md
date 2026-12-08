@@ -28,15 +28,15 @@ pip install gkx
 
 Python 3.10 or newer. The wheel installs CPU JAX; for GPUs add an accelerator
 JAX wheel ([JAX install guide](https://docs.jax.dev/en/latest/installation.html)).
-Every input except DESC, GVEC and in-memory VMEX states works out of the box;
-those need one more package each ([Geometry](#geometry)).
+Every input works out of the box except a VMEX state in memory, which needs
+`pip install vmex` ([Geometry](#geometry)).
 
 ## Quickstart
 
 ```bash
 gkx                                           # linear Cyclone ITG: prints gamma and omega
 git clone https://github.com/uwplasma/GKX && cd GKX    # the example decks
-gkx examples/03_nonlinear_tokamak/case.toml --out tools_out/cyclone.out.nc  # nonlinear, to t = 10
+gkx examples/03_nonlinear_tokamak/case.toml --out runs/cyclone.out.nc  # nonlinear, to t = 10; creates runs/
 ```
 
 ```python
@@ -64,14 +64,18 @@ of the GX paper, run twice: ion-temperature-gradient (ITG) turbulence with
 Boltzmann electrons, and its electron-scale image (ETG) with Boltzmann ions. Both
 grow the same linear mode [Jenko et al. 2000]. Zonal flows break the ITG mode
 into eddies; ETG keeps radial streamers and does not saturate in this box. The
-ITG heat flux with the paper's collisions is Q_i = 6.98 +- 0.02 gyro-Bohm units,
+movie's ITG run (`benchmarks/cases/cyclone_nonlinear_miller.toml`, 192x64x24,
+(Nl, Nm) = (4, 8)) gives Q_i = 6.89 +- 0.27 gyro-Bohm units over t = 100-250,
+the error being the standard error of that time mean. Eight seeds of the same
+deck to t = 1000 give Q_i = 6.98 +- 0.02, the standard error over seeds,
 against 7.2 from GX and 7.2 +- 0.8 in the GX paper [Mandell et al. 2024]; with
 converged velocity and k_y resolution it is 8.2 +- 0.2 ([validation](docs/validation.rst)).
 
-<img src="docs/_static/turbulence_loop.webp" width="720" alt="Saturated ITG turbulence on a Cyclone flux tube, shown as a perpendicular cut and as the field-aligned tube">
+<img src="docs/_static/turbulence_loop.webp" width="720" alt="Animated: saturated Cyclone ITG turbulence, the potential at the outboard midplane and along the field line, above the ion heat flux against time">
 
-Saturated ITG turbulence on the Cyclone speed deck, time in c_s/a
-([full-rate movie](https://github.com/uwplasma/GKX/releases/download/v1.7.0/gkx-cyclone-itg-turbulence.mp4)).
+The saturated part of the same ITG run, at the outboard midplane and along the
+field line (`python docs/figures/turbulence_movies.py`; the
+[full-rate movie](https://github.com/uwplasma/GKX/releases/download/v1.7.0/gkx-cyclone-itg-turbulence.mp4) is from release 1.7.0 and shows a different run).
 
 ### Stellarator turbulence: QA, QH and QI
 
@@ -90,29 +94,37 @@ from [examples/vmec](examples/vmec). All three saturate by t = 50, at Q_i = 8.0,
 `geometry.model = "mirror"` builds an axisymmetric mirror cell from its mirror
 ratio, length and radius ([geometry](docs/geometry.rst)). The cell is periodic by
 default, one of a closed chain of mirrors: its linear mode grows at the
-interchange rate to 4% ([example 15](examples/15_mirror)), and the left of the
-movie is its turbulence, at an illustrative resolution.
+interchange rate within 5% ([example 15](examples/15_mirror)), and the left of the
+movie is its turbulence, at an illustrative resolution
+(`examples/15_mirror/case_nonlinear.toml`, Q_i = 12.8 +- 1.5 over t = 200-400).
 
 <img src="docs/_static/mirror_interchange.webp" width="860" alt="Animated: a mirror flux tube of ratio 4 coloured by field strength with the throats, midplane and unfavourable-curvature region marked; the potential of the k_y rho_i = 0.1 mode in the (z, y) plane localising at the midplane; its amplitude growing exponentially in time">
 
 At mirror ratio 4 and a/L_T = 6 the mode grows from a uniform start into one
 peaked where the curvature is unfavourable, at the rate the interchange estimate
-k_y sqrt(2 (a/L_T) <c_v>) gives to 4% for k_y rho_i = 0.05-0.2
+k_y sqrt(2 (a/L_T) <c_v>) gives: 0.057 against 0.056 at k_y rho_i = 0.1, the
+dashed line in the movie, and -4.2% to +2.9% from it for k_y rho_i = 0.05-0.2
 (`python examples/15_mirror/run.py`).
 
 `grid.boundary = "open"` ends the line at two walls. Absorbing walls take every
 particle that reaches them; `grid.open_wall = "sheath"` adds the linearised
 conducting sheath, which reflects slow electrons
-([numerics](docs/numerics.rst)). On the right of the movie a density pulse
-loses its passing particles and keeps the trapped ones: 0.87 of the ions against
-0.86 from the orbits, and 0.95 of the electrons with the sheath against 0.96
-([example 18](examples/18_open_mirror)). The background stays a Maxwellian, so
+([numerics](docs/numerics.rst)). On the right of the mirror movie at the top of
+this section a density pulse
+(`examples/18_open_mirror/sheath.toml`, run to t = 20 a/v_ti) loses its passing
+particles and keeps the trapped ones: at t = 20 the line keeps 0.87 of the ions,
+against 0.86 from the orbits, and 0.81 of the electrons with the sheath and 0.70
+without. The electrons keep leaking after their first transits because the
+truncated velocity basis traps only approximately; at t = 1 a/v_ti, ten electron
+transits, [example 18](examples/18_open_mirror) keeps 0.95 with the sheath
+against 0.96 from the orbits. The background stays a Maxwellian, so
 this is the linear response of an open flux tube, not a confinement calculation.
 
-<img src="docs/_static/open_mirror.webp" width="760" alt="Fraction of ions kept in an open mirror cell against the mirror ratio, next to the trapped fraction; electrons kept at mirror ratio 4 with absorbing and with sheath walls, against the orbit count">
+<img src="docs/_static/open_mirror.webp" width="760" alt="Fraction of ions kept in an open mirror cell against the mirror ratio, next to the trapped fraction; electrons kept at mirror ratio 4 with absorbing and with sheath walls, against the orbit estimate">
 
 Left, the ions kept at t = 20 a/v_ti against the trapped fraction of the launch;
-right, the electrons kept at mirror ratio 4, with the orbit count as black bars
+right, the electrons kept at mirror ratio 4 and t = 1 a/v_ti, with the orbit
+estimate as black lines; with absorbing walls GKX keeps 0.88 against 0.86
 (`python examples/18_open_mirror/run.py`).
 
 `gkx.geometry.from_vmex_mirror` takes a closed field line of a VMEX
