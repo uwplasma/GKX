@@ -32,6 +32,9 @@ from gkx.operators.linear.params import (
 
 
 _FINITE_WAVELENGTH_STEM = "finite_wavelength_coulomb"
+# Shipped files in src/gkx/data: finite_wavelength_coulomb.npz and
+# finite_wavelength_coulomb.json (8 moments), finite_wavelength_coulomb_18.npz and
+# finite_wavelength_coulomb_18.json (18 moments).
 # Shipped resolutions, keyed by Hermite-Laguerre moment count (P+1)*(J+1). The
 # default eight-moment table matches the drift-kinetic tables so the two
 # operators can be compared at equal resolution; the larger ones exist because

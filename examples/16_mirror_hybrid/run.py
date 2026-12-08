@@ -10,7 +10,7 @@ repository root, after this script.
 The deck's Krylov eigensolver runs over a few ``k_y``. With no density or
 temperature gradient the full spectrum of the same operator has no growing mode:
 its largest real part is -1.4e-5, -2.9e-4, -1.2e-3 and -2.1e-3 v_ti/a at these
-``k_y``, below 1% of gamma (``tests/integration/examples/test_examples.py``).
+``k_y``, below 1% of gamma (``tests/integration/example_scripts/test_examples.py``).
 
 The line closes after one circuit, so the domain is one periodic circuit with
 ``s_hat = 0``: no ends, loss cone or sheath. Its curvature drift is favourable all
@@ -27,6 +27,15 @@ from pathlib import Path
 
 import jax
 
+AXIAL_FLUX_DERIVATIVE = 0.02  # Psi'(s), sets the field strength
+NTHETA = 32  # points along the closed line; 64 moves gamma by at most 1e-4
+CASE = Path(__file__).with_name("case.toml")
+OUTPUT = Path("outputs/16_mirror_hybrid")
+KY = [0.262, 0.524, 0.785, 1.047]  # k_y rho_i
+NS, MPOL, NXI = 5, 4, 4  # VMEX radial surfaces, poloidal modes, axial grid
+STRAIGHT_LENGTH, RETURN_RADIUS = 4.0, 2.0  # mirror legs and returns (m)
+SEMI_MAJOR, SEMI_MINOR = 0.4, 0.3  # elliptical boundary section (m)
+
 jax.config.update("jax_enable_x64", True)
 import matplotlib.pyplot as plt  # noqa: E402
 import numpy as np  # noqa: E402
@@ -40,16 +49,7 @@ from vmex.mirror import (  # noqa: E402
 import gkx  # noqa: E402
 from gkx.geometry import from_vmex_mirror, write_geometry_netcdf  # noqa: E402
 
-print(f"GKX {gkx.__version__} on {jax.devices()}", flush=True)
-
-CASE = Path(__file__).with_name("case.toml")
-OUTPUT = Path("outputs/16_mirror_hybrid")
-KY = [0.262, 0.524, 0.785, 1.047]  # k_y rho_i
-NS, MPOL, NXI = 5, 4, 4  # VMEX radial surfaces, poloidal modes, axial grid
-STRAIGHT_LENGTH, RETURN_RADIUS = 4.0, 2.0  # mirror legs and returns (m)
-SEMI_MAJOR, SEMI_MINOR = 0.4, 0.3  # elliptical boundary section (m)
-AXIAL_FLUX_DERIVATIVE = 0.02  # Psi'(s), sets the field strength
-NTHETA = 32  # points along the closed line; 64 moves gamma by at most 1e-4
+print(f"GKX {gkx.__version__} on {jax.devices()}")
 
 # ---- Equilibrium and field line ----
 resolution = MirrorResolution(ns=NS, mpol=MPOL, nxi=NXI)
@@ -87,16 +87,15 @@ path = write_geometry_netcdf(line, OUTPUT / "hybrid_line.nc")
 bmag = np.asarray(line.bmag_profile)
 print(
     f"equilibrium solved; field-line mirror ratio {bmag.max() / bmag.min():.4f}",
-    flush=True,
 )
 
 # ---- k_y scan ----
 case = gkx.load(CASE)
 case = case.replace(geometry=replace(case.geometry, geometry_file=str(path.resolve())))
 scan = gkx.scan(case, KY, show_progress=True)
-print("  ky     gamma   omega  (v_ti/a)", flush=True)
+print("  ky     gamma   omega  (v_ti/a)")
 for row in zip(scan.ky, scan.gamma, scan.omega):
-    print("  {:.3f} {:7.4f} {:7.4f}".format(*row), flush=True)
+    print("  {:.3f} {:7.4f} {:7.4f}".format(*row))
 
 # ---- Outputs ----
 summary = {
@@ -123,4 +122,4 @@ ax_g.set_title(f"ITG, $a/L_T$ = {ion.tprim:g}, $a/L_n$ = {ion.fprim:g}")
 ax_g.legend(frameon=False, fontsize="small")
 fig.tight_layout()
 fig.savefig(OUTPUT / "mirror_hybrid.png", dpi=120)
-print(f"wrote {OUTPUT}/hybrid_line.nc, summary.json and mirror_hybrid.png", flush=True)
+print(f"wrote {OUTPUT}/hybrid_line.nc, summary.json and mirror_hybrid.png")

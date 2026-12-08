@@ -31,23 +31,22 @@ import numpy as np
 
 import gkx
 
-print(f"GKX {gkx.__version__} on {jax.devices()}", flush=True)
-
-CASE = Path(__file__).with_name("case.toml")
-OUTPUT = Path("outputs/03_nonlinear_tokamak")
 SAT_T_MAX = 1200.0  # cap of the run to saturation, a/v_ti
 SAT_T_MIN = 400.0  # no saturated verdict before this time
+CASE = Path(__file__).with_name("case.toml")
+OUTPUT = Path("outputs/03_nonlinear_tokamak")
+
+print(f"GKX {gkx.__version__} on {jax.devices()}")
 
 # ---- Fast path ----
 case = gkx.load(CASE)
 result = gkx.solve(case, show_progress=True)
 d = result.diagnostics
 free_energy, heat_flux = np.asarray(d.Wg_t), np.asarray(d.heat_flux_t)
-print(f"t_final = {float(d.t[-1]):.2f}", flush=True)
-print(f"free energy W_g: {free_energy[0]:.3e} -> {free_energy[-1]:.3e}", flush=True)
+print(f"t_final = {float(d.t[-1]):.2f}")
+print(f"free energy W_g: {free_energy[0]:.3e} -> {free_energy[-1]:.3e}")
 print(
     f"ion heat flux Q_i at t_final: {heat_flux[-1]:.3e} (not a saturated value)",
-    flush=True,
 )
 
 # ---- Research path: run to saturation ----
@@ -62,13 +61,11 @@ t_sat, q_sat = np.asarray(sat.diagnostics.t), np.asarray(sat.diagnostics.heat_fl
 mean, sem = verdict["heat_flux_mean"], verdict["heat_flux_sem"]
 print(
     f"saturation verdict: {verdict['saturation_status']} at t = {t_sat[-1]:.0f}",
-    flush=True,
 )
 if mean is not None and sem is not None:
     window = (verdict["window_tmin"], verdict["window_tmax"])
     print(
         f"Q_i over t in [{window[0]:.0f}, {window[1]:.0f}] = {mean:.3f} +/- {sem:.3f}",
-        flush=True,
     )
 
 # ---- Outputs ----
@@ -108,4 +105,4 @@ ax_flux.set(
 )
 fig.tight_layout()
 fig.savefig(OUTPUT / "nonlinear_tokamak.png", dpi=150)
-print(f"wrote {OUTPUT}/summary.json and {OUTPUT}/nonlinear_tokamak.png", flush=True)
+print(f"wrote {OUTPUT}/summary.json and {OUTPUT}/nonlinear_tokamak.png")

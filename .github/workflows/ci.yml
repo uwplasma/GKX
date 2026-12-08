@@ -346,7 +346,7 @@ jobs:
             logical-cpu-devices: 4
             tests: >-
               tests/unit/parallel tests/unit/solvers/test_time_integrators.py
-              tests/integration/examples tests/unit/geometry tests/unit/quasilinear
+              tests/integration/example_scripts tests/unit/geometry tests/unit/quasilinear
           - shard: 5
             tests: >-
               tests/unit/solvers/test_linear_krylov_core.py
@@ -364,7 +364,7 @@ jobs:
               --ignore=tests/unit/linear --ignore=tests/validation/benchmarks
               --ignore=tests/unit/objectives --ignore=tests/unit/parallel
               --ignore=tests/unit/solvers/test_time_integrators.py
-              --ignore=tests/integration/examples --ignore=tests/unit/geometry
+              --ignore=tests/integration/example_scripts --ignore=tests/unit/geometry
               --ignore=tests/unit/quasilinear
               --ignore=tests/unit/solvers/test_linear_krylov_core.py
               --ignore=tests/validation/physics_gates

@@ -1,6 +1,7 @@
 """Restart a nonlinear run from its saved state and analyse the joined trace.
 
-Fast path: the tutorial Cyclone nonlinear deck of example 03 is run in two legs.
+Fast path: the tutorial Cyclone nonlinear deck of example 03
+(``../03_nonlinear_tokamak/case.toml``) is run in two legs.
 The first returns its final distribution, which is written as a restart file; the
 second starts from that file through ``[init] init_file``. The saturation test of
 ``gkx.diagnostics.saturation`` then classifies the joined ion heat-flux trace and
@@ -33,12 +34,12 @@ import gkx
 from gkx.artifacts.io import write_netcdf_restart_state
 from gkx.diagnostics.saturation import assess_saturation
 
-print(f"GKX {gkx.__version__} on {jax.devices()}", flush=True)
-
 CASE = Path(__file__).parents[1] / "03_nonlinear_tokamak" / "case.toml"
 OUTPUT = Path("outputs/12_restart_and_analysis")
 STEPS_PER_LEG = 100
 AVERAGE_FRACTION = 0.5  # fraction of the joined trace used for the flux average
+
+print(f"GKX {gkx.__version__} on {jax.devices()}")
 
 case = gkx.load(CASE)
 case = case.replace(time=replace(case.time, dt=0.05, method="rk3", fixed_dt=True))
@@ -71,12 +72,10 @@ else:
 error = "no error bar" if sem_flux is None else f"+/- {sem_flux:.1e} (batch means)"
 print(
     f"leg 1 ends at t = {t_first[-1]:.2f}; leg 2 restarts from {restart_file.name}",
-    flush=True,
 )
-print(f"saturation verdict: {verdict['status']}", flush=True)
+print(f"saturation verdict: {verdict['status']}")
 print(
     f"Q_i over t in [{t_window[0]:.1f}, {t_window[1]:.1f}]: {mean_flux:.3e}, {error}",
-    flush=True,
 )
 
 # ---- Research path: uninterrupted reference ----
@@ -85,9 +84,8 @@ final = reference.diagnostics.Wg_t[-1]
 restart_error = abs(energy_joined[-1] - final) / abs(final)
 print(
     f"final free energy: restarted {energy_joined[-1]:.8e}, uninterrupted {final:.8e}",
-    flush=True,
 )
-print(f"relative restart difference = {restart_error:.2e}", flush=True)
+print(f"relative restart difference = {restart_error:.2e}")
 
 # ---- Outputs ----
 summary = {
@@ -123,4 +121,4 @@ ax_flux.set_title("Ion heat flux")
 ax_flux.legend(frameon=False, fontsize="small")
 fig.tight_layout()
 fig.savefig(OUTPUT / "restart_and_analysis.png", dpi=150)
-print(f"wrote {OUTPUT}/summary.json and {OUTPUT}/restart_and_analysis.png", flush=True)
+print(f"wrote {OUTPUT}/summary.json and {OUTPUT}/restart_and_analysis.png")

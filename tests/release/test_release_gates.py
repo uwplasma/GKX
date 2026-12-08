@@ -396,7 +396,7 @@ def test_private_reference_scan_flags_machine_paths_and_ai_mentions(
         "banner.md": "Generated " + "with [Tool](https://example.org)\n",
         "tool.md": "written with Chat" + "G" + "PT, Gem" + "ini and Open" + "AI\n",
         "prose.md": "A ro" + "bust solver, not " + "just fast\n" + "dash \u2014 here\n",
-        "ok.txt": "cache in ~/.cache and /tmp/x and /home/runner/work\n"
+        "ok.txt": "cache in ~/.cache and /tmp/x and /home/" + "runner/work\n"
         "an agent moves the cursor; the list is generated with numpy\n",
     }
     for name, text in leaks.items():
