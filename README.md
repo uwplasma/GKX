@@ -70,7 +70,7 @@ converged velocity and k_y resolution it is 8.2 +- 0.2 ([validation](docs/valida
 
 <img src="docs/_static/turbulence_loop.webp" width="720" alt="Saturated ITG turbulence on a Cyclone flux tube, shown as a perpendicular cut and as the field-aligned tube">
 
-Saturated ITG turbulence on a Cyclone flux tube
+Saturated ITG turbulence on the Cyclone speed deck, time in c_s/a
 ([full-rate movie](https://github.com/uwplasma/GKX/releases/download/v1.7.0/gkx-cyclone-itg-turbulence.mp4)).
 
 ### Stellarator turbulence: QA, QH and QI
@@ -175,7 +175,7 @@ frequency for all of them.
 The collisional trapped-electron mode at k_y rho_i = 0.3 on
 `benchmarks/cases/tem_collisional.toml` against collisionality. At
 (Nl, Nm) = (4, 16) the four operators lie within 4% of one another; GKX is not
-converged there. Redraw with `python docs/figures/collision_operators.py`.
+converged there; `sugama` and `improved_sugama` overlap. Redraw with `python docs/figures/collision_operators.py`.
 
 ### Flow shear
 
