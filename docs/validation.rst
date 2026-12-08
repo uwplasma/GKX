@@ -78,6 +78,17 @@ and 0.05 it is 0.0947 and 0.0953. The formula is the :math:`\epsilon\to0`
 limit at :math:`k_x\rho_\theta\ll1`; the comparison at other :math:`\epsilon`
 is at fixed velocity resolution, which is coarser for the narrower trapped region.
 
+Oracle of each test. The s-alpha tests (:math:`q=1`, :math:`\epsilon=0.18`,
+:math:`k\rho_\theta=0.28`; :math:`q=1.4`, :math:`k\rho_\theta=0.39`) assert the
+residual of Xiao and Catto, Phys. Plasmas 13, 102311 (2006), Eqs. (13)-(16),
+which keeps the finite-:math:`\epsilon` and finite-:math:`k\rho_\theta` terms
+and is 0.1871 and 0.1068; the slow one runs :math:`N_m=32, 64, 128` at :math:`N_l=8`, 66 :math:`R_0/v_t`
+and asserts the last step under 1% before the 3%. The Miller test asserts the GAM frequency
+against the Sugama-Watanabe root (1.0218 :math:`v_t/a`) at 3% and keeps the
+Rosenbluth-Hinton residual at 12% as a smoke bound: at :math:`k\rho_\theta=0.7`
+the formula gives 0.0879, and the finite-:math:`\epsilon` (-9.9%) and
+finite-:math:`k\rho_\theta` (+6.5%) terms nearly cancel.
+
 Collisional damping. All four operators of :doc:`operators` act on the same
 initial state and relax :math:`\langle\phi\rangle` to a common level of about
 0.006 of its initial value, sixteen times below the collisionless residual and
@@ -170,7 +181,7 @@ The level at :math:`\nu=0.02` is 0.0100, 0.0067, 0.0064 at :math:`(N_l,N_m)=(4,8
 Comparison with Hinton-Rosenbluth and Xiao-Catto-Molvig. Not validated.
 The decay rate does not agree: at converged velocity resolution GKX is 2--3
 times slower than the formula, and which :math:`\nu_{ii}` the formula uses (a
-factor of two) is open. Only the long-time level and its independence of
+factor of two) is open. Only the long-time level (at :math:`k\rho_p\ll1`) and its independence of
 :math:`\nu` and of the operator are consistent with it. The primary papers
 [HR99]_ and [XCM07]_ could not be retrieved: the publisher, repository and
 mirror pages refused automated access. The formulas are read from two open
@@ -190,7 +201,71 @@ which starts from the collisionless residual :math:`1/(1+q^2\Theta/\epsilon^2)`
 0.095) and relaxes to :math:`\beta/(1+\beta)=0.0051` independent of
 :math:`\nu_{ii}`, at the rate :math:`3.80\,\nu_{ii}`. GKX's level, 0.0051 to
 0.006 at :math:`t=300`--400, and its independence of :math:`\nu` and of the
-operator agree with that. The rate depends on what :math:`\nu_{ii}` is.
+operator agree with that.
+
+The excess of the level over 0.0051 is the finite :math:`k\rho_p` that both
+papers exclude. At :math:`\nu=0.05`, :math:`(8,24)`, landau, the mean over whole
+GAM periods of :math:`t\in[150,200]` is 0.00682, 0.00551 and 0.00506 at
+:math:`k_x\rho_i=0.05, 0.025, 0.01` (:math:`k\rho_p=0.70, 0.35, 0.14`), that is
++34%, +8.5% and -0.4% of 0.00508: the excess falls as :math:`(k\rho_p)^2`.
+The Miller circle's own :math:`\langle B_p^2/B^2\rangle` is
+:math:`a^2/(1+a^2)` with :math:`a=(\epsilon/q)/\sqrt{1-\epsilon^2}`, because
+:math:`B_p/B_t` is constant on the surface; it gives 0.00513, 1% above
+:math:`(\epsilon/q)^2/(1+(\epsilon/q)^2)`, so the geometry accounts for 1% of
+the 24%. ``test_collisional_zonal_level_matches_hinton_rosenbluth`` asserts the
+:math:`k_x\rho_i=0.01` value.
+
+The decay rate is separated the same way, one factor at a time, on the
+:math:`\nu=0.005` deck unless stated. The tail rate is the exponent of
+:math:`\langle\phi\rangle` after three passes of a one-GAM-period moving average,
+fitted for :math:`t\ge40` with the level fixed at 0.0051, in units of :math:`\nu`
+(float64, :math:`(N_\ell,N_m)=(8,24)` unless stated; the first row of the
+formula is 3.80):
+
+.. list-table::
+   :header-rows: 1
+
+   * - Varied
+     - Values (tail rate / :math:`\nu`)
+   * - Definition of :math:`\nu`
+     - none: the Landau operator with this :math:`\nu` has the like-species
+       momentum relaxation rate :math:`1/\tau_i` of Braginskii, and the
+       Xiao-Catto-Molvig operator built with the same :math:`\nu` (Lorentz
+       scattering with :math:`\nu_D=\nu[\mathrm{erf}-G]/x^3` plus the
+       momentum-restoring term, no energy diffusion) gives 1.43, against 1.47
+       for ``landau``
+   * - :math:`k_x\rho_i` = 0.05, 0.025, 0.01
+     - 1.47, 1.52, 1.53 (finite :math:`k\rho_p` does not change the rate)
+   * - operator: landau, sugama, lenard_bernstein
+     - 1.47, 1.62, 2.81: the rate follows the operator's momentum
+       relaxation rate (the Lenard-Bernstein one is 1.88 times larger)
+   * - :math:`(N_\ell,N_m)` at :math:`\nu=0.005`, XCM operator
+     - 1.43 at (8, 24), 1.83 at (16, 48); ``landau``: 1.47 at (8, 24), 1.76 at (12, 36)
+   * - :math:`(N_\ell,N_m)` at :math:`\nu=0.002`, XCM operator
+     - 1.92 at (12, 36), 2.31 at (16, 48), 2.32 at (24, 64)
+   * - :math:`\nu` at (12, 36), XCM operator
+     - 1.34 (0.01), 1.92 (0.002), 2.02 (0.001); ``landau``: 1.76 (0.005)
+
+So the factor 2 is not the definition of :math:`\nu`, the operator or the
+finite :math:`k\rho_p`. Most of it is velocity resolution at low collisionality
+(1.4 at (8, 24) to 2.3 at (16, 48) and (24, 64) at :math:`\nu=0.002`). What
+remains is a factor 1.6 between 2.3 and 3.80, and 1.6 in the integrated decay time
+(the area of :math:`\langle\phi\rangle-0.0051` over time, about 17 against 10 for
+both Eq. (94) and Hinton-Rosenbluth Eq. (33) at :math:`\nu=0.002`, the first 30
+time units estimated). The tail of
+Hinton-Rosenbluth Eq. (29) decays at 2.63 :math:`\nu` (Braginskii
+:math:`\tau_{ii}` in units of this :math:`\nu`), which is between the measured
+2.3 and the formula's 3.80; the single exponential of Eq. (94) is a resummation
+of an expansion for :math:`p\tau_{ii}\gg1` continued to
+:math:`p\tau_{ii}\sim\epsilon`, and the paper derives it by transit averaging,
+which is a banana-regime result, whereas :math:`\nu_*=0.17` at
+:math:`\nu=0.002` with the :math:`\nu_{ii}` of the formula (0.09 with the Braginskii one). Runs below :math:`\nu=0.002` or above :math:`(24,64)` need
+a stable time integrator: with ``rk2``, :math:`dt=0.005` and no hypercollisions the
+deck develops an exponentially growing mode of rate about 0.08 at
+:math:`t\approx650` for :math:`(12,36)` and at :math:`t\approx200` for
+:math:`(24,64)`, and ``rk4`` shows one at :math:`t\approx950` for the
+:math:`\nu=0.001` XCM-operator run; the collisionless ``rk4`` run to
+:math:`t=1400` is clean. The rate depends on what :math:`\nu_{ii}` is.
 The extracted text of the source defines :math:`1/\tau_{ii}` as
 :math:`4\pi e^4 n\ln\Lambda/(m^{1/2}(2T)^{3/2})`, which is GKX's ``nu``
 (:math:`C=4.443`, the first convention in the warning of :doc:`operators`;

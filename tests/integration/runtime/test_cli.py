@@ -2577,6 +2577,55 @@ def test_cli_split_adaptive_restart_equals_uninterrupted_run(tmp_path: Path) -> 
     np.testing.assert_array_equal(files[1]["dt_next"][:], files[0]["dt_next"][:])
 
 
+def test_cli_distributed_startup_and_rank0_output_guard(monkeypatch) -> None:
+    import os
+
+    import jax
+    from gkx.cli import _start_distributed
+    from gkx.workflows.runtime.artifacts import write_command_outputs
+
+    calls: list[object] = []
+    monkeypatch.setattr(
+        jax.distributed, "initialize", lambda **kw: calls.append(kw["local_device_ids"])
+    )
+    monkeypatch.setattr(os, "environ", dict(os.environ))  # the NCCL defaults stay here
+    monkeypatch.delenv("CUDA_VISIBLE_DEVICES", raising=False)
+    monkeypatch.setattr(jax.config, "update", lambda *_a: None)
+    # A batch script's own gkx is one task, whatever the allocation holds.
+    monkeypatch.setenv("SLURM_NTASKS", "4")
+    monkeypatch.delenv("SLURM_STEP_NUM_TASKS", raising=False)
+    monkeypatch.delenv("OMPI_COMM_WORLD_SIZE", raising=False)
+    _start_distributed()
+    assert calls == []
+    monkeypatch.setenv("SLURM_STEP_NUM_TASKS", "4")  # srun -n 4
+    monkeypatch.setenv("GKX_DISTRIBUTED", "0")
+    _start_distributed()
+    assert calls == []
+    monkeypatch.delenv("GKX_DISTRIBUTED")
+    _start_distributed()  # every GPU visible: JAX binds task k to SLURM_LOCALID
+    monkeypatch.setenv("CUDA_VISIBLE_DEVICES", "0,1,2,3")
+    _start_distributed()
+    monkeypatch.delenv("NCCL_P2P_DISABLE", raising=False)
+    monkeypatch.setenv("NCCL_SHM_DISABLE", "0")  # a user's choice stays
+    monkeypatch.setenv("CUDA_VISIBLE_DEVICES", "2")  # srun --gpus-per-task=1
+    _start_distributed()
+    assert calls == [None, None, [0]]
+    assert (os.environ["NCCL_P2P_DISABLE"], os.environ["NCCL_SHM_DISABLE"]) == (
+        "1",
+        "0",
+    )
+
+    written: list[object] = []
+    monkeypatch.setattr(jax, "process_index", lambda: 1)
+    got = write_command_outputs(
+        "ignored.out.nc",
+        object(),
+        writer=lambda p, d: written.append((p, d)) or {"out": str(p)},
+        display_keys=("out",),
+    )
+    assert got == {} and written == []
+
+
 _MESH_TASK = """
 import os, sys, jax
 jax.config.update("jax_cpu_collectives_implementation", "gloo")
@@ -2610,13 +2659,13 @@ def test_species_hermite_mesh_across_two_processes_matches_serial(tmp_path) -> N
         procs.append(subprocess.Popen([*cmd, *mesh, *out], env=task))
     assert [p.wait(timeout=300) for p in procs] == [0, 0, 0]
     csv = dict(delimiter=",", names=True)
-    serial, *mesh_rows = (
+    assert not (tmp_path / "mesh1.diagnostics.csv").exists()  # only task 0 writes
+    serial, got = (
         np.genfromtxt(tmp_path / f"{run}.diagnostics.csv", **csv)
-        for run in ("serial", "mesh0", "mesh1")
+        for run in ("serial", "mesh0")
     )
-    for got in mesh_rows:
-        for key in ("t", "Wg", "Wphi", "heat_flux"):
-            np.testing.assert_allclose(got[key], serial[key], rtol=1e-4)
+    for key in ("t", "Wg", "Wphi", "heat_flux"):
+        np.testing.assert_allclose(got[key], serial[key], rtol=1e-4)
 
 
 _HOST_TASK = """

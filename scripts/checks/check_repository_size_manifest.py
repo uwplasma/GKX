@@ -68,8 +68,8 @@ def _tracked_paths(root: Path) -> list[Path]:
     return [Path(item.decode()) for item in raw if item]
 
 
-# Text that must never be tracked: machine-local paths, AI-assistant mentions
-# and credential-shaped strings.
+# Text that must never be tracked: machine-local paths, tool-attribution
+# mentions and credential-shaped strings.
 PRIVATE_REFERENCE_PATTERNS: dict[str, re.Pattern[str]] = {
     "machine path": re.compile(
         r"/Users/\w|/home/(?!runner\b)\w|/private/(?:tmp|var)\b|/data\d+/"
@@ -79,7 +79,7 @@ PRIVATE_REFERENCE_PATTERNS: dict[str, re.Pattern[str]] = {
         r"\bgh[pousr]_[A-Za-z0-9]{30,}|\bAKIA[0-9A-Z]{16}\b"
         r"|-----BEGIN [A-Z ]*PRIVATE KEY-----"
     ),
-    # Stock AI phrasing, prose em-dashes and emojis.
+    # Stock phrasing, prose em-dashes and emojis.
     "stock prose": re.compile(
         r"\b(?:robust|not just|moreover|furthermore|additionally|leverag(?:e|es|ed|ing)"
         r"|seamless(?:ly)?|delve|crucial|pivotal|holistic|streamline[sd]?"
@@ -88,8 +88,8 @@ PRIVATE_REFERENCE_PATTERNS: dict[str, re.Pattern[str]] = {
         r"|\u2014|[\U0001F300-\U0001FAFF\u2705\u274C\u2728]",
         re.IGNORECASE,
     ),
-    # AI-assistant mentions and co-author trailers. Plain words such as
-    # "agent" or "cursor" are legitimate technical vocabulary and are not matched.
+    # Tool-attribution mentions and co-author trailers. Plain technical words
+    # are not matched.
     "tool attribution": re.compile(
         r"\b(?:claude|anthropic|chatgpt|gpt|openai|gemini|codex|copilot)\b"
         r"|co-authored-by|generated with \[|\U0001F916"

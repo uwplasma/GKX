@@ -4185,7 +4185,7 @@ def test_fixed_step_cfl_bound_counts_the_end_absorber():
     assert np.isfinite(wg).all() and wg[-1] < 10.0 * wg[0]
 
 
-def test_chain_solve_inverts_the_stiff_linear_operator():
+def test_chain_solve_inverts_the_stiff_linear_operator(monkeypatch):
     cfg, params, cache, shape = _tiny_kinetic_electron_box()
     terms = rt.build_runtime_term_config(cfg)
     split, fields, mirror, _coll = stiff_linear_split(
@@ -4217,6 +4217,133 @@ def test_chain_solve_inverts_the_stiff_linear_operator():
     assert jax.tree.structure(op2) == jax.tree.structure(op)
     x = op2.solve(G - gamma * 4 * dt * op.linear(G))
     assert float(jnp.linalg.norm(x - G) / jnp.linalg.norm(G)) < 2e-3
+
+    # Verify chain sharding helpers match the local path (including edge padding).
+    from gkx.parallel.state import _pad_axis, _pad_factor, shard_chain_apply
+    from gkx.solvers.nonlinear.imex import _gather
+
+    g0 = op.groups[0]
+    x_g = _gather(np.asarray(g0.ky), np.asarray(g0.kx), G).astype(g0.cap.dtype)
+    assert _pad_axis(x_g, 0, 0).shape == x_g.shape
+    assert _pad_axis(x_g, 0, 2).shape[0] == x_g.shape[0] + 2
+    assert _pad_factor(g0.factors[0], 1)[1].shape[0] == x_g.shape[0] + 1
+    ref = op._apply_inverse(g0, x_g)
+    ixs, cols, gdt = op._ix(x_g), list(op.cols_m), op.gamma_dt
+
+    def _local(factors, bu, w, cap, dr, dc, x_in):
+        from gkx.solvers.nonlinear.imex import _HI, _thomas_solve
+
+        x0 = [_thomas_solve(f, x_in[i]) for f, i in zip(factors, ixs)]
+        f_val = sum(
+            jnp.einsum("cfslmn,cslmn->cfn", wg, v[:, :, :, cols], precision=_HI)
+            for wg, v in zip(w, x0)
+        )
+        y = dc * jnp.einsum(
+            "cij,cj->ci", cap, dr * f_val.reshape(f_val.shape[0], -1), precision=_HI
+        )
+        out = x_in
+        for i, v, bug in zip(ixs, x0, bu):
+            r = v + gdt * jnp.einsum("cslmni,ci->cslmn", bug, y, precision=_HI)
+            out = r if len(ixs) == 1 else out.at[i].set(r)
+        return out
+
+    sharded = shard_chain_apply(_local, g0, x_g, jax.devices())
+    assert float(jnp.linalg.norm(sharded - ref) / jnp.linalg.norm(ref)) < 1e-6
+
+    from gkx.parallel.state import replicate_for_multiprocess
+
+    arr = jnp.ones((2,), dtype=jnp.float32)
+    assert replicate_for_multiprocess(arr) is arr
+    orig_pc, orig_dc = jax.process_count, jax.device_count
+    orig_make = jax.make_array_from_process_local_data
+    try:
+        jax.process_count = lambda: 2  # type: ignore[assignment]
+        jax.device_count = lambda: len(jax.devices()) + 1  # type: ignore[assignment]
+        jax.make_array_from_process_local_data = lambda _s, a: jnp.asarray(a)  # type: ignore[assignment]
+        out = replicate_for_multiprocess((arr, "meta"))
+        assert out[1] == "meta" and np.allclose(out[0], arr)
+    finally:
+        jax.process_count, jax.device_count = orig_pc, orig_dc  # type: ignore[assignment]
+        jax.make_array_from_process_local_data = orig_make  # type: ignore[assignment]
+    if len(jax.devices()) > 1:  # a multi-process run's chain placement, in process
+        monkeypatch.setattr(jax, "process_count", lambda: 2)
+        op3 = refactor_chain_implicit_linear(op, 4 * dt)
+        assert len(op3.groups[0].cap.sharding.device_set) == len(jax.devices())
+        y = op3.solve(G - gamma * 4 * dt * op.linear(G))
+        np.testing.assert_allclose(y, x, rtol=0, atol=1e-6 * float(jnp.abs(x).max()))
+
+
+_TWO_TASK_CHILD = """
+import sys
+from dataclasses import replace
+from gkx.cli import _start_distributed
+
+_start_distributed()
+import jax, jax.numpy as jnp, numpy as np
+from gkx import runtime as rt
+from gkx.core_grid import build_spectral_grid
+from gkx.geometry.core import apply_geometry_grid_defaults
+from gkx.operators.linear.cache_builder import build_linear_cache
+from gkx.solvers.nonlinear.diagnostics import stiff_linear_split
+from gkx.solvers.nonlinear.imex import ARS_TABLEAUX, build_chain_implicit_linear
+from gkx.solvers.nonlinear.imex import refactor_chain_implicit_linear
+from gkx.terms.assembly import compute_fields_cached
+from gkx.workflows.runtime.toml import load
+
+cfg = load(sys.argv[1])
+cfg = replace(cfg, species=tuple(replace(s, Nl=None, Nm=None) for s in cfg.species))
+cfg = replace(cfg, grid=replace(cfg.grid, Nx=4, Ny=4, Nz=8, ntheta=8))
+geom = rt.build_runtime_geometry(cfg)
+grid = build_spectral_grid(apply_geometry_grid_defaults(geom, cfg.grid))
+params = rt.build_runtime_linear_params(cfg, Nm=3, geom=geom)
+shape = (2, 2, 3, grid.ky.size, grid.kx.size, grid.z.size)
+cache = build_linear_cache(grid, geom, params, 2, 3)
+terms = rt.build_runtime_term_config(cfg)
+split, fields, mirror, _ = stiff_linear_split(cache, params, terms, compute_fields_cached)
+modes = np.ones(shape[3:5], bool)
+modes[0] = False  # 8 chains: three tasks pad them to 9
+op = build_chain_implicit_linear(split, fields, shape, 0.05, modes=modes,
+                                 scheme="imex-ars3", mirror_rhs=mirror)
+k = jax.random.PRNGKey(3)
+G = (jax.random.normal(k, shape) + 1j * jax.random.normal(k + 1, shape)).astype(jnp.complex64)
+solve = jax.jit(lambda o, r: o.solve(r))
+gdt = ARS_TABLEAUX["imex-ars3"][1][1][1] * 0.05
+x = solve(op, G - gdt * op.linear(G))
+x2 = solve(refactor_chain_implicit_linear(op, 0.2), G - 4 * gdt * op.linear(G))
+held = sum(s.data.nbytes for g in op.groups for a in jax.tree.leaves((g.factors, g.bu, g.cap))
+           for s in a.addressable_shards)
+np.savez(sys.argv[2] + str(jax.process_index()), x=x.addressable_data(0),
+         x2=x2.addressable_data(0), held=held)
+"""
+
+
+def test_chain_solve_on_three_tasks_equals_one_task(tmp_path):
+    """Three real processes (Gloo on CPU) solve as one does, each holding a third of the factors."""
+    import os
+    import subprocess
+    import sys
+
+    env = {**os.environ, "JAX_PLATFORMS": "cpu", "XLA_FLAGS": "", "GKX_JAX_CACHE": "0"}
+    env = {k: v for k, v in env.items() if not k.startswith(("SLURM_", "OMPI_"))}
+    deck = str(REPO_ROOT / "examples/05_kinetic_electrons/case.toml")
+    cmd = [sys.executable, "-c", _TWO_TASK_CHILD, deck]
+    step = {"SLURM_JOB_ID": str(20000 + os.getpid() % 20000), "SLURM_NTASKS": "3"}
+    step |= {"SLURM_STEP_NUM_TASKS": "3", "SLURM_STEP_NUM_NODES": "1"}
+    step |= {"SLURM_STEP_NODELIST": "localhost"}
+    procs = [subprocess.Popen([*cmd, str(tmp_path / "one")], env=env)]
+    for i in range(3):
+        task = {**env, **step, "SLURM_PROCID": str(i), "SLURM_LOCALID": str(i)}
+        procs.append(subprocess.Popen([*cmd, str(tmp_path / "three")], env=task))
+    assert [p.wait(timeout=300) for p in procs] == [0] * 4
+    one, *three = (
+        np.load(tmp_path / f"{f}.npz")
+        for f in ("one0", *[f"three{i}" for i in range(3)])
+    )
+    for got in three:
+        for key in ("x", "x2"):
+            scale = np.abs(one[key]).max()
+            np.testing.assert_allclose(got[key], one[key], rtol=0, atol=1e-6 * scale)
+        assert got["held"] <= 0.4 * one["held"]  # 3 of 8 chains, from 9 padded
 
 
 def test_chain_factor_follows_each_species_moment_count():
