@@ -9,6 +9,7 @@ import warnings
 import numpy as np
 
 from gkx.diagnostics.growth_rates import (
+    invert_backward_euler,
     fit_growth_rate,
     fit_growth_rate_auto,
     fit_growth_rate_auto_with_stats,
@@ -84,6 +85,9 @@ class RuntimeLinearFitResult:
     omega_stderr: float | None = None
     fit_r2: float | None = None
     fit_settled: bool | None = None
+    # Implicit runs: the fit before the backward-Euler inversion.
+    gamma_uncorrected: float | None = None
+    omega_uncorrected: float | None = None
 
 
 @dataclass(frozen=True)
@@ -500,7 +504,8 @@ def half_horizon_settled_probe(
         warnings.warn(
             f"fit not settled: gamma moves {100.0 * drift:.1f}% (to "
             f"{half.gamma:.6g}) when the fit window is halved -- the mode has "
-            "not reached exponential dominance; extend the run",
+            "not reached exponential dominance; extend the run, or take the "
+            'rightmost eigenvalue with run.solver = "krylov"',
             RuntimeWarning,
         )
     return drift, settled
@@ -546,8 +551,14 @@ def fit_runtime_linear_diagnostics(
     require_positive: bool,
     min_amp_fraction: float,
     window_method: str = "stationary",
+    implicit_dt: float | None = None,
 ) -> RuntimeLinearFitResult:
-    """Fit linear growth/frequency and extract the eigenfunction diagnostic."""
+    """Fit linear growth/frequency and extract the eigenfunction diagnostic.
+
+    ``implicit_dt`` is the step of a backward-Euler trajectory: the reported
+    rate is then :func:`~gkx.diagnostics.growth_rates.invert_backward_euler`
+    of the fit, and every check on the trace uses the fitted rate.
+    """
 
     inputs = _prepare_runtime_linear_fit_inputs(
         t=t,
@@ -574,6 +585,20 @@ def fit_runtime_linear_diagnostics(
         selection=selection,
         options=options,
     )
+    t_w, t_half = inputs.t, 0.5 * float(inputs.t[0] + inputs.t[-1])
+    rising = auto_window and fit.gamma > 0.0 and np.sum(inputs.t >= t_half) > 2
+    late = fit_growth_rate(t_w, fit.signal, tmin=t_half) if rising else (0.0, 0.0)
+    beat = late[0] * (float(t_w[-1]) - t_half) < -0.1  # falls >10% in its second half
+    if beat:  # report the rate at the end of the run, where the slowest mode leads
+        warnings.warn(
+            f"the auto window rises (gamma = {fit.gamma:.4g}) inside a trace that "
+            f"falls over its second half: a beat of damped modes; reporting the "
+            f'late-half fit {late[0]:.4g} -- take run.solver = "krylov" for the '
+            "rightmost eigenvalue",
+            RuntimeWarning,
+        )
+        fit = replace(fit, gamma=late[0], omega=late[1], fit_window_tmin=t_half)
+        fit = replace(fit, fit_window_tmax=float(t_w[-1]))
     eigenfunction = _extract_runtime_linear_eigenfunction(
         inputs,
         selection=selection,
@@ -600,10 +625,20 @@ def fit_runtime_linear_diagnostics(
         ends = (t_w[0] if lo is None else lo, t_w[-1] if hi is None else hi)
         grown = np.diff(np.interp(ends, t_w, log_amp))[0]
         fit_settled = unresolved is None and bool(grown >= 2.0)
+    fit_settled = False if beat else fit_settled
+    gamma, omega = fit.gamma, fit.omega
+    if implicit_dt is not None:
+        sample_dt = float(np.median(np.diff(inputs.t)))
+        gamma, omega, w = invert_backward_euler(gamma, omega, implicit_dt, sample_dt)
+        if gamma_stderr is not None and omega_stderr is not None:
+            gamma_stderr, omega_stderr = (
+                float(np.hypot(w.real * gamma_stderr, w.imag * omega_stderr)),
+                float(np.hypot(w.imag * gamma_stderr, w.real * omega_stderr)),
+            )
 
     return RuntimeLinearFitResult(
-        gamma=fit.gamma,
-        omega=fit.omega,
+        gamma=gamma,
+        omega=omega,
         signal=fit.signal,
         z=inputs.z,
         eigenfunction=eigenfunction,
@@ -614,6 +649,8 @@ def fit_runtime_linear_diagnostics(
         omega_stderr=omega_stderr,
         fit_r2=fit_r2,
         fit_settled=fit_settled,
+        gamma_uncorrected=None if implicit_dt is None else fit.gamma,
+        omega_uncorrected=None if implicit_dt is None else fit.omega,
     )
 
 
@@ -654,6 +691,7 @@ def refit_runtime_linear_trajectory(
         require_positive=require_positive,
         min_amp_fraction=min_amp_fraction,
         window_method=window_method,
+        implicit_dt=result.implicit_dt,
     )
     return replace(
         result,
@@ -668,4 +706,6 @@ def refit_runtime_linear_trajectory(
         omega_stderr=fit.omega_stderr,
         fit_r2=fit.fit_r2,
         fit_settled=fit.fit_settled,
+        gamma_uncorrected=fit.gamma_uncorrected,
+        omega_uncorrected=fit.omega_uncorrected,
     )

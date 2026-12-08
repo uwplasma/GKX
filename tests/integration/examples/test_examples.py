@@ -65,6 +65,8 @@ SMOKE_OUTPUTS: dict[str, tuple[str, str]] = {
     "14_zonal_flows/run.py": ("summary.json", "zonal_flows.png"),
     "15_mirror/run.py": ("summary.json", "mirror.png"),
     "16_mirror_hybrid/run.py": ("summary.json", "mirror_hybrid.png"),
+    "17_open_field_line/run.py": ("summary.json", "open_field_line.png"),
+    "18_open_mirror/run.py": ("summary.json", "open_mirror.png"),
 }
 
 # Editable constants turned down for the smoke run (name -> Python expression).
@@ -82,7 +84,7 @@ SMOKE_KNOBS: dict[str, dict[str, str]] = {
         "MODELS": '("sugama", "coulomb_finite_kperp")',
         "NU": "(0.05,)",
     },
-    "06_electromagnetic/run.py": {"KBM_NZ": "8", "KBM_RESOLUTION": "(2, 4)"},
+    "06_electromagnetic/run.py": {"KBM_RESOLUTION": "(2, 4)"},
     "08_quasilinear/run.py": {"KY": "[0.2, 0.3]"},
     "09_autodiff/run.py": {"STEPS": "60", "GN_STEPS": "3"},
     "05_kinetic_electrons/run.py": {
@@ -93,6 +95,7 @@ SMOKE_KNOBS: dict[str, dict[str, str]] = {
     "10_vmex_optimization/run.py": {"MPOL": "3", "NS": "7", "MAX_NFEV": "2"},
     "12_restart_and_analysis/run.py": {"STEPS_PER_LEG": "40"},
     "15_mirror/run.py": {"KY": "[0.1]"},
+    "18_open_mirror/run.py": {"RATIOS": "[4.0]", "NU": "[0.1]"},
     "16_mirror_hybrid/run.py": {"KY": "[0.524]"},
 }
 
@@ -276,6 +279,8 @@ def test_gallery_layout_matches_the_numbered_groups():
         "14_zonal_flows",
         "15_mirror",
         "16_mirror_hybrid",
+        "17_open_field_line",
+        "18_open_mirror",
     ]
     extra = {p.name for p in EXAMPLES.iterdir() if p.is_dir()} - set(GROUPS)
     # vmec/ holds the shared VMEC input decks, reference_inputs/ the every-key decks;

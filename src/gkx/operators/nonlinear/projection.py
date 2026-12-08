@@ -9,7 +9,12 @@ import jax
 import jax.numpy as jnp
 import numpy as np
 
-from gkx.core_ky_layout import conjugate_kx_order, nyc_from_ny, to_half
+from gkx.core_ky_layout import (
+    conjugate_kx_order,
+    nyc_from_ny,
+    symmetrize_self_conjugate_rows,
+    to_half,
+)
 from gkx.operators.nonlinear.brackets import _complete_hermitian_ky
 
 __all__ = [
@@ -280,16 +285,21 @@ def _make_nonlinear_state_projector(
         ky_index=fixed_mode_ky_index,
         kx_index=fixed_mode_kx_index,
     )
+    # A two-sided state is put back on the reality condition after every stage
+    # on either bracket route; the full-complex one also needs the ky = 0 row's.
+    ny, two_sided = _hermitian_ky_axis_layout(ky_vals)
     hermitian_projector = (
         _make_hermitian_projector(np.asarray(ky_vals), nx=int(nx))
-        if compressed_real_fft
+        if compressed_real_fft or two_sided
         else (lambda G_state: G_state)
     )
+    rows = not compressed_real_fft and two_sided and ny > 1
 
     def project(G_state: jnp.ndarray) -> jnp.ndarray:
         if fixed_projector is not None:
             G_state = fixed_projector(G_state)
-        return hermitian_projector(G_state)
+        G_state = hermitian_projector(G_state)
+        return symmetrize_self_conjugate_rows(G_state, ny_full=ny) if rows else G_state
 
     return project
 

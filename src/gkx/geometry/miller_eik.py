@@ -12,6 +12,7 @@ from gkx.geometry.imported_miller import (
     generate_miller_eik_internal,
 )
 from gkx.compilation_cache import user_cache_directory
+from gkx.geometry.flux_tube import NETCDF_LOCK
 from gkx.config import RuntimeConfig
 
 
@@ -129,6 +130,7 @@ def generate_runtime_miller_eik(
     if resolved_output is None:
         resolved_output = default_miller_eik_output_path(request)
     out = Path(resolved_output).expanduser().resolve()
-    if out.exists() and not force:
-        return out
-    return generate_miller_eik_internal(output_path=out, request=request)
+    with NETCDF_LOCK:
+        if out.exists() and not force:
+            return out
+        return generate_miller_eik_internal(output_path=out, request=request)

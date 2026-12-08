@@ -2806,7 +2806,11 @@ def em_run(
             betaprim=-beta * drive if consistent else 0.0,
         )
     else:
-        geo = replace(geo, alpha=q**2 * beta * drive * R_OVER_A if consistent else 0.0)
+        geo = replace(
+            geo,
+            model="s-alpha",
+            alpha=q**2 * beta * drive * R_OVER_A if consistent else 0.0,
+        )
     cfg = replace(
         cfg,
         species=species,

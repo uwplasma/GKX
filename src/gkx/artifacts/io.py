@@ -20,10 +20,11 @@ from gkx.artifacts.spectral_layout import (
     _condense_ky,
     _condense_kykx,
     _dealiased_kx_count,
-    _dealiased_kx_indices,
     _dealiased_ky_count,
+    _dealiased_ky_values,
+    _half_ky_publish_factor,
     _require_netcdf4,
-    _validate_netcdf_schema_version,
+    _restart_kx_indices,
 )
 from gkx._version import __version__
 from gkx.core_ky_layout import (
@@ -45,7 +46,7 @@ from gkx.workflows.runtime.diagnostic_arrays import (
     timestep_cost_payload,
     validate_finite_runtime_diagnostics,
 )
-from gkx.diagnostics_contract import step_status_payload
+from gkx.diagnostics_contract import FREE_ENERGY_BUDGET_LABELS, step_status_payload
 from gkx.solvers.linear.implicit import implicit_solve_payload
 from gkx.solvers.linear.krylov import eigen_status_payload
 
@@ -197,7 +198,8 @@ def _write_json(path: Path, payload: dict[str, Any]) -> None:
 def _write_csv(path: Path, headers: list[str], cols: list[np.ndarray]) -> None:
     _ensure_parent(path)
     data_out = np.column_stack(cols)
-    np.savetxt(path, data_out, delimiter=",", header=",".join(headers), comments="")
+    fmt = ["%g" if name == "fit_settled" else "%.18e" for name in headers]
+    np.savetxt(path, data_out, fmt, ",", "\n", ",".join(headers), "", "")
 
 
 def _write_state(base: Path, state: np.ndarray | None) -> Path | None:
@@ -368,6 +370,9 @@ def _runtime_linear_scan_summary(
     warm_start = getattr(result, "warm_start", None)
     if isinstance(warm_start, dict):
         summary["warm_start"] = warm_start
+    summary["implicit_dt"] = getattr(result, "implicit_dt", None)
+    settled = getattr(result, "fit_settled", None)
+    summary["fit_settled"] = None if settled is None else list(settled)
     return summary
 
 
@@ -519,6 +524,10 @@ def _runtime_linear_summary(result: Any) -> dict[str, Any]:
         "omega_stderr": _optional_float(getattr(result, "omega_stderr", None)),
         "fit_r2": _optional_float(getattr(result, "fit_r2", None)),
         "fit_settled": getattr(result, "fit_settled", None),
+        **{
+            key: _optional_float(getattr(result, key, None))
+            for key in ("implicit_dt", "gamma_uncorrected", "omega_uncorrected")
+        },
         "selection": {
             "ky_index": int(result.selection.ky_index),
             "kx_index": int(result.selection.kx_index),
@@ -554,6 +563,27 @@ def _write_runtime_linear_timeseries(path: Path, result: Any) -> str | None:
             np.imag(signal),
             np.abs(signal),
         ],
+    )
+    return str(path)
+
+
+def _write_runtime_linear_wall_flux(base: Path, result: Any) -> str | None:
+    """Open lines: flux out through each wall at the fitted (ky, kx), per sample."""
+
+    flux = getattr(result, "wall_flux", None)
+    if flux is None or result.t is None:
+        return None
+    sel = result.selection
+    flux = np.real(np.asarray(flux)[..., sel.ky_index, sel.kx_index])
+    names = [
+        f"{q}_{wall}_s{s}"
+        for q in ("particle", "energy", "free_energy")
+        for wall in ("zmax", "zmin")
+        for s in range(flux.shape[-1])
+    ]
+    path = Path(f"{base}.wall_flux.csv")
+    _write_csv(
+        path, ["t", *names], [np.asarray(result.t), *flux.reshape(len(flux), -1).T]
     )
     return str(path)
 
@@ -603,6 +633,9 @@ def _write_runtime_linear_optional_artifacts(
     timeseries = _write_runtime_linear_timeseries(targets.timeseries_path, result)
     if timeseries is not None:
         paths["timeseries"] = timeseries
+    wall_flux = _write_runtime_linear_wall_flux(targets.base, result)
+    if wall_flux is not None:
+        paths["wall_flux"] = wall_flux
     eigenfunction = _write_runtime_linear_eigenfunction(targets.base, result)
     if eigenfunction is not None:
         paths["eigenfunction"] = eigenfunction
@@ -628,11 +661,15 @@ def write_runtime_linear_scan_artifacts(out: str | Path, result: Any) -> dict[st
             ql_payloads=ql_payloads,
         ),
     )
-    _write_csv(
-        targets.scan_path,
-        ["ky", "gamma", "omega"],
-        [arrays.ky, arrays.gamma, arrays.omega],
-    )
+    names = ["ky", "gamma", "omega", "gamma_uncorrected", "omega_uncorrected"]
+    raw = [getattr(result, name, None) for name in names[3:]]
+    cols = [arrays.ky, arrays.gamma, arrays.omega]
+    cols += [] if raw[0] is None else [np.asarray(r, dtype=float) for r in raw]
+    names = names[: len(cols)]
+    settled = getattr(result, "fit_settled", None)
+    if settled is not None and any(v is not None for v in settled):  # 1, 0, nan
+        names, cols = [*names, "fit_settled"], [*cols, np.array(settled, dtype=float)]
+    _write_csv(targets.scan_path, names, cols)
     paths = {"summary": str(targets.summary_path), "scan": str(targets.scan_path)}
     ql_spectrum = _write_quasilinear_scan_spectrum(
         base=targets.base,
@@ -783,6 +820,9 @@ def write_runtime_nonlinear_table_artifacts(
             for i in range(turb_heat_s.shape[1]):
                 cols.append(turb_heat_s[:, i])
                 headers.append(f"turbulent_heating_s{i}")
+        if diag.free_energy_budget is not None:
+            cols.extend(np.asarray(diag.free_energy_budget).T)
+            headers.extend(f"budget_{k}" for k in FREE_ENERGY_BUDGET_LABELS)
         _write_csv(csv_path, headers=headers, cols=cols)
         paths["diagnostics"] = str(csv_path)
 
@@ -831,7 +871,7 @@ def _expand_netcdf_restart_state_to_full_positive_ky(
             f"restart Nkx={nakx} does not match nx_full={nx_full} (expected {expected_nakx})"
         )
     out = np.zeros((nspec, nl, nm, nyc_full, int(nx_full), nz), dtype=state.dtype)
-    out[..., :naky, _dealiased_kx_indices(int(nx_full)), :] = state
+    out[..., :naky, _restart_kx_indices(int(nx_full)), :] = state
     return out
 
 
@@ -852,7 +892,7 @@ def _expand_netcdf_restart_state_full_ky(
             f"restart Nkx={nakx} does not match nx_full={nx_full} (expected {expected_nakx})"
         )
     out = np.zeros((nspec, nl, nm, int(ny_full), int(nx_full), nz), dtype=state.dtype)
-    out[..., _dealiased_kx_indices(int(nx_full)), :] = state
+    out[..., _restart_kx_indices(int(nx_full)), :] = state
     return out
 
 
@@ -922,15 +962,18 @@ def load_netcdf_restart_state(
     nx: int,
     nz: int,
     ky_layout: KyLayout = FULL,
+    kx: ArrayLike | None = None,
+    ky: ArrayLike | None = None,
 ) -> np.ndarray:
     """Load a NetCDF restart file onto ``ky_layout``.
 
     ``ny`` is the length of the two-sided axis in both layouts; ``ky_layout``
     says how many rows the caller wants back, ``Ny`` or
-    ``Nyc = 1 + Ny // 2``.  The file itself is unchanged by the layout: it has
-    always stored the dealiased ``ky >= 0`` block, which is why a run started
-    on either axis can continue from a file written by the other, and why a
-    2.1.0 restart still loads.
+    ``Nyc = 1 + Ny // 2``.  The file is the dealiased ``ky >= 0`` block, ``kx``
+    in FFT order, whichever axis or code wrote it.  A GKX file without the
+    ``kx`` variable stores ``kx`` as ``[negative, positive]`` and is refused.
+    ``kx`` and ``ky`` are the run grid's axes; a file whose stored wavenumbers
+    differ (another ``Lx``, ``Ly`` or twist-shift ``x0``) is refused.
     """
 
     try:
@@ -939,9 +982,25 @@ def load_netcdf_restart_state(
         raise ImportError("netCDF4 is required to load NetCDF restart files") from exc
 
     with Dataset(Path(path), "r") as root:
-        _validate_netcdf_schema_version(root)
         if "G" not in root.variables:
             raise ValueError(f"restart file {path} does not contain variable 'G'")
+        # GKX 2.x restart files carry schema_version and no kx; their kx rows are
+        # [negative, positive]. No writer sets the attribute now: keep the check.
+        if "kx" not in root.variables and "schema_version" in root.ncattrs():
+            raise ValueError(
+                f"{path} predates the FFT-ordered kx restart layout; regenerate it"
+            )
+        if kx is not None and ky is not None and "kx" in root.variables:
+            want = (
+                np.asarray(kx)[_restart_kx_indices(int(nx))],
+                _dealiased_ky_values(np.asarray(ky), ny_full=int(ny)),
+            )
+            for name, axis in zip(("kx", "ky"), want, strict=True):
+                got = np.asarray(root.variables[name][:])
+                if got.shape == axis.shape and not np.allclose(got, axis, rtol=1e-5):
+                    raise ValueError(
+                        f"{path} stores other {name} wavenumbers than the run grid"
+                    )
         g_var = root.variables["G"]
         cdtype = np.complex128 if g_var.dtype == np.float64 else np.complex64
         raw = np.asarray(g_var[:], dtype=float)
@@ -1019,10 +1078,26 @@ def _condense_resolved_for_output(
             payload[field.name] = None
         elif field.name.endswith(("_kxt", "_kxst")):
             payload[field.name] = _condense_kx(np.asarray(value))
-        elif field.name.endswith(("_kyt", "_kyst")):
-            payload[field.name] = _condense_ky(np.asarray(value), ny_full=ny_full)
-        elif field.name.endswith(("_kxkyt", "_kxkyst")):
-            payload[field.name] = _condense_kykx(np.asarray(value), ny_full=ny_full)
+        elif field.name.endswith(("_kyt", "_kyst", "_kxkyt", "_kxkyst")):
+            kykx = field.name.endswith(("_kxkyt", "_kxkyst"))
+            arr = np.asarray(value)
+            out = (_condense_kykx if kykx else _condense_ky)(arr, ny_full=ny_full)
+            if ny_full is not None and arr.shape[-2 if kykx else -1] == nyc_from_ny(
+                int(ny_full)
+            ):
+                # A half-spectrum row holds its conjugate partner's share too:
+                # publish the per-row value, as the writer does for a fresh run.
+                from gkx.artifacts.nonlinear_netcdf import _ky_weighting_for
+
+                factor = _half_ky_publish_factor(
+                    int(ny_full),
+                    ky_weighting=_ky_weighting_for(field.name.rsplit("_", 1)[0]),
+                    what=field.name,
+                )
+                if factor is not None:
+                    factor = factor.astype(out.dtype, copy=False)
+                    out = out * (factor[:, None] if kykx else factor)
+            payload[field.name] = out
         else:
             payload[field.name] = np.asarray(value)
     return ResolvedDiagnostics(**payload)
@@ -1033,7 +1108,7 @@ def _condense_diagnostics_for_netcdf_output(
 ) -> SimulationDiagnostics:
     # Nonlinear NetCDF output artifacts do not persist the monitored complex mode trace.
     # Drop it when appending from an existing artifact so restart concatenation
-    # preserves the exact on-disk schema instead of mixing persisted and transient
+    # preserves the exact on-disk layout instead of mixing persisted and transient
     # diagnostics.
     return replace(
         diag,
@@ -1045,7 +1120,6 @@ def _condense_diagnostics_for_netcdf_output(
 def load_nonlinear_netcdf_diagnostics(path: str | Path) -> SimulationDiagnostics:
     Dataset = _require_netcdf4()
     with Dataset(Path(path), "r") as root:
-        _validate_netcdf_schema_version(root)
         grids = root.groups["Grids"]
         diag_group = root.groups["Diagnostics"]
         time_vals = np.asarray(grids.variables["time"][:], dtype=np.float64)
@@ -1064,6 +1138,7 @@ def load_nonlinear_netcdf_diagnostics(path: str | Path) -> SimulationDiagnostics
             diag_group.variables["ParticleFlux_st"][:], dtype=np.float32
         )
         turb_heat_st = _read_optional_var(diag_group, "TurbulentHeating_st")
+        budget = _read_optional_var(diag_group, "FreeEnergyBudget_t")
         resolved_payload = {
             field.name: _read_optional_var(diag_group, field.name)
             for field in ResolvedDiagnostics.__dataclass_fields__.values()
@@ -1102,6 +1177,7 @@ def load_nonlinear_netcdf_diagnostics(path: str | Path) -> SimulationDiagnostics
         turbulent_heating_t=turb_heat_t,
         turbulent_heating_species_t=np.asarray(turb_heat_st, dtype=np.float32),
         phi_mode_t=None,
+        free_energy_budget=budget,
         resolved=ResolvedDiagnostics(**resolved_payload),
     )
 

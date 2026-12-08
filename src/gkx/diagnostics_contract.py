@@ -11,6 +11,7 @@ import numpy as np
 __all__ = [
     "ArrayLike",
     "CFL_SCALE_LABELS",
+    "FREE_ENERGY_BUDGET_LABELS",
     "CHAIN_RESIDUAL_GATE",
     "CHAIN_RESIDUAL_GATE_FLOAT32",
     "ResolvedDiagnostics",
@@ -38,6 +39,26 @@ CFL_SCALE_LABELS: tuple[str, ...] = (
     "dt_cfl_numerator",
     "dt_min",
     "dt_max",
+)
+
+
+# Columns of ``SimulationDiagnostics.free_energy_budget``
+# (gkx.operators.nonlinear.rhs.free_energy_budget): the free energy, its rate over
+# the last step, the rate of each right-hand-side term, and the residual.
+FREE_ENERGY_BUDGET_LABELS: tuple[str, ...] = (
+    "W",
+    "dWdt",
+    "drive",
+    "streaming",
+    "mirror",
+    "curvature",
+    "gradb",
+    "collisions",
+    "hypercollisions",
+    "hyperdiffusion",
+    "end_damping",
+    "nonlinear",
+    "residual",
 )
 
 
@@ -130,6 +151,8 @@ class SimulationDiagnostics:
     # surface got slow; with these six numbers the recorded dt trajectory
     # inverts back to the CFL frequency and its per-term split.
     cfl_scales: ArrayLike | None = None
+    # (t, len(FREE_ENERGY_BUDGET_LABELS)), or None when the run did not record it.
+    free_energy_budget: ArrayLike | None = None
     resolved: ResolvedDiagnostics | None = None
     # Steps rk4-pi rejected (state kept, dt_t = 0) and the chain IMEX factor's
     # residual measured at build; None when the run did not measure them.
