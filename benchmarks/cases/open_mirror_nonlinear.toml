@@ -2,9 +2,11 @@
 # examples/15_mirror/case_nonlinear.toml (mirror ratio 4, a/L_Ti = 6, ion collisions)
 # ended at sheath walls beyond the throats, z = +-1.25 pi z0, where B = 3.56 B0. Kinetic
 # electrons at m_i/m_e = 100 carry the sheath current. The open ends tie the box-scale
-# flute that makes the periodic cell interchange-unstable, but only marginally: the
-# heat flux is steady in time and moves with the seed and the resolution (numerics docs,
-# turbulence on an open mirror line). At m_i/m_e = 25 that flute grows out of the run.
+# flute that makes the periodic cell interchange-unstable, but only marginally. The heat
+# flux is steady in time but not converged in Nz: 24 cells under-resolve the parallel
+# structure that damps the flute, and Nz = 32 raises it by 17-43% (numerics docs,
+# turbulence on an open mirror line). Not a reference value. At m_i/m_e = 25 the flute
+# grows out of the run.
 
 [[species]]
 name = "ion"
@@ -37,7 +39,7 @@ z_max = 3.9269908169872414
 
 [time]
 damp_ends_rate = 0.0  # open ends are walls, not absorbing layers
-t_max = 300.0
+t_max = 400.0  # the docs average over t = 300-400
 run_to = "t_max"
 method = "rk4"  # no dt: the controller takes the electron streaming and wall bounds
 

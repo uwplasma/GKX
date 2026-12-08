@@ -924,20 +924,38 @@ between absorbing walls at :math:`m_i/m_e=25`, and is damped at 100
 sign moves with :math:`N_m` (:math:`k_x=0`: :math:`-0.03` at :math:`N_m=12`,
 :math:`+0.01` at 16). At :math:`m_i/m_e=25` that flute grows out of the turbulence
 after a plateau. At :math:`m_i/m_e=100` the deck (32x32x24, :math:`(4, 8)`) is
-statistically steady: :math:`Q_i = 11.3\pm0.1` gyro-Bohm units over
-:math:`t = 200`-460 (autocorrelation time 3.3, 79 of them in the window, the two
-halves 11.3 and 11.2), 11.2 for another seed over :math:`t = 200`-300, but a third
-seed settles at :math:`7.6\pm0.3` (:math:`t = 200`-460, halves 7.6 and 7.5) with
-less of the potential in the box-scale flute, and refining moves it up while it
-rises in time: :math:`10.7\pm1.5` at :math:`N_m=12` (:math:`t = 200`-360) and
-:math:`12.2\pm0.5` at :math:`N_z=32` (:math:`t = 200`-380). The flux is therefore
-bounded and steady at one resolution but not converged: it is set by how far the
-marginal box-scale flute grows, to within 7-17. The free-energy budget closes
-(step residual below :math:`10^{-3}` of the drive): in the steady runs, of the energy the gradient
-injects the walls take 74-77%, ion collisions 21-22% and the hyperdiffusion 2-3%;
-hypercollisions take none. No published simulation of this configuration exists
-to compare with; the mirror gyrokinetic and sheath-interchange simulations in the
-literature are global and source-driven.
+statistically steady but not converged in parallel resolution. Means over
+:math:`t = 300` to the end of each run, in gyro-Bohm units, with the standard error
+from the autocorrelation time; :math:`Q` is :math:`Q_i + Q_e`:
+
+=====================  ============  =============  ===========  ============  ==========
+:math:`(N_m, N_z)`     seed          :math:`Q`      :math:`Q_i`  :math:`Q_e`   :math:`\Gamma_i`
+=====================  ============  =============  ===========  ============  ==========
+(8, 24)                22, 7, 1-3    11.2-11.6      10.6-11.0    0.62-0.65     0.36-0.38
+(8, 24)                11            7.4 +- 0.2
+(12, 24)               22            11.5 +- 0.9    10.1 +- 1.0  0.49          0.32
+(12, 24)               7             12.5 +- 0.9    12.0 +- 0.9  0.57          0.37
+(8, 32)                22            13.2 +- 0.2    11.8 +- 0.4  1.19          0.64
+(8, 32)                7             16.1 +- 0.5    14.6 +- 0.4  1.55          0.81
+=====================  ============  =============  ===========  ============  ==========
+
+Each run reaches :math:`t = 400`-480 on one A100 (2.9 to 4.6 million steps). At
+:math:`N_z=24` five of six seeds agree to 2% and the sixth stays in a low state
+with less of the potential in the box-scale flute; that agreement measures the seed
+spread at this resolution only. :math:`N_m=12` changes :math:`Q` by less than 10%,
+but the :math:`k_y\rho_i=0.2` flute arrives in bursts. :math:`N_z=32` raises
+:math:`Q` by 17% and 43% on two seeds, doubles :math:`Q_e` and :math:`\Gamma_i`,
+and puts 5-10 times more of :math:`W_\phi` in the flute: 24 cells between the walls
+under-resolve the parallel structure that damps it, so the deck's flux is not a
+reference value. A converged number needs :math:`N_z=48` (about 15 A100-hours per
+seed to :math:`t = 400`), at least three seeds at each of :math:`N_z=32` and 48,
+and the :math:`N_m` step at the converged :math:`N_z`, roughly 100-150 A100-hours.
+The free-energy budget closes (step residual below :math:`10^{-3}` of the drive):
+at :math:`N_z=24` the walls take 74-77% of the energy the gradient injects, ion
+collisions 21-22% and the hyperdiffusion 2-3%; hypercollisions take none. No
+published simulation of this configuration exists to compare with; the mirror
+gyrokinetic and sheath-interchange simulations in the literature are global and
+source-driven.
 
 Boltzmann species on an open line. Parallel force balance fixes a Boltzmann
 density only up to one constant per field line,
@@ -979,7 +997,8 @@ while another seed stays at 4-10 for 100 time units first. Kinetic electrons
 the plateau is 0.2-0.5. Here :math:`\omega_t = 0.16` and the sheath damping of
 the :math:`k_y\rho_i = 0.2` flute is 4.0 :math:`v_{ti}/a`: the sheath delays the
 interchange of this simple mirror and does not hold it at this resolution and
-mass ratio of 25; the deck above, at :math:`m_i/m_e = 100`, is steady at its resolution.
+mass ratio of 25; the deck above, at :math:`m_i/m_e = 100`, is steady at
+:math:`N_z=24` but not converged in :math:`N_z`.
 
 Absorbing walls at low :math:`k_\perp`. With any number of kinetic species and
 the electrostatic field solve, quasineutrality makes

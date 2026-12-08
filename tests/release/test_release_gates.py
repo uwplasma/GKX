@@ -2040,7 +2040,7 @@ _RUN_TO_REQUIRED = {
     "examples/05_kinetic_electrons/case_stellarator.toml": "t_max",
     # Fixed horizon: the heat flux is averaged over t = 200-400 by the reader.
     "examples/15_mirror/case_nonlinear.toml": "t_max",
-    # Fixed horizon: the heat flux is averaged over the window the docs state.
+    # Fixed horizon for the docs' t = 300-400 window; the flux is not a reference value.
     "benchmarks/cases/open_mirror_nonlinear.toml": "t_max",
     # Published benchmarks averaged over the paper's window (docs/validation.rst).
     "benchmarks/cases/etg_nonlinear.toml": "t_max",
