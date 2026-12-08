@@ -1,0 +1,66 @@
+# The open mirror cell of absorbing.toml with kinetic electrons (m_i/m_e = 100,
+# T_e = T_i) and the linearised conducting sheath on the walls (grid.open_wall =
+# "sheath", e phi_sh / T_e = ln[m_i / (2 pi m_e (1 + T_i/T_e))] / 2 = 1.04). At k_perp = 0
+# the potential is zero: ions are trapped or lost as before, electrons are trapped by
+# the mirror or reflected by the sheath when v_par^2 / 2 < Lambda T_e / m_e at the wall,
+# 0.962 of them for this launch; absorbing walls keep the trapped 0.860.
+
+[[species]]
+name = "ion"
+tprim = 0.0
+fprim = 0.0
+nu = 0.0
+
+[[species]]
+name = "electron"
+charge = -1.0
+mass = 0.01
+temperature = 1.0
+tprim = 0.0
+fprim = 0.0
+nu = 0.0
+
+[grid]
+Nx = 1
+Ny = 1
+Nz = 48
+boundary = "open"
+open_wall = "sheath"
+z_min = -3.9269908169872414
+z_max = 3.9269908169872414
+
+[time]
+damp_ends_rate = 0.0  # open ends are walls, not absorbing layers
+t_max = 1.0  # in a / v_ti: ten electron transits of the cell
+method = "rk4"  # no dt: the CFL controller sets the step from the electron streaming
+sample_stride = 250
+
+[geometry]
+model = "mirror"
+mirror_ratio = 4.0
+z0 = 1.0
+rhoc = 0.2
+
+[init]
+init_field = "density"
+init_amp = 1.0e-6
+gaussian_init = true
+gaussian_width = 0.25
+init_single = true
+
+[physics]
+linear = true
+nonlinear = false
+adiabatic_electrons = false
+
+[collisions]
+hypercollisions_kz = 0.0
+
+[terms]
+hyperdiffusion = 0.0
+
+[run]
+ky = 0.0
+Nl = 4
+Nm = 32
+solver = "time"

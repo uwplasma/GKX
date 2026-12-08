@@ -1,5 +1,3 @@
-schema_version = 1
-
 [[species]]
 name = "ion"
 charge = 1.0
@@ -8,6 +6,7 @@ density = 1.0
 temperature = 1.0
 tprim = 2.49
 fprim = 0.8
+nu = 0.01  # the GX paper's nu_ii, Dougherty operator (collision_operator below)
 kinetic = true
 
 [grid]
@@ -28,6 +27,7 @@ sample_stride = 20
 diagnostics_stride = 20
 compressed_real_fft = true
 laguerre_nonlinear_mode = "grid"
+collision_operator = "lenard_bernstein"
 
 [geometry]
 model = "miller"
@@ -81,6 +81,7 @@ diagnostic_norm = "rho_star"
 
 [run]
 ky = 0.3
+# (4, 8) at Ny = 64 is the GX paper's resolution, for comparison with GX; the
+# converged flux needs Nl >= 6 and Ny >= 96 (docs/validation.rst).
 Nl = 4
 Nm = 8
-steps = 200
