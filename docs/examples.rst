@@ -11,8 +11,8 @@ Config-backed runtime cases
 ---------------------------
 
 These scripts are the closest match to the production benchmark workflows.
-They load the checked-in runtime TOMLs and expose only the most useful runtime
-overrides at the command line.
+They load the checked-in runtime TOMLs; the constants at the top of each
+``run.py`` are its only settings.
 
 Tokamak cases
 ^^^^^^^^^^^^^
@@ -46,8 +46,8 @@ VMEC-backed tokamak and stellarator cases
    gkx benchmarks/cases/w7x_nonlinear_vmec_geometry.toml
    python examples/04_nonlinear_stellarator/run.py
 
-The stellarator tutorial decks run a fixed short window; for production
-runs use ``case_full.toml``, which keeps adaptive timesteps enabled.
+The linear stellarator decks (example 02) take a fixed ``rk4`` step; the
+nonlinear ones (example 04) name no stepper and take the adaptive default.
 
 The bundled VMEC decks are self-contained examples. Exact HSX or W7-X
 validation should use the same TOMLs with ``--vmec-file`` pointing to the
@@ -62,8 +62,6 @@ under ``tools_out/`` by default:
 - ``tools_out/hsx_nonlinear_vmec_runtime.diagnostics.csv``
 - ``tools_out/w7x_nonlinear_imported_runtime.diagnostics.csv``
 
-Those diagnostics and their matching ``*.summary.json`` files are the intended
-inputs for the parity helpers under ``tools/``.
 The Python runtime wrappers use the same artifact-aware nonlinear path as the
 executable, so long adaptive runs update that bundle as each
 chunk completes.
@@ -81,20 +79,21 @@ lanes:
 
    # CASE at the top of the script selects the deck
    python examples/12_restart_and_analysis/run.py
+   gkx benchmarks/cases/etg_linear_scan.toml
 
-   gkx run-runtime-linear \
+   gkx run \
      --config examples/08_quasilinear/case_full.toml \
      --out tools_out/cyclone_quasilinear
 
-   gkx run-runtime-linear \
+   gkx run \
      --config benchmarks/cases/w7x_linear_imported_geometry.toml
 
    gkx examples/01_linear_tokamak/case_full.toml
 
-``examples/06_electromagnetic/case_full.toml`` is retained as the canonical operator input for controlled
-comparison studies. Its experimental shift-invert path raises while the
-full-resolution physical residual exceeds the documented acceptance gate; use
-the reviewed comparison driver above for the promoted KBM result.
+``examples/06_electromagnetic/case_full.toml`` is the KBM comparison deck. Its
+Krylov path raises unless the eigenpair residual passes the certification gate;
+the research path of ``examples/06_electromagnetic/run.py`` solves it and
+compares the rates with GX (``src/gkx/data/kbm_reference.csv``).
 
 For a bounded runtime-configured independent ``k_y`` scan that uses
 ``[parallel] strategy = "batch"`` without changing the single-``k_y`` solver
@@ -119,22 +118,22 @@ the package helpers:
 .. code-block:: python
 
    import jax.numpy as jnp
-   import gkx
+   from gkx.parallel import batch_map, independent_map, ky_scan_batches
 
    ky = jnp.asarray([0.1, 0.2, 0.3, 0.4])
-   chunks = gkx.ky_scan_batches(ky, n_batches=2)
-   values = gkx.batch_map(
+   chunks = ky_scan_batches(ky, n_batches=2)
+   values = batch_map(
        lambda x: {"gamma": x, "ql_weight": x**2},
        ky,
        batch_size=2,
    )
 
 For file-backed calibration and uncertainty workflows that are independent but
-not JAX-array ``vmap`` workloads, use ``gkx.independent_map``:
+not JAX-array ``vmap`` workloads, use ``independent_map``:
 
 .. code-block:: python
 
-   rows = gkx.independent_map(
+   rows = independent_map(
        lambda case: {"case": case, "score": len(case)},
        ["cyclone", "hsx", "w7x"],
        workers=2,
@@ -162,7 +161,7 @@ To visualize nonlinear diagnostic histories from ``*.out.nc`` files:
 
 .. code-block:: bash
 
-   gkx --plot <output_file>
+   gkx plot <output_file>
    python examples/12_restart_and_analysis/run.py
 
 Geometry examples
@@ -180,7 +179,7 @@ One-shot nonlinear bundle write:
 
 .. code-block:: bash
 
-   gkx run-runtime-nonlinear \
+   gkx run \
      --config examples/03_nonlinear_tokamak/case_full.toml \
      --steps 200 \
      --out tools_out/cyclone_release.out.nc
@@ -223,12 +222,18 @@ stellarator (``case_stellarator.toml``, a VMEC flux tube at :math:`s=0.64`).
    python examples/05_kinetic_electrons/run.py
    gkx examples/05_kinetic_electrons/case.toml
 
+The decks name no stepper, so they run the adaptive ``imex-ark3`` default
+(:doc:`inputs`): streaming and the field response are implicit and the step
+follows the ion drift. The rest of this section applies to explicit steppers.
+
 Choosing dt. Leave ``fixed_dt = false``: the CFL controller takes the
 largest linear frequency on the grid. With kinetic electrons that is electron
 parallel streaming, :math:`\sim v_{te}k_{z,\max}`, about
 :math:`\sqrt{m_i/m_e}\approx 60` times the ion rate. For decks with a light
 kinetic species the controller measures the largest eigenvalue of streaming
-plus the field solve by a 30-step Arnoldi at startup and takes it when it
+plus the field solve by a 30-step Arnoldi at startup (its 31 Krylov vectors
+stay on the device when they and eight working states fit in its free memory, otherwise in host
+memory with one state on the device) and takes it when it
 exceeds the GX-parity estimate :math:`v_t k_{z,\max}\max(2\sqrt{N_m},
 \omega_H)`. The estimate misses an electromagnetic electron :math:`m=1` mode
 of the linked box: 702 against 500 on the 16x16x16 tutorial grid at
@@ -368,49 +373,59 @@ scan, not from this deck.
 For linear growth rates use ``solver = "krylov"``: the eigen solve has no time
 step, so the electron-streaming CFL does not apply.
 
-Lightweight turbulence movies
------------------------------
+Turbulence movies
+-----------------
 
-First persist the production state and its saturation verdict:
+``docs/figures/turbulence_movies.py`` draws the three README movies. Each puts
+runs on one flux tube side by side, one frame every 3 time units:
 
-.. code-block:: bash
+* tokamak: Cyclone ITG with Boltzmann electrons
+  (``benchmarks/cases/cyclone_nonlinear_miller.toml``) and its ETG image, the
+  same deck with the kinetic species' charge reversed and Boltzmann ions;
+* stellarators: the deck of example 04 on the quasi-axisymmetric,
+  quasi-helically symmetric and quasi-isodynamic equilibria of ``examples/vmec``;
+* mirror: the periodic cell of ``examples/15_mirror/case_nonlinear.toml`` beside
+  the open line of ``examples/18_open_mirror/sheath.toml``, a density pulse with
+  absorbing and with sheath walls.
 
-   python scripts/campaigns/nonlinear_saturated_state.py \
-     --toml CASE.toml --state-out saturated_state.npz \
-     --output saturation.json
+Each nonlinear run advances in legs of one time unit: after a leg two slices of
+the potential are kept, the state is written as a restart file and the next leg
+starts from it, as in example 12.
 
-Then run a short production-policy continuation and render it off-device:
+The runs behind the movies:
 
-.. code-block:: bash
-
-   python scripts/artifacts/build_turbulence_movie.py CASE.toml \
-     --initial-state saturated_state.npz --frames 60 \
-     --steps-per-frame 40 --snapshots movie_cuts.npz
-   python scripts/artifacts/build_turbulence_movie.py \
-     --render-from movie_cuts.npz --output turbulence.mp4 --fps 10
-
-Each chunk uses the deck's explicit method and timestep policy,
-:math:`\Delta t_n=P_{\rm CFL}(\phi_n;\Delta t_{\min},\Delta t_{\max},c_{\rm CFL})`.
-Frame times remain absolute,
-:math:`t_k=t_{\rm state}+\sum_{n=1}^{kN_f}\Delta t_n`.
-The snapshot stores only
-
-.. math::
-
-   \phi(x,y,z_{\rm mid}),\qquad \phi(x_{\rm mid},y,z),
-
-so its per-frame payload is :math:`N_xN_y+N_yN_z`, rather than
-:math:`N_xN_yN_z`. At ``96x96x48`` this is a 32-fold reduction. Schema 3 also
-records the source path and saturation flag, method, fixed/adaptive policy,
-resolution, VMEC field-line coordinates, and physical perpendicular extent.
-Imported-geometry movies require finite ``R(z)``, ``Z(z)``, and
-``zeta(z)`` profiles and fail instead of drawing an analytic torus when they
-are absent. A finite stellarator flux-tube segment is generally open in
-three-dimensional space: its endpoints need not coincide. The linked boundary
-identifies the gyrokinetic fields through twist-and-shift, not by closing the
-centreline in Cartesian coordinates.
-Rendering never holds a GPU allocation. A seed-only movie is allowed but is
-labelled ``seeded continuation`` and is not saturation evidence.
+* Tokamak, 192x64x24 and ``(Nl, Nm) = (4, 8)``. The panels show the potential at
+  the outboard midplane over a third of the binormal box; ETG lengths are in
+  ``rho_e`` and times in ``a/v_te``. Boltzmann electrons follow the potential
+  minus its flux-surface average and Boltzmann ions all of it, which is the only
+  difference between the two runs. The ITG run shown has a quiet spell
+  dominated by the zonal flow over ``t = 145-175``, which an uninterrupted run
+  of the deck reproduces, and a burst after it; its mean over ``t = 100-250``,
+  ``8.6 +- 4.4``, is not converged. The ETG flux reaches about 470 in its own
+  gyro-Bohm units by ``t = 230`` without saturating.
+* Stellarators, ``a/L_T = 3``, ``a/L_n = 1``, ``s = 0.64``, 96x96x48,
+  ``(4, 8)``, one poloidal turn. The non-zonal potential is drawn on each
+  surface along the simulated line, at most one toroidal turn. Over
+  ``t = 100-200``, ``Q_i = 8.0 +- 0.4`` (QA), ``7.5 +- 0.2`` (QH) and
+  ``6.2 +- 0.1`` (QI); run to ``t = 300`` the QH and QI decks give
+  ``7.17 +- 0.10`` and ``5.33 +- 0.20``. Growth rates need three poloidal
+  turns, so these runs are illustrative.
+* Mirror cell, 48x48x16, ``(4, 8)``, ion collisions at ``nu = 0.05``, the tube
+  radius drawn four times larger. Over ``t = 200-400`` the run shown gives
+  ``Q_i = 12.8 +- 1.5`` and another realisation ``16.5 +- 1.5``; a doubled
+  radial box gives ``15 +- 1`` and a halved time step ``14 +- 3``, but at
+  ``(6, 12)`` the flux is about half, so the run is not converged.
+* Open mirror line, mirror ratio 4, kinetic ions and electrons at
+  ``m_i/m_e = 100``, ``(4, 32)``, ``k_perp = 0``, on a logarithmic clock. The
+  ions keep 0.87 at ``t = 20`` against a trapped fraction of 0.86 (0.68 and
+  0.92 at mirror ratio 2 and 8, against 0.70 and 0.93). With the sheath the
+  electrons keep 0.95 at ``t = 1`` against 0.96 from the orbits, and 0.88 with
+  absorbing walls. The truncated Hermite basis traps only approximately, so the
+  electrons keep leaking: 0.81 with the sheath and 0.70 without at ``t = 20``.
+  Nonlinear runs on the open line refuse Boltzmann species, which carry no
+  sheath current; with kinetic electrons and sheath walls the mirror-cell ITG
+  deck holds a heat flux of 1.1-2.5 gyro-Bohm units for about 90 time units
+  before a box-scale flute grows (:ref:`open-boundary`), so it is not shown.
 
 Geometry generation workflows
 -----------------------------
@@ -453,18 +468,8 @@ derivatives through VMEX and GKX:
    python examples/10_vmex_optimization/run.py
 
 It prints a finite-difference check of one Jacobian column and the objective
-before and after, in about a minute on a laptop CPU. A growth rate is a linear
+before and after, in about 30 s on a laptop CPU. A growth rate is a linear
 proxy, not transport; see :doc:`stellarator_optimization`.
-
-The production bridge exposes the same portfolio layout for real
-``vmex -> booz_xform_jax -> GKX`` rows:
-``stellarator_itg_vmec_boozer_sample_objective_table_from_state`` returns a
-``(surface, alpha, ky, objective)`` table and
-``stellarator_itg_vmec_boozer_portfolio_objective_from_state`` reduces it with
-the same weights as the cheap gate. Promotion still requires held-out
-surface/field-line artifacts and matched baseline/optimized long
-post-transient nonlinear windows, not startup traces or reduced-window
-estimators.
 
 ``examples/09_autodiff/run.py`` writes a summary JSON, sweeps included, beside the
 figure. One observed mode does not identify both gradients; two modes do,
@@ -486,23 +491,20 @@ Secondary slab workflow
 
 .. code-block:: bash
 
-   gkx run-runtime-linear \
-     --config benchmarks/cases/secondary_slab.toml
+   gkx run --config benchmarks/cases/secondary_slab.toml
 
-   python scripts/benchmarks/secondary_slab_workflow.py
+The deck is the linear seed of the secondary-instability benchmark.
 
-The staged helper runs the linear seed, writes a restart state in the runtime
-binary layout, and then launches the nonlinear follow-up with the matching
-restart and fixed-mode controls used in the tracked secondary benchmark.
-
-Full-GK ETG nonlinear pilot
----------------------------
+Published nonlinear benchmarks
+------------------------------
 
 .. code-block:: bash
 
-   JAX_ENABLE_X64=1 gkx benchmarks/cases/etg_nonlinear.toml --steps 200
+   gkx benchmarks/cases/etg_nonlinear.toml
+   cd examples/vmec && vmex input.W7X_high_mirror && cd ../..
+   gkx benchmarks/cases/w7x_test5_nonlinear.toml
 
-This is the full-GK two-species ETG nonlinear pilot lane. The shipped deck
-uses the audited short-window startup contract: ``Lx = 1.25`` for the linked ETG box and
-``gaussian_init = true`` with ``init_single = false`` because GX reads
-``init_single`` from its ``[Expert]`` section, not from ``[Initialization]``.
+The ETG benchmark of [Nevins06]_ (Boltzmann ions, ``s_hat = 0.1``, electron
+units, ``t = 3000 L_T/v_te``; about 2.5 min on one A100) and test 5 of
+[GonzalezJerez22]_ (W7-X bean tube, Boltzmann electrons, ``t_paper = 1900``; about
+17 min). :doc:`validation` gives the measured heat fluxes and their convergence.

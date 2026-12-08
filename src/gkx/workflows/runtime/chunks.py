@@ -204,6 +204,10 @@ def _chunk_diagnostics_to_host(diag: SimulationDiagnostics) -> SimulationDiagnos
     """Move a completed chunk to host so device residency stays bounded."""
 
     def _host(value):
+        if not getattr(value, "is_fully_addressable", True):  # a mesh across tasks
+            from jax.experimental.multihost_utils import process_allgather
+
+            value = process_allgather(value, tiled=True)
         return None if value is None else np.asarray(value)
 
     resolved = diag.resolved
@@ -399,15 +403,19 @@ def run_adaptive_runtime_chunk_loop(
         )
         # A chunk whose steps were all rejected (rk4-pi keeps the state and retries
         # at a smaller step) ends where it started; only a run of them is a stall.
-        if t_next <= t_elapsed + _TIME_PROGRESS_EPS:
+        # It is kept when a stop condition can end the run (a spent step budget).
+        if t_next > t_elapsed + _TIME_PROGRESS_EPS:
+            stalled = 0
+        else:
             stalled += 1
             if stalled > _MAX_STALLED_CHUNKS:
                 raise RuntimeError(
                     f"adaptive {label} runtime made no time-step progress"
                 )
-            continue
-        stalled = 0
-        if t_next > float(t_max) + time_tol:
+            if stop_condition is None:
+                continue
+        # The last step may end past t_max (it is not shortened), never start there.
+        if t_next - float(np.asarray(diag_chunk.dt_t)[-1]) > float(t_max) + time_tol:
             raise RuntimeError(
                 f"adaptive {label} chunk {chunk_index} crossed t_max; "
                 "integrate_chunk must honor remaining_time"

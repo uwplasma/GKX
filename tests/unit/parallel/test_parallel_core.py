@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import os
+import sys
 from importlib import import_module
 from types import SimpleNamespace
 
@@ -16,7 +18,7 @@ import pytest
 import gkx
 import gkx.parallel as parallel
 import gkx.parallel.independent as parallel_batch
-from dataclasses import replace
+from dataclasses import dataclass, replace
 import gkx.workflows.nonlinear as nonlinear_workflow
 from gkx.core_grid import build_spectral_grid
 from gkx.operators.linear.cache_builder import build_linear_cache
@@ -41,6 +43,7 @@ from gkx.workflows.runtime.parallel_nonlinear import (
     shard_nonlinear_state,
 )
 from pathlib import Path
+from support.helpers import by_precision
 from support.paths import REPO_ROOT
 
 
@@ -56,10 +59,8 @@ def test_parallel_public_api_exports_are_stable() -> None:
         "parallel_identity_report",
     )
 
-    assert set(public_names).isdisjoint(gkx.__all__)
     assert set(public_names) <= set(parallel.__all__)
-    for name in public_names:
-        assert getattr(gkx, name) is getattr(parallel, name)
+    assert not any(hasattr(gkx, name) for name in public_names)
 
 
 def test_parallel_lazy_registry_matches_owner_exports() -> None:
@@ -115,6 +116,51 @@ def test_batch_map_matches_vmap_for_pytree_outputs_single_device() -> None:
         observed,
         expected,
     )
+
+
+@pytest.mark.skipif(
+    len(jax.devices()) < 2,
+    reason="needs XLA_FLAGS=--xla_force_host_platform_device_count=4",
+)
+@pytest.mark.parametrize("batch_size", [None, 3, 5])
+def test_batch_map_over_devices_is_vmap_with_a_nondividing_tail(batch_size) -> None:
+    values = jnp.linspace(0.1, 0.9, 7)
+
+    def fn(x):
+        return {"mode": jnp.asarray([x, x**2, jnp.sin(x)]), "flux": x**3 + 0.5}
+
+    observed = parallel.batch_map(fn, values, batch_size=batch_size)
+    jax.tree_util.tree_map(
+        lambda obs, exp: np.testing.assert_array_equal(
+            np.asarray(obs), np.asarray(exp)
+        ),
+        observed,
+        jax.jit(jax.vmap(fn))(values),
+    )
+
+
+def test_batch_map_takes_a_callable_that_cannot_be_hashed() -> None:
+    @dataclass
+    class Scale:  # eq=True leaves it unhashable, like a module holding arrays
+        a: float
+
+        def __call__(self, x):
+            return self.a * x
+
+    values = jnp.linspace(0.1, 0.9, 7)
+    observed = parallel.batch_map(Scale(2.0), values, batch_size=3)
+    np.testing.assert_array_equal(np.asarray(observed), np.asarray(2.0 * values))
+
+
+def test_batch_map_takes_an_integer_batch_size_on_every_path() -> None:
+    values = jnp.linspace(0.1, 0.9, 7)
+    np.testing.assert_array_equal(
+        np.asarray(parallel.batch_map(jnp.sin, values, batch_size=np.int64(3))),
+        np.asarray(jax.jit(jax.vmap(jnp.sin))(values)),
+    )
+    for devices in (jax.devices()[:1], [object(), object()]):
+        with pytest.raises(TypeError, match="integer"):
+            parallel.batch_map(jnp.sin, values, batch_size=3.0, devices=devices)
 
 
 def test_parallel_identity_report_records_tree_errors_and_metadata() -> None:
@@ -229,29 +275,6 @@ def test_pad_to_multiple_noops_when_already_aligned_and_split_empty() -> None:
     assert original_n == 4
     assert np.allclose(np.asarray(padded), np.asarray(values))
     assert parallel.split_evenly(np.asarray([]), 3) == []
-
-
-def test_batch_map_multi_device_branch_preserves_vmap_identity(monkeypatch) -> None:
-    def fake_pmap(fn, devices):
-        assert len(devices) == 2
-
-        def mapped(sharded):
-            return jnp.stack([fn(shard) for shard in sharded], axis=0)
-
-        return mapped
-
-    monkeypatch.setattr(parallel_batch.jax, "pmap", fake_pmap)
-    values = jnp.linspace(0.0, 1.0, 5)
-
-    def fn(x):
-        return jnp.asarray([x, x + 1.0])
-
-    observed = parallel.batch_map(
-        fn, values, batch_size=3, devices=[object(), object()]
-    )
-    expected = jax.vmap(fn)(values)
-
-    assert np.allclose(np.asarray(observed), np.asarray(expected))
 
 
 def test_parallel_helpers_reject_invalid_inputs() -> None:
@@ -411,25 +434,6 @@ def test_independent_ensemble_provenance_gate_rejects_empty_and_bad_workloads() 
             [1.0],
             workload="independent_ky_scan",
         )
-
-
-def test_independent_map_identity_helpers_are_exported_at_package_top_level() -> None:
-    import gkx as sgk
-
-    assert (
-        sgk.IndependentEnsembleProvenanceReport
-        is parallel.IndependentEnsembleProvenanceReport
-    )
-    assert sgk.IndependentMapExecutionError is parallel.IndependentMapExecutionError
-    assert sgk.IndependentWorkerMetadata is parallel.IndependentWorkerMetadata
-    assert (
-        sgk.independent_ensemble_provenance_gate
-        is parallel.independent_ensemble_provenance_gate
-    )
-    assert sgk.independent_worker_metadata is parallel.independent_worker_metadata
-    assert (
-        sgk.independent_map_identity_report is parallel.independent_map_identity_report
-    )
 
 
 def test_independent_map_parallel_failures_include_worker_metadata() -> None:
@@ -896,7 +900,7 @@ def test_serial_strategy_resolves_to_no_plan() -> None:
 
 @pytest.mark.parametrize(
     "strategy",
-    ["batch", "combined_ky", "device_batch", "pmap", "pjit", "state", "velocity"],
+    ["batch", "combined_ky", "state", "velocity"],
 )
 def test_unsupported_strategy_raises_instead_of_running_serial(strategy: str) -> None:
     """A strategy with no nonlinear route must fail, not quietly run serially."""
@@ -1228,6 +1232,195 @@ def test_shard_map_nonlinear_run_matches_serial_diagnostics(
         np.testing.assert_allclose(model_gradients[1][1], fd, rtol=1e-3, atol=1e-10)
 
 
+@pytest.mark.parametrize("fixed_dt", [True, False])
+def test_mesh_never_holds_a_whole_state_on_one_device(monkeypatch, fixed_dt) -> None:
+    """Initial state, the 31-vector CFL Krylov basis (inspected at its eigenvalue
+    solve) and the run's arguments (at the compiled-step check) stay in shards.
+    The linked deck's end absorber makes fixed and adaptive steps measure the CFL."""
+
+    from gkx.operators.nonlinear import policies
+    import gkx.parallel.integrators as integrators
+
+    _require_devices(2)
+    cfg = _linked_mesh_cfg(fixed_dt)
+    before, seen = {id(a) for a in jax.live_arrays()}, []
+
+    def sharded(where, value):
+        whole = [
+            a.shape for a in jax.live_arrays()
+            if id(a) not in before and a.shape[1:3] == (3, 8) and a.ndim == 6
+            and len(a.sharding.device_set) < 2
+        ]  # fmt: skip
+        assert not whole, f"{where}: whole states {whole}"
+        return seen.append(where) or value
+
+    eigvals, check = np.linalg.eigvals, integrators.check_device_memory
+    monkeypatch.setattr(
+        policies.np.linalg, "eigvals", lambda h: eigvals(sharded("krylov", h))
+    )
+    monkeypatch.setattr(integrators, "check_device_memory", lambda c, *a: check(sharded("run", c), *a))  # fmt: skip
+    full = {
+        str(n): None for n in range(16)
+    }  # a full executable cache evicts its oldest
+    monkeypatch.setattr(integrators, "_EXECUTABLES", full)
+    local_devices = jax.local_devices
+
+    def no_cpu_backend(
+        backend=None,
+    ):  # JAX_PLATFORMS without cpu: start built on device
+        if backend == "cpu":
+            raise RuntimeError("Unknown backend cpu")
+        return local_devices(backend=backend)
+
+    if not fixed_dt:
+        monkeypatch.setattr(jax, "local_devices", no_cpu_backend)
+    options = {**_RUN_KWARGS, "Nm": 8, "steps": None, "return_state": True}
+    state = run_runtime_nonlinear(cfg, **options).state  # fmt: skip
+    assert "krylov" in seen and ("run" in seen) == fixed_dt
+    assert np.isfinite(np.asarray(state)).all()
+
+
+def test_a_serial_run_keeps_the_callers_default_device(monkeypatch) -> None:
+    _require_devices(2)
+    seen, build = [], nonlinear_workflow._build_initial_condition
+
+    def recorded(*args, **kwargs):
+        seen.append(jnp.zeros(()).devices())
+        return build(*args, **kwargs)
+
+    monkeypatch.setattr(nonlinear_workflow, "_build_initial_condition", recorded)
+    with jax.default_device(jax.devices()[1]):
+        run_runtime_nonlinear(_nonlinear_cfg(), **_RUN_KWARGS)
+    assert seen == [{jax.devices()[1]}]
+
+
+def _linked_mesh_cfg(fixed_dt: bool) -> RuntimeConfig:
+    mesh = RuntimeParallelConfig(
+        strategy="shard_map", axis="species_hermite", num_devices=2, strict_identity=False
+    )  # fmt: skip
+    cfg = _live_cfg(mesh)
+    time = replace(
+        cfg.time, fixed_dt=fixed_dt, diagnostics=not fixed_dt, run_to="t_max"
+    )
+    return replace(
+        cfg,
+        grid=replace(cfg.grid, boundary="linked"),
+        terms=replace(cfg.terms, end_damping=1.0),
+        time=time,
+    )
+
+
+def test_mesh_streaming_frequency_is_the_serial_one(monkeypatch) -> None:
+    """The sharded Arnoldi (end absorber included) gives the serial eigenvalue."""
+    from gkx.operators.nonlinear import policies
+
+    _require_devices(2)
+    pairs, measure = [], policies.measured_streaming_frequency
+
+    def both(*args, mesh_operator=None, **kwargs):
+        value = measure(*args, mesh_operator=mesh_operator, **kwargs)
+        if mesh_operator is not None:
+            pairs.append((value, measure(*args, **kwargs)))
+        return value
+
+    monkeypatch.setattr(policies, "measured_streaming_frequency", both)
+    run_runtime_nonlinear(_linked_mesh_cfg(True), **{**_RUN_KWARGS, "Nm": 8, "steps": None})  # fmt: skip
+    assert pairs and pairs[0][0] > 0
+    np.testing.assert_allclose(*np.asarray(pairs).T, rtol=1e-10)
+
+
+def test_a_non_finite_shard_stops_the_mesh_run(monkeypatch) -> None:
+    import gkx.parallel.integrators as integrators
+
+    _require_devices(2)
+    prepare = integrators._prepare_nonlinear_species_hermite
+
+    def poisoned(*args, **kwargs):
+        run = prepare(*args, **kwargs)
+
+        def nan_in_the_last_block(G):
+            out = run(G)
+            return replace(out, state=out.state.at[:, :, -1].set(jnp.nan))
+
+        return nan_in_the_last_block
+
+    monkeypatch.setattr(integrators, "_prepare_nonlinear_species_hermite", poisoned)
+    with pytest.raises(FloatingPointError, match="non-finite state"):
+        run_runtime_nonlinear(_linked_mesh_cfg(True), **{**_RUN_KWARGS, "Nm": 8, "steps": None})  # fmt: skip
+
+
+_SHARD_TASK = """
+import jax, numpy as np
+jax.config.update("jax_cpu_collectives_implementation", "gloo")
+jax.distributed.initialize()
+from jax.sharding import Mesh, NamedSharding, PartitionSpec
+from gkx.parallel.integrators import host_copy, stage_from_host
+full = np.arange(96, dtype=np.complex64).reshape(1, 3, 8, 2, 1, 2)
+mesh = Mesh(np.asarray(jax.devices()).reshape(1, 2), ("s", "m"))
+state = stage_from_host(full, NamedSharding(mesh, PartitionSpec("s", None, "m")))
+assert [x.data.shape for x in state.addressable_shards] == [(1, 3, 4, 2, 1, 2)]
+assert np.array_equal(host_copy(state), full)
+"""
+
+
+def test_two_processes_place_and_gather_only_their_hermite_shards() -> None:
+    """Each task copies its own half of the state to its device, and the whole
+    state comes back to every host one shard at a time."""
+    import os
+    import subprocess
+    import sys
+
+    env = {**os.environ, "JAX_PLATFORMS": "cpu", "XLA_FLAGS": ""}
+    env = {k: v for k, v in env.items() if not k.startswith(("SLURM_", "OMPI_"))}
+    step = {"SLURM_JOB_ID": str(40000 + os.getpid() % 20000), "SLURM_NTASKS": "2"}
+    step |= {"SLURM_STEP_NUM_TASKS": "2", "SLURM_STEP_NUM_NODES": "1"}
+    step |= {"SLURM_STEP_NODELIST": "localhost"}
+    tasks = [
+        subprocess.Popen(
+            [sys.executable, "-c", _SHARD_TASK],
+            env={**env, **step, "SLURM_PROCID": str(i), "SLURM_LOCALID": str(i)},
+        )
+        for i in range(2)
+    ]
+    assert [task.wait(timeout=120) for task in tasks] == [0, 0]
+
+
+@pytest.mark.parametrize("axis", [None, "species_hermite"])
+def test_a_chunked_run_compiles_one_chunk_scan(axis: str | None) -> None:
+    """Three chunks and a short last one lower the chunk scan (``run_keyed``) once,
+    serial and on the mesh; a persistent-cache hit cannot hide a lowering."""
+
+    cfg = _live_cfg()
+    time = replace(cfg.time, fixed_dt=True, run_to="t_max", chunk_steps=3)
+    cfg = replace(cfg, grid=replace(cfg.grid, Nz=8), time=time)
+    options = {**_RUN_KWARGS, "Nl": 2, "dt": 0.0125, "steps": 11, "return_state": True}
+    if axis is not None:
+        _require_devices(2)
+        serial = run_runtime_nonlinear(cfg, **options)
+        cfg = replace(
+            cfg,
+            parallel=RuntimeParallelConfig(
+                strategy="shard_map", axis=axis, num_devices=2, strict_identity=False
+            ),
+        )
+    lowered, counting = [], [True]
+
+    def listen(event: str, _duration: float, **_kwargs: object) -> None:
+        frame = sys._getframe()
+        while frame is not None and frame.f_code.co_name != "run_keyed":
+            frame = frame.f_back
+        if counting and frame and event.endswith("jaxpr_to_mlir_module_duration"):
+            lowered.append(event)
+
+    jax.monitoring.register_event_duration_secs_listener(listen)
+    chunked = run_runtime_nonlinear(cfg, **options)
+    counting.clear()  # jax < 0.7 cannot unregister a listener
+    assert len(lowered) == 1
+    np.testing.assert_allclose(chunked.t, 0.0125 * np.arange(1, 12), atol=1.0e-12)
+    if axis is not None:
+        np.testing.assert_allclose(chunked.state, serial.state, rtol=0.0, atol=5.0e-6)
+
+
 def _inject_shard_perturbation(monkeypatch) -> None:
     """Offset the sharded initial state far above the identity tolerance.
 
@@ -1363,10 +1556,12 @@ def test_time_state_sharding_matches_serial(
     # The deck must be live, or the comparison below proves nothing.
     assert np.max(np.abs(serial_state - np.asarray(ctx.G0))) > 1.0e-5
     assert np.max(np.abs(np.asarray(serial_fields.phi))) > 1.0e-4
-    np.testing.assert_allclose(np.asarray(state), serial_state, rtol=0.0, atol=1.0e-12)
-    np.testing.assert_allclose(
-        np.asarray(fields.phi), np.asarray(serial_fields.phi), rtol=0.0, atol=1.0e-12
-    )
+    # float32: the sharded FFTs round apart from the serial ones by a few ulp.
+    atol = by_precision(1.0e-12, 1.0e-5 * np.max(np.abs(serial_state)))
+    np.testing.assert_allclose(np.asarray(state), serial_state, rtol=0.0, atol=atol)
+    phi = np.asarray(serial_fields.phi)
+    atol = by_precision(1.0e-12, 1.0e-5 * np.max(np.abs(phi)))
+    np.testing.assert_allclose(np.asarray(fields.phi), phi, rtol=0.0, atol=atol)
 
 
 # ---- memory check before a two-device run ----
@@ -1451,6 +1646,7 @@ def test_two_device_run_is_refused_when_the_step_exceeds_the_device_budget() -> 
     assert result.returncode == 0, result.stderr[-2000:]
     assert "REFUSED" in result.stdout
     assert "bytes free" in result.stdout
+    assert "sharded step" not in result.stdout
 
 
 def test_check_device_memory_skips_backends_that_report_nothing() -> None:
@@ -1470,6 +1666,13 @@ def test_check_device_memory_skips_backends_that_report_nothing() -> None:
     assert (
         check_device_memory(NS(memory_analysis=lambda: stats), [reporting], 112) == 100
     )
+    # Another process's device cannot report memory (JAX raises); it is skipped,
+    # the process's own devices are still checked, and no device checks nothing.
+    remote = NS(process_index=1, memory_stats=lambda: 1 / 0)
+    assert check_device_memory(NS(memory_analysis=lambda: stats), [remote]) == 100
+    with pytest.raises(MemoryError):
+        check_device_memory(NS(memory_analysis=lambda: stats), [remote, reporting])
+    assert check_device_memory(NS(memory_analysis=lambda: stats), []) == 100
 
 
 def _analysis(argument: int = 100, output: int = 50, temp: int = 50):
@@ -1531,3 +1734,289 @@ def test_check_device_memory_the_smaller_device_decides() -> None:
         with pytest.raises(MemoryError, match="tight.*105 bytes free"):
             check_device_memory(_analysis(), devices)
     assert check_device_memory(_analysis(), []) == 100  # no devices: nothing to refuse
+
+
+def _epyc(cpu: int) -> tuple[int, int, int]:
+    # EPYC 7763: threads c and c + 64 share core c % 64; 8 cores share an L3.
+    return ((cpu % 64) // 8, cpu % 64, cpu)
+
+
+def test_cpu_shares_and_pinning_keep_cache_domains(monkeypatch) -> None:
+    import multiprocessing
+    from types import SimpleNamespace
+    from jax._src import xla_bridge
+
+    # No sysfs topology reads as -1: one domain.
+    assert parallel_batch._cpu_sort_key(5, sysfs="/nonexistent") == (-1, -1, 5)
+    shares = parallel_batch.worker_cpu_shares
+    eight, two = shares(range(128), 8, key=_epyc), shares(range(128), 2, key=_epyc)
+    assert all(
+        sorted(s) == [*range(8 * k, 8 * k + 8), *range(64 + 8 * k, 72 + 8 * k)]
+        for k, s in enumerate(eight)
+    )
+    assert sorted(two[0] + two[1]) == list(range(128))  # --workers 2 uses the mask
+    masks: list[list[int]] = []
+    mask = set(range(6, 128))  # a login-node-like mask starting mid-domain
+    monkeypatch.setattr(os, "sched_getaffinity", lambda pid: mask, raising=False)
+    monkeypatch.setattr(
+        os, "sched_setaffinity", lambda pid, c: masks.append(list(c)), raising=False
+    )
+    monkeypatch.setattr(parallel_batch, "_cpu_sort_key", _epyc)
+    monkeypatch.setattr(xla_bridge, "backends_are_initialized", lambda: False)
+    limit = parallel_batch.limit_cpu_threads
+    assert limit(8) == list(range(8, 16))  # a full domain, not the 6-7 sliver
+    assert sorted(limit(0)) == sorted(mask)
+    with pytest.raises(ValueError, match=">= 0"):
+        limit(-1)
+    # The third of three spawned workers takes the third share of the mask, once.
+    monkeypatch.setattr(parallel_batch, "_PINNED", [])
+    monkeypatch.setattr(
+        multiprocessing, "current_process", lambda: SimpleNamespace(_identity=(3,))
+    )
+    parallel_batch._pin_worker_process(3)
+    parallel_batch._pin_worker_process(3)
+    assert masks[-1] == shares(sorted(mask), 3, key=_epyc)[2] and len(masks) == 3
+    monkeypatch.setattr(xla_bridge, "backends_are_initialized", lambda: True)
+    assert limit(8) is None and len(masks) == 3
+    monkeypatch.delattr(xla_bridge, "backends_are_initialized")
+    assert limit(8) is None  # a JAX without the probe: leave the mask alone
+    # A process task travels as bytes and is unpickled after the pin.
+    meta = parallel_batch.independent_worker_metadata(2, workers=2, executor="process")
+    tasks = parallel_batch._independent_map_tasks(abs, (-3, 4), meta)
+    assert [parallel_batch._run_indexed_independent_task(t) for t in tasks] == [
+        (0, 3),
+        (1, 4),
+    ]
+    # JAX_PLATFORMS decides before any plugin.
+    for platforms, cpu in (("cpu", True), ("cuda,cpu", False)):
+        monkeypatch.setattr(
+            parallel_batch,
+            "jax",
+            SimpleNamespace(config=SimpleNamespace(jax_platforms=platforms)),
+        )
+        assert parallel_batch.jax_runs_on_cpu() is cpu
+
+
+def test_a_process_owns_its_host_only_when_nobody_placed_it(
+    monkeypatch, tmp_path
+) -> None:
+    """Whole mask, the whole node allocated, no Slurm binding, one rank (the largest
+    count any launcher sets), no CPU quota on this cgroup or a parent, v2 or v1."""
+
+    for name in (
+        "SLURM_CPU_BIND_TYPE",
+        "SLURM_NTASKS",
+        "SLURM_CPUS_ON_NODE",
+        "OMPI_COMM_WORLD_SIZE",
+        "PMI_SIZE",
+        "MV2_COMM_WORLD_SIZE",
+    ):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setattr(os, "cpu_count", lambda: 8)
+    (tmp_path / "proc/self").mkdir(parents=True)
+    cgroup = tmp_path / "proc/self/cgroup"
+    v2, v1 = tmp_path / "sys/fs/cgroup", tmp_path / "sys/fs/cgroup/cpu,cpuacct"
+    (v2 / "slice/job").mkdir(parents=True)
+    (v1 / "docker/c").mkdir(parents=True)
+
+    def owns(cpus=range(8)) -> bool:
+        return parallel_batch._owns_host(list(cpus), f"{tmp_path}/")
+
+    cgroup.write_text("0::/slice/job\n")
+    (v2 / "slice/job/cpu.max").write_text("max 100000\n")
+    assert owns() and not owns(range(7))
+    (v2 / "slice/cpu.max").write_text("400000 100000\n")
+    assert not owns()  # a quota on the parent cgroup
+    cgroup.write_text("4:cpu,cpuacct:/docker/c\n1:memory:/docker/c\n")
+    (v1 / "docker/c/cpu.cfs_quota_us").write_text("-1\n")
+    assert owns()
+    (v1 / "docker/c/cpu.cfs_quota_us").write_text("400000\n")
+    assert not owns()  # docker --cpus=4 on a cgroup v1 host
+    cgroup.write_text("1:memory:/docker/c\n")
+    for name, value in (
+        ("SLURM_CPU_BIND_TYPE", "mask_cpu:"),
+        ("SLURM_CPUS_ON_NODE", "2"),  # a non-exclusive job sees the whole mask
+        ("OMPI_COMM_WORLD_SIZE", "4"),  # mpirun inside sbatch -n 1
+    ):
+        assert owns()
+        monkeypatch.setenv("SLURM_NTASKS", "1")
+        monkeypatch.setenv(name, value)
+        assert not owns()
+        monkeypatch.delenv(name)
+
+
+def test_cpu_placement_never_stops_a_run(monkeypatch, capsys) -> None:
+    """A refused affinity call keeps the mask and says so; no affinity call at all
+    (macOS) makes ``--cpu-threads`` say it has no effect; more workers than CPUs
+    share them."""
+    import multiprocessing
+    from types import SimpleNamespace
+    from jax._src import xla_bridge
+
+    def refuse(pid, cpus):
+        raise PermissionError(1, "Operation not permitted")
+
+    monkeypatch.setattr(
+        os, "sched_getaffinity", lambda pid: {0, 1, 2, 3}, raising=False
+    )
+    monkeypatch.setattr(os, "sched_setaffinity", refuse, raising=False)
+    monkeypatch.setattr(xla_bridge, "backends_are_initialized", lambda: False)
+    assert parallel_batch.limit_cpu_threads(2) is None
+    assert "CPU mask kept (Operation not permitted)" in capsys.readouterr().err
+    pinned: list[list[int]] = []
+    monkeypatch.setattr(parallel_batch, "_cpu_sort_key", lambda c: (0, c, c))
+    monkeypatch.setattr(
+        os, "sched_setaffinity", lambda pid, c: pinned.append(list(c)), raising=False
+    )
+    for slot in range(1, 9):  # --workers 8 on a 4-CPU mask
+        monkeypatch.setattr(parallel_batch, "_PINNED", [])
+        monkeypatch.setattr(
+            multiprocessing,
+            "current_process",
+            lambda: SimpleNamespace(_identity=(slot,)),
+        )
+        parallel_batch._pin_worker_process(8)
+    assert pinned == [[0], [1], [2], [3]] * 2
+    monkeypatch.setattr(parallel_batch, "_affinity", lambda: None)
+    assert parallel_batch.limit_cpu_threads(2) is None
+    assert "--cpu-threads has no effect here" in capsys.readouterr().err
+
+
+_PLACE = """
+import json, os, sys
+import gkx.parallel.independent as ind
+full = sorted(os.sched_getaffinity(0))
+kept = ind.limit_cpu_threads(int(sys.argv[1]))
+print(json.dumps([sorted(kept), sorted(os.sched_getaffinity(0)), full]))
+"""
+
+
+@pytest.mark.skipif(not hasattr(os, "sched_setaffinity"), reason="Linux affinity")
+def test_cpu_threads_with_real_affinity_calls() -> None:
+    """Real ``sched_setaffinity`` in fresh processes: ``--cpu-threads 1`` keeps one
+    CPU of the mask, 0 keeps the mask; process workers, one more than the CPUs,
+    each pin inside the mask and together use all of it."""
+
+    import json
+    import subprocess
+
+    def run(count: int) -> list:
+        out = subprocess.run(
+            [sys.executable, "-c", _PLACE, str(count)], capture_output=True, text=True
+        )
+        return json.loads(out.stdout.splitlines()[-1])
+
+    kept, mask, full = run(1)
+    assert len(kept) == 1 and mask == kept and set(kept) <= set(full)
+    kept, mask, full = run(0)
+    assert kept == mask == full
+    # Three process workers on a two-CPU mask: each pinned inside it, all of it used.
+    two = sorted(os.sched_getaffinity(0))[:2]
+    code = (
+        f"import os, json; os.sched_setaffinity(0, {two}); "
+        "import gkx.parallel.independent as p; m = p.independent_map("
+        "os.sched_getaffinity, [0] * 3, workers=3, executor='process'); "
+        "print(json.dumps([sorted(x) for x in m]))"
+    )
+    out = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True)
+    masks = json.loads(out.stdout.splitlines()[-1])
+    assert len(masks) == 3 and all(m and set(m) <= set(two) for m in masks)
+    assert sorted(set().union(*map(set, masks))) == two
+
+
+def test_scan_workers_are_processes_only_where_they_can_be_pinned() -> None:
+    """macOS has no affinity call: ``--workers 4`` stays four threads there."""
+
+    import argparse
+
+    args = argparse.Namespace(workers=4, cpu_threads=None, parallel_executor=None)
+    pinnable = hasattr(os, "sched_setaffinity") and parallel_batch.jax_runs_on_cpu()
+    assert parallel_batch.scan_workers(args, split=True) == {
+        "workers": 4,
+        "parallel_executor": "process" if pinnable else "thread",
+    }
+
+
+def _fake_gpus(count: int, limit_gib: float = 40.0, platform: str = "gpu"):
+    stats = {"bytes_limit": int(limit_gib * 2**30)}
+    return tuple(
+        SimpleNamespace(
+            platform=platform, id=i, device_kind="A100", memory_stats=lambda: stats
+        )
+        for i in range(count)
+    )
+
+
+def test_auto_placement_picks_the_fastest_route_that_fits(monkeypatch) -> None:
+    """Serial when one device is enough, a mesh only when it repays its exchange."""
+
+    from gkx.workflows.runtime.parallel_nonlinear import choose_auto_placement
+
+    def route(devices, shape, itemsize=16, **plan):
+        monkeypatch.setattr(jax, "local_devices", lambda *a, **k: devices)
+        found, why = choose_auto_placement(
+            NonlinearParallelPlan(
+                axis="species_hermite",
+                devices=devices,
+                strict_identity=False,
+                auto=True,
+                **plan,
+            ),
+            shape,
+            itemsize,
+        )
+        return (None if found is None else len(found.devices)), why
+
+    small, large = (1, 4, 8, 33, 64, 48), (2, 4, 16, 33, 64, 48)
+    assert route(_fake_gpus(1), large)[0] is None
+    assert route(_fake_gpus(4, platform="cpu"), large)[0] is None
+    assert route(_fake_gpus(4), large)[0] is None  # fits one device: serial is fastest
+    count, why = route(_fake_gpus(4, limit_gib=1.2), large)
+    assert count == 4 and "more than one" in why
+    assert route(_fake_gpus(4, limit_gib=0.01), (1, 4, 3, 33, 64, 48))[0] is None
+    assert (
+        route(_fake_gpus(4), small, forced=True)[0] == 4
+    )  # num_devices is the override
+    assert route(_fake_gpus(1), small, forced=True)[0] is None
+    # complex64 state (8 B) fits where complex128 (16 B) needs a mesh
+    gpus = _fake_gpus(4, limit_gib=2)
+    assert route(gpus, large, itemsize=16)[0] == 4
+    assert route(gpus, large, itemsize=8)[0] is None
+
+
+def test_auto_placement_announces_its_route_and_falls_back_to_serial(capsys) -> None:
+    """``auto`` on one device runs serial and says how to override the choice."""
+
+    case = gkx.load(
+        Path(__file__).parents[3] / "examples/03_nonlinear_tokamak/case.toml"
+    )
+    case = case.replace(
+        parallel=RuntimeParallelConfig(auto=True),
+        time=replace(case.time, t_max=0.05),
+    )
+    quiet = gkx.solve(case, show_progress=False)
+    assert np.isfinite(float(quiet.diagnostics.Wg_t[-1]))
+    assert "gkx placement:" not in capsys.readouterr().out
+    gkx.solve(case, show_progress=True)
+    out = capsys.readouterr().out
+    assert "gkx placement: serial on " in out and "num_devices" in out
+    from gkx.workflows.runtime import parallel_nonlinear as pn
+
+    pn._ROUTES_PRINTED.clear()
+    serial = case.replace(parallel=RuntimeParallelConfig())
+    gkx.solve(serial, show_progress=False)
+    assert "gkx placement:" not in capsys.readouterr().out
+    gkx.solve(serial, show_progress=True)
+    assert "nonlinear runs use one device" in capsys.readouterr().out
+
+
+def test_linear_route_is_printed_serial(capsys) -> None:
+    """Linear runs print their route: serial on the default device."""
+
+    from gkx.workflows.runtime import parallel_nonlinear as pn
+
+    pn._ROUTES_PRINTED.clear()
+    pn.print_serial_route("linear")
+    pn.print_serial_route("linear")  # once per process
+    out = capsys.readouterr().out
+    assert out.count("gkx placement: serial on ") == 1 and "linear runs" in out
