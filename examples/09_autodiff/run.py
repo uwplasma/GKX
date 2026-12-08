@@ -2,7 +2,8 @@
 
 The whole initial-value run, from the gradients a/L_Ti and a/L_n to the fitted
 growth rate and frequency of two ``k_y`` modes, is differentiated end to end with
-JAX.
+JAX. The base case is the Cyclone case of ``../01_linear_tokamak/case.toml``,
+built here in Python.
 
 Fast path: the autodiff Jacobian of the four observables (gamma and omega of each
 mode) at one point, checked against central finite differences.
@@ -34,17 +35,17 @@ from gkx.operators.linear.cache_builder import build_linear_cache
 from gkx.operators.linear.params import LinearParams, Species, build_linear_params
 from gkx.solvers.linear.integrators import integrate_linear
 
-print(f"GKX {gkx.__version__} on {jax.devices()}", flush=True)
-
 OUTPUT = Path("outputs/09_autodiff")
 STEPS = 120  # forward-integration steps per observable evaluation
 DT = 0.05  # time step
 KY_INDICES = (1, 3)  # the two probed k_y modes
+GN_STEPS = 18  # Gauss-Newton iterations
+DAMPING = 3.0e-3  # Levenberg damping of the Gauss-Newton step
 POINT = np.array([2.2, 0.9])  # (a/L_Ti, a/L_n) of the Jacobian check
 TRUE = np.array([2.8, 0.8])  # planted (a/L_Ti, a/L_n)
 GUESS = np.array([1.6, 1.1])  # starting guess for the inverse solve
-GN_STEPS = 18  # Gauss-Newton iterations
-DAMPING = 3.0e-3  # Levenberg damping of the Gauss-Newton step
+
+print(f"GKX {gkx.__version__} on {jax.devices()}")
 
 config = CycloneBaseCase(grid=GridConfig(Nx=1, Ny=8, Nz=32, Lx=6.28, Ly=6.28))
 grid = build_spectral_grid(config.grid)
@@ -117,7 +118,6 @@ jac_rel_error = np.linalg.norm(jac_ad - jac_fd, axis=0) / (
 )
 print(
     f"autodiff vs finite-difference Jacobian, relative error per column: {jac_rel_error}",
-    flush=True,
 )
 
 # ---- Research path: Gauss-Newton inverse solve with a backtracking line search ----
@@ -141,11 +141,10 @@ for _ in range(GN_STEPS):
         break
 residual = values(gradients) - target
 uq = covariance_diagnostics(jac_ad, residual, regularization=1.0e-9)
-print(f"planted   a/L_Ti = {TRUE[0]:.4f}, a/L_n = {TRUE[1]:.4f}", flush=True)
-print(f"guess     a/L_Ti = {GUESS[0]:.4f}, a/L_n = {GUESS[1]:.4f}", flush=True)
+print(f"planted   a/L_Ti = {TRUE[0]:.4f}, a/L_n = {TRUE[1]:.4f}")
+print(f"guess     a/L_Ti = {GUESS[0]:.4f}, a/L_n = {GUESS[1]:.4f}")
 print(
     f"recovered a/L_Ti = {gradients[0]:.4f}, a/L_n = {gradients[1]:.4f} after {len(path) - 1} steps",
-    flush=True,
 )
 
 sweep_t, sweep_n = np.linspace(1.2, 3.8, 16), np.linspace(0.4, 1.6, 16)
@@ -198,4 +197,4 @@ axes[1, 1].set(
 axes[1, 1].legend(frameon=False)
 fig.tight_layout()
 fig.savefig(OUTPUT / "autodiff.png", dpi=150)
-print(f"wrote {OUTPUT}/summary.json and {OUTPUT}/autodiff.png", flush=True)
+print(f"wrote {OUTPUT}/summary.json and {OUTPUT}/autodiff.png")

@@ -1,6 +1,7 @@
 """Pin the time stepper of a nonlinear run and compare it with the default.
 
-Fast path: the tutorial Cyclone deck of example 03 with no stepper named. A
+Fast path: the tutorial Cyclone deck of example 03
+(``../03_nonlinear_tokamak/case.toml``) with no stepper named. A
 nonlinear deck without ``dt`` runs with ``method = "auto"``: adaptive ``rk4-pi``,
 or ``lawson-rk4-pi`` (the magnetic drift advanced exactly) where the drift is at
 least 56% of the linear CFL bound and the step cap is at least 2.6 times the
@@ -34,7 +35,7 @@ import numpy as np
 
 import gkx
 
-print(f"GKX {gkx.__version__} on {jax.devices()}", flush=True)
+print(f"GKX {gkx.__version__} on {jax.devices()}")
 
 CASE = Path(__file__).parents[1] / "03_nonlinear_tokamak" / "case.toml"
 OUTPUT = Path("outputs/13_advanced_time_stepping")
@@ -70,7 +71,6 @@ for label, pin in PINS.items():
     }
     print(
         f"{label}: {summary[label]['steps']} steps, mean dt {dt.mean():.3f}, {wall:.1f} s",
-        flush=True,
     )
 
 sim = gkx.prepare(case, Nl=NL, Nm=NM)
@@ -81,9 +81,7 @@ start = time.perf_counter()
 sim.solve()  # reuses the compiled step
 repeat_s = time.perf_counter() - start
 summary["prepared"] = {"warmup_s": compile_s, "repeat_solve_s": repeat_s}
-print(
-    f"gkx.prepare: warmup {compile_s:.1f} s, repeat solve {repeat_s:.1f} s", flush=True
-)
+print(f"gkx.prepare: warmup {compile_s:.1f} s, repeat solve {repeat_s:.1f} s")
 
 # ---- Outputs ----
 OUTPUT.mkdir(parents=True, exist_ok=True)
@@ -95,4 +93,4 @@ ax.set(xlabel=r"$t\,v_{ti}/a$", ylabel=r"$\Delta t$", title="Step history by ste
 ax.legend(frameon=False, fontsize="small")
 fig.tight_layout()
 fig.savefig(OUTPUT / "advanced_steppers.png", dpi=150)
-print(f"wrote {OUTPUT}/summary.json and {OUTPUT}/advanced_steppers.png", flush=True)
+print(f"wrote {OUTPUT}/summary.json and {OUTPUT}/advanced_steppers.png")
