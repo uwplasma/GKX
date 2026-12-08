@@ -33,13 +33,13 @@ from gkx.diagnostics.modes import zonal_response
 from gkx.geometry import ensure_flux_tube_geometry_data
 from gkx.runtime import build_runtime_geometry
 
-print(f"GKX {gkx.__version__} on {jax.devices()}", flush=True)
-
+T_MAX = 150.0  # time units of every run
+NU = 0.05  # collisionality nu a / v_ti of the research path
 CASE = Path(__file__).with_name("case.toml")
 OUTPUT = Path("outputs/14_zonal_flows")
-T_MAX = 150.0  # time units of every run
 OPERATORS = ("landau", "sugama")  # collision operators of the research path
-NU = 0.05  # collisionality nu a / v_ti of the research path
+
+print(f"GKX {gkx.__version__} on {jax.devices()}")
 
 
 def zonal_trace(case):
@@ -72,10 +72,8 @@ t, collisionless = zonal_trace(case)
 omega_gam, residual = gam_average(t, collisionless, t_min=T_MAX / 3)
 q, eps = case.geometry.q, case.geometry.epsilon
 formula = 1.0 / (1.0 + 1.6 * q**2 / np.sqrt(eps))
-print(f"GAM frequency = {omega_gam:.3f} v_ti/a", flush=True)
-print(
-    f"residual = {residual:.4f} (Rosenbluth-Hinton formula {formula:.4f})", flush=True
-)
+print(f"GAM frequency = {omega_gam:.3f} v_ti/a")
+print(f"residual = {residual:.4f} (Rosenbluth-Hinton formula {formula:.4f})")
 
 # ---- Research path: collisional damping ----
 collisional = {}
@@ -89,7 +87,6 @@ for operator in OPERATORS:
     collisional[operator] = response
     print(
         f"{operator}: <phi>/<phi>(0) over the last third = {response[t > 2 * T_MAX / 3].mean():.4f}",
-        flush=True,
     )
 
 # ---- Outputs ----
@@ -124,4 +121,4 @@ ax_free.legend(frameon=False, fontsize="small")
 ax_coll.legend(frameon=False, fontsize="small")
 fig.tight_layout()
 fig.savefig(OUTPUT / "zonal_flows.png", dpi=150)
-print(f"wrote {OUTPUT}/summary.json and {OUTPUT}/zonal_flows.png", flush=True)
+print(f"wrote {OUTPUT}/summary.json and {OUTPUT}/zonal_flows.png")

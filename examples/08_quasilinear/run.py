@@ -44,7 +44,7 @@ from gkx.operators.linear.cache_builder import build_linear_cache
 from gkx.operators.linear.params import LinearParams, LinearTerms
 from gkx.operators.linear.rhs import linear_rhs_cached
 
-print(f"GKX {gkx.__version__} on {jax.devices()}", flush=True)
+print(f"GKX {gkx.__version__} on {jax.devices()}")
 
 CASE = Path(__file__).with_name("case.toml")
 OUTPUT = Path("outputs/08_quasilinear")
@@ -69,13 +69,10 @@ kperp2 = np.array([p["kperp_eff2"] for p in scan.quasilinear])
 flux = np.array([p["saturated_heat_flux_total"] for p in scan.quasilinear])
 print(
     f"{'ky':>6} {'gamma':>9} {'<kperp^2>':>10} {'Q/|phi|^2':>10} {'Q_ML':>9}",
-    flush=True,
 )
 for row in zip(scan.ky, scan.gamma, kperp2, weight, flux):
-    print("{:6.2f} {:9.5f} {:10.4f} {:10.4f} {:9.4f}".format(*row), flush=True)
-print(
-    f"k_y-summed mixing-length heat flux (uncalibrated): {flux.sum():.4f}", flush=True
-)
+    print("{:6.2f} {:9.5f} {:10.4f} {:10.4f} {:9.4f}".format(*row))
+print(f"k_y-summed mixing-length heat flux (uncalibrated): {flux.sum():.4f}")
 
 # ---- Research path: implicit eigenpair sensitivities ----
 # A single-k_y grid small enough to build the operator densely.
@@ -162,15 +159,11 @@ jac_implicit = np.asarray(report["jacobian_implicit"], dtype=float)
 jac_fd = np.asarray(report["jacobian_fd"], dtype=float)
 print(
     f"passed = {report['passed']}, branch gap = {float(report['eigenvalue_gap']):.2e}",
-    flush=True,
 )
-print(
-    f"max relative derivative error = {float(report['max_rel_error']):.2e}", flush=True
-)
+print(f"max relative derivative error = {float(report['max_rel_error']):.2e}")
 for label, value, row in zip(OBSERVABLES, values, jac_implicit):
     print(
         f"{label:>28} = {value:+.4e}   d/d(a/L_n) = {row[0]:+.4e}   d/d(a/L_Ti) = {row[1]:+.4e}",
-        flush=True,
     )
 
 # ---- Outputs ----
@@ -221,4 +214,4 @@ ax_parity.set(
 )
 fig.tight_layout()
 fig.savefig(OUTPUT / "quasilinear.png", dpi=150)
-print(f"wrote {OUTPUT}/summary.json and {OUTPUT}/quasilinear.png", flush=True)
+print(f"wrote {OUTPUT}/summary.json and {OUTPUT}/quasilinear.png")
