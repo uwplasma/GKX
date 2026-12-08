@@ -583,11 +583,12 @@ def linear_rhs_streaming_velocity_sharded(
         arr.shape, num_devices=len(device_list), axes=("hermite",)
     )
     root_b = jnp.sqrt(cache.bmag)  # skew-symmetric streaming, see linear_terms
-    dG = -root_b * periodic_streaming_shard_map(
-        arr / root_b, plan, kz=cache.kz, vth=params.vth, devices=device_list
+    kpar_b = jnp.asarray(params.kpar_scale, dtype=jnp.real(arr).dtype) * root_b
+    ny = getattr(cache, "ny_full", None)
+    dG = -kpar_b * periodic_streaming_shard_map(
+        arr / root_b, plan, kz=cache.kz, vth=params.vth, ny_full=ny, devices=device_list
     )
-    phi = jnp.zeros(arr.shape[-3:], dtype=arr.dtype)
-    return dG, phi
+    return dG, jnp.zeros(arr.shape[-3:], dtype=arr.dtype)
 
 
 def _streaming_electrostatic_from_phi_velocity_sharded(
@@ -610,7 +611,7 @@ def _streaming_electrostatic_from_phi_velocity_sharded(
         {} if getattr(cache, "ny_full", None) is None else dict(ny_full=cache.ny_full)
     )
     root_b = jnp.sqrt(cache.bmag)  # skew-symmetric streaming, see linear_terms
-    particle_streaming = -root_b * periodic_streaming_shard_map(
+    particle_streaming = periodic_streaming_shard_map(
         arr / root_b, plan, kz=cache.kz, vth=params.vth, devices=devices, **layout
     )
     real_dtype = jnp.real(arr).dtype
@@ -620,11 +621,9 @@ def _streaming_electrostatic_from_phi_velocity_sharded(
     field_rhs = _electrostatic_streaming_field_rhs(
         G6, phi=phi, Jl=cache.Jl, tz=tz, vth=vth
     )
+    field = operator_grad_z_periodic(field_rhs / root_b, kz=cache.kz, **layout)
     kpar_b = jnp.asarray(params.kpar_scale, dtype=real_dtype) * root_b
-    field_streaming = kpar_b * operator_grad_z_periodic(
-        field_rhs / root_b, kz=cache.kz, **layout
-    )
-    return particle_streaming + field_streaming[0]
+    return kpar_b * (field[0] - particle_streaming)
 
 
 def _electrostatic_streaming_field_rhs(
