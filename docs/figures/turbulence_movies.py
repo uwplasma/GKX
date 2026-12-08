@@ -15,7 +15,10 @@ phi(x, y) at the outboard midplane (the mirror midplane).
   (``tests/validation/benchmarks/test_etg_isomorphism.py``) the image is Cyclone
   ETG in units of rho_e and v_te with the same linear equations. The one
   difference is the zonal response: Boltzmann electrons respond to phi - <phi>,
-  Boltzmann ions to the full phi, which screens the zonal flow.
+  Boltzmann ions to the full phi, which screens the zonal flow. The heat flux is
+  drawn on a symmetric-log axis, linear below 1, so a quiet spell with Q near
+  zero stays visible. ``turbulence_loop.webp`` shows the saturated ITG run alone:
+  phi at the outboard midplane and along the field line at the radial centre.
 - Stellarators: the deck of ``examples/04_nonlinear_stellarator/case_full.toml``
   (s = 0.64, a/L_T = 3, a/L_n = 1, 96x96x48, (4, 8), one poloidal turn) on three
   VMEC equilibria of ``examples/vmec``: quasi-axisymmetric, quasi-helically
@@ -27,7 +30,7 @@ phi(x, y) at the outboard midplane (the mirror midplane).
 
 Each nonlinear run advances in legs of one time unit. After a leg two slices of
 phi are kept, the state is written as a restart file and the next leg starts
-from it, as in example 12. Kept data go to ``outputs/turbulence_movies/*.npz``;
+from it, as in example 12. ``MOVIES`` at the top selects the movies to draw. Kept data go to ``outputs/turbulence_movies/*.npz``;
 delete them to rerun. Each nonlinear run takes 10 to 45 minutes on a laptop CPU,
 the open line 8 minutes. The frames are written as lossy animated WebP
 (``img2webp``) to ``docs/_static``.
@@ -57,6 +60,7 @@ from gkx.runtime import build_runtime_geometry
 ROOT = Path(__file__).resolve().parents[2]
 OUTPUT = Path("outputs/turbulence_movies")
 STATIC = ROOT / "docs/_static"
+MOVIES = ("tokamak", "stellarator", "mirror")  # drop a name to skip its runs
 COLORS = ["#0072B2", "#D55E00", "#009E73", "#CC79A7"]
 WIDTH, TRACE, HEAD = 760, 128, 30  # frame width, trace and header heights, px
 FRAME_MS, WEBP_QUALITY = 100, 12
@@ -216,20 +220,28 @@ def cut_panel(column, i, size):
     return fig_image(fig)
 
 
-def flux_axes(ax, columns, t_now, t_end, ylabel):
-    """Q(t) of the turbulence columns on a log axis, solid up to ``t_now``."""
+def flux_axes(ax, columns, t_now, t_end, ylabel, symlog=False):
+    """Q(t) of the turbulence columns, solid up to ``t_now``.
+
+    The axis is logarithmic, or with ``symlog`` linear below Q = 1 so that a
+    flux through zero stays on the axis.
+    """
 
     top = max(c["data"]["q"].max() for c in columns)
+    if symlog:
+        ax.set_yscale("symlog", linthresh=1.0, linscale=0.5)
+    else:
+        ax.set_yscale("log")
     for column in columns:
         t, q = column["data"]["t"], column["data"]["q"]
-        ax.semilogy(t, q, color=column["color"], lw=0.8, alpha=0.25)
+        ax.plot(t, q, color=column["color"], lw=0.8, alpha=0.25)
         now = t <= t_now
         mean, error = column["mean"]
         label = column.get("label", f"{column['short']}: {mean:.3g} $\\pm$ {error:.2g}")
-        ax.semilogy(t[now], q[now], color=column["color"], lw=1.3, label=label)
+        ax.plot(t[now], q[now], color=column["color"], lw=1.3, label=label)
         ax.axvspan(*column["window"], color="0.95", zorder=0)
         ax.plot(t[now][-1], q[now][-1], "o", color=column["color"], ms=3.5)
-    ax.set(xlim=(0, t_end), ylim=(top * 1e-5, top * 3))
+    ax.set(xlim=(0, t_end), ylim=(-1.0, top * 3) if symlog else (top * 1e-5, top * 3))
     ax.set_xlabel(r"$t\,v_t/a$", labelpad=1)
     ax.set_ylabel(ylabel, labelpad=1)
     ax.legend(loc="lower right", frameon=False, ncol=len(columns), handlelength=1.2)
@@ -377,6 +389,28 @@ def vmec_surface(case, copies=2):
     return dict(quads=np.concatenate([quads, context]), yz=yz, periodic_z=False)
 
 
+def line_panel(column, i, size):
+    """phi(theta, y) along the field line at the centre of the radial box."""
+
+    fig = plt.figure(figsize=(size[0] / 100, size[1] / 100), dpi=100)
+    ax = fig.add_axes((42 / size[0], 36 / size[1], 1 - 50 / size[0], 1 - 42 / size[1]))
+    ax.imshow(
+        column["slab"][i],
+        origin="lower",
+        cmap="RdBu_r",
+        extent=(-np.pi, np.pi, 0, column["extent"][1]),
+        vmin=-2.5,
+        vmax=2.5,
+        interpolation="bilinear",
+        aspect="auto",
+    )
+    ax.set_xlabel(r"$\theta$, along $\mathbf{B}$", labelpad=1)
+    ax.set_ylabel(r"$y/\rho_i$", labelpad=0)
+    ax.set_xticks([-np.pi, 0, np.pi], [r"$-\pi$", "0", r"$\pi$"])
+    ax.grid(False)
+    return fig_image(fig)
+
+
 def box(case):
     """(Lx, Ly) of the perpendicular box, in units of the reference Larmor radius."""
 
@@ -388,203 +422,237 @@ OUTPUT.mkdir(parents=True, exist_ok=True)
 plt.switch_backend("Agg")
 
 # ---- Tokamak: Cyclone ITG and its ETG image on the same Miller flux tube ----
-itg = gkx.load(ROOT / "benchmarks/cases/cyclone_nonlinear_miller.toml")
-etg = itg.replace(
-    species=[replace(itg.species[0], name="electron", charge=-1.0)],
-    physics=replace(itg.physics, adiabatic_electrons=False, adiabatic_ions=True),
-)
-Lx, Ly = box(itg)
-note = "192x64x24, (Nl, Nm) = (4, 8)"
-columns = turbulence(
-    [
+if "tokamak" in MOVIES:
+    itg = gkx.load(ROOT / "benchmarks/cases/cyclone_nonlinear_miller.toml")
+    etg = itg.replace(
+        species=[replace(itg.species[0], name="electron", charge=-1.0)],
+        physics=replace(itg.physics, adiabatic_electrons=False, adiabatic_ions=True),
+    )
+    Lx, Ly = box(itg)
+    note = "192x64x24, (Nl, Nm) = (4, 8)"
+    columns = turbulence(
+        [
+            dict(
+                title="ITG, Boltzmann electrons",
+                short="ITG",
+                note=note + r"; $\rho_i$, $v_{ti}$",
+                data=run_in_legs(itg, 250, OUTPUT / "itg.npz"),
+            ),
+            dict(
+                title="ETG, Boltzmann ions",
+                short="ETG",
+                note=note + r"; $\rho_e$, $v_{te}$",
+                rho=r"\rho_e",
+                label="ETG: not saturated",
+                data=run_in_legs(etg, 250, OUTPUT / "etg.npz"),
+            ),
+        ],
+        [cut_panel],
+        100.0,
+    )
+    rows = itg.grid.Ny // 3  # a third of the binormal box, all of the radial one
+    for column in columns:
+        column.update(
+            cut=column["cut"][:, :, :rows], extent=(Lx, Ly * rows / itg.grid.Ny)
+        )
+
+    def tokamak_trace(i):
+        fig, ax = trace_figure()
+        flux_axes(
+            ax, columns, columns[0]["data"]["times"][i], 250, r"$Q/Q_{gB}$", symlog=True
+        )
+        return fig_image(fig)
+
+    movie("tokamak_turbulence", columns, (160,), tokamak_trace, range(8, 250, 4))
+
+    # The saturated ITG run alone: phi at the outboard midplane and along the line.
+    itg_run = columns[0]
+    loop = [
+        dict(itg_run, title="Outboard midplane", short="ITG", panels=[cut_panel]),
         dict(
-            title="ITG, Boltzmann electrons",
+            itg_run,
+            title="Along the field line, radial centre",
             short="ITG",
-            note=note + r"; $\rho_i$, $v_{ti}$",
-            data=run_in_legs(itg, 250, OUTPUT / "itg.npz"),
+            panels=[line_panel],
+            extent=(Lx, Ly),
         ),
-        dict(
-            title="ETG, Boltzmann ions",
-            short="ETG",
-            note=note + r"; $\rho_e$, $v_{te}$",
-            rho=r"\rho_e",
-            label="ETG: not saturated",
-            data=run_in_legs(etg, 250, OUTPUT / "etg.npz"),
-        ),
-    ],
-    [cut_panel],
-    100.0,
-)
-rows = itg.grid.Ny // 3  # a third of the binormal box, all of the radial one
-for column in columns:
-    column.update(cut=column["cut"][:, :, :rows], extent=(Lx, Ly * rows / itg.grid.Ny))
+    ]
 
+    def loop_trace(i):
+        fig, ax = trace_figure()
+        flux_axes(ax, loop[:1], itg_run["data"]["times"][i], 250, r"$Q_i/Q_{gB}$", True)
+        return fig_image(fig)
 
-def tokamak_trace(i):
-    fig, ax = trace_figure()
-    flux_axes(ax, columns, columns[0]["data"]["times"][i], 250, r"$Q/Q_{gB}$")
-    return fig_image(fig)
-
-
-movie("tokamak_turbulence", columns, (160,), tokamak_trace, range(8, 206, 3))
+    movie("turbulence_loop", loop, (160,), loop_trace, range(99, 250, 3))
 
 # ---- Stellarators: one deck on three quasi-symmetric or omnigenous equilibria ----
-base = gkx.load(ROOT / "examples/04_nonlinear_stellarator/case_full.toml")
-columns = []
-for title, short, wout in (
-    ("Quasi-axisymmetric", "QA", "wout_LandremanPaul2021_QA_lowres.nc"),
-    ("Quasi-helically symmetric", "QH", "wout_NuhrenbergZille_1988_QHS.nc"),
-    ("Quasi-isodynamic", "QI", "wout_nfp3_QI_fixed_resolution_final.nc"),
-):
-    case = base.replace(
-        geometry=replace(base.geometry, vmec_file=str(ROOT / "examples/vmec" / wout))
-    )
-    columns.append(
-        dict(
-            vmec_surface(case),
-            view=(30.0, -60.0),
-            title=title,
-            short=short,
-            note="96x96x48, (Nl, Nm) = (4, 8)",
-            data=run_in_legs(case, 200, OUTPUT / f"{short.lower()}.npz"),
+if "stellarator" in MOVIES:
+    base = gkx.load(ROOT / "examples/04_nonlinear_stellarator/case_full.toml")
+    columns = []
+    for title, short, wout in (
+        ("Quasi-axisymmetric", "QA", "wout_LandremanPaul2021_QA_lowres.nc"),
+        ("Quasi-helically symmetric", "QH", "wout_NuhrenbergZille_1988_QHS.nc"),
+        ("Quasi-isodynamic", "QI", "wout_nfp3_QI_fixed_resolution_final.nc"),
+    ):
+        case = base.replace(
+            geometry=replace(
+                base.geometry, vmec_file=str(ROOT / "examples/vmec" / wout)
+            )
         )
+        columns.append(
+            dict(
+                vmec_surface(case),
+                view=(30.0, -60.0),
+                title=title,
+                short=short,
+                note="96x96x48, (Nl, Nm) = (4, 8)",
+                data=run_in_legs(case, 200, OUTPUT / f"{short.lower()}.npz"),
+            )
+        )
+    columns = turbulence(columns, [surface_panel], 100.0)
+
+    def stellarator_trace(i):
+        fig, ax = trace_figure()
+        flux_axes(ax, columns, columns[0]["data"]["times"][i], 200, r"$Q_i/Q_{gB}$")
+        return fig_image(fig)
+
+    movie(
+        "stellarator_turbulence",
+        columns,
+        (230,),
+        stellarator_trace,
+        range(2, 150, 3),
     )
-columns = turbulence(columns, [surface_panel], 100.0)
-
-
-def stellarator_trace(i):
-    fig, ax = trace_figure()
-    flux_axes(ax, columns, columns[0]["data"]["times"][i], 200, r"$Q_i/Q_{gB}$")
-    return fig_image(fig)
-
-
-movie(
-    "stellarator_turbulence",
-    columns,
-    (230,),
-    stellarator_trace,
-    range(2, 150, 3),
-)
 
 # ---- Mirror: the periodic cell in turbulence, the open line in its linear response ----
-case = gkx.load(ROOT / "examples/15_mirror/case_nonlinear.toml")
-nz = case.grid.ntheta
-z = np.linspace(-np.pi, np.pi, 8 * nz + 1)
-mirror = MirrorGeometry.from_config(case.geometry)
-radius = (
-    4.0 * case.geometry.rhoc * np.sqrt(mirror.bmag(0.0) / np.asarray(mirror.bmag(z)))
-)
-angle, zz = np.meshgrid(np.linspace(0, 2 * np.pi, 97), z, indexing="ij")
-P = np.stack(
-    [case.geometry.z0 * zz, radius * np.cos(angle), radius * np.sin(angle)], -1
-)
-middle = (0.5 * (a[:-1, :-1] + a[1:, 1:]) for a in (angle, zz))
-periodic = turbulence(
-    [
-        dict(
-            quads=quads_of(P),  # the tube radius drawn four times larger
-            yz=(
-                next(middle).ravel() / (2 * np.pi) * case.grid.Ny,
-                (next(middle).ravel() + np.pi) / (2 * np.pi) * nz,
-            ),
-            periodic_z=True,
-            view=(20.0, -70.0),
-            extent=box(case),
-            title="Periodic cell, nonlinear",
-            short="periodic",
-            note="48x48x16, (Nl, Nm) = (4, 8), illustrative",
-            data=run_in_legs(case, 400, OUTPUT / "mirror.npz"),
-        )
-    ],
-    [surface_panel, cut_panel],
-    200.0,
-)[0]
-
-# The open line: a density pulse at the midplane, k_perp = 0, kinetic ions and
-# electrons (m_i/m_e = 100), each wall run from t = 0 to every time of the clock.
-deck = gkx.load(ROOT / "examples/18_open_mirror/sheath.toml")
-clock = np.geomspace(10 * deck.time.dt, 20.0, 66)
-pulse_cache = OUTPUT / "open_mirror.npz"
-if not pulse_cache.exists():
-    pulse = {}
-    for wall in ("absorbing", "sheath"):
-        walls = deck.replace(grid=replace(deck.grid, open_wall=wall))
-        n = []
-        for t in clock:
-            steps = 10 * max(round(t / deck.time.dt / 10), 1)  # ten samples a run
-            timing = replace(
-                walls.time, t_max=steps * deck.time.dt, sample_stride=steps // 10
-            )
-            run = gkx.solve(
-                walls.replace(time=timing), return_state=True, show_progress=False
-            )
-            n.append(
-                np.asarray(run.state)[:, 0, 0, 0, 0].real
-                / np.asarray(mirror.bmag(run.z))
-            )
-            print(f"open line, {wall}: t = {t:.3g}", flush=True)
-        pulse[wall] = np.array(n)  # (time, species, z): particles per unit z
-    np.savez_compressed(pulse_cache, z=np.asarray(run.z), **pulse)
-pulse = dict(np.load(pulse_cache))
-kept = {w: pulse[w].sum(-1) / pulse[w][0].sum(-1) for w in ("absorbing", "sheath")}
-# Ions are the same with either wall; the sheath reflects slow electrons.
-CURVES = (  # (label, wall, species, colour, style)
-    ("ions", "sheath", 0, COLORS[2], "-"),
-    ("electrons, absorbing", "absorbing", 1, COLORS[3], "--"),
-    ("electrons, sheath", "sheath", 1, COLORS[3], "-"),
-)
-
-
-def pulse_panel(column, i, size):
-    """Ions and electrons per unit length along the open line, both walls."""
-
-    fig = plt.figure(figsize=(size[0] / 100, size[1] / 100), dpi=100)
-    ax = fig.add_axes((46 / size[0], 34 / size[1], 1 - 54 / size[0], 1 - 44 / size[1]))
-    for label, wall, s, color, style in CURVES:
-        n = pulse[wall][i, s] / pulse[wall][0, s].max()
-        kept_now = kept[wall][i, s]
-        ax.plot(
-            pulse["z"], n, style, color=color, lw=1.4, label=f"{label}: {kept_now:.2f}"
-        )
-    for x in (-np.pi, np.pi):
-        ax.axvline(x, color="0.6", lw=0.8, ls=":")
-        ax.text(x, -0.15, " throat", fontsize=7, color="0.4")
-    ax.set(xlim=(pulse["z"][0], pulse["z"][-1]), ylim=(-0.2, 1.1))
-    ax.set_xlabel(r"$z/z_0$, walls at both ends", labelpad=1)
-    ax.set_ylabel(r"$n(z)\,/\,n(z{=}0, t{=}0)$", labelpad=1)
-    ax.legend(
-        loc="upper right",
-        frameon=False,
-        handlelength=1.6,
-        title="kept fraction",
-        title_fontsize=7,
+if "mirror" in MOVIES:
+    case = gkx.load(ROOT / "examples/15_mirror/case_nonlinear.toml")
+    nz = case.grid.ntheta
+    z = np.linspace(-np.pi, np.pi, 8 * nz + 1)
+    mirror = MirrorGeometry.from_config(case.geometry)
+    radius = (
+        4.0
+        * case.geometry.rhoc
+        * np.sqrt(mirror.bmag(0.0) / np.asarray(mirror.bmag(z)))
     )
-    ax.text(0.02, 0.92, f"t = {clock[i]:.2g}", transform=ax.transAxes, fontsize=8)
-    return fig_image(fig)
+    angle, zz = np.meshgrid(np.linspace(0, 2 * np.pi, 97), z, indexing="ij")
+    P = np.stack(
+        [case.geometry.z0 * zz, radius * np.cos(angle), radius * np.sin(angle)], -1
+    )
+    middle = (0.5 * (a[:-1, :-1] + a[1:, 1:]) for a in (angle, zz))
+    periodic = turbulence(
+        [
+            dict(
+                quads=quads_of(P),  # the tube radius drawn four times larger
+                yz=(
+                    next(middle).ravel() / (2 * np.pi) * case.grid.Ny,
+                    (next(middle).ravel() + np.pi) / (2 * np.pi) * nz,
+                ),
+                periodic_z=True,
+                view=(20.0, -70.0),
+                extent=box(case),
+                title="Periodic cell, nonlinear",
+                short="periodic",
+                note="48x48x16, (Nl, Nm) = (4, 8), illustrative",
+                data=run_in_legs(case, 400, OUTPUT / "mirror.npz"),
+            )
+        ],
+        [surface_panel, cut_panel],
+        200.0,
+    )[0]
 
+    # The open line: a density pulse at the midplane, k_perp = 0, kinetic ions and
+    # electrons (m_i/m_e = 100), each wall run from t = 0 to every time of the clock.
+    deck = gkx.load(ROOT / "examples/18_open_mirror/sheath.toml")
+    clock = np.geomspace(10 * deck.time.dt, 20.0, 66)
+    pulse_cache = OUTPUT / "open_mirror.npz"
+    if not pulse_cache.exists():
+        pulse = {}
+        for wall in ("absorbing", "sheath"):
+            walls = deck.replace(grid=replace(deck.grid, open_wall=wall))
+            n = []
+            for t in clock:
+                steps = 10 * max(round(t / deck.time.dt / 10), 1)  # ten samples a run
+                timing = replace(
+                    walls.time, t_max=steps * deck.time.dt, sample_stride=steps // 10
+                )
+                run = gkx.solve(
+                    walls.replace(time=timing), return_state=True, show_progress=False
+                )
+                n.append(
+                    np.asarray(run.state)[:, 0, 0, 0, 0].real
+                    / np.asarray(mirror.bmag(run.z))
+                )
+                print(f"open line, {wall}: t = {t:.3g}", flush=True)
+            pulse[wall] = np.array(n)  # (time, species, z): particles per unit z
+        np.savez_compressed(pulse_cache, z=np.asarray(run.z), **pulse)
+    pulse = dict(np.load(pulse_cache))
+    kept = {w: pulse[w].sum(-1) / pulse[w][0].sum(-1) for w in ("absorbing", "sheath")}
+    # Ions are the same with either wall; the sheath reflects slow electrons.
+    CURVES = (  # (label, wall, species, colour, style)
+        ("ions", "sheath", 0, COLORS[2], "-"),
+        ("electrons, absorbing", "absorbing", 1, COLORS[3], "--"),
+        ("electrons, sheath", "sheath", 1, COLORS[3], "-"),
+    )
 
-open_line = dict(
-    title="Open line, linear pulse",
-    note=r"$k_\perp = 0$, $m_i/m_e = 100$, (4, 32); logarithmic clock",
-    color="0.2",
-    panels=[pulse_panel],
-    heights=(310,),
-)
+    def pulse_panel(column, i, size):
+        """Ions and electrons per unit length along the open line, both walls."""
 
+        fig = plt.figure(figsize=(size[0] / 100, size[1] / 100), dpi=100)
+        ax = fig.add_axes(
+            (46 / size[0], 34 / size[1], 1 - 54 / size[0], 1 - 44 / size[1])
+        )
+        for label, wall, s, color, style in CURVES:
+            n = pulse[wall][i, s] / pulse[wall][0, s].max()
+            kept_now = kept[wall][i, s]
+            ax.plot(
+                pulse["z"],
+                n,
+                style,
+                color=color,
+                lw=1.4,
+                label=f"{label}: {kept_now:.2f}",
+            )
+        for x in (-np.pi, np.pi):
+            ax.axvline(x, color="0.6", lw=0.8, ls=":")
+            ax.text(x, -0.15, " throat", fontsize=7, color="0.4")
+        ax.set(xlim=(pulse["z"][0], pulse["z"][-1]), ylim=(-0.2, 1.1))
+        ax.set_xlabel(r"$z/z_0$, walls at both ends", labelpad=1)
+        ax.set_ylabel(r"$n(z)\,/\,n(z{=}0, t{=}0)$", labelpad=1)
+        ax.legend(
+            loc="upper right",
+            frameon=False,
+            handlelength=1.6,
+            title="kept fraction",
+            title_fontsize=7,
+        )
+        ax.text(0.02, 0.92, f"t = {clock[i]:.2g}", transform=ax.transAxes, fontsize=8)
+        return fig_image(fig)
 
-def mirror_trace(i):
-    fig, ax = trace_figure(0.3)
-    flux_axes(ax, [periodic], 3.0 * (i + 1), 400, r"$Q_i/Q_{gB}$")
-    ax = fig.add_axes((0.46, 0.33, 0.28, 0.6))
-    for label, wall, s, color, style in CURVES:
-        ax.semilogx(clock, kept[wall][:, s], style, color=color, lw=1.0, alpha=0.3)
-        ax.semilogx(clock[: i + 1], kept[wall][: i + 1, s], style, color=color, lw=1.4)
-    ax.set(xlim=(clock[0], clock[-1]), ylim=(0.5, 1.03))
-    ax.set_xlabel(r"$t\,v_{ti}/a$, open line", labelpad=1)
-    ax.set_ylabel(r"$N/N_0$", labelpad=1)
-    return fig_image(fig)
+    open_line = dict(
+        title="Open line, linear pulse",
+        note=r"$k_\perp = 0$, $m_i/m_e = 100$, (4, 32); logarithmic clock",
+        color="0.2",
+        panels=[pulse_panel],
+        heights=(310,),
+    )
 
+    def mirror_trace(i):
+        fig, ax = trace_figure(0.3)
+        flux_axes(ax, [periodic], 3.0 * (i + 1), 400, r"$Q_i/Q_{gB}$")
+        ax = fig.add_axes((0.46, 0.33, 0.28, 0.6))
+        for label, wall, s, color, style in CURVES:
+            ax.semilogx(clock, kept[wall][:, s], style, color=color, lw=1.0, alpha=0.3)
+            ax.semilogx(
+                clock[: i + 1], kept[wall][: i + 1, s], style, color=color, lw=1.4
+            )
+        ax.set(xlim=(clock[0], clock[-1]), ylim=(0.5, 1.03))
+        ax.set_xlabel(r"$t\,v_{ti}/a$, open line", labelpad=1)
+        ax.set_ylabel(r"$N/N_0$", labelpad=1)
+        return fig_image(fig)
 
-# Frame i shows the periodic cell at t = 3 (i + 1) and the open line at clock[i].
-periodic["slab"], periodic["cut"] = periodic["slab"][2::3], periodic["cut"][2::3]
-movie("mirror_turbulence", [periodic, open_line], (150, 160), mirror_trace, range(66))
+    # Frame i shows the periodic cell at t = 3 (i + 1) and the open line at clock[i].
+    periodic["slab"], periodic["cut"] = periodic["slab"][2::3], periodic["cut"][2::3]
+    movie(
+        "mirror_turbulence", [periodic, open_line], (150, 160), mirror_trace, range(66)
+    )

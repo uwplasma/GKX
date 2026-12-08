@@ -154,13 +154,20 @@ names = ["absorbing", "sheath"]
 ax_e.bar(
     [0, 1], [electrons[w] for w in names], color=["tab:orange", "tab:green"], width=0.5
 )
-ax_e.plot([0, 1], [orbit[w] for w in names], "k_", ms=40, mew=2, label="orbits")
+ax_e.hlines(
+    [orbit[w] for w in names],
+    [-0.25, 0.75],
+    [0.25, 1.25],
+    colors="k",
+    lw=2,
+    label="orbits",
+)
 ax_e.set(
     xticks=[0, 1],
     xticklabels=[f"{w} walls" for w in names],
     ylim=(0.8, 1.0),
     ylabel="$N_e/N_{e0}$",
-    title=r"Electrons kept, $R = 4$",
+    title=r"Electrons kept, $R = 4$, $t = a/v_{ti}$",
 )
 ax_e.legend(frameon=False, fontsize="small", loc="upper left")
 fig.tight_layout()
