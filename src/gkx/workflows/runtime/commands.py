@@ -592,7 +592,7 @@ def run_runtime_linear_command(args: Any) -> int:
         sample_stride=opts.sample_stride,
         fit_signal=opts.fit_signal,
         show_progress=opts.show_progress,
-        status_callback=reporter or status,
+        status_callback=reporter,
         **fit_cfg,
     )
     if reporter is not None:
@@ -734,7 +734,7 @@ def run_runtime_nonlinear_command(args: Any) -> int:
         laguerre_mode=opts.laguerre_mode,
         diagnostics=opts.diagnostics,
         show_progress=opts.show_progress,
-        status_callback=reporter or status,
+        status_callback=reporter,
     )
     if not print_nonlinear_run_summary(result):
         return 0

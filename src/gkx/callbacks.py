@@ -111,6 +111,14 @@ def _emit_progress(
     )
 
 
+def local_cpu_device() -> Any:
+    """Return the host device available for callbacks and staging."""
+    try:
+        return next(iter(jax.local_devices(backend="cpu")), None)
+    except RuntimeError:  # CPU excluded by JAX_PLATFORMS
+        return None
+
+
 def print_callback(
     state: Any,
     idx: Any,
@@ -123,7 +131,9 @@ def print_callback(
     sim_total: Any = None,
     metric_labels: tuple[str, str] = ("Wphi", "Wg"),
 ) -> Any:
-    """Emit a host-side progress update and return ``state`` unchanged."""
+    """Emit a host-side progress update when JAX has a local CPU device."""
+    if local_cpu_device() is None:
+        return state
 
     def _callback(
         cb_idx: Any,

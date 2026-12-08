@@ -971,6 +971,7 @@ def _prepare_nonlinear_species_hermite(
     compressed_real_fft: bool = True,
     laguerre_mode: str = "grid",
     device_budget_bytes: int | None = None,
+    status_callback: Callable[[str], None] | None = None,
 ) -> Callable[[jnp.ndarray], SpeciesHermiteRun]:
     """Stage fixed model operands once and return the shared trajectory callable."""
 
@@ -1061,9 +1062,11 @@ def _prepare_nonlinear_species_hermite(
             # One executable per graph, constants and devices, kept across calls.
             key = keyed.key(*args)
             if (executable := _EXECUTABLES.get(key)) is None:
-                print("GKX: compiling the sharded step ...", flush=True)
+                if status_callback is not None:
+                    status_callback("compiling the sharded step")
                 executable = compiled.lower(*args).compile()
-                print("GKX: compile done", flush=True)
+                if status_callback is not None:
+                    status_callback("compiled the sharded step")
                 if key is not None:
                     if len(_EXECUTABLES) >= 16:
                         _EXECUTABLES.pop(next(iter(_EXECUTABLES)))

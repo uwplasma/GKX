@@ -1052,6 +1052,22 @@ def test_integrate_nonlinear_scan_show_progress_callback_path(monkeypatch) -> No
     assert fields.phi.shape[0] == 1
 
 
+def test_print_callback_skips_jax_callback_without_cpu_backend(monkeypatch) -> None:
+    from gkx.callbacks import print_callback
+
+    def no_cpu(*, backend=None):
+        assert backend == "cpu"
+        raise RuntimeError("Unknown backend cpu")
+
+    monkeypatch.setattr(jax, "local_devices", no_cpu)
+    monkeypatch.setattr(
+        jax.debug, "callback", lambda *_args: pytest.fail("Unexpected JAX callback")
+    )
+
+    state = object()
+    assert print_callback(state, 0, 1, 0.0, 0.0, 1.0, 1.0) is state
+
+
 # ---- from test_nonlinear_imex.py ----
 
 
