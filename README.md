@@ -73,8 +73,8 @@ converged velocity and k_y resolution it is 8.2 +- 0.2 ([validation](docs/valida
 <img src="docs/_static/turbulence_loop.webp" width="720" alt="Animated: saturated Cyclone ITG turbulence, the potential at the outboard midplane and along the field line, above the ion heat flux against time">
 
 The saturated part of the same ITG run, at the outboard midplane and along the
-field line (`python docs/figures/turbulence_movies.py`; an older
-[full-rate movie](https://github.com/uwplasma/GKX/releases/download/v1.7.0/gkx-cyclone-itg-turbulence.mp4) shows a different run).
+field line (`python docs/figures/turbulence_movies.py`; the
+[full-rate movie](https://github.com/uwplasma/GKX/releases/download/v1.7.0/gkx-cyclone-itg-turbulence.mp4) is from release 1.7.0 and shows a different run).
 
 ### Stellarator turbulence: QA, QH and QI
 
