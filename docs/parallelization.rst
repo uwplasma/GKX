@@ -216,13 +216,20 @@ truncated entries and compile again.
    export GKX_JAX_CACHE_DIR=$SCRATCH/gkx-cache/$SLURM_JOB_ID
    srun -N 2 -n 8 --gpus-per-node=4 --gpu-bind=none shifter python -m gkx case.toml --out run
 
-Each task takes the GPU whose index is its ``SLURM_LOCALID``, so
-``--gpu-bind=none`` is required. On Perlmutter the ``nccl-cu13-plugin`` Shifter
+With every GPU of the node visible (``--gpu-bind=none``) each task takes the
+GPU whose index is its ``SLURM_LOCALID``; with one visible GPU per task
+(``--gpus-per-task=1``) it takes that one and sets ``NCCL_P2P_DISABLE=1`` and
+``NCCL_SHM_DISABLE=1`` unless they are set, because NCCL cannot reach the
+hidden GPUs of the node directly (chain solve 2.94 ms against 2.68 ms with
+``--gpu-bind=none``, 4 tasks, one node). On Perlmutter the ``nccl-cu13-plugin`` Shifter
 module carries the collectives over Slingshot. CPU tasks use Gloo.
 
 The tasks share the kinetic-electron IMEX chain solve
 (``imex-ark3``, ``imex-ars3``): the twist-shift chains are independent, each
-task solves its share, and every task holds the factors. The explicit right-hand
+task solves its share and keeps only the factors of its own chains. Every task
+still factors all the chains first, so the peak memory per GPU is that of a
+one-GPU run, while the factors held afterwards fall with the number of GPUs.
+The explicit right-hand
 side still runs whole on every task, unless ``[parallel]`` selects the
 species--Hermite mesh above. Measured on Perlmutter (A100, complex64, example
 05 geometry, uniform (4, 16) moments), time of one chain solve:
