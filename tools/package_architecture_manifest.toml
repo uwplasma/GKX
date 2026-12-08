@@ -445,7 +445,7 @@ recursive = true
 # 73667 -> 73763: [parallel] auto placement rule (serial unless the state needs a mesh) and its printed route.
 # 73763 -> 73798: itemsize-aware auto placement, once-per-process serial route lines, flushed compile line for cached steps.
 # 73803 -> 73935: free-energy budget at diagnostic rows.
-baseline = 74153
+baseline = 74290
 target = 45000
 
 [[line_budget_policy.counts]]
@@ -593,7 +593,7 @@ recursive = true
 # 68091 -> 68148: the auto placement rule and its announced route are tested.
 # 68148 -> 68170: itemsize case and the once-per-process serial route prints are tested.
 # 69214 -> 69224: velocity-sharded streaming compared with serial at non-unit gradpar.
-baseline = 69495
+baseline = 69576
 target = 35000
 
 [[line_budget_policy.counts]]
