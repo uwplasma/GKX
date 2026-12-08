@@ -12,7 +12,7 @@ import jax.numpy as jnp
 from gkx.operators.collision import CollisionOperator
 from gkx.operators.linear.cache_model import HermiteWindow, LinearCache
 from gkx.operators.linear.moments import build_H
-from gkx.operators.linear.params import LinearParams, _as_species_array
+from gkx.operators.linear.params import LinearParams, _as_species_array, _check_positive
 from gkx.terms.config import FieldState, TermConfig
 from gkx.terms.fields import _solve_fields_impl, solve_fields
 from gkx.operators.linear.collisions import apply_linearized_landau
@@ -28,8 +28,8 @@ from gkx.operators.linear.dissipation import (
     hyperdiffusion_contribution,
     terms_without_builtin_collisions,
 )
-from gkx.operators.linear.params import _check_positive
 from gkx.operators.linear.streaming import _linked_fft_apply
+from gkx.operators.linear.open_boundary import open_stream
 from gkx.terms.linear_terms import (
     diamagnetic_contribution,
     drift_contributions,
@@ -331,8 +331,8 @@ def split_species(
     G: jnp.ndarray,
     cache: LinearCache,
     params: LinearParams,
-    fn: Callable[[jnp.ndarray, LinearCache, LinearParams, slice], jnp.ndarray],
-) -> jnp.ndarray:
+    fn: Callable[[jnp.ndarray, LinearCache, LinearParams, slice], Any],
+) -> Any:
     """``fn(G_g, cache_g, params_g, species_slice)`` over each group at its own ``(nl, nm)``.
 
     The groups are the exact-size caches of ``cache.groups``; each result is zero-padded
@@ -356,8 +356,9 @@ def split_species(
                 sl,
             )
         )
-        out = jnp.zeros(G.shape, d.dtype) if out is None else out
-        out = out.at[sl, :nl, :nm].set(d)
+        if out is None:  # an array, or a dict of them (the per-term RHS)
+            out = jax.tree.map(lambda x: jnp.zeros(G.shape, x.dtype), d)
+        out = jax.tree.map(lambda o, x: o.at[sl, :nl, :nm].set(x), out, d)
         a += ns
     return out
 
@@ -371,6 +372,8 @@ def _streaming_contribution(
     rhs_fields: _RHSFields,
     hermite_window: HermiteWindow | None = None,
 ) -> jnp.ndarray:
+    if getattr(cache, "open_ends", False):
+        return open_stream(rhs_fields, cache, species, scalars, weights, hermite_window)
     return linked_streaming_contribution(
         G,
         phi=rhs_fields.fields.phi,
@@ -533,6 +536,7 @@ def _shared_linked_streaming_hypercollisions(
         m_pow=cache.m_pow,
         closure=species.closure,
         hermite_window=hermite_window,
+        ny_full=getattr(cache, "ny_full", None),
     )
     if operand.dtype != kz_source.dtype:
         return None
@@ -687,7 +691,7 @@ def _dissipation_contributions(
         weight=weights.hyperdiffusion,
     )
     end_damping = end_damping_contribution(
-        H,
+        G,
         ky=cache.ky,
         damp_profile=cache.damp_profile,
         linked_damp_profile=cache.linked_damp_profile,
@@ -772,7 +776,6 @@ def _rhs_term_contributions(
 
 def _sum_rhs_terms(contrib: dict[str, jnp.ndarray]) -> jnp.ndarray:
     """Sum RHS terms in the historical fixed order used by diagnostics."""
-
     total = contrib["streaming"]
     for key in _TERM_SUM_ORDER:
         total = total + contrib[key]
@@ -897,8 +900,12 @@ def assemble_rhs_cached_with_fields(
     skip_dissipation: bool = False,
     hermite_window: HermiteWindow | None = None,
     collisions_only: bool = False,
-) -> jnp.ndarray:
+    per_term: bool = False,
+) -> Any:
     """Assemble local RHS terms from fields reduced outside this state shard.
+
+    ``per_term`` returns the named terms of :func:`_rhs_term_contributions`
+    instead of their sum.
 
     ``hermite_window`` names the global Hermite coordinates of ``G`` when the
     caller passes a Hermite-sharded slab (optionally widened by ghost rows).
@@ -928,6 +935,7 @@ def assemble_rhs_cached_with_fields(
                 force_electrostatic_fields=force_electrostatic_fields,
                 skip_dissipation=skip_dissipation,
                 collisions_only=collisions_only,
+                per_term=per_term,
             ),
         )
     state = _normalized_rhs_state(G, cache)
@@ -953,6 +961,17 @@ def assemble_rhs_cached_with_fields(
         h_apar=h_apar,
         h_bpar=h_bpar,
     )
+    if per_term:
+        return _rhs_term_contributions(
+            state,
+            cache,
+            species,
+            scalars,
+            weights,
+            rhs_fields,
+            skip_dissipation=skip_dissipation,
+            hermite_window=hermite_window,
+        )
     return _assemble_normalized_rhs(
         state,
         cache,
@@ -1125,30 +1144,19 @@ def assemble_rhs_terms_cached(
     policy.
     """
 
-    if cache.groups is not None:
-        raise NotImplementedError("per-term RHS needs one moment count for all species")
     term_cfg = terms or TermConfig()
     state = _normalized_rhs_state(G, cache)
-    species = _species_arrays(params, state.G.shape[0], state.real_dtype)
-    scalars = _scalar_params(params, state.real_dtype, cache)
-    weights = _term_weights(params, term_cfg, state.real_dtype)
-    rhs_fields = _solved_rhs_fields(
-        state.G,
-        cache,
-        params,
-        term_cfg,
-        species,
-        weights,
-        use_custom_vjp=use_custom_vjp,
-        build_H_fn=build_H,
+    fields = compute_fields_cached(
+        state.G, cache, params, terms=term_cfg, use_custom_vjp=use_custom_vjp
     )
-    contrib = _rhs_term_contributions(
-        state, cache, species, scalars, weights, rhs_fields
+
+    contrib = assemble_rhs_cached_with_fields(
+        state.G, cache, params, fields, terms=term_cfg, per_term=True
     )
     total = _sum_rhs_terms(contrib)
     if state.squeeze_species:
         total, contrib = total[0], {key: arr[0] for key, arr in contrib.items()}
-    return total.astype(state.out_dtype), rhs_fields.fields, contrib
+    return total.astype(state.out_dtype), fields, contrib
 
 
 __all__ = [

@@ -167,7 +167,7 @@ Usage
 .. code-block:: python
 
    import jax
-   from gkx import (
+   from gkx.objectives import (
        AdaptiveLinearEigensolverConfig,
        solver_objective_vector_from_geometry,
    )

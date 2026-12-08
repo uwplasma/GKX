@@ -21,6 +21,8 @@ _MODULE_EXPORTS: dict[str, tuple[str, ...]] = {
         "independent_map",
         "independent_map_identity_report",
         "independent_worker_metadata",
+        "limit_cpu_threads",
+        "worker_cpu_shares",
     ),
     "state": (
         "HERMITE_MESH_AXIS",

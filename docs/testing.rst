@@ -32,16 +32,15 @@ prefer one parametrized module per physical or workflow contract.
    * - ``unit/``
      - Fast contracts for package code, by domain: ``core``, ``geometry``,
        ``linear``, ``nonlinear``, ``operators``, ``solvers``, ``diagnostics``,
-       ``objectives``, ``parallel``, ``quasilinear``, ``api``.
+       ``objectives``, ``parallel``, ``quasilinear``.
    * - ``integration/``
      - Executable behavior: runtime TOML loading and runs
        (``runtime/test_runtime_config.py``, ``runtime/test_runtime_runner.py``),
        CLI, saved artifacts, shipped examples (``examples/test_examples.py``, which runs every gallery ``run.py``),
        adaptive eigenmodes.
    * - ``validation/``
-     - Literature-anchored physics gates (``physics_gates/``), benchmark
-       contracts, nonlinear transport windows, quasilinear calibration and
-       guardrails, stellarator/VMEC policy.
+     - Literature-anchored physics gates (``physics_gates/``) and benchmark
+       contracts (``benchmarks/``).
    * - ``release/``
      - Source, package, CI and repository-policy gates
        (``test_release_gates.py``).
@@ -52,7 +51,6 @@ Representative contracts and where they live:
 
 - Hermite/Laguerre ladder identities, quasineutrality, and streaming
   (``gkx.operators.linear.moments``): ``tests/unit/linear/test_linear.py``,
-  ``tests/unit/linear/test_linear.py``,
   ``tests/unit/operators/test_terms_fields.py``.
 - Term-wise RHS equivalence (``gkx.terms.assemble_rhs_cached`` against
   ``gkx.operators.linear.rhs.linear_rhs_cached``):
@@ -79,7 +77,7 @@ Running tests
 
    JAX_ENABLE_X64=true GKX_X64=1 pytest
 
-``pytest.ini`` sets ``addopts = -q --maxfail=1 --disable-warnings -m "not
+``pyproject.toml`` sets ``addopts = -q --maxfail=1 --disable-warnings -m "not
 slow"``, so a bare ``pytest`` runs everything except tests marked ``slow``.
 CI sets ``JAX_ENABLE_X64=true`` and ``GKX_X64=1`` for every test step except the
 two float32 steps in ``python-floor``; set them locally when reproducing CI.
@@ -111,6 +109,15 @@ Opt-in parity gates skip unless their environment variable is set:
    GKX_DEVICE_PARITY=1 pytest -q tests/unit/parallel/test_parallel_core.py -k cpu_gpu
    # VMEC -> *.eik.nc regenerated twice, arrays bitwise identical
    GKX_VMEC_FILE=/path/to/wout.nc pytest -q tests/unit/geometry/test_geometry.py -k roundtrip
+
+Tests that need an equilibrium, an optional package or a device count skip
+with the reason, and every CI pytest step lists them (``PYTEST_ADDOPTS=-rs``).
+Wide shard 5 solves the QHS and QI wouts of ``examples/vmec`` with ``vmex``
+(cached on the two input files) and the adaptive-eigensolver job restores
+that cache, so the stellarator cases of the adaptive-eigensolver gate run in both. Still skipped in CI: the DESC and GVEC
+conversions (neither package is installed), the example scripts that need
+``vmex`` or the wouts, the GPU parity test, the multi-device tests outside shard 4,
+and the opt-in gates above.
 
 CI and release checks
 ---------------------

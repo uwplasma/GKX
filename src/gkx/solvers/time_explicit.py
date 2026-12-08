@@ -18,6 +18,7 @@ from gkx.core_ky_layout import HALF, half_ky_values, source_ky_layout, source_ny
 from gkx.diagnostics_contract import SimulationDiagnostics
 from gkx.geometry import FluxTubeGeometryLike, ensure_flux_tube_geometry_data
 from gkx.operators.fluxes import heat_flux_total, particle_flux_total
+from gkx.operators.linear.cache_arrays import collision_damping
 from gkx.operators.linear.cache_builder import build_linear_cache
 from gkx.operators.linear.cache_model import LinearCache
 from gkx.operators.linear.params import (
@@ -932,6 +933,7 @@ class _CFLGridBounds:
     ky_max: float
     kz_max: float
     kperp_min: float
+    open_ends: bool = False
 
 
 @dataclass(frozen=True)
@@ -1148,6 +1150,8 @@ def _grid_frequency_bounds(grid: SpectralGrid) -> _CFLGridBounds:
     kx_max = float(abs(kx[(nx - 1) // 3])) if nx > 1 else 0.0
     ky_max = float(abs(ky[(ny - 1) // 3])) if ky.size > 0 else 0.0
     kz_max = float(abs(kz[nz // 2])) if nz > 0 else 0.0
+    if grid.boundary == "open":  # third-order upwind symbol peaks at 1.5/dz, not pi/dz
+        kz_max *= 1.5 / np.pi
     kx_min = float(abs(kx[1])) if nx > 1 else np.inf
     ky_min = float(abs(ky[1])) if ky.size > 1 else np.inf
     finite_min = min(kx_min, ky_min)
@@ -1160,6 +1164,7 @@ def _grid_frequency_bounds(grid: SpectralGrid) -> _CFLGridBounds:
         ky_max=ky_max,
         kz_max=kz_max,
         kperp_min=kperp_min,
+        open_ends=grid.boundary == "open",
     )
 
 
@@ -1317,12 +1322,19 @@ def _parallel_streaming_frequency(
         guard = 1.0 / np.sqrt(denom) if denom > 0.0 else 0.0
     else:
         guard = 0.0
-    return (
-        species.vtmax
-        * grid_bounds.kz_max
-        * abs(geometry.gradpar)
-        * max(species.vpar_max, guard)
-    )
+    vpar = max(species.vpar_max, guard)
+    ions = species.charge > 0.0
+    if grid_bounds.open_ends and kperprho2 > 0.0 and ions.any() and not ions.all():
+        # A wall discharges its last cell's polarization charge at C / dz times
+        # sum_s n_s Z_s^2 v_ts / T_s over k_perp^2 sum_i n_i m_i. Arnoldi: C =
+        # 1.05-1.23 (sheath, absorbing; m_i/m_e 25-1836, T_i/T_e 0.03-3), 1.3 here.
+        n, m, v, t, tz = (
+            np.broadcast_to(_host_cfl_value(getattr(params, a), a), ions.shape)
+            for a in ("density", "mass", "vth", "temp", "tz")
+        )
+        wall = np.sum(n * np.abs(v) * t / tz**2) / np.sum((n * m)[ions])
+        vpar = max(vpar, 1.3 / 1.5 * wall / (species.vtmax * kperprho2))  # 1.5/dz
+    return species.vtmax * grid_bounds.kz_max * abs(geometry.gradpar) * vpar
 
 
 def _linear_frequency_bound(
@@ -1377,40 +1389,44 @@ def warn_if_fixed_dt_exceeds_cfl(
 ) -> float | None:
     """Warn at startup when a fixed linear dt exceeds the explicit CFL estimate.
 
-    The fixed-step linear paths advance the whole physical RHS explicitly (the
-    imex methods only treat damping implicitly), so the explicit-time frequency
-    bound applies to them too. An over-CFL dt overflows the trajectory, and the
-    growth fit then fails loudly; this names the cause before the run starts.
-    A fixed step over ``FIXED_DT_CFL_WARN_RATIO`` times the bound raises.
+    ``imex``/``imex2`` treat only the diagonal damping implicitly, so the explicit
+    bound applies to them; ``implicit`` (backward Euler on the whole linear
+    operator, A-stable) is never warned or refused, but a run without ``dt``
+    still takes the returned step. A fixed step over ``FIXED_DT_CFL_WARN_RATIO``
+    times the bound raises.
     Returns the CFL-stable step, or None when it cannot be bounded. ``measure``
     adds the Arnoldi radius (one cache build) for kinetic-electron decks.
 
     Geometry is conformed to this grid and any failure is swallowed: an
     imported equilibrium carries a closed theta interval one point longer than
-    the grid, which made this hint abort every ``gkx wout.nc --linear`` run. A
-    diagnostic that can stop a working run is worse than no diagnostic.
+    the grid, which made this hint abort every ``gkx wout.nc --linear`` run.
     """
 
     from gkx.config import resolve_cfl_fac
     from gkx.geometry import ensure_flux_tube_geometry_data
 
+    # imex-ars3/ark3: drifts, drive and collisions are explicit; 2.5 is their
+    # measured interval. The collision rate is the largest diagonal damping.
+    chain = str(tcfg.method) in {"imex-ars3", "imex-ark3"}
     try:
         geom_eff = ensure_flux_tube_geometry_data(geom, grid.z)
-        wmax = float(
-            np.sum(
-                _linear_frequency_bound(
-                    grid, geom_eff, params, n_laguerre, n_hermite, measure=measure
-                )
-            )
+        bound = _linear_frequency_bound(
+            grid, geom_eff, params, n_laguerre, n_hermite, measure=measure and not chain
         )
+        wmax = float(np.sum(bound[:2] if chain else bound))
+        if chain and np.any(np.asarray(params.nu) != 0.0):
+            cache = build_linear_cache(grid, geom_eff, params, n_laguerre, n_hermite)
+            wmax += float(
+                jnp.max(jnp.abs(collision_damping(cache, params, np.dtype(float))))
+            )
     except Exception:  # noqa: BLE001 - a startup hint must never stop a run
         return None
     if not np.isfinite(wmax) or wmax <= 0.0:
         return None
-    cfl_fac = resolve_cfl_fac(str(tcfg.method), tcfg.cfl_fac)
+    cfl_fac = 2.5 if chain else resolve_cfl_fac(str(tcfg.method), tcfg.cfl_fac)
     dt_stable = cfl_fac * float(tcfg.cfl) / wmax
     ratio = float(tcfg.dt) / dt_stable
-    if ratio > 1.0:
+    if ratio > 1.0 and str(tcfg.method) != "implicit":
         msg = (
             f"requested dt={float(tcfg.dt):.4g} exceeds the estimated CFL-stable "
             f"step {dt_stable:.4g} (max linear frequency {wmax:.4g}, growing as "

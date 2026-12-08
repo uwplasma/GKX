@@ -1,10 +1,16 @@
 from __future__ import annotations
 
+import ctypes
+import gc
 import os
 import sys
 from pathlib import Path
 
 import pytest
+
+# Test processes and the CLI subprocesses they start count as Slurm-bound, so
+# ``gkx scan`` never spreads them over pinned workers on a many-domain runner.
+os.environ.setdefault("SLURM_CPU_BIND_TYPE", "mask_cpu:")
 
 # Tests compile in-process; a shared on-disk cache would only add cross-run state.
 os.environ.setdefault("GKX_JAX_CACHE", "0")
@@ -119,6 +125,49 @@ def pytest_collection_modifyitems(config, items) -> None:
         items[:] = [item for item in items if id(item) not in dropped]
 
 
+#: Resident size above which a test process drops JAX's compiled programs.
+#: A pytest-xdist worker otherwise keeps every program it compiled; cleared at
+#: this size, three workers stay under 10 GB on a 16 GB runner.
+WORKER_RESIDENT_LIMIT = 3 * 2**30
+
+
+_CLEARED_AT = [0]  # resident size just after this process last cleared
+
+
+def _resident() -> int | None:
+    try:
+        with open("/proc/self/statm", encoding="ascii") as statm:
+            return int(statm.read().split()[1]) * os.sysconf("SC_PAGE_SIZE")
+    except (OSError, ValueError, IndexError):
+        return None
+
+
+def pytest_runtest_logfinish(nodeid, location) -> None:
+    """Clear JAX's caches once this process holds more than the limit.
+
+    Runs after pytest has released the finished test's fixture values, which
+    every ``pytest_runtest_teardown`` implementation still sees. Reads
+    ``/proc/self/statm``, so it acts on Linux only (CI); elsewhere it is a
+    no-op. ``malloc_trim`` returns the freed heap to the system. When a clear
+    cannot bring the process under the limit (live arrays, fragmentation), the
+    next clear waits for another 1 GB of growth instead of following every test
+    (+38% suite time measured); that floor drops again once the process shrinks
+    below it. Tests compile again what they need, from the persistent cache
+    when one is configured.
+    """
+
+    resident = _resident()
+    if resident is None:
+        return
+    _CLEARED_AT[0] = min(_CLEARED_AT[0], resident)
+    if resident <= max(WORKER_RESIDENT_LIMIT, _CLEARED_AT[0] + 2**30):
+        return
+    jax.clear_caches()
+    gc.collect()
+    getattr(ctypes.CDLL(None), "malloc_trim", lambda pad: 0)(0)
+    _CLEARED_AT[0] = _resident() or 0
+
+
 def pytest_report_header(config) -> str:
     """Record which precision the suite ran at, for anyone reading the log."""
 
@@ -126,6 +175,24 @@ def pytest_report_header(config) -> str:
     if enabled:
         return "gkx precision: float64 (JAX_ENABLE_X64=true GKX_X64=1), as CI runs"
     return "gkx precision: DEFAULT (float32) -- missing " + " ".join(missing)
+
+
+def _share_blas_threads(config) -> None:
+    """Give each xdist worker its share of the CPUs for OpenBLAS.
+
+    OpenBLAS sizes its pool from the CPUs the process may use and its threads
+    spin between calls, so N workers ran N full pools on the same CPUs: the
+    dense eigvals of the mirror tests took 2.7x longer at ``-n 2`` on four
+    pinned Linux cores. Workers inherit this environment when xdist starts
+    them, before their numpy loads; an explicit setting wins.
+    """
+
+    workers = getattr(config.option, "numprocesses", None)
+    if not isinstance(workers, int) or workers < 2:
+        return
+    getaff = getattr(os, "sched_getaffinity", None)
+    cpus = len(getaff(0)) if getaff else (os.cpu_count() or 1)
+    os.environ.setdefault("OPENBLAS_NUM_THREADS", str(max(1, cpus // workers)))
 
 
 def pytest_configure(config) -> None:
@@ -139,12 +206,13 @@ def pytest_configure(config) -> None:
     its float32 adjoint against a float64 reference instead.
 
     This cannot go through ``pytest_report_header`` or a warning alone, because
-    ``pytest.ini`` passes ``-q --disable-warnings`` and a plain ``pytest`` run --
+    the pytest ``addopts`` pass ``-q --disable-warnings`` and a plain ``pytest`` run --
     exactly the one a newcomer types -- suppresses both. So it is written
     straight to stderr, and only when something is missing: a correctly
     configured run stays silent. Nothing is skipped or loosened.
     """
 
+    _share_blas_threads(config)
     enabled, missing = _precision_environment()
     if enabled:
         return
@@ -158,3 +226,16 @@ def pytest_configure(config) -> None:
         "      MPLBACKEND=Agg JAX_ENABLE_X64=true GKX_X64=1 pytest\n"
         "\n"
     )
+
+
+@pytest.fixture(autouse=True)
+def _x64_unchanged():
+    """Fail a test that leaves ``jax_enable_x64`` changed (an unguarded vmex or
+    booz_xform_jax import does), and restore it so later tests keep theirs."""
+
+    before = bool(jax.config.read("jax_enable_x64"))
+    yield
+    after = bool(jax.config.read("jax_enable_x64"))
+    if after != before:
+        jax.config.update("jax_enable_x64", before)
+        pytest.fail(f"jax_enable_x64 changed {before} -> {after} during the test")
