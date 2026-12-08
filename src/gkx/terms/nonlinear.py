@@ -9,6 +9,7 @@ import jax
 import jax.numpy as jnp
 
 from gkx.operators.nonlinear.brackets import (
+    SPECTRAL_LAGUERRE_MODES,
     _apply_mask_xy,
     _spectral_bracket,
     _spectral_bracket_multi_full,
@@ -121,8 +122,7 @@ def _use_laguerre_grid(
         and laguerre_roots is not None
         and b is not None
     )
-    mode = str(laguerre_mode).lower()
-    if mode in {"spectral", "fast", "spectral_fast", "spectral-fast"}:
+    if str(laguerre_mode).lower() in SPECTRAL_LAGUERRE_MODES:
         return False
     return bool(available)
 

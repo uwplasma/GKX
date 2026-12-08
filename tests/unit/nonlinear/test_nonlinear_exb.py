@@ -25,6 +25,7 @@ from gkx.operators.nonlinear.brackets import (
     _spectral_bracket_multi_real_fft,
     _stack_fields,
 )
+from support.helpers import by_precision
 from scripts.checks._gates.validation_gates import (
     _spectral_bracket_multi,
 )
@@ -281,7 +282,8 @@ def test_apar_flutter_hermite_ladder():
         apar_weight=1.0,
         bpar_weight=1.0,
     )
-    assert np.max(np.abs(np.asarray(dG - flutter_expected))) < 1.0e-6
+    error = np.max(np.abs(np.asarray(dG - flutter_expected)))
+    assert error < by_precision(1.0e-6, 2.0e-5)  # float32: |dG| ~ 30, so ~5 ulp
 
 
 def test_apar_flutter_no_wrap_boundary():
@@ -1364,7 +1366,8 @@ def test_growth_is_differentiable_in_exb_shear():
         )
         return jnp.sum(jnp.abs(fields.phi[-1]) ** 2)
 
-    rate, h = 0.9, 1e-5
+    # float32: the flux rounds at ~1e-7, so h = 3e-2 (truncation 3e-5 in float64).
+    rate, h = 0.9, by_precision(1e-5, 3e-2)
     grad = float(jax.grad(flux)(rate))
     fd = float((flux(rate + h) - flux(rate - h)) / (2 * h))
     assert np.isfinite(grad) and grad != 0.0

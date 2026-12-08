@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from support.helpers import patch_runtime, uniform_moments
+from support.helpers import by_precision, patch_runtime, uniform_moments
 
 import io
 import math
@@ -57,7 +57,7 @@ from gkx.workflows.runtime.results import (
     RuntimeNonlinearResult,
 )
 from gkx.diagnostics.modes import ModeSelection
-from gkx.api.prepared import PreparedSimulation, prepare_simulation
+from gkx.api import PreparedSimulation, prepare_simulation
 import jax
 from gkx.core_ky_layout import (
     FULL,
@@ -352,100 +352,40 @@ def test_normalization_and_benchmark_public_contracts() -> None:
     assert benchmarks.ETG_KRYLOV_DEFAULT.omega_sign == -1
 
 
-def test_public_api_facades_and_lazy_import_contracts() -> None:
+def test_public_api_is_the_designed_surface_and_imports_lazily() -> None:
     import subprocess
     import sys
 
     import gkx
-    import gkx.api as public_api
+    from gkx.api import prepare_simulation
+    from gkx.workflows.runtime.results import plot as plot_owner
     from support.paths import REPO_ROOT
 
-    promoted = [
-        "load",
-        "solve",
-        "scan",
-        "plot",
-        "prepare",
-        "PreparedSimulation",
-        "Case",
-        "LinearResult",
-        "NonlinearResult",
-        "ScanResult",
-        "flux_tube_geometry_from_mapping",
-        "solver_objective_vector_from_geometry",
-        "solver_linear_operator_matrix_from_geometry",
-        "solver_scalar_objective_from_vector",
-        "VMEXTransportObjectiveConfig",
-    ]
-    assert public_api.__all__ == promoted
-    assert gkx.__all__ == ["__version__", *promoted]
-    # 353, not 352: PreparedSimulation joins the advertised names, and every
-    # advertised name is also a lazy target -- the registry is the loading
-    # mechanism for the whole surface, not only the compatibility tail.
-    # 349: evicting the parity and sensitivity report builders to
-    # scripts/campaigns removed their four advertised names from the registry.
-    # 260: ARCH-A contraction 1 deleted the report, gate and prototype modules
-    # 86 compatibility names pointed at.
-    # 189: ARCH-C moved the gate, window and calibration report modules to
-    # scripts/checks/_gates, removing their 28 compatibility names.
-    assert len(public_api._EXPORT_TARGETS) == 188
-    assert len(public_api.__all__) == len(set(public_api.__all__))
-    assert set(gkx.__all__) <= set(dir(gkx))
-    # Laziness itself is asserted in the fresh interpreters below, not here:
-    # `__getattr__` caches every name it resolves into the module namespace, so
-    # in this process `dir(gkx)` reports which earlier tests happened to touch
-    # which attribute -- `tests/release` alone imports `LinearParams` off the
-    # root package. What is order-independent here is that the compatibility
-    # names load through the registry without being advertised.
-    assert "LinearParams" in public_api._EXPORT_TARGETS
+    surface = ["load", "solve", "scan", "prepare", "plot", "Case", "LinearResult"]
+    surface += ["NonlinearResult", "ScanResult", "PreparedSimulation"]
+    assert gkx.__all__ == ["__version__", *surface]
+    assert set(gkx._PUBLIC) == set(surface)
     wildcard: dict[str, object] = {}
     exec("from gkx import *", wildcard)
     assert set(wildcard) - {"__builtins__"} == set(gkx.__all__)
-    from gkx.workflows.runtime.results import plot as plot_owner
-
-    assert gkx.plot is public_api.plot is plot_owner
-    assert gkx.prepare is public_api.prepare
-    assert gkx.ExplicitTimeConfig.__name__ == "ExplicitTimeConfig"
-    assert callable(gkx.integrate_nonlinear_explicit_diagnostics)
-    for legacy in (
-        "GridConfig",
+    assert gkx.plot is plot_owner and gkx.prepare is prepare_simulation
+    for removed in (
         "LinearParams",
-        "integrate_nonlinear",
-        "batch_map",
-        "ModeSelection",
-        "growth_fit_figure",
-        "VMEXGKXTransportObjective",
+        "KrylovConfig",
+        "run_linear_case",
+        "set_plot_style",
     ):
-        assert legacy not in gkx.__all__
-        assert getattr(gkx, legacy) is getattr(public_api, legacy)
-    assert "LinearExplicitTimeConfig" not in gkx.__all__
-    assert "integrate_nonlinear_diagnostics" not in gkx.__all__
+        with pytest.raises(AttributeError, match=removed):
+            getattr(gkx, removed)
 
-    root_script = f"""
+    script = f"""
 import sys
 sys.path.insert(0, {str(REPO_ROOT / "src")!r})
 import gkx
-resolved = sorted(set(vars(gkx)) & set(gkx._EXPORT_TARGETS))
-assert resolved == [], resolved
-assert len(gkx.__all__) == 16
-assert set(gkx.__all__) == {{'__version__', 'Case', 'LinearResult', 'NonlinearResult', 'ScanResult', 'load', 'solve', 'scan', 'plot', 'prepare', 'PreparedSimulation', 'flux_tube_geometry_from_mapping', 'solver_objective_vector_from_geometry', 'solver_linear_operator_matrix_from_geometry', 'solver_scalar_objective_from_vector', 'VMEXTransportObjectiveConfig'}}
-assert "numpy" not in sys.modules
-assert "jax" not in sys.modules
+assert not set(vars(gkx)) & set(gkx._PUBLIC)
+assert "numpy" not in sys.modules and "jax" not in sys.modules
 """
-    subprocess.run([sys.executable, "-S", "-c", root_script], check=True)
-
-    api_script = f"""
-import sys
-sys.path.insert(0, {str(REPO_ROOT / "src")!r})
-import gkx.api as api
-resolved = sorted(set(vars(api)) & set(api._EXPORT_TARGETS))
-assert resolved == [], resolved
-assert "numpy" not in sys.modules
-assert "jax" not in sys.modules
-assert "LinearParams" not in api.__all__
-assert "LinearParams" in api._EXPORT_TARGETS
-"""
-    subprocess.run([sys.executable, "-S", "-c", api_script], check=True)
+    subprocess.run([sys.executable, "-S", "-c", script], check=True)
 
 
 def test_gkx3_product_contracts_preserve_identity_immutability_and_arrays() -> None:
@@ -509,7 +449,7 @@ def test_gkx3_workflow_contracts_delegate_to_existing_owners(
     from gkx.config import Case
 
     path = tmp_path / "case.toml"
-    path.write_text('[geometry]\ngeometry_file = "relative.eik"\n', encoding="utf-8")
+    path.write_text('[geometry]\ngeometry_file = "relative.eik"\n')
     case = gkx.load(path)
     assert isinstance(case, Case)
     assert case.geometry.geometry_file == str(tmp_path / "relative.eik")
@@ -534,7 +474,7 @@ def test_gkx3_workflow_contracts_delegate_to_existing_owners(
     patch_runtime(monkeypatch, "run_runtime_linear", fake_linear)
     patch_runtime(monkeypatch, "run_runtime_nonlinear", fake_nonlinear)
     # The public wrapper delegates preparation without owning numerics.
-    from gkx.api.prepared import prepare_simulation
+    from gkx.api import prepare_simulation
 
     assert gkx.prepare is prepare_simulation
     assert "runtime.prepare" in inspect.getsource(prepare_simulation).replace(
@@ -732,11 +672,12 @@ def test_progress_lines_are_timed_by_the_wall_clock_not_the_step(monkeypatch) ->
                 1.0,
                 t,
                 45.0,
-                ("|phi|_max", "|n|_max"),
+                ("|phi|_max", ""),  # no second metric: nothing printed for it
             )
     lines = out.getvalue().strip().splitlines()
     assert [line.split()[1] for line in lines] == ["step=1/9", "step=5/9", "step=9/9"]
     assert "gamma~--" in lines[0] and "gamma~0.1" in lines[1]
+    assert all(line.split()[-1].startswith("|phi|_max=") for line in lines)
 
     seen: list[str] = []
     rep = ProgressReporter(seen.append, interval=2.0, clock=lambda: now[0])
@@ -1064,13 +1005,10 @@ def test_print_summary_writes_every_summary_field(capsys) -> None:
 
 # ---- the installed environment meets the floor the package declares -------
 #
-# ``gkx.objectives.core`` opts into ``lax_linalg.eig(..., enable_eigvec_derivs=
-# True)``, which first shipped in jax 0.10.1, and ``pyproject.toml`` requires
-# it. Nothing enforced that at test time, so running the suite against an older
-# jax produced eight unrelated-looking physics failures -- a TypeError deep in
-# the objective vector, plus four Hermite-hierarchy gates -- rather than one
-# sentence naming the cause. A reviewer who hits that reads it as "the physics
-# is broken" instead of "the environment is stale".
+# Running the suite against a jax below the declared floor produces
+# unrelated-looking physics failures rather than one sentence naming the cause.
+# A reviewer who hits that reads it as "the physics is broken" instead of "the
+# environment is stale".
 
 
 def test_installed_jax_meets_the_floor_the_package_declares() -> None:
@@ -1097,9 +1035,7 @@ def test_installed_jax_meets_the_floor_the_package_declares() -> None:
 
     assert as_tuple(installed) >= as_tuple(floor), (
         f"installed jax {installed} is below the {floor} this package requires. "
-        "gkx.objectives.core needs eig(..., enable_eigvec_derivs=True), which "
-        "older jax rejects with a TypeError, and several physics gates fail as "
-        "a downstream consequence. Reinstall into a fresh environment "
+        "Reinstall into a fresh environment "
         f"(python -m venv env && env/bin/pip install -e '.[dev]') rather than "
         "reading those failures as physics."
     )
@@ -1735,9 +1671,9 @@ def test_describe_reports_the_contract_numbers_for_one_grid() -> None:
 
 @pytest.mark.parametrize("ny", (8, 9))
 def test_jax_and_numpy_widening_agree_and_widening_traces(ny: int) -> None:
-    half_np = to_half(_batched(_real_field(ny, 4, 2, seed=ny + 3)))
-    half_jax = jnp.asarray(half_np)
-    from_numpy = to_full(half_np, ny_full=ny)
+    half_jax = jnp.asarray(to_half(_batched(_real_field(ny, 4, 2, seed=ny + 3))))
+    # The same values on both paths: float32 runs narrow the JAX array.
+    from_numpy = to_full(np.asarray(half_jax), ny_full=ny)
     from_jax = to_full(half_jax, ny_full=ny)
     assert isinstance(from_jax, jax.Array)
     np.testing.assert_allclose(np.asarray(from_jax), from_numpy, rtol=0, atol=1e-12)
@@ -2837,8 +2773,9 @@ def test_spectral_bpar_kernel_is_the_quadrature_j1_over_alpha_kernel() -> None:
     coeff = np.asarray(jlb).reshape(nl) * (-1.0) ** np.arange(nl)
     x = np.asarray([0.3, 1.0, 2.5])
     alpha = np.sqrt(2.0 * b * x)
+    # float32: 40 alternating Laguerre terms cancel to about 1e-5.
     np.testing.assert_allclose(
-        lagval(x, coeff), 2.0 * x * jv(1, alpha) / alpha, rtol=1e-10
+        lagval(x, coeff), 2.0 * x * jv(1, alpha) / alpha, rtol=by_precision(1e-10, 1e-4)
     )
 
 
@@ -2890,6 +2827,8 @@ def test_deck_default_stepper_follows_run_type() -> None:
     )  # run-time choice: rk4-pi or lawson-rk4-pi
     assert norm(None, ke)["method"] == "imex-ark3"
     assert norm(None, {**ke, "beta": 0.015})["method"] == "auto"
+    # ETG with Boltzmann ions: the electrons are the slow and the fast species.
+    assert norm(None, {**ke, "adiabatic_ions": True})["method"] == "auto"
     assert norm(None, {"nonlinear": False})["method"] == "rk4"
     assert norm({"dt": 0.1}, ke)["method"] == "rk2"
     assert norm({"method": "rk3"}, ke)["method"] == "rk3"

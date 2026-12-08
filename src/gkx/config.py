@@ -13,6 +13,8 @@ from typing import Mapping, Tuple
 
 REFERENCE_ELECTRON_MASS: float = 2.7e-4
 REFERENCE_MASS_RATIO: float = 1.0 / REFERENCE_ELECTRON_MASS
+BOUNDARIES: tuple[str, ...] = ("periodic", "linked", "open")
+BOUNDARIES += ("fix aspect", "continuous drifts", "exact periodic")  # VMEC cuts
 
 
 def explicit_method_default_cfl_fac(method: str) -> float:
@@ -32,6 +34,94 @@ RETIRED_METHODS = {
     "rk3_heun": "rk3",
     "rk3_classic": "rk3",
     "semi-implicit": "imex",
+}
+
+
+#: The ``[fit]`` keys a deck may set (growth-rate window and signal options).
+FIT_KEYS = frozenset(
+    "auto_window tmin tmax window_fraction min_points start_fraction growth_weight "
+    "require_positive min_amp_fraction window_method mode_method fit_signal".split()
+)
+
+
+def _one_of(words: str, sep: str | None = None) -> tuple[tuple[str, ...], str | None]:
+    """Accepted values, space separated (``''`` is the empty string)."""
+
+    return tuple("" if w == "''" else w for w in words.split()), sep
+
+
+#: ``[time] method`` per route: the loader refuses a method the deck's route
+#: (``[physics] nonlinear``) cannot run. A new stepper is added here.
+LINEAR_METHODS = frozenset(
+    "rk2 rk3 rk4 sspx3 imex imex2 implicit imex-ars3 imex-ark3".split()
+)
+NONLINEAR_METHODS = frozenset(
+    "auto rk2 rk3 rk4 rk4-pi sspx3 imex imex-ars3 imex-ark3 "
+    "lawson-rk3 lawson-rk4 lawson-rk4-pi".split()
+)
+_METHODS = (tuple(sorted(LINEAR_METHODS | NONLINEAR_METHODS)), None)
+#: Linear solvers of [run]/[scan] solver, --solver and gkx.solve; "explicit" runs the time path.
+LINEAR_SOLVERS = ("auto", "krylov", "explicit_time", "time", "explicit")
+_LAGUERRE = _one_of("grid spectral fast spectral_fast spectral-fast")
+
+#: Every enumerated deck option -> (accepted values, separator). The loader
+#: strips and lower-cases each value present in a deck (and, with a separator,
+#: writes "-"/"_" as that separator, as the option's consumer does), stores the
+#: normalized value and refuses anything not listed, before any section is
+#: built. Where an option has several consumers ([time] method, [parallel] axis
+#: and backend) the union is listed; the consumer still refuses a value its
+#: route cannot run.
+DECK_CHOICES: dict[tuple[str, str], tuple[tuple[str, ...], str | None]] = {
+    **{(s, "method"): _METHODS for s in ("time", "run", "scan")},
+    ("time", "collision_operator"): _one_of(
+        "none lenard_bernstein landau sugama improved_sugama coulomb_finite_kperp"
+    ),
+    ("time", "collision_scheme"): _one_of("implicit imex exp sts rkc rkc2"),
+    ("time", "state_sharding"): _one_of(
+        "'' none off false 0 auto ky kx z l m s species"
+    ),
+    ("time", "laguerre_nonlinear_mode"): _LAGUERRE,
+    ("run", "laguerre_mode"): _LAGUERRE,
+    ("time", "run_to"): _one_of("saturation t_max"),
+    ("geometry", "model"): _one_of(
+        "s-alpha salpha analytic slab mirror miller vmec desc gvec imported-netcdf "
+        "imported-nc imported-eik netcdf nc eik vmec-eik desc-eik",
+        "-",
+    ),
+    ("geometry", "geometry_backend"): _one_of("'' auto internal"),
+    ("init", "init_field"): _one_of("density upar tpar tperp qpar qperp all phi"),
+    ("init", "init_file_mode"): _one_of("replace add"),
+    ("physics", "reduced_model"): _one_of("'' gyrokinetic full full-gk"),
+    ("normalization", "contract"): _one_of(
+        "cyclone etg kinetic kinetic_itg kinetic-electron tem kbm"
+    ),
+    ("normalization", "diagnostic_norm"): _one_of("'' none rho_star"),
+    ("expert", "source"): _one_of("'' default phiext_full"),
+    ("quasilinear", "mode"): _one_of("weights saturated"),
+    ("quasilinear", "saturation_rule"): _one_of(
+        "none mixing_length lapillonne_2011 linear_weight "
+        "absolute_growth_mixing_length abs_growth_mixing_length"
+    ),
+    ("quasilinear", "amplitude_normalization"): _one_of(
+        "phi_rms phi_midplane field_energy"
+    ),
+    ("quasilinear", "kperp_average"): _one_of("phi_weighted"),
+    ("quasilinear", "channels"): _one_of("es"),
+    ("parallel", "axis"): _one_of(
+        "ky species_hermite velocity s_m species m hermite s mixed z", "_"
+    ),
+    ("parallel", "backend"): _one_of(
+        "'' auto thread threads process processes electrostatic_species_hermite "
+        "electrostatic_species linear_electrostatic_species streaming_only "
+        "linear_streaming_only streaming_electrostatic "
+        "linear_streaming_electrostatic electrostatic_linear_slices "
+        "linear_electrostatic_slices",
+        "_",
+    ),
+    **{(s, "solver"): (LINEAR_SOLVERS, "_") for s in ("run", "scan")},
+    **{(s, "fit_signal"): _one_of("auto phi density") for s in ("run", "scan", "fit")},
+    ("fit", "mode_method"): _one_of("z_index max project svd"),
+    ("fit", "window_method"): _one_of("stationary loglinear fixed"),
 }
 
 
@@ -133,6 +223,10 @@ class GridConfig:
     #: run. Both layouts represent the same physical state; half storage omits
     #: conjugate rows and reconstructs their contribution in diagnostics.
     ky_layout: str = "half"
+    #: Walls of ``boundary = "open"``: ``"absorbing"`` or ``"sheath"``; ``sheath_lambda``
+    #: overrides the floating ``e phi_sh / T_e`` (:mod:`gkx.operators.linear.open_boundary`).
+    open_wall: str = "absorbing"
+    sheath_lambda: float | None = None
 
     def __post_init__(self) -> None:
         layout = str(self.ky_layout).strip().lower()
@@ -142,9 +236,36 @@ class GridConfig:
             )
         if layout != self.ky_layout:
             object.__setattr__(self, "ky_layout", layout)
+        boundary = str(self.boundary).strip().lower()
+        if boundary not in BOUNDARIES:
+            raise ValueError(f"unknown [grid] boundary {self.boundary!r}: {BOUNDARIES}")
+        object.__setattr__(self, "boundary", boundary)
+        if self.open_wall not in ("absorbing", "sheath"):
+            raise ValueError("[grid] open_wall is 'absorbing' or 'sheath'")
 
     def to_dict(self) -> Dict[str, Any]:
         return asdict(self)
+
+
+def open_line_errors(cfg: Any, *, nonlinear: bool) -> list[str]:
+    """What ``boundary = "open"`` cannot run (numerics docs, open field-line ends)."""
+
+    if cfg.grid.boundary != "open":
+        return []
+    errors = []
+    if (
+        cfg.physics.electromagnetic
+        or str(cfg.time.method).startswith(("imex", "implicit"))
+        or cfg.parallel.strategy != "serial"
+    ):
+        errors.append("boundary = 'open' runs electrostatic, explicit and serial")
+    if nonlinear and (cfg.physics.adiabatic_electrons or cfg.physics.adiabatic_ions):
+        errors.append(
+            "nonlinear boundary = 'open' refuses a Boltzmann species: it carries no "
+            "sheath current, so nothing ties the lines to the walls or keeps the "
+            "zonal flow; run every species kinetically"
+        )
+    return errors
 
 
 @dataclass(frozen=True)
@@ -181,8 +302,8 @@ class TimeConfig:
     cfl: float = 0.9
     cfl_fac: float | None = None
     nstep_restart: int | None = None
-    # None: the explicit steppers apply the collision operator once per step.
-    collision_split: bool | None = None
+    # True: explicit steppers apply collisions once per step (first order in time).
+    collision_split: bool = False
     # Explicit steppers: apply the split collision operator every N steps.
     collision_interval: int = 1
     collision_scheme: str = "implicit"
@@ -605,10 +726,7 @@ class RuntimeCollisionConfig:
     # Reference nonlinear dissipation path: kz-proportional hypercollisions.
     hypercollisions_const: float = 0.0
     hypercollisions_kz: float = 1.0
-    # Legacy per-step strength; only 0 (off) is accepted without a rate.
-    damp_ends_amp: float | None = None
     damp_ends_widthfrac: float = 0.125
-    damp_ends_scale_by_dt: bool = False
     #: Opt-in beta=0 electron-ion model with fixed ion flow (Dougherty only).
     electron_ion: bool = False
 
@@ -728,6 +846,9 @@ class RuntimeOutputConfig:
     # parity decks are pinned to reproduce. See docs/performance.rst.
     warm_start: bool = False
     resolved_diagnostics: bool = True
+    # Record the free-energy budget of the step at every diagnostic row (nonlinear
+    # runs). Off by default: it costs one more right-hand side per row.
+    free_energy_budget: bool = False
     # Whether a completed run draws its own figures beside its output. On by
     # default: a saved bundle nobody plotted is a run nobody looked at. Set
     # false (or pass --no-plots) on batch surfaces that only want the data.
@@ -775,7 +896,7 @@ class RuntimeQuasilinearConfig:
 
 
 # Every strategy a deck may name. Named rather than inlined because consumers
-# have to classify the whole set, not just the value in front of them: the ky
+# have to classify the whole set, beyond the value in front of them: the ky
 # scan decides per strategy whether it describes the scan or the solve, and it
 # checks that decision against this set so a strategy added here cannot reach a
 # worker unclassified.
@@ -784,9 +905,6 @@ PARALLEL_STRATEGIES = frozenset(
         "serial",
         "batch",
         "combined_ky",
-        "device_batch",
-        "pmap",
-        "pjit",
         "shard_map",
         "state",
         "velocity",
@@ -903,49 +1021,6 @@ class RuntimeRunConfig:
 
 
 @dataclass(frozen=True)
-class EndDampingReference:
-    """Provenance for an explicit conversion, not a physics certification."""
-
-    source: str
-    sha256: str
-    route: str
-    amplitude: float
-    dt_input: float
-    dt_step: float
-    scale_by_dt: bool
-
-    def __post_init__(self) -> None:
-        if (
-            not self.source
-            or len(self.sha256) != 64
-            or any(c not in "0123456789abcdef" for c in self.sha256)
-        ):
-            raise ValueError("damping_reference requires source and lowercase SHA-256")
-        if self.route not in ("fixed_linear", "timestep_free"):
-            raise ValueError(
-                "damping_reference route must be fixed_linear or timestep_free"
-            )
-        if not isinstance(self.scale_by_dt, bool) or any(
-            not math.isfinite(v) or v < 0
-            for v in (self.amplitude, self.dt_input, self.dt_step)
-        ):
-            raise ValueError("invalid damping_reference values")
-        if (self.scale_by_dt and self.dt_input == 0) or (
-            self.route == "fixed_linear" and self.dt_step == 0
-        ):
-            raise ValueError("damping_reference requires positive divisor timesteps")
-        if self.route == "timestep_free" and self.dt_step != 0:
-            raise ValueError("timestep_free reference must have dt_step=0")
-        if not math.isfinite(self.rate):
-            raise ValueError("damping_reference rate overflow")
-
-    @property
-    def rate(self) -> float:
-        rate = self.amplitude / self.dt_input if self.scale_by_dt else self.amplitude
-        return rate / self.dt_step if self.route == "fixed_linear" else rate
-
-
-@dataclass(frozen=True)
 class RuntimeConfig:
     """Unified simulation config for runtime-driven GK runs."""
 
@@ -963,7 +1038,9 @@ class RuntimeConfig:
     quasilinear: RuntimeQuasilinearConfig = RuntimeQuasilinearConfig()
     parallel: RuntimeParallelConfig = RuntimeParallelConfig()
     run: RuntimeRunConfig = RuntimeRunConfig()
-    damping_reference: EndDampingReference | None = None
+    #: The deck's ``[fit]`` table as sorted ``(key, value)`` pairs: the growth-rate
+    #: window options ``gkx.solve`` and ``gkx run`` both pass to the linear fit.
+    fit: Tuple[Tuple[str, Any], ...] = ()
     source_dir: str | None = dataclasses.field(default=None, compare=False, repr=False)
 
     def to_dict(self) -> Dict[str, Any]:
@@ -984,11 +1061,7 @@ class RuntimeConfig:
             # Emitted only when the deck carried a [run] table. A deck without
             # one round-trips byte-identically; a deck with one stops losing it.
             **({} if self.run.is_empty() else {"run": self.run.to_dict()}),
-            **(
-                {"damping_reference": asdict(self.damping_reference)}
-                if self.damping_reference
-                else {}
-            ),
+            **({"fit": dict(self.fit)} if self.fit else {}),
         }
 
     def replace(self, **changes: Any) -> "RuntimeConfig":
@@ -1129,6 +1202,7 @@ class RuntimeConfig:
                 f"model = '{self.geometry.model}' requires geometry.equilibrium_file"
             )
         errors.extend(field_line_errors(self))
+        errors.extend(open_line_errors(self, nonlinear=bool(self.physics.nonlinear)))
         if errors:
             raise ValueError("invalid case: " + "; ".join(errors))
         warn_short_field_line(self)

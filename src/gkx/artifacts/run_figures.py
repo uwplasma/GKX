@@ -163,8 +163,11 @@ def write_nonlinear_run_figures(
         )
     ]
     if spectra_available:
-        for message in spectrum_cutoff_warnings(source_path, window=plot_window):
-            _warn(message)
+        # The tail test judges a saturated spectrum; without a measured window
+        # the spectrum is the transient's, whose tail is not a resolution verdict.
+        if plot_window is not None:
+            for message in spectrum_cutoff_warnings(source_path, window=plot_window):
+                _warn(message)
         plan += [
             (
                 FLUX_SPECTRA_SUFFIX,
@@ -279,7 +282,7 @@ def is_gkx_nonlinear_bundle(source: str | Path) -> bool:
 def replot_nonlinear_bundle(source: str | Path) -> list[Path]:
     """Re-render the standard figure set for an already-saved nonlinear bundle.
 
-    ``gkx --plot`` renders one panel from whatever it is given, including other
+    ``gkx plot`` renders one panel from whatever it is given, including other
     codes' output. When the file is GKX's own nonlinear bundle there is a whole
     set to reproduce, and the window to reproduce it over is in the summary
     sidecar the run wrote next to it -- so a re-plot shows the same measured
