@@ -575,8 +575,12 @@ if "mirror" in MOVIES:
             n = []
             for t in [reference_time, *clock]:
                 timing = replace(walls.time, t_max=float(t), sample_stride=1)
+                # The k_perp = 0 pulse has zero physical potential.
                 run = gkx.solve(
-                    walls.replace(time=timing), return_state=True, show_progress=False
+                    walls.replace(time=timing),
+                    fit_signal="density",
+                    return_state=True,
+                    show_progress=False,
                 )
                 if not np.isclose(run.t[-1], t, rtol=1e-12, atol=1e-14):
                     raise ValueError(
