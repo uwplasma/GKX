@@ -97,7 +97,7 @@ ratio, length and radius ([geometry](docs/geometry.rst)). The cell is periodic b
 default, one of a closed chain of mirrors: its linear mode grows at the
 interchange rate within 5% ([example 15](examples/15_mirror)), and the left of the
 movie is its turbulence, at an illustrative resolution
-(`examples/15_mirror/case_nonlinear.toml`, Q_i = 12.8 +- 1.5 over t = 200-400).
+(`examples/15_mirror/case_nonlinear.toml`, Q_i = 16.1 +- 1.4 over t = 200-400).
 
 <img src="docs/_static/mirror_interchange.webp" width="860" alt="Animated: a mirror flux tube of ratio 4 coloured by field strength with the throats, midplane and unfavourable-curvature region marked; the potential of the k_y rho_i = 0.1 mode in the (z, y) plane localising at the midplane; its amplitude growing exponentially in time">
 
@@ -114,7 +114,7 @@ conducting sheath, which reflects slow electrons
 this section a density pulse
 (`examples/18_open_mirror/sheath.toml`, run to t = 20 a/v_ti) loses its passing
 particles and keeps the trapped ones: at t = 20 the line keeps 0.87 of the ions,
-against 0.86 from the orbits, and 0.81 of the electrons with the sheath and 0.70
+against 0.86 from the orbits, and 0.89 of the electrons with the sheath and 0.81
 without. The electrons keep leaking after their first transits because the
 truncated velocity basis traps only approximately; at t = 1 a/v_ti, ten electron
 transits, [example 18](examples/18_open_mirror) keeps 0.95 with the sheath

@@ -413,7 +413,8 @@ The runs behind the movies:
   turns, so these runs are illustrative.
 * Mirror cell, 48x48x16, ``(4, 8)``, ion collisions at ``nu = 0.05``, the tube
   radius drawn four times larger. Over ``t = 200-400`` the run shown gives
-  ``Q_i = 12.8 +- 1.5`` and another realisation ``16.5 +- 1.5``; a doubled
+  ``Q_i = 16.1 +- 1.4`` (29 minutes for cell and open line on one RTX A4000)
+  and an earlier realisation ``12.8 +- 1.5``; a doubled
   radial box gives ``15 +- 1`` and a halved time step ``14 +- 3``, but at
   ``(6, 12)`` the flux is about half, so the run is not converged.
 * Open mirror line, mirror ratio 4, kinetic ions and electrons at
@@ -422,7 +423,9 @@ The runs behind the movies:
   0.92 at mirror ratio 2 and 8, against 0.70 and 0.93). With the sheath the
   electrons keep 0.95 at ``t = 1`` against 0.96 from the orbits, and 0.88 with
   absorbing walls. The truncated Hermite basis traps only approximately, so the
-  electrons keep leaking: 0.81 with the sheath and 0.70 without at ``t = 20``.
+  electrons keep leaking: 0.89 with the sheath and 0.81 without at ``t = 20``.
+  The ion density at the midplane rises to about 1.5 times its start and dips
+  below zero near the throats, a sign of the truncated basis.
   Nonlinear runs on the open line refuse Boltzmann species, which carry no
   sheath current; with kinetic electrons and sheath walls the mirror-cell ITG
   deck holds a heat flux of 1.1-2.5 gyro-Bohm units for about 90 time units

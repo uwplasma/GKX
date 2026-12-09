@@ -617,7 +617,7 @@ if "mirror" in MOVIES:
         for x in (-np.pi, np.pi):
             ax.axvline(x, color="0.6", lw=0.8, ls=":")
             ax.text(x, -0.15, " throat", fontsize=7, color="0.4")
-        ax.set(xlim=(pulse["z"][0], pulse["z"][-1]), ylim=(-0.2, 1.1))
+        ax.set(xlim=(pulse["z"][0], pulse["z"][-1]), ylim=(-0.2, 1.6))
         ax.set_xlabel(r"$z/z_0$, walls at both ends", labelpad=1)
         ax.set_ylabel(r"$n(z)\,/\,n(z{=}0, t{=}0)$", labelpad=1)
         ax.legend(
