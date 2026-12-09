@@ -85,7 +85,8 @@ One deck, [example 04](examples/04_nonlinear_stellarator/case_full.toml), on
 quasi-axisymmetric, quasi-helically symmetric and quasi-isodynamic equilibria
 from [examples/vmec](examples/vmec). All three saturate by t = 50. Over
 t = 100-200 the runs in the movie give Q_i = 7.77 +- 0.12, 7.04 +- 0.22 and
-4.71 +- 0.17 gyro-Bohm units, each the standard error of the time mean. These are short runs on one poloidal turn;
+4.71 +- 0.17 gyro-Bohm units, each the standard error of the time mean. These
+are short runs on one poloidal turn;
 [guidance](docs/guidance.rst) has the converged settings.
 
 ### Mirrors
@@ -254,11 +255,15 @@ nonlinear Cyclone run to t = 400 (54 s with compilation); GX takes 15 s and
 [parallelization](docs/parallelization.rst).
 
 On a cluster, launch one process per GPU as one step and `gkx` joins it:
-`srun -N 2 -n 8 --gpus-per-node=4 --gpu-bind=none gkx case.toml`. The first
-task writes the outputs. The tasks share the kinetic-electron IMEX chain
-solve (2.4 to 3.1 times faster on 8 A100s than on one); on a workstation XLA
-uses the cores by itself and `gkx scan --workers N` runs k_y points side by
-side. Limits and measurements are in
+`srun -N 2 -n 8 --gpus-per-node=4 --gpu-bind=none gkx case.toml`, with a `gkx`
+newer than 2.10.0 installed in the environment the step runs in (the container
+form is in the docs). The first task writes the outputs. The tasks share the kinetic-electron
+IMEX chain solve: a whole step of the 48 x 48 x 48 Cyclone box runs 1.7 times
+faster on 4 A100s (40 GB) than on one, and 2.0 times faster on 16. The
+species-Hermite mesh of `[parallel]` lowers the memory per GPU of explicit
+runs; it does not speed up a case that fits on one GPU. `gkx scan --workers N`
+runs k_y points side by side on one machine, and every worker uses the default
+device. Limits, memory per GPU and measurements are in
 [parallelization](docs/parallelization.rst).
 
 `[parallel] auto = true` chooses the device route for one nonlinear run (auto
