@@ -407,29 +407,96 @@ The runs behind the movies:
 * Stellarators, ``a/L_T = 3``, ``a/L_n = 1``, ``s = 0.64``, 96x96x48,
   ``(4, 8)``, one poloidal turn. The non-zonal potential is drawn on each
   surface along the simulated line, at most one toroidal turn. Over
-  ``t = 100-200``, ``Q_i = 7.77 +- 0.12`` (QA), ``7.04 +- 0.22`` (QH) and
-  ``4.71 +- 0.17`` (QI), each about 18 minutes on one RTX A4000; run to ``t = 300`` the QH and QI decks give
-  ``7.17 +- 0.10`` and ``5.33 +- 0.20``. Growth rates need three poloidal
-  turns, so these runs are illustrative.
+  ``t = 100-200`` the movie runs give ``Q_i = 7.77 +- 0.12`` (QA),
+  ``7.04 +- 0.22`` (QH) and ``4.71 +- 0.17`` (QI), with time-mean
+  standard errors. The short line gives illustrative fluxes.
 * Mirror cell, 48x48x16, ``(4, 8)``, ion collisions at ``nu = 0.05``, the tube
-  radius drawn four times larger. Over ``t = 200-400`` the run shown gives
-  ``Q_i = 16.1 +- 1.4`` (29 minutes for cell and open line on one RTX A4000)
-  and an earlier realisation ``12.8 +- 1.5``; a doubled
-  radial box gives ``15 +- 1`` and a halved time step ``14 +- 3``, but at
-  ``(6, 12)`` the flux is about half, so the run is not converged.
+  radius drawn four times larger. The movie run gives ``Q_i = 16.1 +- 1.4``
+  over ``t = 200-400``, with the standard error of the time mean. Its mean
+  rises from about 14.8 over ``t = 200-300`` to 17.3 over ``t = 300-400``.
+  The resolution is illustrative.
 * Open mirror line, mirror ratio 4, kinetic ions and electrons at
-  ``m_i/m_e = 100``, ``(4, 32)``, ``k_perp = 0``, on a logarithmic clock. The
-  ions keep 0.87 at ``t = 20`` against a trapped fraction of 0.86 (0.68 and
+  ``m_i/m_e = 100``, ``(4, 32)``, ``k_perp = 0``, on a logarithmic clock.
+  The profiles show particles per unit length, ``n/B``, divided by the peak
+  at ``t = 0.008``. Kept fractions use the total at the same reference time.
+  From the initial state to that time the ion and electron totals change by
+  less than 0.01%, and their peaks fall by 0.45% and 9.1%, respectively.
+  The ions keep 0.87 at ``t = 20`` against a trapped fraction of 0.86 (0.68 and
   0.92 at mirror ratio 2 and 8, against 0.70 and 0.93). With the sheath the
   electrons keep 0.95 at ``t = 1`` against 0.96 from the orbits, and 0.88 with
   absorbing walls. The truncated Hermite basis traps only approximately, so the
-  electrons keep leaking: 0.89 with the sheath and 0.81 without at ``t = 20``.
-  The ion density at the midplane rises to about 1.5 times its start and dips
-  below zero near the throats, a sign of the truncated basis.
+  electrons keep leaking: 0.84 with the sheath and 0.72 without at ``t = 20``.
   Nonlinear runs on the open line refuse Boltzmann species, which carry no
   sheath current; with kinetic electrons and sheath walls the mirror-cell ITG
   deck holds a heat flux of 1.1-2.5 gyro-Bohm units for about 90 time units
   before a box-scale flute grows (:ref:`open-boundary`), so it is not shown.
+
+Five QH seeds give ``7.13 +- 0.37``, five QI seeds give ``5.00 +- 0.33``,
+and three periodic mirror seeds give ``16.4 +- 3.7`` (mean and sample
+standard deviation across seeds). The table gives time means and standard
+errors based on the integrated autocorrelation time. The full and late
+windows are ``t = 100-200`` and ``150-200`` for the stellarators, and
+``t = 200-400`` and ``300-400`` for the periodic mirror.
+
+.. list-table::
+   :header-rows: 1
+
+   * - Case
+     - Seed
+     - Full-window ``Q_i``
+     - Late-window ``Q_i``
+   * - QH
+     - 1
+     - 6.98 +- 0.20
+     - 6.93 +- 0.31
+   * - QH
+     - 2
+     - 6.94 +- 0.17
+     - 6.64 +- 0.09
+   * - QH
+     - 3
+     - 6.89 +- 0.18
+     - 6.59 +- 0.13
+   * - QH
+     - 4
+     - 7.78 +- 0.14
+     - 7.58 +- 0.20
+   * - QH
+     - 5
+     - 7.07 +- 0.13
+     - 7.02 +- 0.14
+   * - QI
+     - 1
+     - 4.88 +- 0.07
+     - 4.83 +- 0.05
+   * - QI
+     - 2
+     - 4.78 +- 0.26
+     - 4.43 +- 0.10
+   * - QI
+     - 3
+     - 4.87 +- 0.16
+     - 4.66 +- 0.03
+   * - QI
+     - 4
+     - 5.59 +- 0.09
+     - 5.51 +- 0.12
+   * - QI
+     - 5
+     - 4.87 +- 0.08
+     - 4.79 +- 0.06
+   * - Periodic mirror
+     - 1
+     - 16.54 +- 1.70
+     - 18.40 +- 1.64
+   * - Periodic mirror
+     - 2
+     - 12.60 +- 2.60
+     - 9.81 +- 2.04
+   * - Periodic mirror
+     - 3
+     - 20.03 +- 2.87
+     - 17.73 +- 1.93
 
 Geometry generation workflows
 -----------------------------
