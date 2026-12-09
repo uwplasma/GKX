@@ -2040,6 +2040,8 @@ _RUN_TO_REQUIRED = {
     "examples/05_kinetic_electrons/case_stellarator.toml": "t_max",
     # Fixed horizon: the heat flux is averaged over t = 200-400 by the reader.
     "examples/15_mirror/case_nonlinear.toml": "t_max",
+    # Fixed horizon for the docs' t = 300-400 window; the flux is not a reference value.
+    "benchmarks/cases/open_mirror_nonlinear.toml": "t_max",
     # Published benchmarks averaged over the paper's window (docs/validation.rst).
     "benchmarks/cases/etg_nonlinear.toml": "t_max",
     "benchmarks/cases/w7x_test5_nonlinear.toml": "t_max",
@@ -2303,6 +2305,7 @@ _CFL_MARGIN_NOT_APPLICABLE: dict[str, str] = dict.fromkeys(
         "examples/05_kinetic_electrons/case.toml",
         "examples/05_kinetic_electrons/case_stellarator.toml",
         "examples/15_mirror/case_nonlinear.toml",
+        "benchmarks/cases/open_mirror_nonlinear.toml",
         "benchmarks/cases/circular_vmec_nonlinear.toml",
         "benchmarks/cases/etg_nonlinear.toml",
         "examples/03_nonlinear_tokamak/case_full.toml",

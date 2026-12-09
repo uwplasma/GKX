@@ -1,0 +1,74 @@
+# Not converged in Nz and not a reference value: see the numerics docs, turbulence on an open mirror line.
+# ITG turbulence on an open, sheath-bounded mirror line: the cell of
+# examples/15_mirror/case_nonlinear.toml (mirror ratio 4, a/L_Ti = 6, ion collisions)
+# ended at sheath walls beyond the throats, z = +-1.25 pi z0, where B = 3.56 B0. Kinetic
+# electrons at m_i/m_e = 100 carry the sheath current. The open ends tie the box-scale
+# flute that makes the periodic cell interchange-unstable, but only marginally. The heat
+# flux is steady in time but not converged in Nz: 24 cells under-resolve the parallel
+# structure that damps the flute, and Nz = 32 raises it by 17-43%. At m_i/m_e = 25 the
+# flute grows out of the run.
+
+[[species]]
+name = "ion"
+charge = 1.0
+mass = 1.0
+temperature = 1.0
+tprim = 6.0  # a/L_Ti
+fprim = 0.0
+nu = 0.05  # ion-ion collision frequency, v_ti/a
+
+[[species]]
+name = "electron"
+charge = -1.0
+mass = 0.01  # m_e / m_i = 1/100
+temperature = 1.0
+tprim = 0.0
+fprim = 0.0
+nu = 0.0
+
+[grid]
+Nx = 32
+Ny = 32
+Nz = 24  # cell centres between the walls
+Lx = 31.4159  # kx spacing 0.2
+y0 = 5.0  # ky spacing 0.2
+boundary = "open"
+open_wall = "sheath"
+z_min = -3.9269908169872414  # -1.25 pi
+z_max = 3.9269908169872414
+
+[time]
+damp_ends_rate = 0.0  # open ends are walls, not absorbing layers
+t_max = 400.0  # the docs average over t = 300-400
+run_to = "t_max"
+method = "rk4"  # no dt: the controller takes the electron streaming and wall bounds
+
+[geometry]
+model = "mirror"
+mirror_ratio = 4.0
+z0 = 1.0
+rhoc = 0.2
+
+[init]
+init_amp = 1e-2
+init_single = false
+
+[physics]
+linear = false
+nonlinear = true
+adiabatic_electrons = false
+electromagnetic = false
+collisions = true
+
+[collisions]
+D_hyper = 0.05
+hypercollisions_kz = 0.0  # |k_z| hypercollisions need a Fourier z
+
+[terms]
+hyperdiffusion = 1.0
+nonlinear = 1.0
+
+[run]
+ky = 0.2
+Nl = 4
+Nm = 8
