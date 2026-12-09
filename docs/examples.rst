@@ -407,8 +407,8 @@ The runs behind the movies:
 * Stellarators, ``a/L_T = 3``, ``a/L_n = 1``, ``s = 0.64``, 96x96x48,
   ``(4, 8)``, one poloidal turn. The non-zonal potential is drawn on each
   surface along the simulated line, at most one toroidal turn. Over
-  ``t = 100-200``, ``Q_i = 8.0 +- 0.4`` (QA), ``7.5 +- 0.2`` (QH) and
-  ``6.2 +- 0.1`` (QI); run to ``t = 300`` the QH and QI decks give
+  ``t = 100-200``, ``Q_i = 7.77 +- 0.12`` (QA), ``7.04 +- 0.22`` (QH) and
+  ``4.71 +- 0.17`` (QI), each about 18 minutes on one RTX A4000; run to ``t = 300`` the QH and QI decks give
   ``7.17 +- 0.10`` and ``5.33 +- 0.20``. Growth rates need three poloidal
   turns, so these runs are illustrative.
 * Mirror cell, 48x48x16, ``(4, 8)``, ion collisions at ``nu = 0.05``, the tube

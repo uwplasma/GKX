@@ -83,8 +83,9 @@ field line (`python docs/figures/turbulence_movies.py`; the
 
 One deck, [example 04](examples/04_nonlinear_stellarator/case_full.toml), on
 quasi-axisymmetric, quasi-helically symmetric and quasi-isodynamic equilibria
-from [examples/vmec](examples/vmec). All three saturate by t = 50, at Q_i = 8.0,
-7.5 and 6.2 gyro-Bohm units. These are short runs on one poloidal turn;
+from [examples/vmec](examples/vmec). All three saturate by t = 50. Over
+t = 100-200 the runs in the movie give Q_i = 7.77 +- 0.12, 7.04 +- 0.22 and
+4.71 +- 0.17 gyro-Bohm units, each the standard error of the time mean. These are short runs on one poloidal turn;
 [guidance](docs/guidance.rst) has the converged settings.
 
 ### Mirrors

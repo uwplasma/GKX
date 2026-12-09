@@ -522,7 +522,7 @@ if "stellarator" in MOVIES:
         columns,
         (230,),
         stellarator_trace,
-        range(2, 150, 3),
+        range(44, 200, 4),
     )
 
 # ---- Mirror: the periodic cell in turbulence, the open line in its linear response ----
@@ -640,7 +640,7 @@ if "mirror" in MOVIES:
 
     def mirror_trace(i):
         fig, ax = trace_figure(0.3)
-        flux_axes(ax, [periodic], 3.0 * (i + 1), 400, r"$Q_i/Q_{gB}$")
+        flux_axes(ax, [periodic], 6.0 * (i + 1), 400, r"$Q_i/Q_{gB}$")
         ax = fig.add_axes((0.46, 0.33, 0.28, 0.6))
         for label, wall, s, color, style in CURVES:
             ax.semilogx(clock, kept[wall][:, s], style, color=color, lw=1.0, alpha=0.3)
@@ -652,8 +652,8 @@ if "mirror" in MOVIES:
         ax.set_ylabel(r"$N/N_0$", labelpad=1)
         return fig_image(fig)
 
-    # Frame i shows the periodic cell at t = 3 (i + 1) and the open line at clock[i].
-    periodic["slab"], periodic["cut"] = periodic["slab"][2::3], periodic["cut"][2::3]
+    # Frame i shows the periodic cell at t = 6 (i + 1) and the open line at clock[i].
+    periodic["slab"], periodic["cut"] = periodic["slab"][5::6], periodic["cut"][5::6]
     movie(
         "mirror_turbulence", [periodic, open_line], (150, 160), mirror_trace, range(66)
     )
