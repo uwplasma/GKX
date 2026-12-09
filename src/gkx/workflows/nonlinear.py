@@ -66,14 +66,16 @@ from gkx.workflows.runtime.diagnostic_arrays import (
 from gkx.workflows.runtime.parallel_nonlinear import (
     NonlinearParallelPlan,
     _integrate_species_hermite_final_state,
+    _supports_species_hermite_final_state,
     _supports_species_hermite_policy,
     _species_hermite_diagnostic_rhs,
     assert_nonlinear_parallel_identity,
     place_auto,
-    print_serial_route,
+    print_nonlinear_placement,
     resolve_nonlinear_parallel_plan,
     resolve_species_hermite_mesh,
     shard_nonlinear_state,
+    untuned_gpu_plan,
 )
 from gkx.workflows.runtime.results import (
     RuntimeNonlinearResult,
@@ -288,7 +290,7 @@ class _RunContext:
     # The controller's next step read from a restart file; None without one.
     dt_restart: float | None = None
     gamma_max: float | None = None  # analytic CFL frequency of a fixed-step run
-    placement: Any = None  # the device plan the run uses; None is serial
+    placement: NonlinearParallelPlan | None = None
 
 
 @dataclass(frozen=True)
@@ -330,22 +332,12 @@ def _prepare_context(
     steps: int | None,
     status: Callable[[str], None],
     show_progress: bool = False,
-    sharded: bool = False,
-    mesh: NonlinearParallelPlan | None = None,
+    plan: NonlinearParallelPlan | None = None,
+    untuned_placement: _DiagnosticPolicy | None = None,
 ) -> tuple[_RunContext, RuntimeConfig]:
     geom = build_runtime_geometry(cfg)
     status("building spectral grid")
     grid = build_spectral_grid(apply_geometry_grid_defaults(geom, cfg.grid))
-    if mesh is not None and mesh.auto:
-        shape = (len(_species_to_linear(cfg.species)), Nl, Nm)
-        mesh = place_auto(
-            mesh,
-            shape + tuple(np.size(a) for a in (grid.ky, grid.kx, grid.z)),
-            show_progress=show_progress,
-        )
-        sharded = mesh is not None or cfg.time.state_sharding is not None
-    elif mesh is None and show_progress:
-        print_serial_route("nonlinear")
     status("building runtime nonlinear parameters")
     params = build_runtime_linear_params(cfg, Nm=Nm, geom=geom, nonlinear=True)
     if (zonal := zonal_flow_modes(cfg.physics.zonal_flow, grid)) is not None:
@@ -353,6 +345,42 @@ def _prepare_context(
     if getattr(params, "mu_vperp_max", None) is not None:
         raise NotImplementedError("[run] mu_vperp_max is linear only")
     terms = build_runtime_term_config(cfg)
+    nspecies = len(_species_to_linear(cfg.species))
+    reason = "nonlinear runs use one device"
+    if plan is None and untuned_placement is not None:
+        if (
+            cfg.physics.exb_shear == 0.0
+            and not np.size(cfg.physics.zonal_flow)
+            and cfg.time.collision_interval == 1
+            and (
+                untuned_placement.diagnostics_on
+                or not cfg.time.fixed_dt
+                or _supports_species_hermite_final_state(cfg, untuned_placement)
+            )
+            and _supports_species_hermite_policy(
+                cfg,
+                untuned_placement,
+                method=None,
+                moments=(Nl, Nm),
+                params=params,
+                terms=terms,
+            )
+        ):
+            plan = untuned_gpu_plan()
+        else:
+            reason = "named species–Hermite route unavailable for this workload"
+    if plan is not None and plan.auto:
+        shape = (nspecies, Nl, Nm) + tuple(
+            np.size(a) for a in (grid.ky, grid.kx, grid.z)
+        )
+        plan = place_auto(plan, shape, show_progress=show_progress)
+    elif show_progress:
+        if plan is not None:
+            reason = "explicit [parallel] strategy"
+        if str(cfg.time.state_sharding or "none").lower() in {"none", "off"}:
+            print_nonlinear_placement(plan, reason)
+    mesh = plan if plan is not None and plan.axis == "species_hermite" else None
+    sharded = plan is not None or cfg.time.state_sharding is not None
     warn_unsunk_nyquist(params, terms, int(grid.z.size))
     status(end_damping_status(params, grid, grid.boundary))
     ky_index, kx_index = _select_nonlinear_mode_indices(
@@ -381,7 +409,7 @@ def _prepare_context(
             kx_index=kx_index,
             Nl=Nl,
             Nm=Nm,
-            nspecies=len(_species_to_linear(cfg.species)),
+            nspecies=nspecies,
         )
     if mesh is not None:
         G0 = shard_nonlinear_state(G0, mesh)
@@ -399,7 +427,7 @@ def _prepare_context(
         dt=dt_val,
         steps=int(_infer_runtime_nonlinear_steps(cfg, dt=dt_val, steps=steps)),
         adaptive_chunked=steps is None and not bool(cfg.time.fixed_dt),
-        placement=mesh,
+        placement=plan,
         dt_restart=(
             None
             if cfg.init.init_file is None
@@ -1263,8 +1291,16 @@ def _run_sharded(
     status(f"routing nonlinear run through {plan.describe()}")
     if (
         (prepare is None or policy.diagnostics_on)
-        and (policy.diagnostics_on or not cfg.time.fixed_dt or policy.show_progress)
-        and _supports_species_hermite_policy(cfg, ctx, policy, method=method, plan=plan)
+        and (policy.diagnostics_on or not cfg.time.fixed_dt)
+        and plan.axis == "species_hermite"
+        and _supports_species_hermite_policy(
+            cfg,
+            policy,
+            method=method,
+            moments=ctx.G0.shape[1:3],
+            params=ctx.params,
+            terms=ctx.terms,
+        )
     ):
         rhs_factory = partial(
             _species_hermite_diagnostic_rhs,
@@ -1362,6 +1398,7 @@ def run_runtime_nonlinear(
     initial_state: Any = None,
     initial_dt: float | None = None,
     _progress: tuple[float, float] | None = None,
+    _auto_place_untuned: bool = False,
     warn_resolution: bool = True,
 ) -> Any:
     """Run a nonlinear point using the unified runtime config path.
@@ -1396,7 +1433,16 @@ def run_runtime_nonlinear(
         if status_callback is not None
         else (ProgressReporter() if show_progress else lambda _message: None)
     )
-    mesh = plan if plan is not None and plan.axis == "species_hermite" else None
+    policy = _diagnostic_policy(
+        cfg,
+        diagnostics=diagnostics,
+        sample_stride=sample_stride,
+        diagnostics_stride=diagnostics_stride,
+        laguerre_mode=laguerre_mode,
+        resolved_diagnostics=resolved_diagnostics,
+        return_state=return_state,
+        show_progress=show_progress,
+    )
     ctx, cfg = _prepare_context(
         cfg,
         ky_target=ky_target,
@@ -1407,11 +1453,11 @@ def run_runtime_nonlinear(
         steps=steps,
         status=status,
         show_progress=show_progress,
-        sharded=plan is not None or cfg.time.state_sharding is not None,
-        mesh=mesh,
+        plan=plan,
+        untuned_placement=policy if _auto_place_untuned else None,
     )
-    if plan is not None and plan.auto:  # the rule may have chosen serial
-        plan = mesh = ctx.placement
+    plan = ctx.placement
+    mesh = plan if plan is not None and plan.axis == "species_hermite" else None
     if warn_resolution:
         warn_below_minimum_resolution(
             Nl=Nl,
@@ -1432,16 +1478,6 @@ def run_runtime_nonlinear(
         ctx = replace(ctx, G0=G0)
     if initial_dt is not None:
         ctx = replace(ctx, dt_restart=initial_dt)
-    policy = _diagnostic_policy(
-        cfg,
-        diagnostics=diagnostics,
-        sample_stride=sample_stride,
-        diagnostics_stride=diagnostics_stride,
-        laguerre_mode=laguerre_mode,
-        resolved_diagnostics=resolved_diagnostics,
-        return_state=return_state,
-        show_progress=show_progress,
-    )
     if cfg.time.collision_interval != 1 and (
         not cfg.time.fixed_dt
         or not policy.requires_diagnostic_path
