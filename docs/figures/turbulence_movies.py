@@ -275,7 +275,7 @@ def header(column, size):
     return fig_image(fig)
 
 
-def movie(name, columns, heights, trace, frames):
+def movie(name, columns, heights, trace, frames, quality=WEBP_QUALITY):
     """Write ``docs/_static/<name>.webp``: per column a header over its panels.
 
     ``columns[k]["panels"]`` are drawers ``(column, i, size) -> image``, one per
@@ -302,7 +302,7 @@ def movie(name, columns, heights, trace, frames):
             paths.append(str(Path(tmp) / f"{n:03d}.png"))
             frame.save(paths[-1])
         out = STATIC / f"{name}.webp"
-        options = f"-loop 0 -kmax 1000 -lossy -q {WEBP_QUALITY} -m 6".split()
+        options = f"-loop 0 -kmax 1000 -lossy -q {quality} -m 6".split()
         subprocess.run(["img2webp", *options, *paths, "-o", str(out)], check=True)
     print(f"wrote {out}: {len(frames)} frames, {out.stat().st_size / 1024:.0f} kB")
 
@@ -522,7 +522,7 @@ if "stellarator" in MOVIES:
         columns,
         (230,),
         stellarator_trace,
-        range(2, 150, 3),
+        range(44, 200, 4),
     )
 
 # ---- Mirror: the periodic cell in turbulence, the open line in its linear response ----
@@ -565,30 +565,39 @@ if "mirror" in MOVIES:
     # The open line: a density pulse at the midplane, k_perp = 0, kinetic ions and
     # electrons (m_i/m_e = 100), each wall run from t = 0 to every time of the clock.
     deck = gkx.load(ROOT / "examples/18_open_mirror/sheath.toml")
-    clock = np.geomspace(10 * deck.time.dt, 20.0, 66)
-    pulse_cache = OUTPUT / "open_mirror.npz"
+    clock = np.geomspace(0.01, 20.0, 66)  # in a/v_ti; each frame its own run to t
+    reference_time = 0.008  # early-time reference used by example 18
+    pulse_cache = OUTPUT / "open_mirror_reference.npz"
     if not pulse_cache.exists():
         pulse = {}
         for wall in ("absorbing", "sheath"):
             walls = deck.replace(grid=replace(deck.grid, open_wall=wall))
             n = []
-            for t in clock:
-                steps = 10 * max(round(t / deck.time.dt / 10), 1)  # ten samples a run
-                timing = replace(
-                    walls.time, t_max=steps * deck.time.dt, sample_stride=steps // 10
-                )
+            for t in [reference_time, *clock]:
+                timing = replace(walls.time, t_max=float(t), sample_stride=1)
+                # The k_perp = 0 pulse has zero physical potential.
                 run = gkx.solve(
-                    walls.replace(time=timing), return_state=True, show_progress=False
+                    walls.replace(time=timing),
+                    fit_signal="density",
+                    return_state=True,
+                    show_progress=False,
                 )
+                if not np.isclose(run.t[-1], t, rtol=1e-12, atol=1e-14):
+                    raise ValueError(
+                        f"open-line sample ends at {run.t[-1]:g}, expected {t:g}"
+                    )
                 n.append(
                     np.asarray(run.state)[:, 0, 0, 0, 0].real
                     / np.asarray(mirror.bmag(run.z))
                 )
                 print(f"open line, {wall}: t = {t:.3g}", flush=True)
-            pulse[wall] = np.array(n)  # (time, species, z): particles per unit z
+            # (time, species, z), particles per unit z; row 0 is the reference
+            pulse[wall] = np.array(n)
         np.savez_compressed(pulse_cache, z=np.asarray(run.z), **pulse)
     pulse = dict(np.load(pulse_cache))
-    kept = {w: pulse[w].sum(-1) / pulse[w][0].sum(-1) for w in ("absorbing", "sheath")}
+    reference = {w: pulse[w][0] for w in ("absorbing", "sheath")}
+    pulse = {"z": pulse["z"], **{w: pulse[w][1:] for w in reference}}
+    kept = {w: pulse[w].sum(-1) / reference[w].sum(-1) for w in reference}
     # Ions are the same with either wall; the sheath reflects slow electrons.
     CURVES = (  # (label, wall, species, colour, style)
         ("ions", "sheath", 0, COLORS[2], "-"),
@@ -601,10 +610,10 @@ if "mirror" in MOVIES:
 
         fig = plt.figure(figsize=(size[0] / 100, size[1] / 100), dpi=100)
         ax = fig.add_axes(
-            (46 / size[0], 34 / size[1], 1 - 54 / size[0], 1 - 44 / size[1])
+            (56 / size[0], 34 / size[1], 1 - 64 / size[0], 1 - 44 / size[1])
         )
         for label, wall, s, color, style in CURVES:
-            n = pulse[wall][i, s] / pulse[wall][0, s].max()
+            n = pulse[wall][i, s] / reference[wall][s].max()
             kept_now = kept[wall][i, s]
             ax.plot(
                 pulse["z"],
@@ -616,10 +625,11 @@ if "mirror" in MOVIES:
             )
         for x in (-np.pi, np.pi):
             ax.axvline(x, color="0.6", lw=0.8, ls=":")
-            ax.text(x, -0.15, " throat", fontsize=7, color="0.4")
+            align = "left" if x < 0 else "right"
+            ax.text(x, -0.15, " throat ", ha=align, fontsize=7, color="0.4")
         ax.set(xlim=(pulse["z"][0], pulse["z"][-1]), ylim=(-0.2, 1.1))
         ax.set_xlabel(r"$z/z_0$, walls at both ends", labelpad=1)
-        ax.set_ylabel(r"$n(z)\,/\,n(z{=}0, t{=}0)$", labelpad=1)
+        ax.set_ylabel(r"$(n/B)\,/\,(n/B)_\mathrm{ref}$", labelpad=1)
         ax.legend(
             loc="upper right",
             frameon=False,
@@ -627,12 +637,12 @@ if "mirror" in MOVIES:
             title="kept fraction",
             title_fontsize=7,
         )
-        ax.text(0.02, 0.92, f"t = {clock[i]:.2g}", transform=ax.transAxes, fontsize=8)
+        ax.text(0.02, 0.92, f"t = {clock[i]:.3g}", transform=ax.transAxes, fontsize=8)
         return fig_image(fig)
 
     open_line = dict(
         title="Open line, linear pulse",
-        note=r"$k_\perp = 0$, $m_i/m_e = 100$, (4, 32); logarithmic clock",
+        note=rf"$k_\perp = 0$, $m_i/m_e = 100$, (4, 32); reference $t = {reference_time:g}$",
         color="0.2",
         panels=[pulse_panel],
         heights=(310,),
@@ -640,7 +650,7 @@ if "mirror" in MOVIES:
 
     def mirror_trace(i):
         fig, ax = trace_figure(0.3)
-        flux_axes(ax, [periodic], 3.0 * (i + 1), 400, r"$Q_i/Q_{gB}$")
+        flux_axes(ax, [periodic], 6.0 * (i + 1), 400, r"$Q_i/Q_{gB}$")
         ax = fig.add_axes((0.46, 0.33, 0.28, 0.6))
         for label, wall, s, color, style in CURVES:
             ax.semilogx(clock, kept[wall][:, s], style, color=color, lw=1.0, alpha=0.3)
@@ -649,11 +659,16 @@ if "mirror" in MOVIES:
             )
         ax.set(xlim=(clock[0], clock[-1]), ylim=(0.5, 1.03))
         ax.set_xlabel(r"$t\,v_{ti}/a$, open line", labelpad=1)
-        ax.set_ylabel(r"$N/N_0$", labelpad=1)
+        ax.set_ylabel(r"$N/N_\mathrm{ref}$", labelpad=1)
         return fig_image(fig)
 
-    # Frame i shows the periodic cell at t = 3 (i + 1) and the open line at clock[i].
-    periodic["slab"], periodic["cut"] = periodic["slab"][2::3], periodic["cut"][2::3]
+    # Frame i shows the periodic cell at t = 6 (i + 1) and the open line at clock[i].
+    periodic["slab"], periodic["cut"] = periodic["slab"][5::6], periodic["cut"][5::6]
     movie(
-        "mirror_turbulence", [periodic, open_line], (150, 160), mirror_trace, range(66)
+        "mirror_turbulence",
+        [periodic, open_line],
+        (150, 160),
+        mirror_trace,
+        range(66),
+        quality=10,
     )
