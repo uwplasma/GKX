@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import dataclasses
 from dataclasses import dataclass
 from typing import Any, Literal
 
@@ -234,7 +235,7 @@ class AdaptiveLinearEigensolverConfig:
 def _solver_geometry_context(
     geom: Any,
     *,
-    selected_ky_index: int,
+    selected_ky_index: int | jnp.ndarray,
     n_laguerre: int,
     n_hermite: int,
     nx: int,
@@ -265,9 +266,12 @@ def _solver_geometry_context(
             )
         )
         full_grid = build_spectral_grid(cfg.grid)
-        if not (0 <= int(selected_ky_index) < int(full_grid.ky.size)):
-            raise ValueError("selected_ky_index is outside the ky grid")
-        grid = select_ky_grid(full_grid, int(selected_ky_index))
+        # a traced index (a vmap over k_y) skips the host range check
+        if not isinstance(selected_ky_index, jax.core.Tracer):
+            selected_ky_index = int(selected_ky_index)
+            if not 0 <= selected_ky_index < int(full_grid.ky.size):
+                raise ValueError("selected_ky_index is outside the ky grid")
+        grid = select_ky_grid(full_grid, selected_ky_index)
     else:
         grid = spectral_grid
         if int(grid.ky.size) != 1:
@@ -730,7 +734,7 @@ def solver_linear_operator_matrix_from_geometry(
     geom: Any,
     *,
     spectral_grid: Any | None = None,
-    selected_ky_index: int = 1,
+    selected_ky_index: int | jnp.ndarray = 1,
     n_laguerre: int = 2,
     n_hermite: int = 3,
     nx: int = 1,
@@ -768,7 +772,7 @@ def solver_objective_vector_from_geometry(
     geom: Any,
     *,
     spectral_grid: Any | None = None,
-    selected_ky_index: int = 1,
+    selected_ky_index: int | jnp.ndarray = 1,
     n_laguerre: int = 2,
     n_hermite: int = 3,
     nx: int = 1,
@@ -845,11 +849,76 @@ def solver_objective_vector_from_geometry(
     )
 
 
+def stack_flux_tube_geometries(geometries: Any) -> Any:
+    """Stack same-shape tubes on a new leading axis, ready for the batched table.
+
+    A leaf that is the same Python number in every tube (``bessel_bmag_power``,
+    a fixed ``R0``) stays a Python number: the solver reads such leaves on the
+    host, and a stacked copy would be a tracer inside the batch.
+    """
+
+    def stack(*leaves: Any) -> Any:
+        first = leaves[0]
+        if isinstance(first, (bool, int, float)) and all(x == first for x in leaves):
+            return first
+        return jnp.stack(leaves)
+
+    return jax.tree.map(stack, *geometries)
+
+
+def solver_objective_table_from_geometries(
+    geometries: Any,
+    ky_indices: Any,
+    *,
+    n_laguerre: int = 2,
+    n_hermite: int = 3,
+    nx: int = 1,
+    ny: int = 4,
+    lx: float = 6.0,
+    ly: float = 12.0,
+    params_linear: LinearParams | None = None,
+    terms: LinearTerms | None = None,
+) -> jnp.ndarray:
+    """Objective vectors of many tubes and ``k_y`` in one compiled call.
+
+    ``geometries`` is one geometry whose array leaves carry a leading tube axis
+    (:func:`stack_flux_tube_geometries`); every tube has the same number of
+    points. The result has shape ``(tube, ky, len(SOLVER_OBJECTIVE_NAMES))`` and
+    equals the Python loop over :func:`solver_objective_vector_from_geometry`
+    to round-off. ``params_linear=None`` takes the default drive with the
+    Hermite-closure scale from each tube's ``gradpar_value``; a supplied
+    ``params_linear`` is used as given. Dense eigen-solver only.
+    """
+
+    def vector(geom: Any, ky_index: jnp.ndarray) -> jnp.ndarray:
+        params = params_linear
+        if params is None:
+            params = dataclasses.replace(
+                _default_gradient_linear_params(), kpar_scale=geom.gradpar_value
+            )
+        return solver_objective_vector_from_geometry(
+            geom,
+            selected_ky_index=ky_index,
+            n_laguerre=n_laguerre,
+            n_hermite=n_hermite,
+            nx=nx,
+            ny=ny,
+            lx=lx,
+            ly=ly,
+            params_linear=params,
+            terms=terms,
+        )
+
+    over_ky = jax.vmap(vector, in_axes=(None, 0))
+    axes = jax.tree.map(lambda leaf: 0 if hasattr(leaf, "shape") else None, geometries)
+    return jax.vmap(over_ky, in_axes=(axes, None))(geometries, jnp.asarray(ky_indices))
+
+
 def solver_growth_rate_from_geometry(
     geom: Any,
     *,
     spectral_grid: Any | None = None,
-    selected_ky_index: int = 1,
+    selected_ky_index: int | jnp.ndarray = 1,
     n_laguerre: int = 2,
     n_hermite: int = 3,
     nx: int = 1,
@@ -980,6 +1049,8 @@ __all__ = [
     "_default_gradient_linear_terms",
     "solver_growth_rate_from_geometry",
     "solver_linear_operator_matrix_from_geometry",
+    "solver_objective_table_from_geometries",
     "solver_objective_vector_from_geometry",
     "solver_scalar_objective_from_vector",
+    "stack_flux_tube_geometries",
 ]
