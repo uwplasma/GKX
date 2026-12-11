@@ -2633,10 +2633,7 @@ def test_restart_file_round_trip_is_bitwise(tmp_path: Path, dtype) -> None:
     sizes = dict(nspecies=2, Nl=2, Nm=3, ny=ny, nx=nx, nz=4, ky_layout=HALF)
     back = load_netcdf_restart_state(path, kx=kx, ky=ky, **sizes)
 
-    # GKX 2.10 reads versions 0 and 1 in the old kx order and refuses others.
-    with Dataset(path) as root:
-        assert root.getncattr("schema_version") == 2
-    assert back.dtype == dtype
+    assert (back.dtype, Dataset(path).schema_version) == (dtype, 2)  # 2.10 refuses 2
     np.testing.assert_array_equal(back, state)
     # Another Lx (or Ly) gives other wavenumbers on the same mode numbers.
     for other in (dict(kx=2 * kx, ky=ky), dict(kx=kx, ky=2 * ky)):
