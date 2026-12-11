@@ -328,7 +328,12 @@ nonzero ``nu`` and no positive damping, that is when ``nu_hermite`` and
 The slow tests ``test_collisions_relax_the_zonal_flow_to_the_same_residual`` and
 ``test_collisional_tem_growth_rate_by_operator`` are regression pins of GKX's own
 values (the 0.0063 level and the :math:`\nu_e=0.05` rates at :math:`(4,16)`), not
-comparisons with another code or a published number.
+comparisons with another code or a published number. On a longer parallel domain
+the TEM rates at :math:`(4,16)` converge to 0.2553, 0.2537 and 0.2543
+(``landau``, ``sugama``, ``lenard_bernstein``, each :math:`\pm0.0005` over
+``nperiod`` 6 and 8, and for ``lenard_bernstein`` also over ``ntheta`` and the
+end-layer weight); the deck's
+``nperiod = 2`` values are 3.7--4.2% below these limits.
 
 Collisional trapped-electron mode
 ---------------------------------
