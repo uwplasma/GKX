@@ -390,18 +390,18 @@ Resolution
 - Velocity space. Linear runs default to :math:`(N_l, N_m) = (12, 24)`,
   nonlinear runs to (4, 8). Vary :math:`N_m` first. Kinetic electrons and TEM
   need more: TEM growth rates still change at (16, 48). On
-  ``benchmarks/cases/tem_collisional.toml`` at :math:`\nu = 0` (Krylov, float64,
-  :math:`N_l = 6`, ``nperiod = 2``) :math:`\gamma` is 0.306, 0.331, 0.341, 0.349,
-  0.353 for :math:`N_m` = 24, 48, 64, 96, 128, with the extrapolation near 0.36;
+  ``benchmarks/cases/tem_collisional.toml`` at :math:`\nu = 0` (rk4, float64,
+  :math:`N_l = 6`, ``nperiod = 2``) :math:`\gamma` is 0.311, 0.335, 0.345, 0.353,
+  0.357 for :math:`N_m` = 24, 48, 64, 96, 128, with the extrapolation near 0.36;
   :math:`N_l` 6 to 8 and :math:`N_z` per turn 24 to 48 move it by less than 1%,
-  and ``nperiod`` 2 to 5 by 5%, so the deck's (4, 16) value 0.274 is a speed
+  and ``nperiod`` 2 to 5 by 2%, so the deck's (4, 16) value 0.280 is a speed
   choice and not a converged rate.
 - Per species. A kinetic-electron deck that names no resolution gives the
   ions and the electrons their own counts; see `Velocity space per species`_.
   A resolution named in ``[run]`` or on the call applies to both species as
   given. Electrons need about 48 Hermite moments: with ``lenard_bernstein``
-  collisions the collisional TEM rate is 0.183 at (4, 8) and 0.239 at (4, 16),
-  and the converged ``landau`` rate is 0.2587. Leave
+  collisions the collisional TEM rate is 0.190 at (4, 8) and 0.245 at (4, 16),
+  and the converged ``landau`` rate is 0.2646. Leave
   ``Nl`` and ``Nm`` unset, or give the electrons their own ``[[species]]
   Nl``/``Nm``.
 - Perpendicular. Nonlinear production runs use 64-96 points in

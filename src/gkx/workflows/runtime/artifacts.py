@@ -7,6 +7,7 @@ from pathlib import Path
 import time
 from typing import Any, Callable, Mapping, Sequence
 
+import jax
 import numpy as np
 
 from gkx.artifacts.io import (
@@ -74,6 +75,8 @@ def write_command_outputs(
     """Write command artifacts when both destination and payload exist."""
 
     if out_path is None or payload is None:
+        return {}
+    if jax.process_index() != 0:  # one rank writes
         return {}
     paths = writer(out_path, payload)
     print_saved_paths(paths, display_keys)
@@ -282,6 +285,7 @@ class _NonlinearArtifactRunOptions:
     diagnostics: bool | None
     show_progress: bool
     status_callback: Any
+    auto_place_untuned: bool
 
 
 def resolve_nonlinear_artifact_policy(
@@ -561,6 +565,7 @@ def _run_runtime_nonlinear_chunk(
         show_progress=options.show_progress,
         status_callback=options.status_callback,
         _progress=progress,
+        _auto_place_untuned=options.auto_place_untuned,
         warn_resolution=warn_resolution,
     )
     wall_seconds = max(time.perf_counter() - wall_start, 0.0)
@@ -575,7 +580,7 @@ def _write_nonlinear_artifacts_if_requested(
 ) -> dict[str, str]:
     """Write nonlinear artifacts when an output target was requested."""
 
-    if policy.out_path is None:
+    if policy.out_path is None or jax.process_index() != 0:  # one rank writes
         return {}
     return write_runtime_nonlinear_artifacts(policy.out_path, result_effective, cfg)
 
@@ -711,6 +716,7 @@ def run_runtime_nonlinear_with_artifacts(
     diagnostics: bool | None = None,
     show_progress: bool = False,
     status_callback: Any = None,
+    auto_place_untuned: bool = False,
 ) -> tuple[RuntimeNonlinearResult, dict[str, str]]:
     """Run nonlinear runtime chunks and hand results to artifact writers."""
 
@@ -727,6 +733,7 @@ def run_runtime_nonlinear_with_artifacts(
         diagnostics=diagnostics,
         show_progress=show_progress,
         status_callback=status_callback,
+        auto_place_untuned=auto_place_untuned,
     )
     policy = resolve_nonlinear_artifact_policy(
         cfg,

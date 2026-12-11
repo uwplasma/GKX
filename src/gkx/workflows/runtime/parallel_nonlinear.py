@@ -37,6 +37,7 @@ import numpy as np
 from jax.sharding import NamedSharding, PartitionSpec
 from jax.experimental.multihost_utils import process_allgather
 
+from gkx.parallel.independent import _affinity
 from gkx.parallel.state import resolve_state_sharding
 from gkx.solvers.linear.parallel_common import _resolve_parallel_devices
 
@@ -88,6 +89,10 @@ class NonlinearParallelRoutingError(NotImplementedError):
     """Raised when ``[parallel]`` asks for a nonlinear route that does not exist."""
 
 
+class NonlinearPlacementMemoryError(MemoryError):
+    """Raised before allocation when untuned placement cannot fit the workload."""
+
+
 class NonlinearParallelIdentityError(RuntimeError):
     """Raised when a sharded nonlinear run does not reproduce the serial answer."""
 
@@ -105,6 +110,7 @@ class NonlinearParallelPlan:
     auto: bool = False
     #: ``[parallel] num_devices`` was set: auto keeps that count and skips the rule.
     forced: bool = False
+    implicit: bool = False
 
     @property
     def device_count(self) -> int:
@@ -250,6 +256,21 @@ def _device_name(device: Any) -> str:
     return f"{device.platform}:{device.id} ({getattr(device, 'device_kind', '')})"
 
 
+_GPU_PLATFORMS = {"gpu", "cuda", "rocm"}
+
+
+def _local_default_device() -> Any:
+    device = jax.config.values["jax_default_device"]
+    if device is None or isinstance(device, str):
+        return jax.local_devices(backend=device)[0]
+    return device
+
+
+def _allocator_budget(device: Any) -> float | None:
+    limit = (getattr(device, "memory_stats", lambda: None)() or {}).get("bytes_limit")
+    return None if limit is None else MEMORY_MARGIN * limit
+
+
 def choose_auto_placement(
     plan: NonlinearParallelPlan, shape: tuple[int, ...], itemsize: int = 16
 ) -> tuple[NonlinearParallelPlan | None, str]:
@@ -265,43 +286,158 @@ def choose_auto_placement(
     process or the narrowest that fits across processes.
     """
 
-    first = plan.devices[0]
-    where = _device_name(first)
     if plan.forced:
         n = len(plan.devices)
-        if n == 1:
-            return None, f"serial on {where}, as num_devices = 1 asks"
-        return plan, f"{n}-device mesh, as num_devices = {n} asks"
-    if len(plan.devices) < 2:
-        return None, f"serial on {where}, the only visible device"
-    if first.platform == "cpu":
-        return None, f"serial on {where}: CPU devices share their cores"
+        return (None if n == 1 else plan), f"num_devices = {n} requested"
+    serial = _local_default_device()
+    if serial.platform == "cpu":
+        return None, "CPU devices share their cores"
+
     elements = int(np.prod(shape))
     need = elements * int(itemsize) * WORKING_SET
-    mine = jax.local_devices()[0]  # memory stats exist only for addressable devices
-    limit = (getattr(mine, "memory_stats", lambda: None)() or {}).get("bytes_limit")
-    if limit is None or need <= MEMORY_MARGIN * limit:
-        return None, f"serial on {where}: {elements:.3g} state elements fit one device"
+    budget = _allocator_budget(serial)
+    if budget is None:
+        return None, "device memory limit unavailable"
+    estimate = (
+        f"estimated {need / 2**30:.3g} GiB working set, "
+        f"{budget / 2**30:.3g} GiB single-device budget"
+    )
+    if need <= budget:
+        return None, f"{estimate} (fits one device)"
+
     ns = shape[0] if len(shape) == 6 else 1
     nm = shape[2] if len(shape) == 6 else shape[1]
     from gkx.parallel.velocity_plan import species_hermite_device_counts
 
-    room = [
-        n
-        for n in species_hermite_device_counts(ns, nm, limit=len(plan.devices))
-        if n >= 2 and n % jax.process_count() == 0 and need / n <= MEMORY_MARGIN * limit
-    ]
-    if not room:
-        return None, (
-            f"serial on {where}: the state does not fit one device and no device "
-            f"count that divides Ns={ns}, Nm={nm} holds it"
+    processes = jax.process_count()
+    counts = species_hermite_device_counts(ns, nm, limit=len(plan.devices))
+    if processes == 1:
+        # Prefer the widest compatible local mesh, checking each member.
+        local_budgets = tuple((dev, _allocator_budget(dev)) for dev in plan.devices)
+        for count in sorted(counts, reverse=True):
+            if count < 2:
+                continue
+            fitting = tuple(
+                dev
+                for dev, room in local_budgets
+                if room is not None and need / count <= room
+            )
+            if len(fitting) >= count:
+                return replace(plan, devices=fitting[:count]), (
+                    f"{estimate} (more than one device is needed)"
+                )
+    else:
+        # Preserve the explicit distributed policy. Only local stats are available.
+        for count in sorted(counts):
+            if count >= 2 and count % processes == 0 and need / count <= budget:
+                return replace(plan, devices=plan.devices[:count]), (
+                    f"{estimate} (more than one device is needed)"
+                )
+
+    why = (
+        "only one device is visible"
+        if len(plan.devices) < 2
+        else f"no fitting mesh for Ns={ns}, Nm={nm} within the device budgets"
+    )
+    if plan.implicit:
+        raise NonlinearPlacementMemoryError(
+            f"Untuned nonlinear placement cannot fit: {estimate} ({why}). "
+            "Reduce the resolution or expose more suitable GPUs. "
+            "Set [parallel] strategy='serial' to force serial."
         )
-    # Within one process the widest mesh is fastest (4 GPUs beat 2); across nodes
-    # every extra device is slower (8 GPUs on 2 nodes took 2.1 times serial).
-    count = min(room) if jax.process_count() > 1 else max(room)
-    return replace(plan, devices=plan.devices[:count]), (
-        f"{count}-device mesh: {elements:.3g} state elements need "
-        f"{need / 2**30:.1f} GiB, more than one {where} holds"
+    return None, f"{estimate} ({why})"
+
+
+def untuned_gpu_plan() -> NonlinearParallelPlan | None:
+    """Offer memory-fit placement within one process on GPU."""
+    if jax.process_count() != 1:
+        return None
+    devices = tuple(jax.local_devices())
+    if _local_default_device().platform not in _GPU_PLATFORMS:
+        return None
+    # The oversized case has no in-memory serial reference on this device.
+    return NonlinearParallelPlan(
+        "species_hermite", devices, strict_identity=False, auto=True, implicit=True
+    )
+
+
+def resolve_nonlinear_placement(
+    plan: NonlinearParallelPlan | None,
+    cfg,
+    untuned_placement,
+    velocity_shape: tuple[int, int, int],
+    grid,
+    params,
+    terms,
+    show_progress: bool,
+) -> NonlinearParallelPlan | None:
+    """Resolve the route before constructing the nonlinear initial state."""
+    reason = "nonlinear runs use one device"
+    if plan is None and untuned_placement is not None:
+        if (
+            cfg.physics.exb_shear == 0.0
+            and not np.size(cfg.physics.zonal_flow)
+            and cfg.time.collision_interval == 1
+            and (
+                untuned_placement.diagnostics_on
+                or not cfg.time.fixed_dt
+                or _supports_species_hermite_final_state(cfg, untuned_placement)
+            )
+            and _supports_species_hermite_policy(
+                cfg,
+                untuned_placement,
+                method=None,
+                moments=velocity_shape[1:],
+                params=params,
+                terms=terms,
+            )
+        ):
+            plan = untuned_gpu_plan()
+        else:
+            reason = "named species–Hermite route unavailable for this workload"
+    if plan is not None and plan.auto:
+        shape = velocity_shape + tuple(np.size(a) for a in (grid.ky, grid.kx, grid.z))
+        plan = place_auto(plan, shape, show_progress=show_progress)
+    elif show_progress:
+        if plan is not None:
+            reason = "explicit [parallel] strategy"
+        if str(cfg.time.state_sharding or "none").lower() in {"none", "off"}:
+            print_nonlinear_placement(plan, reason)
+    return plan
+
+
+def print_nonlinear_placement(plan: NonlinearParallelPlan | None, reason: str) -> None:
+    """Report the resolved route and ways to override it."""
+    visible = jax.devices()
+    if plan is None:
+        device = _local_default_device()
+        selected = (device,)
+        route = f"serial on {_device_name(device)}"
+    else:
+        selected = plan.devices[: plan.device_count]
+        ids = ", ".join(f"{device.platform}:{device.id}" for device in selected)
+        route = (
+            "species–Hermite mesh" if plan.axis == "species_hermite" else "ky placement"
+        )
+        route = f"{route} on {ids}"
+    visible_gpus = sum(device.platform in _GPU_PLATFORMS for device in visible)
+    selected_gpus = sum(device.platform in _GPU_PLATFORMS for device in selected)
+    resources = (
+        f"{selected_gpus}/{visible_gpus} GPUs"
+        if visible_gpus
+        else f"{len(selected)}/{len(visible)} devices"
+    )
+    affinity = _affinity()
+    cpu = (
+        "CPU affinity unavailable"
+        if affinity is None
+        else f"{len(affinity)} CPUs in affinity"
+    )
+    print(
+        f"gkx placement: {route} ({resources} selected, {cpu}). "
+        f"{reason}. Override with --cpu-threads N, [parallel] strategy='serial', "
+        "or [parallel] auto=true (optional num_devices=N).",
+        flush=True,
     )
 
 
@@ -314,14 +450,9 @@ def print_serial_route(kind: str) -> None:
     if kind in _ROUTES_PRINTED:
         return
     _ROUTES_PRINTED.add(kind)
-    hint = (
-        "Set [parallel] auto = true or num_devices = N to choose devices."
-        if kind == "nonlinear"
-        else "Pick the platform with JAX_PLATFORMS (cpu, cuda)."
-    )
     print(
-        f"gkx placement: serial on {_device_name(jax.devices()[0])}: {kind} runs "
-        f"use one device. {hint}",
+        f"gkx placement: serial on {_device_name(_local_default_device())}: {kind} runs "
+        "use one device. Pick the platform with JAX_PLATFORMS (cpu, cuda).",
         flush=True,
     )
 
@@ -335,11 +466,7 @@ def place_auto(
     itemsize = np.dtype(jax.dtypes.canonicalize_dtype(np.complex128)).itemsize
     chosen, why = choose_auto_placement(plan, shape, itemsize)
     if show_progress:
-        print(
-            f"gkx placement: {why}. Override with [parallel] num_devices "
-            "(1 is serial, N an N-device mesh).",
-            flush=True,
-        )
+        print_nonlinear_placement(chosen, why)
     return chosen
 
 
@@ -511,29 +638,35 @@ def assert_nonlinear_parallel_identity(
     )
 
 
-def _supports_species_hermite_policy(cfg, ctx, policy, *, method, plan):
-    """Check shared named-collective explicit physics and runtime limits."""
-
+def _supports_species_hermite_policy(cfg, policy, *, method, moments, params, terms):
+    """Check named-collective limits before or after allocating the state."""
+    nl, nm = moments
+    method_name = "rk4-pi" if cfg.time.method == "auto" else cfg.time.method
     return (
-        plan.axis == "species_hermite"
-        and not policy.fixed_mode_on
+        not policy.fixed_mode_on
         and not policy.source_on
         and not cfg.time.checkpoint
         and not cfg.time.collision_split
         and not cfg.time.state_sharding
         and (method is None or method == cfg.time.method)
-        and cfg.time.method in {"rk2", "rk3", "rk4", "sspx3", "rk4-pi"}
+        and method_name in {"rk2", "rk3", "rk4", "sspx3", "rk4-pi"}
         and all(
-            sp.Nl in (None, ctx.G0.shape[1])
-            and sp.Nm in (None, ctx.G0.shape[2])
+            sp.Nl in (None, nl)
+            and sp.Nm in (None, nm)
             and sp.hermite_closure == "hypercollision"
             for sp in cfg.species
             if sp.kinetic
         )
-        and (
-            float(ctx.terms.collisions) == 0.0
-            or not np.any(np.asarray(ctx.params.nu) != 0.0)
-        )
+        and (float(terms.collisions) == 0.0 or not np.any(np.asarray(params.nu) != 0.0))
+    )
+
+
+def _supports_species_hermite_final_state(cfg, policy):
+    return (
+        not policy.diagnostics_on
+        and cfg.time.fixed_dt
+        and cfg.time.method not in {"auto", "rk4-pi"}
+        and str(cfg.time.run_to).strip().lower() == "t_max"
     )
 
 
@@ -569,14 +702,16 @@ def _integrate_species_hermite_final_state(
     """Use named collectives only when every requested policy is supported."""
 
     if (
-        policy.diagnostics_on
-        or not cfg.time.fixed_dt
-        or (method or cfg.time.method) == "rk4-pi"
-        or str(cfg.time.run_to).strip().lower() != "t_max"
-        or policy.show_progress
+        plan.axis != "species_hermite"
+        or not _supports_species_hermite_final_state(cfg, policy)
         or (prepare is not None and plan.strict_identity)
         or not _supports_species_hermite_policy(
-            cfg, ctx, policy, method=method, plan=plan
+            cfg,
+            policy,
+            method=method,
+            moments=ctx.G0.shape[1:3],
+            params=ctx.params,
+            terms=ctx.terms,
         )
     ):
         return None
@@ -662,11 +797,15 @@ __all__ = [
     "NonlinearParallelIdentityError",
     "NonlinearParallelPlan",
     "NonlinearParallelRoutingError",
+    "NonlinearPlacementMemoryError",
     "assert_nonlinear_parallel_identity",
     "choose_auto_placement",
     "place_auto",
+    "print_nonlinear_placement",
     "print_serial_route",
     "resolve_nonlinear_parallel_plan",
+    "resolve_nonlinear_placement",
     "resolve_species_hermite_mesh",
     "shard_nonlinear_state",
+    "untuned_gpu_plan",
 ]

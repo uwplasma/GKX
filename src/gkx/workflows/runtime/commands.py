@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, replace
 from pathlib import Path
+import sys
 from typing import Any, Callable, Mapping, Sequence, cast
 
 import numpy as np
@@ -16,6 +17,7 @@ from gkx.artifacts.io import (
     write_runtime_linear_scan_artifacts,
 )
 from gkx.workflows.linear import run_runtime_linear
+from gkx.workflows.runtime.parallel_nonlinear import NonlinearPlacementMemoryError
 from gkx.workflows.runtime.chunks import ProgressReporter
 from gkx.workflows.runtime.orchestration_scan import run_runtime_scan
 from gkx.workflows.runtime.toml import (
@@ -719,23 +721,28 @@ def run_runtime_nonlinear_command(args: Any) -> int:
         _write_resolved_nonlinear_deck(args, data, opts, out_path)
     status = _status_printer("runtime")
     reporter = ProgressReporter(status, heartbeat=True) if opts.show_progress else None
-    result, paths = run_runtime_nonlinear_with_artifacts(
-        cfg,
-        out=out_path,
-        ky_target=opts.ky,
-        kx_target=None if kx is None else float(kx),
-        Nl=opts.Nl,
-        Nm=opts.Nm,
-        dt=opts.dt,
-        steps=opts.steps,
-        method=opts.method,
-        sample_stride=opts.sample_stride,
-        diagnostics_stride=opts.diagnostics_stride,
-        laguerre_mode=opts.laguerre_mode,
-        diagnostics=opts.diagnostics,
-        show_progress=opts.show_progress,
-        status_callback=reporter,
-    )
+    try:
+        result, paths = run_runtime_nonlinear_with_artifacts(
+            cfg,
+            out=out_path,
+            ky_target=opts.ky,
+            kx_target=None if kx is None else float(kx),
+            Nl=opts.Nl,
+            Nm=opts.Nm,
+            dt=opts.dt,
+            steps=opts.steps,
+            method=opts.method,
+            sample_stride=opts.sample_stride,
+            diagnostics_stride=opts.diagnostics_stride,
+            laguerre_mode=opts.laguerre_mode,
+            diagnostics=opts.diagnostics,
+            show_progress=opts.show_progress,
+            status_callback=reporter,
+            auto_place_untuned=not data.get("parallel"),
+        )
+    except NonlinearPlacementMemoryError as exc:
+        print(f"gkx: error: {exc}", file=sys.stderr)
+        return 2
     if not print_nonlinear_run_summary(result):
         return 0
     if reporter is not None:
