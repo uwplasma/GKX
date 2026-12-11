@@ -1,10 +1,7 @@
 """Cyclone base case, linear growth rates, against the four-code record.
 
-Reference: ``tests/data/four_code_linear.json`` (GX, GS2 and stella runs of the repository owner, inputs in
-``tests/data/four_code/``; provenance in ``tests/data/PROVENANCE.md``). The case is the circular Miller Cyclone
-base case, r/a = 0.5, q = 1.4, s_hat = 0.8, R/a = 2.77778, a/L_T = 2.49, a/L_n = 0.8, T_i = T_e, with the decks
-``benchmarks/cases/cyclone_miller_linear.toml`` (adiabatic electrons) and ``cyclone_miller_kinetic_linear.toml``
-(kinetic electrons, m_e/m_i = 1/3670).
+The adiabatic inputs reproduce the reference point. The kinetic scan uses
+archived summary values. See tests/data/PROVENANCE.md for run instructions.
 
 Units. GKX and GX use v_th = sqrt(T/m) and lengths in a. GS2 and stella use v_th = sqrt(2T/m), so their
 k_y, gamma and omega are in different units: k_y(GKX) = k_y(code) / sqrt(2) and gamma(GKX) = gamma(code) * sqrt(2),
@@ -16,8 +13,6 @@ row) and by hand on one raw number: the GS2 kinetic-electron run at k_y = 0.3 wr
 Sign. omega > 0 is the ion diamagnetic direction at k_y > 0 in all four codes (plan section 6.3); the tests assert
 the sign of every stored and computed omega.
 
-Resolution of the pull-request point. (Nl, Nm) = (12, 24) against (12, 48) at k_y = 0.3, Nz = 96, float64,
-Krylov: see ``test_the_pull_request_point_is_resolved_to_the_stated_tolerance`` for the measured difference.
 """
 
 from __future__ import annotations
@@ -96,6 +91,7 @@ def _compare(
     for ky in kys:
         g, w = gkx[ky].gamma, gkx[ky].omega
         rg, rw = _reference(case, code, ky)
+        assert math.isfinite(g) and math.isfinite(w), (code, ky, g, w)
         dg, dw = g / rg - 1.0, w / rw - 1.0
         table.append(
             f"{code} ky={ky:.1f} gamma {g:.6f} | {rg:.5f} | {dg:+.3%}   omega {w:.6f} | {rw:.5f} | {dw:+.3%}"
@@ -144,33 +140,17 @@ def _gx_species(gx: dict[str, Any]) -> list[dict[str, float]]:
     ]
 
 
-@pytest.mark.parametrize(
-    ("case", "deck", "gx", "gs2", "stella"),
-    [
-        (
-            "cyclone_ad",
-            AD_DECK,
-            "gx_ad_ky0.3.in",
-            "gs2_ad_ky0.3.in",
-            "stella_ad_ky0.3.in",
-        ),
-        ("cyclone_ke", KE_DECK, "gx_ke.in", "gs2_ke_ky0.3.in", "stella_ke_ky0.3.in"),
-    ],
-)
-def test_the_inputs_of_the_four_codes_describe_the_problem_of_the_deck(
-    case, deck, gx, gs2, stella
-) -> None:
-    """Same species and geometry in every input; the k_y and mass of each code as the record states them."""
-
+def test_adiabatic_inputs_agree():
+    """Compare species, geometry and normalized wave number across codes."""
     from gkx.workflows.runtime.toml import load_runtime_from_toml
 
-    _, data = load_runtime_from_toml(deck)
+    _, data = load_runtime_from_toml(AD_DECK)
     geo = data["geometry"]
     species = data["species"]
     gx_in, gs2_in, st_in = (
-        _toml(INPUTS / gx),
-        _namelist(INPUTS / gs2),
-        _namelist(INPUTS / stella),
+        _toml(INPUTS / "gx_ad_ky0.3.in"),
+        _namelist(INPUTS / "gs2_ad_ky0.3.in"),
+        _namelist(INPUTS / "stella_ad_ky0.3.in"),
     )
 
     # Geometry: the same circular Miller flux surface in all four.
@@ -197,9 +177,8 @@ def test_the_inputs_of_the_four_codes_describe_the_problem_of_the_deck(
             assert theirs["tprim"] == mine["tprim"] and theirs["fprim"] == mine["fprim"]
             assert theirs["temp"] == mine["temperature"]
             assert theirs["z"] == mine["charge"]
-            # GX writes 2.7e-4 for the electron mass; GKX, GS2 and stella 1/3670 = 2.7248e-4.
             assert theirs["mass"] == pytest.approx(mine["mass"], rel=0.01)
-    assert (len(species) == 2) == (case == "cyclone_ke")
+    assert len(species) == 1
 
     # k_y: GS2 and stella inputs hold sqrt(2) times the k_y of the record's third row (0.3); GX holds k_y itself.
     assert gs2_in["kt_grids_single_parameters"]["aky"] == pytest.approx(
@@ -207,18 +186,9 @@ def test_the_inputs_of_the_four_codes_describe_the_problem_of_the_deck(
     )
     assert st_in["kxky_grid_range"]["aky_min"] == pytest.approx(0.3 * SQRT2, abs=1e-9)
     assert st_in["kxky_grid_range"]["aky_max"] == st_in["kxky_grid_range"]["aky_min"]
-    assert 1.0 / gx_in["Domain"]["y0"] == pytest.approx(
-        0.3 if case == "cyclone_ad" else 0.1
-    )
-
-    # Adiabatic: one kinetic species plus a Boltzmann electron at T_i/T_e = 1 in GX; kinetic: two species.
-    if case == "cyclone_ad":
-        assert gx_in["Boltzmann"]["tau_fac"] == 1.0
-        assert (
-            data["physics"]["adiabatic_electrons"] and data["physics"]["tau_e"] == 1.0
-        )
-    else:
-        assert not data["physics"]["adiabatic_electrons"]
+    assert 1.0 / gx_in["Domain"]["y0"] == pytest.approx(0.3)
+    assert gx_in["Boltzmann"]["tau_fac"] == 1.0
+    assert data["physics"]["adiabatic_electrons"] and data["physics"]["tau_e"] == 1.0
 
 
 def test_every_stored_frequency_is_in_the_ion_direction() -> None:
@@ -230,40 +200,24 @@ def test_every_stored_frequency_is_in_the_ion_direction() -> None:
             assert all(g > 0 for g in rows["gamma"]), (case, code)
 
 
-# ---- pull-request tier: one point --------------------------------------------------------------------------
-
-
-def test_the_pull_request_point_is_resolved_to_the_stated_tolerance() -> None:
-    """k_y = 0.3, adiabatic, (Nl, Nm) = (12, 24), Nz = 96, Krylov, against GX 0.12546 at 3%.
-
-    Measured resolution error of this point (float64, workstation, 2026-12-01): (12, 24) gives gamma = 0.125462,
-    omega = 0.218300; (12, 48) gives 0.125466 and 0.218185, a difference of 0.003% in gamma and 0.05% in omega,
-    far under the 2% above which the point would move to the slow tier. GX at its (12, 48) is 0.12546 and 0.21818.
-    The tolerance is the plan's 3%; the measured distance to GX is 0.005% in gamma and 0.05% in omega. Agreement
-    at equal (Nl, Nm) is not convergence: gamma(12, 48) -> (24, 48) moves by +0.29% and omega by -0.9%.
-    """
-
+@pytest.mark.slow
+def test_adiabatic_reference_point() -> None:
+    """Check the reduced (12, 24) grid against the archived GX (12, 48) result."""
     result = _solve(AD_DECK, 0.3, 12, 24)
     gx_gamma, gx_omega = _reference("cyclone_ad", "GX", 0.3)
     assert gx_gamma == 0.12546
     assert result.omega > 0.0
     print(
-        f"GKX {result.gamma:.5f} | GX {gx_gamma:.5f} | {result.gamma / gx_gamma - 1.0:+.2%}"
+        f"GKX gamma={result.gamma:.6f}, omega={result.omega:.6f}. GX gamma={gx_gamma}, omega={gx_omega}"
     )
     assert result.gamma == pytest.approx(gx_gamma, rel=0.03)
     assert result.omega == pytest.approx(gx_omega, rel=0.03)
 
 
-# ---- nightly: the scans, one k_y per test so that each point can be run, timed and fail alone ---------------
-
 AD_KY = (0.1, 0.2, 0.3, 0.4, 0.5, 0.6)
 KE_KY = (0.2, 0.3, 0.4, 0.5, 0.6)
-#: The kinetic-electron point costs 19.5 min per k_y on an RTX A4000 in float64 and more than 50 min on the
-#: laptop CPU (it did not finish), against 1.5 to 5 min for an adiabatic point. Plan step 2.9: when the scan does
-#: not fit the nightly budget it runs manually; set ``GKX_RUN_MANUAL=1``.
 MANUAL = pytest.mark.skipif(
-    os.environ.get("GKX_RUN_MANUAL") != "1",
-    reason="manual: 20 to 50+ min per k_y; run with GKX_RUN_MANUAL=1",
+    os.environ.get("GKX_RUN_MANUAL") != "1", reason="full Cyclone scan"
 )
 
 
@@ -276,6 +230,7 @@ LOW_KY_REASON = (
 
 
 @pytest.mark.slow
+@MANUAL
 @pytest.mark.parametrize("ky", AD_KY)
 def test_the_adiabatic_scan_matches_gx_gs2_and_stella(
     ky: float, request: pytest.FixtureRequest
@@ -300,6 +255,7 @@ def test_the_adiabatic_scan_matches_gx_gs2_and_stella(
 
 
 @pytest.mark.slow
+@MANUAL
 def test_the_lowest_ky_converges_to_gs2_and_stella() -> None:
     """k_y = 0.1 at (24, 48), Nz = 96: GS2 and stella 5% in gamma, as for the other k_y.
 

@@ -4,7 +4,7 @@
  debug = false
 
 [Dimensions]
- ntheta = 32            # number of points along field line (theta) per 2pi segment    
+ ntheta = 32            # number of points along field line (theta) per 2pi segment
  nperiod = 2            # number of 2pi segments along field line is 2*nperiod-1
  nky = 2               # number of (de-aliased) fourier modes in y
  nkx = 1                # number of (de-aliased) fourier modes in x
@@ -14,7 +14,7 @@
  nspecies = 1           # number of evolved kinetic species (adiabatic electrons don't count towards nspecies)
 
 [Domain]
- y0 = 3.3333333333333335              # controls box length in y (in units of rho_ref) and minimum ky, so that ky_min*rho_ref = 1/y0 
+ y0 = 3.3333333333333335              # controls box length in y (in units of rho_ref) and minimum ky, so that ky_min*rho_ref = 1/y0
  boundary = "linked"    # use twist-shift boundary conditions along field line
 
 [Physics]
@@ -40,7 +40,7 @@
  shift = 0.0                     # shafranov shift
  akappa = 1.0                    # elongation of flux surface
  akappri = 0.0                   # radial gradient of elongation
- tri = 0.0                       # triangularity of flux surface 
+ tri = 0.0                       # triangularity of flux surface
  tripri = 0.0                    # radial gradient of triangularity
  betaprim = 0.0                  # radial gradient of beta
 
@@ -70,5 +70,3 @@
  free_energy = true             # compute and write free energy spectra (Wg, Wphi, Phi**2)
  fields = true                  # write fields on the grid
  moments = true                 # write moments on the grid
- 
- 

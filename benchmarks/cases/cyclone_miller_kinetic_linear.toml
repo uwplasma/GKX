@@ -1,6 +1,5 @@
 # Cyclone base case in circular Miller geometry (kinetic electrons, electrostatic, collisionless), the linear case of the four-code comparison
-# (GKX, GX, GS2, stella; tests/data/four_code_linear.json, inputs of the other three codes in
-# tests/data/four_code/). r/a = 0.5, q = 1.4, s_hat = 0.8, R/a = 2.77778, a/L_T = 2.49, a/L_n = 0.8,
+# (GKX, GX, GS2, stella; tests/data/four_code_linear.json, archived kinetic references). r/a = 0.5, q = 1.4, s_hat = 0.8, R/a = 2.77778, a/L_T = 2.49, a/L_n = 0.8,
 # T_i = T_e, k_y in 1/rho_i. m_e/m_i = 1/3670 = 2.7248e-4. The four-code scan is k_y = 0.2 to 0.6.
 # Run one mode:  gkx benchmarks/cases/cyclone_miller_kinetic_linear.toml     (solver = "krylov": [time] is unused)
 

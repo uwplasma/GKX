@@ -23,27 +23,31 @@ factor is applied in the test, not in the stored file, so that a unit slip fails
 - Licence: MIT (the licence of this repository); the numbers are the owner's own runs.
 - Date: runs 2026-11-09/10, copied 2026-12-01.
 
-### `four_code/*.in`
+### Reproduce the adiabatic Cyclone comparison
 
-Inputs of the runs behind the `cyclone_ad` and `cyclone_ke` rows of `four_code_linear.json`; text only, no equilibrium,
-output or NetCDF file. Copied unchanged on 2026-12-01 from the run folders of the repository owner on the workstation
-(the `runs/gx`, `runs/gs2` and `runs/stella` folders of the four-code comparison, and the folder of its
-kinetic-electron runs); no machine path or user name occurs in them, so nothing was stripped. Licence:
-MIT (own inputs). Units: each code's own input units (GS2 and stella `aky` is sqrt(2) times the GKX k_y).
+The archived runs used `gx_ad_ky0.3.in`, `gs2_ad_ky0.3.in` and `stella_ad_ky0.3.in`.
 
-| File | Run | Row of `four_code_linear.json` |
-|---|---|---|
-| `gx_ad_ky0.3.in` | `gx_ad_L12M48_ky0.300_t150_nt32` (the other k_y differ only in `y0`, `1/y0` = k_y) | `cyclone_ad.GX`, (12, 48), Nz = 96 |
-| `gx_ke.in` | `gx_ke_L12M48_t60.0` (one run, `y0 = 10`, `nky = 9`: k_y = 0.1 to 0.8 in one box; electron mass written as 2.7e-4, not 1/3670) | `cyclone_ke.GX` |
-| `gs2_ad_ky0.3.in` | `gs2_ad_ky0.300_g4_nperiod2` (`ntheta = 64`, `nperiod = 2`, `ngauss = 12`, `negrid = 24`) | `cyclone_ad.GS2`, dof 528048; `meta` says "theta 32 per 2pi", the input says 64 |
-| `gs2_ke_ky0.3.in` | `gs2_ke_ky0.300_k2` (`ntheta = 48`, `nperiod = 3`, `ngauss = 8`, `negrid = 16`) | `cyclone_ke.GS2` |
-| `stella_ad_ky0.3.in` | `stella_ad_ky0.300_s3_nperiod2` (`nzed = 64`, `nvgrid = 32`, `nmu = 16`) | `cyclone_ad.stella` |
-| `stella_ke_ky0.3.in` | `stella_ke_ky0.300_s2_delt0.005_nperiod3` (`nzed = 48`, `nvgrid = 24`, `nmu = 12`) | `cyclone_ke.stella` |
+The three MIT-licensed inputs in `tests/data/four_code/` match the adiabatic
+reference at GKX k_y = 0.3. In GKX units, the (growth rate, frequency) pairs
+are GX (0.12546, 0.21818), GS2 (0.12542, 0.21609) and stella (0.12515, 0.21648).
+Multiply GS2 and stella frequencies and growth rates by sqrt(2). The reduced
+GKX grid (12, 24) gave (0.125462, 0.218300) against (0.125466, 0.218185) at (12, 48).
 
-The GS2 and stella inputs are those of k_y = 0.3 (`aky = 0.4243`); the other k_y of each scan differ in that number
-only, checked by `diff` on k_y = 0.1 and 0.6 (the adiabatic GS2 and stella inputs also in `nstep` and `nwrite`).
+Run from the repository root with GKX installed. The first command compares
+against archived scalars. The remaining commands rerun the external solvers
+when installed, keeping their outputs outside the checkout.
 
-## Data requested, not present
+```sh
+set -eu
+JAX_ENABLE_X64=1 GKX_X64=1 python -m pytest -s -m slow tests/validation/benchmarks/test_cyclone_linear.py
+work=$(mktemp -d)
+cp tests/data/four_code/*_ad_ky0.3.in "$work/"
+(cd "$work" && gx gx_ad_ky0.3.in && gs2 gs2_ad_ky0.3.in && stella stella_ad_ky0.3.in)
+```
+
+Set `GKX_RUN_MANUAL=1` to include both full scans. The kinetic comparison
+uses archived reference rows. Its k_y = 0.6 stella growth difference
+(6.03%) exceeds the 6% tolerance.
 
 ### `gonzalez_jerez_2022.json` (not added)
 

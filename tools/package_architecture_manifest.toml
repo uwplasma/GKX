@@ -596,8 +596,8 @@ recursive = true
 # 68148 -> 68170: itemsize case and the once-per-process serial route prints are tested.
 # 69214 -> 69224: velocity-sharded streaming compared with serial at non-unit gradpar.
 # 69833 -> 70112: nonlinear placement, CLI overrides, and budget fallback tests.
-# 70112 -> 70451: the four-code Cyclone linear test
-baseline = 70451
+# 70112 -> 70407: the four-code Cyclone linear test
+baseline = 70407
 target = 35000
 
 [[line_budget_policy.counts]]
