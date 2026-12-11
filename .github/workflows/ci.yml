@@ -12,7 +12,7 @@ on:
   workflow_dispatch:
     inputs:
       run_nightly:
-        description: "Also run the long full-suite validation tier"
+        description: "Also run the slow tier, the docs link check and the core terms coverage"
         required: false
         default: false
         type: boolean
@@ -798,6 +798,13 @@ jobs:
           pytest -q -o addopts= -m gpu -rs tests
 
   nightly-full:
+    # The dispatch-only checks no other job runs: external documentation links
+    # and the core terms coverage of the four operator and integrator test
+    # files. The not-slow suite and mypy are not repeated here: the seven
+    # wide-coverage shards and the mypy job run them on the same dispatch, and
+    # the suite on one serial runner takes about two hours (10 300 s of test
+    # time in the shards). The four coverage files take about 4 200 s of test
+    # time, so they run on three xdist workers like the shards.
     if: github.event_name == 'workflow_dispatch' && inputs.run_nightly
     runs-on: ubuntu-latest
     timeout-minutes: 60
@@ -808,11 +815,6 @@ jobs:
           persist-credentials: false
 
       - uses: ./.github/actions/setup
-
-      - name: MyPy (types)
-        run: |
-          mypy --version
-          mypy
 
       # The per-PR docs job builds with -W, which catches broken internal
       # references but never resolves an external URL. The docs cite ~86 of
@@ -864,21 +866,13 @@ jobs:
           print(f"\nno dead links; {len(rows)} checked")
           PY
 
-      - name: Pytest (full suite)
-        env:
-          MPLBACKEND: Agg
-          JAX_ENABLE_X64: "true"
-          GKX_X64: "1"
-        run: |
-          pytest -q --maxfail=1 --disable-warnings
-
       - name: Core Terms Coverage (>=90%)
         env:
           MPLBACKEND: Agg
           JAX_ENABLE_X64: "true"
           GKX_X64: "1"
         run: |
-          pytest -q \
+          pytest -q -n 3 \
             tests/unit/operators/test_terms_fields.py \
             tests/unit/solvers/test_time_integrators.py \
             tests/unit/nonlinear/test_nonlinear_exb.py \
