@@ -622,6 +622,98 @@ def test_cpu_scan_defaults_to_one_pinned_process_per_cache_domain(
     assert out.stdout.strip() == "False", out.stderr[-2000:]
 
 
+@pytest.mark.parametrize(
+    ("parallel", "untuned"),
+    [
+        ({}, True),
+        ({"parallel": {"strategy": "serial"}}, False),
+        ({"parallel": {"auto": False}}, False),
+        ({"parallel": {"strategy": "shard_map", "axis": "species_hermite"}}, False),
+    ],
+)
+def test_nonlinear_cli_placement_preserves_explicit_parallel_settings(
+    monkeypatch, parallel, untuned
+):
+    patch_runtime(
+        monkeypatch, "load_runtime_from_toml", lambda _path: (RuntimeConfig(), parallel)
+    )
+
+    def run(_cfg, *, auto_place_untuned, **_kwargs):
+        assert auto_place_untuned is untuned
+        return nonlinear_result(simple_diag()), {}
+
+    patch_runtime(monkeypatch, "run_runtime_nonlinear_with_artifacts", run)
+    assert run_runtime_nonlinear_command(_nonlinear_namespace()) == 0
+
+
+def test_nonlinear_cli_reports_placement_memory_error_without_traceback(
+    monkeypatch, capsys
+):
+    from gkx.workflows.runtime.parallel_nonlinear import NonlinearPlacementMemoryError
+
+    patch_runtime(
+        monkeypatch, "load_runtime_from_toml", lambda _path: (RuntimeConfig(), {})
+    )
+
+    def cannot_fit(*_args, **_kwargs):
+        raise NonlinearPlacementMemoryError(
+            "Reduce the resolution or expose more suitable GPUs."
+        )
+
+    patch_runtime(monkeypatch, "run_runtime_nonlinear_with_artifacts", cannot_fit)
+    assert run_runtime_nonlinear_command(_nonlinear_namespace()) == 2
+    assert capsys.readouterr().err == (
+        "gkx: error: Reduce the resolution or expose more suitable GPUs.\n"
+    )
+
+
+@pytest.mark.parametrize("explicit_serial", [False, True])
+def test_nonlinear_cli_accepts_backend_string_as_default_device(
+    tmp_path: Path, explicit_serial: bool
+) -> None:
+    import os
+
+    netcdf4 = pytest.importorskip("netCDF4")
+    deck = tmp_path / "case.toml"
+    content = (REPO_ROOT / "examples/03_nonlinear_tokamak/case.toml").read_text()
+    if explicit_serial:
+        content += "\n[parallel]\nstrategy = 'serial'\n"
+    deck.write_text(content)
+    out = tmp_path / "run.out.nc"
+    env = {
+        **os.environ,
+        "JAX_PLATFORMS": "cpu",
+        "JAX_DEFAULT_DEVICE": "cpu",
+        "PYTHONPATH": str(REPO_ROOT / "src"),
+    }
+    result = subprocess.run(
+        [
+            sys.executable,
+            "-m",
+            "gkx",
+            str(deck),
+            "--steps",
+            "1",
+            "--progress",
+            "--no-plots",
+            "--out",
+            str(out),
+        ],
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=120,
+    )
+    assert result.returncode == 0, result.stderr
+    assert "gkx placement: serial on cpu:0" in result.stdout
+    with netcdf4.Dataset(out) as output:
+        assert output["Grids/time"].size == 1
+        assert output["Grids/time"][-1] > 0
+        assert np.isfinite(output["Diagnostics/Wg_st"][:]).all()
+    with netcdf4.Dataset(tmp_path / "run.restart.nc") as restart:
+        assert np.isfinite(restart["G"][:]).all()
+
+
 @pytest.mark.parametrize("no_progress", [False, True])
 def test_nonlinear_run_command_branches(
     monkeypatch, capsys, tmp_path: Path, no_progress: bool

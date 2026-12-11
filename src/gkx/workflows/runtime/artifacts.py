@@ -285,6 +285,7 @@ class _NonlinearArtifactRunOptions:
     diagnostics: bool | None
     show_progress: bool
     status_callback: Any
+    auto_place_untuned: bool
 
 
 def resolve_nonlinear_artifact_policy(
@@ -564,6 +565,7 @@ def _run_runtime_nonlinear_chunk(
         show_progress=options.show_progress,
         status_callback=options.status_callback,
         _progress=progress,
+        _auto_place_untuned=options.auto_place_untuned,
         warn_resolution=warn_resolution,
     )
     wall_seconds = max(time.perf_counter() - wall_start, 0.0)
@@ -714,6 +716,7 @@ def run_runtime_nonlinear_with_artifacts(
     diagnostics: bool | None = None,
     show_progress: bool = False,
     status_callback: Any = None,
+    auto_place_untuned: bool = False,
 ) -> tuple[RuntimeNonlinearResult, dict[str, str]]:
     """Run nonlinear runtime chunks and hand results to artifact writers."""
 
@@ -730,6 +733,7 @@ def run_runtime_nonlinear_with_artifacts(
         diagnostics=diagnostics,
         show_progress=show_progress,
         status_callback=status_callback,
+        auto_place_untuned=auto_place_untuned,
     )
     policy = resolve_nonlinear_artifact_policy(
         cfg,

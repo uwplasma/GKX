@@ -1,8 +1,8 @@
 Parallel execution
 ==================
 
-GKX supports independent solver batches and an opt-in species--Hermite mesh
-for a single nonlinear solve. Parallel execution defaults to serial. Device
+GKX supports independent solver batches and a species--Hermite mesh for a
+single nonlinear solve. An untuned nonlinear CLI run uses one device when it fits. Device
 placement, numerical identity and speedup are separate properties: measure
 execution time only after checking the observables against a serial run.
 
@@ -45,8 +45,10 @@ Request the nonlinear mesh explicitly:
 
 Alternatively, ``[parallel] auto = true`` picks the route: serial on the
 default device, or the species--Hermite mesh when the state does not fit one
-device (:ref:`placement`). The default ``auto`` is false. Conflicting explicit
-strategy or axis settings raise a configuration error.
+device (:ref:`placement`). Untuned nonlinear CLI runs also use this memory rule
+for eligible single-process GPU workloads. An explicit ``[parallel]`` setting
+takes precedence. Set ``strategy = "serial"`` to keep one device. Conflicting
+explicit strategy or axis settings raise a configuration error.
 
 ``gkx doctor case.toml`` prints the machine, the packages, the devices, the
 relevant environment, the deck's ``[parallel]`` settings and a seconds-long
@@ -58,23 +60,28 @@ request needs.
 Automatic placement
 -------------------
 
-With progress enabled, an ``auto = true`` run prints its route before compiling,
-for example::
+With progress enabled, the nonlinear CLI reports selected and visible
+devices, the effective CPU affinity where available, and the memory decision
+when a device limit is known. Set ``--cpu-threads N`` to narrow the CPU mask
+on supported hosts. Choose the platform with ``JAX_PLATFORMS`` and pass
+``--no-progress`` to hide placement and progress messages.
 
-   gkx placement: serial on cuda:0 (NVIDIA A100-SXM4-40GB): 2.6e+07 state elements fit one device. Override with [parallel] num_devices (1 is serial, N an N-device mesh).
+The memory estimate uses complex128 under x64 and complex64 otherwise. The
+working set is estimated at 14 times the state size. One device is used when
+the estimate fits within 90% of its allocator limit. A compatible
+species--Hermite mesh is selected when the estimate exceeds that budget and the
+supported workload fits every selected device's budget. If no compatible
+mesh fits, an untuned CLI launch stops before allocating the initial state.
+Reduce the resolution, expose more suitable GPUs, or explicitly request
+serial placement to override the memory check. The oversized mesh skips the
+serial identity replay because the workload exceeds the single-device memory
+budget. You can still request an explicit identity check with a mesh when the
+serial reference fits.
 
-Auto placement applies to nonlinear runs. Linear and scan runs are serial on the
-default JAX device. Choose the platform with ``JAX_PLATFORMS`` and pass
-``--no-progress`` to hide CLI placement and progress messages.
-
-The memory estimate assumes a complex128 state under x64 and complex64 otherwise.
-The rule is the measured one in the table below: serial while the step's
-working set (14 times the state size, measured 12.5 to 12.7) fits 90% of one
-device, and a species--Hermite mesh over the largest device count that divides
-the grid and holds the working set otherwise. CPU devices and a single visible
-device run serial. ``[parallel] num_devices`` is the one manual override and
-skips the rule: ``num_devices = 1`` forces serial, ``num_devices = N`` forces an
-N-device mesh. ``benchmarks/placement.py`` reproduces the table on any machine.
+With ``[parallel] auto = true``, ``num_devices = 1`` forces serial and
+``num_devices = N`` forces an N-device mesh. The Python API and multi-process
+CLI runs require an explicit request for memory-based placement.
+``benchmarks/placement.py`` reproduces the table on any machine.
 
 Warm time per step in milliseconds of one nonlinear Cyclone box (rk4, fixed
 step, float64, ``(Nx, Ny)`` = 16, 32, 64 with ``(Nl, Nm)`` = (2, 4), (4, 8),

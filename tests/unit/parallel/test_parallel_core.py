@@ -1280,7 +1280,7 @@ def test_mesh_never_holds_a_whole_state_on_one_device(monkeypatch, fixed_dt) -> 
     assert np.isfinite(np.asarray(state)).all()
 
 
-def test_a_serial_run_keeps_the_callers_default_device(monkeypatch) -> None:
+def test_a_serial_run_keeps_the_callers_default_device(monkeypatch, capsys) -> None:
     _require_devices(2)
     seen, build = [], nonlinear_workflow._build_initial_condition
 
@@ -1290,8 +1290,13 @@ def test_a_serial_run_keeps_the_callers_default_device(monkeypatch) -> None:
 
     monkeypatch.setattr(nonlinear_workflow, "_build_initial_condition", recorded)
     with jax.default_device(jax.devices()[1]):
-        run_runtime_nonlinear(_nonlinear_cfg(), **_RUN_KWARGS)
+        run_runtime_nonlinear(_nonlinear_cfg(), **_RUN_KWARGS, show_progress=True)
     assert seen == [{jax.devices()[1]}]
+    chosen = jax.devices()[1]
+    assert (
+        f"gkx placement: serial on {chosen.platform}:{chosen.id}"
+        in capsys.readouterr().out
+    )
 
 
 def _linked_mesh_cfg(fixed_dt: bool) -> RuntimeConfig:
@@ -1993,6 +1998,188 @@ def test_auto_placement_picks_the_fastest_route_that_fits(monkeypatch) -> None:
     gpus = _fake_gpus(4, limit_gib=2)
     assert route(gpus, large, itemsize=16)[0] == 4
     assert route(gpus, large, itemsize=8)[0] is None
+
+
+def test_auto_placement_handles_missing_limits_and_distributed_budgets(monkeypatch):
+    from gkx.workflows.runtime import parallel_nonlinear as pn
+
+    devices = _fake_gpus(4, limit_gib=2.0)
+    monkeypatch.setattr(jax, "local_devices", lambda backend=None: devices)
+    monkeypatch.setattr(jax, "process_count", lambda: 1)
+    shape = (1, 8, 32, 33, 64, 24)
+    plan = pn.untuned_gpu_plan()
+    assert plan is not None and plan.devices == devices and plan.implicit
+
+    memory_stats = devices[0].memory_stats
+    devices[0].memory_stats = lambda: None
+    selected, reason = pn.choose_auto_placement(plan, shape)
+    assert selected is None and "memory limit unavailable" in reason
+
+    devices[0].memory_stats = memory_stats
+    monkeypatch.setattr(jax, "process_count", lambda: 2)
+    assert pn.untuned_gpu_plan() is None
+    selected, _ = pn.choose_auto_placement(replace(plan, implicit=False), shape)
+    assert selected is not None and selected.devices == devices[:2]
+
+
+def test_auto_placement_checks_each_gpu_and_the_effective_serial_budget(monkeypatch):
+    from gkx.workflows.runtime import parallel_nonlinear as pn
+
+    shape = (1, 8, 32, 33, 64, 24)  # 2.71 GiB estimate in x64
+    devices = _fake_gpus(3, limit_gib=2.0)
+    devices[1].memory_stats = lambda: {"bytes_limit": int(0.5 * 2**30)}
+    monkeypatch.setattr(pn, "_local_default_device", lambda: devices[0])
+    plan = NonlinearParallelPlan(
+        "species_hermite", devices, strict_identity=False, auto=True, implicit=True
+    )
+    with pytest.raises(pn.NonlinearPlacementMemoryError, match="no fitting mesh"):
+        pn.choose_auto_placement(replace(plan, devices=devices[:2]), shape)
+    selected, _ = pn.choose_auto_placement(plan, shape)
+    assert selected is not None and selected.devices == (devices[0], devices[2])
+
+    devices[0].memory_stats = lambda: {"bytes_limit": int(40 * 2**30)}
+    monkeypatch.setattr(pn, "_local_default_device", lambda: devices[2])
+    selected, _ = pn.choose_auto_placement(plan, shape)
+    assert selected is not None and selected.devices == (devices[0], devices[2])
+
+
+def _mock_untuned_gpu_limits(monkeypatch, fractions):
+    """Use the actual placement rule with controlled budgets and logical devices."""
+    from gkx.workflows.runtime import parallel_nonlinear as pn
+
+    devices = tuple(jax.devices()[: len(fractions)])
+    candidate = NonlinearParallelPlan(
+        "species_hermite", devices, strict_identity=False, auto=True, implicit=True
+    )
+    monkeypatch.setattr(pn, "untuned_gpu_plan", lambda: candidate)
+    choose = pn.choose_auto_placement
+
+    def with_gpu_budget(plan, shape, itemsize):
+        need_gib = np.prod(shape) * itemsize * pn.WORKING_SET / 2**30
+        fake = _fake_gpus(len(fractions))
+        for device, fraction in zip(fake, fractions, strict=True):
+            limit = int(need_gib * fraction * 2**30)
+            device.memory_stats = lambda limit=limit: {"bytes_limit": limit}
+        with monkeypatch.context() as patch:
+            patch.setattr(pn, "_local_default_device", lambda: fake[0])
+            selected, reason = choose(replace(plan, devices=fake), shape, itemsize)
+        if selected is None:
+            return None, reason
+        return replace(
+            plan, devices=tuple(devices[dev.id] for dev in selected.devices)
+        ), reason
+
+    monkeypatch.setattr(pn, "choose_auto_placement", with_gpu_budget)
+
+
+@pytest.mark.parametrize(
+    ("limits", "why"),
+    [((0.8,), "only one device is visible"), ((0.8, 0.2), "no fitting mesh")],
+)
+def test_untuned_over_budget_raises_before_allocating_initial_state(
+    monkeypatch, limits, why
+):
+    from gkx.workflows.runtime import parallel_nonlinear as pn
+
+    _require_devices(len(limits))
+    _mock_untuned_gpu_limits(monkeypatch, limits)
+    kwargs = {**_RUN_KWARGS, "steps": 1, "Nm": 8}
+    cfg = _live_cfg(ky_layout="half")
+    with monkeypatch.context() as patch:
+        patch.setattr(
+            nonlinear_workflow,
+            "_build_initial_condition",
+            lambda *a, **k: pytest.fail("initial state must not be allocated"),
+        )
+        with pytest.raises(pn.NonlinearPlacementMemoryError, match=why) as exc:
+            run_runtime_nonlinear(cfg, **kwargs, _auto_place_untuned=True)
+        assert "[parallel] strategy='serial'" in str(exc.value)
+    explicit_serial = cfg.replace(parallel=RuntimeParallelConfig(strategy="serial"))
+    result = run_runtime_nonlinear(explicit_serial, **kwargs)
+    assert result.diagnostics is not None
+
+
+def test_untuned_fixed_state_placement_is_independent_of_progress(monkeypatch, capsys):
+    _require_devices(2)
+    _mock_untuned_gpu_limits(monkeypatch, (0.8, 0.8))
+    cfg = _live_cfg(ky_layout="half")
+    cfg = cfg.replace(time=replace(cfg.time, fixed_dt=True, run_to="t_max"))
+    kwargs = {**_RUN_KWARGS, "dt": 0.001, "steps": 1, "Nm": 8}
+    states = []
+    for show_progress in (False, True):
+        messages = []
+        result = run_runtime_nonlinear(
+            cfg,
+            **kwargs,
+            diagnostics=False,
+            return_state=True,
+            status_callback=messages.append,
+            show_progress=show_progress,
+            _auto_place_untuned=True,
+        )
+        assert any("named species-Hermite collectives" in line for line in messages)
+        assert result.diagnostics is None
+        assert (
+            "gkx placement: species–Hermite mesh" in capsys.readouterr().out
+        ) is show_progress
+        states.append(result.state)
+    np.testing.assert_array_equal(*states)
+
+
+@pytest.mark.parametrize(
+    ("requested", "fits", "active_collisions", "expect_mesh"),
+    [
+        (None, True, False, False),
+        (None, False, False, True),
+        (None, False, True, False),
+        ("serial", False, False, False),
+        ("mesh", True, False, True),
+    ],
+)
+def test_nonlinear_runtime_resolves_untuned_gpu_memory_before_building_state(
+    monkeypatch, capsys, requested, fits, active_collisions, expect_mesh
+):
+    from gkx.workflows.runtime import parallel_nonlinear as pn
+
+    _require_devices(2)
+    fraction = 2 if fits else 0.8
+    _mock_untuned_gpu_limits(monkeypatch, (fraction, fraction))
+    monkeypatch.setattr(pn, "_affinity", lambda: [2, 5])
+    cfg = _live_cfg(ky_layout="half")
+    if requested == "mesh":
+        cfg = cfg.replace(
+            parallel=RuntimeParallelConfig(
+                strategy="shard_map",
+                axis="species_hermite",
+                num_devices=2,
+                strict_identity=False,
+            )
+        )
+    if active_collisions:
+        cfg = cfg.replace(species=(replace(cfg.species[0], nu=0.01),))
+    messages = []
+    result = run_runtime_nonlinear(
+        cfg,
+        **{**_RUN_KWARGS, "dt": 0.001, "steps": 1, "Nm": 8},
+        return_state=True,
+        resolved_diagnostics=False,
+        show_progress=True,
+        status_callback=messages.append,
+        _auto_place_untuned=requested is None,
+    )
+
+    assert np.isfinite(result.state).all()
+    named = any("using named species-Hermite RHS" in line for line in messages)
+    assert named is expect_mesh
+    placement = capsys.readouterr().out
+    assert ("species–Hermite mesh" in placement) is expect_mesh
+    assert "2 CPUs in affinity" in placement and "--cpu-threads N" in placement
+    assert "auto=true (optional num_devices=N)" in placement
+    if requested is None and not active_collisions:
+        assert "single-device budget" in placement
+        assert ("fits one device" in placement) is fits
+    if named and requested is None:
+        assert "strict_identity=false" in " ".join(messages)
 
 
 def test_auto_placement_announces_its_route_and_falls_back_to_serial(capsys) -> None:
