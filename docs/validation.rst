@@ -1089,12 +1089,12 @@ standard error, then the fraction of ``|phi|^2`` in the zonal row ``k_y = 0``):
      - 7.84 / 7.38
      - 7.39 / 7.69
      - 7.64 / 7.38
-   * - ``nu = 0.01``, Landau operator
+   * - ``nu = 0.01``, Landau operator, no ``z``-Nyquist sink
      - 6.89 +- 0.13; 0.45
      - 6.90 +- 0.17; 0.56
      - 6.66 +- 0.03; 0.60
      - 4.76 +- 0.16; 0.81
-   * - ``nu = 0``
+   * - ``nu = 0``, no ``z``-Nyquist sink
      - 6.97 +- 0.11; 0.64
      - 6.76 +- 0.14; 0.75
      - 5.08 +- 0.19; 0.86
@@ -1113,18 +1113,81 @@ standard error, then the fraction of ``|phi|^2`` in the zonal row ``k_y = 0``):
 With the Dougherty operator at ``nu_ii = 0.01``, the deck's collisionality, the
 flux and the zonal fraction are stationary to ``t = 3000`` in GKX and in GX, at
 the deck's resolution and at the converged one, and in a box 1.6 times longer in
-``x``. Without collisions GKX is not: from ``t`` of about 1000 the zonal fraction
-rises to 0.97, mostly at the box scale, and the flux falls to 2.0. Changing the end
-damping (rate 3.8 instead of 9.8), tripling the hypercollisions, the ``rk3``
-stepper, doubling ``D_hyper`` or running the full mode grid
-(``compact_modes = false``) does not stop the fall (two seeds each, one for the
-last; 1.7-2.9 over ``t = 2000 .. 3000``). GX without collisions does not lose its flux: in two seeds the zonal fraction
-rises to 0.85-0.89 over ``t = 1000 .. 2000`` and falls back, and ``Q_i`` stays at
-6.6-6.9. The linearized Landau
-operator at the same ``nu`` holds the flux to ``t = 2000`` and then loses a third
-of it, with the zonal fraction climbing as in the collisionless runs: its
-``nu`` is in the Sugama normalisation (:doc:`operators`), not GX's, so the same
-number is a weaker collisionality for the zonal flow here.
+``x``. The two rows marked "no ``z``-Nyquist sink" ran without the
+:math:`|k_z|` sink of the real-row ``z``-Nyquist wave (:doc:`operators`): from
+``t`` of about 1000 the zonal fraction rises to 0.81-0.97, mostly at the box
+scale, and the flux falls to 2.0 without collisions and to 4.8 with the Landau
+operator. Without the sink, changing the end damping (rate 3.8 instead of 9.8),
+tripling the hypercollisions, the ``rk3`` stepper, doubling ``D_hyper`` or the
+full mode grid (``compact_modes = false``) does not stop the fall (1.7-2.9 over
+``t = 2000 .. 3000``). A collapsed collisionless run at the matched resolution
+below holds 23% of its zonal :math:`|G|^2` in the ``z``-Nyquist mode, and two
+collapsed Landau runs 37% and 46%. The Landau operator's ``nu`` is in the
+Sugama normalisation (:doc:`operators`), not GX's, so the same number is a
+weaker collisionality for the zonal flow.
+
+Matched to GX at ``(8, 16)``. The same Cyclone case at GX's resolution and
+numerics (``Nx = 192``, ``Ny = 64``, one poloidal period of 24 points,
+``(Nl, Nm) = (8, 16)``, ``p_hyper_m = 4``, ``D_hyper = 0.05``), run to
+``t = 3000`` with the sink, two seeds per row, against GX (one seed). GX uses
+``rk3`` and GKX its adaptive ``rk4-pi``; the two codes draw their initial
+noise differently, so a common seed number is not a common initial state.
+``Q_i`` with the ten-block standard error of one run, then the fraction of
+:math:`|\phi|^2` in the zonal row:
+
+.. list-table::
+   :header-rows: 1
+   :widths: 28 18 18 18 18
+
+   * - Run
+     - ``t`` = 200-1000
+     - 1000-2000
+     - 2000-3000
+     - 200-3000
+   * - GKX, ``nu = 0``, seed 22
+     - 6.77 +- 0.24; 0.85
+     - 7.07 +- 0.20; 0.84
+     - 6.87 +- 0.17; 0.88
+     - 6.91
+   * - GKX, ``nu = 0``, seed 1
+     - 6.54 +- 0.13; 0.84
+     - 7.00 +- 0.14; 0.92
+     - 6.47 +- 0.08; 0.96
+     - 6.68
+   * - GX, ``nu = 0``, seed 22
+     - 7.14 +- 0.13; 0.80
+     - 7.00 +- 0.15; 0.90
+     - 6.66 +- 0.14; 0.95
+     - 6.92
+   * - GKX, ``nu_ii = 0.01`` Dougherty, seed 22
+     - 7.82 +- 0.19; 0.66
+     - 7.24 +- 0.12; 0.64
+     - 7.43 +- 0.13; 0.57
+     - 7.47
+   * - GKX, ``nu_ii = 0.01`` Dougherty, seed 1
+     - 7.06 +- 0.09; 0.62
+     - 7.53 +- 0.19; 0.65
+     - 7.50 +- 0.14; 0.61
+     - 7.38
+   * - GX, ``nu_ii = 0.01`` Dougherty, seed 22
+     - 7.40 +- 0.22; 0.56
+     - 7.40 +- 0.24; 0.67
+     - 7.69 +- 0.17; 0.67
+     - 7.50
+
+The last column is the mean over ``t = 200 .. 3000``. Over the whole window the
+two GKX seeds give 6.68 and 6.91 without collisions (GX 6.92) and 7.38 and 7.47
+with Dougherty collisions (GX 7.50). Over ``t = 2000 .. 3000`` their means are
+6.67 against GX's 6.66 without collisions and 7.46 against 7.69 (2.9% lower)
+with them. The seed spread of GKX (0.23 and 0.09 over the whole window) is as
+large as the difference to GX, and one GX run per row does not give GX's own
+spread. Neither GKX run collapses. The zonal share differs more than the flux:
+0.88 in GKX against 0.95 in GX on seed 22 without collisions over
+``t = 2000 .. 3000`` (0.96 on GKX seed 1), and 0.57-0.61 against 0.67 with
+collisions. The zonal share of the free energy ``Wg + Wphi`` stays at 0.07-0.11
+in both codes. At the end of the runs the ``z``-Nyquist mode holds 2e-5 of the
+zonal :math:`|G|^2` in GKX and 1.4e-4 in GX. These runs do not test convergence
+in parallel extent, perpendicular grid or velocity space.
 
 The time scale fits collisional zonal-flow damping. The Hinton-Rosenbluth decay
 rate written above, with ``epsilon = 0.18`` and ``q = 1.4``, is
@@ -1137,17 +1200,12 @@ grows without them. Near the Dimits threshold the zonal state of collisionless
 flux-tube runs is known to evolve on long times: Dimits et al. [Dimits00]_ see
 the flux at ``R/L_T`` = 5.3 and 6.0 quench after a transient, and Ivanov,
 Schekochihin and Dorland (J. Plasma Phys. 2022, arXiv:2203.02769; abstract read)
-describe long-lived zonal staircases in that regime. Which part of the GKX
-collisionless decline is physics and which numerics is not settled here:
-the two codes agree with collisions at every window and differ without them
-after ``t`` of about 1000, and none of the GKX dissipation knobs tried closes the
-difference. It is an open item (the collisionless zonal-flow dynamics at long
-times), not a property of the shipped deck.
+describe long-lived zonal staircases in that regime. The long collisionless decline in the
+rows above comes with the undamped ``z``-Nyquist wave; with the sink, GKX and GX
+agree to ``t = 3000`` in the matched runs.
 
 The shipped deck's heat flux, 6.98 +- 0.02 over ``t = 100 .. 1000``, is
-therefore the steady value of that deck; it is not a transient-phase mean. A
-collisionless number from GKX is a mean of its first phase and should name its
-window (``t`` up to about 1000).
+therefore the steady value of that deck; it is not a transient-phase mean.
 
 Resolution and numerical parameters. Hypercollisions keep GX's exponent
 ``p_hyper_m = Nm/2`` [GX]_:
