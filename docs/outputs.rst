@@ -416,10 +416,13 @@ refuses a file whose wavenumbers differ from the run's (another ``Lx`` or
 ``Ly``). This is the layout of ``restart_write`` and ``restart_read`` in GX's
 ``moments.cu`` (checked at GX commit ``3865a537``): a GX restart file starts a
 GKX run, and GX reads a GKX file written in float32 (GX reads ``G`` in the
-file's own type, so not an ``f8`` file). A GKX 2.x restart file (root attribute
-``schema_version``, no ``kx`` variable) stores ``kx`` as negative then positive
-rows and is refused; a file with neither is read as a GX file, so a GKX 1.x
-restart file must be regenerated too.
+file's own type, so not an ``f8`` file). The root attribute ``schema_version``
+is 2. A restart file of GKX 2.10 or earlier (``schema_version`` 1, no ``kx``
+variable) stores ``kx`` as negative then positive rows and is refused; a file
+with neither is read as a GX file, so a GKX 1.x restart file must be
+regenerated too. GKX 2.10 and earlier refuse a file with ``schema_version`` 2
+("unsupported GKX NetCDF schema_version 2") instead of reading its rows in the
+wrong order.
 
 Restart workflow
 ----------------

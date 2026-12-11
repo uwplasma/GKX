@@ -970,6 +970,9 @@ def _write_restart_netcdf(
     path = Path(restart_path)
     _ensure_parent(path)
     with Dataset(path, "w") as root:
+        # GKX 2.10 and earlier read schema_version 0 or 1 in [negative, positive]
+        # kx order and refuse any other version: 2 keeps them off this layout.
+        root.setncattr("schema_version", 2)
         root.createDimension("Nspecies", restart_state_layout.shape[0])
         root.createDimension("Nm", restart_state_layout.shape[1])
         root.createDimension("Nl", restart_state_layout.shape[2])
