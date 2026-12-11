@@ -38,6 +38,72 @@ branch identity and conditioning. Increase velocity and spatial resolution,
 and vary timestep, domain and numerical regularization independently.
 Residual certification is an algebraic check on the chosen discretization.
 
+Kinetic Alfven wave
+-------------------
+
+Run the single wave check from the repository root. Set ``GKX_RUN_MANUAL=1``
+to include the full scan and the known GX damping discrepancy (about 17 %).
+
+.. code-block:: bash
+
+   JAX_ENABLE_X64=1 GKX_X64=1 python -m pytest -q -s -m slow tests/validation/physics_gates/test_kinetic_alfven_wave.py
+
+``benchmarks/cases/kaw_linear.toml`` is a slab kinetic Alfven wave
+(:math:`\hat\beta=\beta/(2m_e/m_i)=10`, :math:`m_e/m_i=5.447\times10^{-4}`,
+:math:`T_i=T_e`, :math:`k_\parallel=1`). The reference is the root of the linear
+gyrokinetic dispersion relation of a uniform two-species plasma, the determinant
+of Howes et al., ApJ 651, 590 (2006), Eq. (C15), solved with the Fried-Conte
+function; Eqs. (41) and (C16) are :math:`A` times that determinant. The paper
+uses :math:`v_{th}=\sqrt{2T/m}`, so its :math:`k_\perp\rho_i` is
+:math:`\sqrt2\,k_y` of the deck, and :math:`\omega=\bar\omega\,k_\parallel v_A`
+with :math:`v_A=\sqrt{2/\beta}` in GKX units. The standing wave of a real initial
+density perturbation is fitted as :math:`A e^{\gamma t}\cos(\omega t+\varphi)` over
+:math:`[t_{\max}/4,t_{\max}]`. Each row is one run of
+``tests/validation/physics_gates/test_kinetic_alfven_wave.py`` (float64,
+:math:`(N_l,N_m,N_z)=(16,64,16)`, :math:`t_{\max}=1.25`):
+
+.. list-table::
+   :header-rows: 1
+
+   * - :math:`k_y\rho_i` (GKX)
+     - root :math:`\omega,\ \gamma`
+     - GKX :math:`\omega,\ \gamma`
+     - difference in :math:`\omega`, :math:`\gamma`
+   * - 0.01
+     - 13.5479, -2.694e-4
+     - 13.5480, -2.773e-4
+     - +3e-6, +2.9 %
+   * - 0.1
+     - 13.6590, -0.02691
+     - 13.6636, -0.02763
+     - +3.4e-4, +2.6 %
+   * - 0.3
+     - 14.5257, -0.2404
+     - 14.5675, -0.2413
+     - +2.9e-3, +0.4 %
+   * - 1.0
+     - 22.0798, -2.4982
+     - 21.9620, -2.1295
+     - -5.3e-3, -14.8 %
+
+The damping is not converged in :math:`N_m`. At :math:`k_y\rho_i=0.01` the fitted :math:`\gamma` is
+:math:`-2.81\times10^{-4}`, :math:`-2.77\times10^{-4}` and :math:`-2.32\times10^{-4}` at
+:math:`N_m=32,64,128`, against the root :math:`-2.69\times10^{-4}`; with the hypercollisions off it
+drifts to :math:`+1.3\times10^{-4}` over the late windows. At :math:`k_y\rho_i=1` it is
+:math:`+1.4\%`, :math:`-15\%` and :math:`+7` to :math:`+18\%` from the root, and the signal also
+carries the slow-wave roots :math:`(1.65,-1.36)` of the same relation, so the one-mode fit moves
+by several per cent with the window. That row is recorded as an expected failure in the test. Doubling
+:math:`N_l` or :math:`N_z`, or halving the time step, changes nothing visible in the fit (checked at
+:math:`k_y\rho_i=1`). The frequency is within 1 % of the root at every row at the deck resolution; at
+:math:`k_y\rho_i=1` it moves to :math:`+1.5\%` at :math:`N_m=32` and :math:`+1.6` to :math:`+6.9\%` at
+:math:`N_m=128`.
+
+The long-wavelength form :math:`\omega^2=k_\parallel^2v_A^2[1+k_\perp^2(\tfrac34\rho_i^2
++\rho_s^2)]` (:math:`\rho_i=\sqrt{T_i/m_i}/\Omega_i`, :math:`\rho_s=\sqrt{T_e/m_i}/\Omega_i`)
+agrees with the root to 0.05 % in :math:`\omega` at :math:`k_y\rho_i=0.1`. Its remainder is
+:math:`-\tfrac32\beta_i\kappa` with :math:`\kappa=k_\perp^2(\tfrac34\rho_i^2+\rho_s^2)`, plus
+:math:`O(\kappa^2)`, plus :math:`O(m_e/m_i)`.
+
 Zonal-flow response
 -------------------
 
