@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import os
 import sys
 from pathlib import Path
 from typing import Any, Sequence
@@ -632,6 +633,32 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
+def _start_distributed() -> None:
+    """Join the other tasks of an ``srun`` or ``mpirun`` step, one process per GPU.
+
+    A plain ``gkx`` in a batch script is one task whatever ``SLURM_NTASKS``
+    says and starts nothing. ``GKX_DISTRIBUTED=0`` opts out, and a caller that
+    already initialized JAX's distributed runtime keeps its own.
+    """
+    env = os.environ
+    tasks = env.get("SLURM_STEP_NUM_TASKS") or env.get("OMPI_COMM_WORLD_SIZE") or "1"
+    if env.get("GKX_DISTRIBUTED") != "0" and tasks.isdecimal() and int(tasks) > 1:
+        import jax
+
+        if not jax.distributed.is_initialized():
+            jax.config.update("jax_cpu_collectives_implementation", "gloo")
+            # One visible GPU (srun --gpus-per-task=1) is index 0, not SLURM_LOCALID,
+            # and NCCL cannot reach the hidden peers by P2P or shared memory.
+            visible = env.get("CUDA_VISIBLE_DEVICES", "")
+            one = visible != "" and "," not in visible
+            if one:
+                env.setdefault("NCCL_P2P_DISABLE", "1")
+                env.setdefault("NCCL_SHM_DISABLE", "1")
+            jax.distributed.initialize(local_device_ids=[0] if one else None)
+        if jax.process_index():  # every task runs the solve; the first reports
+            sys.stdout = open(os.devnull, "w")
+
+
 # Removed spellings and what replaces each; main() refuses them with one message.
 _REMOVED_SPELLINGS = {
     "run-runtime-linear": "gkx run --config CASE.toml",
@@ -669,6 +696,7 @@ def _refuse_removed_or_missing(argv: list[str], commands: Sequence[str]) -> int 
 
 
 def main() -> int:
+    _start_distributed()  # before any JAX computation
     argv = extract_set_overrides(sys.argv[1:])
     if not argv or argv == ["--plot"]:
         return run_default_linear_demo(show=bool(argv))

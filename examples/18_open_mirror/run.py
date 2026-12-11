@@ -20,8 +20,9 @@ the sheath reflects them at the wall, ``v_par,wall^2 / 2 < Lambda`` in units of
 ``T_e / m_e``. The expected retained fraction is computed from the orbits below.
 ``run.wall_flux`` records the flux into each wall at every sample.
 
-Writes ``summary.json`` and ``open_mirror.png`` to ``outputs/18_open_mirror``.
-About 40 s on a laptop CPU.
+Writes ``summary.json``, ``open_mirror.png`` and ``open_mirror.webp`` to
+``outputs/18_open_mirror``; ``open_mirror.webp`` is ``docs/_static/open_mirror.webp``.
+About 75 s on a laptop CPU, compilation included.
 """
 
 import json
@@ -31,12 +32,14 @@ from pathlib import Path
 import jax
 import matplotlib.pyplot as plt
 import numpy as np
+from PIL import Image
 from scipy.special import roots_laguerre
 
 import gkx
+from gkx.artifacts.figure_style import GKX_COLORS, figure_style
 from gkx.operators.linear.open_boundary import floating_lambda
 
-print(f"GKX {gkx.__version__} on {jax.devices()}", flush=True)
+print(f"GKX {gkx.__version__} on {jax.devices()}")
 
 HERE = Path(__file__).parent
 OUTPUT = Path("outputs/18_open_mirror")
@@ -46,7 +49,7 @@ NU = [0.05, 0.1]  # ion collision frequencies, in v_ti / a
 
 def solve(case, **changes):
     """Final state of the run; ``changes`` are [time] fields."""
-    print(f"solve {changes} ...", flush=True)
+    print(f"solve {changes} ...")
     run = gkx.solve(case.replace(time=replace(case.time, **changes)), return_state=True)
     return run.state[:, 0, 0, 0, 0].real, run.z
 
@@ -88,7 +91,6 @@ for ratio in RATIOS:
     expected.append(retained(g0[0], z, ratio))
     print(
         f"R = {ratio:g}: N/N0 = {kept[-1]:.3f}, trapped fraction {expected[-1]:.3f}",
-        flush=True,
     )
 
 # ---- Collisions empty the trapped population ----
@@ -102,7 +104,6 @@ for nu in NU:
     lost.append(np.log(long[0.0] / long[nu]) / 40.0)
     print(
         f"nu = {nu:g}: N(40)/N0 = {long[nu]:.3f}, extra loss rate {lost[-1]:.4f}",
-        flush=True,
     )
 
 # ---- Sheath walls: reflected electrons stay too ----
@@ -112,7 +113,7 @@ e0, _ = solve(deck, t_max=0.008, sample_stride=1)  # the launch
 electrons = {}
 for wall in ("sheath", "absorbing"):
     walls = deck.replace(grid=replace(deck.grid, open_wall=wall))
-    print(f"solve {wall} walls ...", flush=True)
+    print(f"solve {wall} walls ...")
     run = gkx.solve(walls, return_state=True)
     g = run.state[:, 0, 0, 0, 0].real
     electrons[wall] = float(number(g, z, 4.0)[1] / number(e0, z, 4.0)[1])
@@ -121,12 +122,10 @@ for wall in ("sheath", "absorbing"):
     print(
         f"{wall} walls: electrons N/N0 = {electrons[wall]:.3f}; particle flux to the"
         f" z_max wall per N0 (ions, electrons) = {flux[0, 0]:.4f}, {flux[0, 1]:.4f}",
-        flush=True,
     )
 orbit = {"sheath": retained(e0[1], z, 4.0, lam), "absorbing": retained(e0[1], z, 4.0)}
 print(
     f"orbits: {orbit['sheath']:.3f} with the sheath, {orbit['absorbing']:.3f} without",
-    flush=True,
 )
 
 # ---- Outputs ----
@@ -143,30 +142,63 @@ summary = {
 }
 (OUTPUT / "summary.json").write_text(json.dumps(summary, indent=2) + "\n")
 
-fig, (ax_r, ax_e) = plt.subplots(1, 2, figsize=(8.6, 3.3))
-grid = np.linspace(1.0, 9.0, 200)
-ax_r.plot(
-    grid, np.sqrt(1.0 - 1.0 / grid), "k-", lw=2.5, alpha=0.35, label=r"$\sqrt{1-1/R}$"
+STYLE = {"font.size": 8, "axes.titlesize": 8, "axes.labelsize": 8}
+STYLE |= {"xtick.labelsize": 7, "ytick.labelsize": 7, "legend.fontsize": 7}
+with figure_style(**STYLE):
+    fig, (ax_r, ax_e) = plt.subplots(1, 2, figsize=(7.6, 2.7), dpi=100)
+    grid = np.linspace(1.0, 9.0, 200)
+    ax_r.plot(
+        grid, np.sqrt(1.0 - 1.0 / grid), color="0.7", lw=2.0, label=r"$\sqrt{1-1/R}$"
+    )
+    ax_r.plot(
+        RATIOS,
+        expected,
+        marker="s",
+        ls="none",
+        ms=6,
+        mfc="none",
+        mec="k",
+        mew=1.2,
+        label="trapped fraction, this launch",
+    )
+    ax_r.plot(
+        RATIOS, kept, "o", color=GKX_COLORS["blue"], label=r"GKX, $t = 20\,a/v_{ti}$"
+    )
+    ax_r.set(
+        xlabel="mirror ratio $R$",
+        ylabel="ions kept, $N/N_0$",
+        title="Ions, absorbing walls",
+        ylim=(0.0, 1.0),
+    )
+    ax_r.legend(frameon=False, loc="lower right")
+    names = ["absorbing", "sheath"]
+    ax_e.bar(
+        [0, 1],
+        [electrons[w] for w in names],
+        color=[GKX_COLORS["orange"], GKX_COLORS["green"]],
+        width=0.5,
+        label=r"GKX, $t = a/v_{ti}$",
+    )
+    ax_e.hlines(
+        [orbit[w] for w in names],
+        [-0.25, 0.75],
+        [0.25, 1.25],
+        colors="k",
+        lw=2,
+        label="orbit estimate",
+    )
+    ax_e.set(
+        xticks=[0, 1],
+        xticklabels=[f"{w} walls" for w in names],
+        ylim=(0.0, 1.2),
+        yticks=[0.0, 0.2, 0.4, 0.6, 0.8, 1.0],
+        ylabel="electrons kept, $N_e/N_{e0}$",
+        title=r"Electrons, $R = 4$, $m_i/m_e = 100$",
+    )
+    ax_e.legend(frameon=False, loc="upper center", ncol=2)
+    fig.tight_layout()
+    fig.savefig(OUTPUT / "open_mirror.png", dpi=100)
+Image.open(OUTPUT / "open_mirror.png").convert("RGB").save(
+    OUTPUT / "open_mirror.webp", quality=80, method=6
 )
-ax_r.plot(RATIOS, expected, "ks", mfc="none", label="trapped, this launch")
-ax_r.plot(RATIOS, kept, "o", color="tab:blue", label=r"GKX, $t = 20\,a/v_{ti}$")
-ax_r.set(
-    xlabel="mirror ratio $R$", ylabel="$N/N_0$", title="Ions kept, absorbing walls"
-)
-ax_r.legend(frameon=False, fontsize="small")
-names = ["absorbing", "sheath"]
-ax_e.bar(
-    [0, 1], [electrons[w] for w in names], color=["tab:orange", "tab:green"], width=0.5
-)
-ax_e.plot([0, 1], [orbit[w] for w in names], "k_", ms=40, mew=2, label="orbits")
-ax_e.set(
-    xticks=[0, 1],
-    xticklabels=[f"{w} walls" for w in names],
-    ylim=(0.8, 1.0),
-    ylabel="$N_e/N_{e0}$",
-    title=r"Electrons kept, $R = 4$",
-)
-ax_e.legend(frameon=False, fontsize="small", loc="upper left")
-fig.tight_layout()
-fig.savefig(OUTPUT / "open_mirror.png", dpi=110)
-print(f"wrote {OUTPUT}/summary.json and {OUTPUT}/open_mirror.png", flush=True)
+print(f"wrote {OUTPUT}/summary.json, open_mirror.png and open_mirror.webp")
