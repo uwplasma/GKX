@@ -2000,6 +2000,28 @@ def test_auto_placement_picks_the_fastest_route_that_fits(monkeypatch) -> None:
     assert route(gpus, large, itemsize=8)[0] is None
 
 
+def test_auto_placement_handles_missing_limits_and_distributed_budgets(monkeypatch):
+    from gkx.workflows.runtime import parallel_nonlinear as pn
+
+    devices = _fake_gpus(4, limit_gib=2.0)
+    monkeypatch.setattr(jax, "local_devices", lambda backend=None: devices)
+    monkeypatch.setattr(jax, "process_count", lambda: 1)
+    shape = (1, 8, 32, 33, 64, 24)
+    plan = pn.untuned_gpu_plan()
+    assert plan is not None and plan.devices == devices and plan.implicit
+
+    memory_stats = devices[0].memory_stats
+    devices[0].memory_stats = lambda: None
+    selected, reason = pn.choose_auto_placement(plan, shape)
+    assert selected is None and "memory limit unavailable" in reason
+
+    devices[0].memory_stats = memory_stats
+    monkeypatch.setattr(jax, "process_count", lambda: 2)
+    assert pn.untuned_gpu_plan() is None
+    selected, _ = pn.choose_auto_placement(replace(plan, implicit=False), shape)
+    assert selected is not None and selected.devices == devices[:2]
+
+
 def test_auto_placement_checks_each_gpu_and_the_effective_serial_budget(monkeypatch):
     from gkx.workflows.runtime import parallel_nonlinear as pn
 
@@ -2029,7 +2051,7 @@ def _mock_untuned_gpu_limits(monkeypatch, fractions):
     candidate = NonlinearParallelPlan(
         "species_hermite", devices, strict_identity=False, auto=True, implicit=True
     )
-    monkeypatch.setattr(nonlinear_workflow, "untuned_gpu_plan", lambda: candidate)
+    monkeypatch.setattr(pn, "untuned_gpu_plan", lambda: candidate)
     choose = pn.choose_auto_placement
 
     def with_gpu_budget(plan, shape, itemsize):

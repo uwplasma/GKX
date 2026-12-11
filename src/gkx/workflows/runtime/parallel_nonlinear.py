@@ -260,7 +260,7 @@ _GPU_PLATFORMS = {"gpu", "cuda", "rocm"}
 
 
 def _local_default_device() -> Any:
-    device = jax.config.jax_default_device
+    device = jax.config.values["jax_default_device"]
     if device is None or isinstance(device, str):
         return jax.local_devices(backend=device)[0]
     return device
@@ -359,6 +359,51 @@ def untuned_gpu_plan() -> NonlinearParallelPlan | None:
     return NonlinearParallelPlan(
         "species_hermite", devices, strict_identity=False, auto=True, implicit=True
     )
+
+
+def resolve_nonlinear_placement(
+    plan: NonlinearParallelPlan | None,
+    cfg,
+    untuned_placement,
+    velocity_shape: tuple[int, int, int],
+    grid,
+    params,
+    terms,
+    show_progress: bool,
+) -> NonlinearParallelPlan | None:
+    """Resolve the route before constructing the nonlinear initial state."""
+    reason = "nonlinear runs use one device"
+    if plan is None and untuned_placement is not None:
+        if (
+            cfg.physics.exb_shear == 0.0
+            and not np.size(cfg.physics.zonal_flow)
+            and cfg.time.collision_interval == 1
+            and (
+                untuned_placement.diagnostics_on
+                or not cfg.time.fixed_dt
+                or _supports_species_hermite_final_state(cfg, untuned_placement)
+            )
+            and _supports_species_hermite_policy(
+                cfg,
+                untuned_placement,
+                method=None,
+                moments=velocity_shape[1:],
+                params=params,
+                terms=terms,
+            )
+        ):
+            plan = untuned_gpu_plan()
+        else:
+            reason = "named species–Hermite route unavailable for this workload"
+    if plan is not None and plan.auto:
+        shape = velocity_shape + tuple(np.size(a) for a in (grid.ky, grid.kx, grid.z))
+        plan = place_auto(plan, shape, show_progress=show_progress)
+    elif show_progress:
+        if plan is not None:
+            reason = "explicit [parallel] strategy"
+        if str(cfg.time.state_sharding or "none").lower() in {"none", "off"}:
+            print_nonlinear_placement(plan, reason)
+    return plan
 
 
 def print_nonlinear_placement(plan: NonlinearParallelPlan | None, reason: str) -> None:
@@ -759,6 +804,7 @@ __all__ = [
     "print_nonlinear_placement",
     "print_serial_route",
     "resolve_nonlinear_parallel_plan",
+    "resolve_nonlinear_placement",
     "resolve_species_hermite_mesh",
     "shard_nonlinear_state",
     "untuned_gpu_plan",

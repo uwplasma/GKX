@@ -66,16 +66,13 @@ from gkx.workflows.runtime.diagnostic_arrays import (
 from gkx.workflows.runtime.parallel_nonlinear import (
     NonlinearParallelPlan,
     _integrate_species_hermite_final_state,
-    _supports_species_hermite_final_state,
     _supports_species_hermite_policy,
     _species_hermite_diagnostic_rhs,
     assert_nonlinear_parallel_identity,
-    place_auto,
-    print_nonlinear_placement,
     resolve_nonlinear_parallel_plan,
+    resolve_nonlinear_placement,
     resolve_species_hermite_mesh,
     shard_nonlinear_state,
-    untuned_gpu_plan,
 )
 from gkx.workflows.runtime.results import (
     RuntimeNonlinearResult,
@@ -333,7 +330,7 @@ def _prepare_context(
     status: Callable[[str], None],
     show_progress: bool = False,
     plan: NonlinearParallelPlan | None = None,
-    untuned_placement: _DiagnosticPolicy | None = None,
+    untuned: _DiagnosticPolicy | None = None,
 ) -> tuple[_RunContext, RuntimeConfig]:
     geom = build_runtime_geometry(cfg)
     status("building spectral grid")
@@ -346,39 +343,9 @@ def _prepare_context(
         raise NotImplementedError("[run] mu_vperp_max is linear only")
     terms = build_runtime_term_config(cfg)
     nspecies = len(_species_to_linear(cfg.species))
-    reason = "nonlinear runs use one device"
-    if plan is None and untuned_placement is not None:
-        if (
-            cfg.physics.exb_shear == 0.0
-            and not np.size(cfg.physics.zonal_flow)
-            and cfg.time.collision_interval == 1
-            and (
-                untuned_placement.diagnostics_on
-                or not cfg.time.fixed_dt
-                or _supports_species_hermite_final_state(cfg, untuned_placement)
-            )
-            and _supports_species_hermite_policy(
-                cfg,
-                untuned_placement,
-                method=None,
-                moments=(Nl, Nm),
-                params=params,
-                terms=terms,
-            )
-        ):
-            plan = untuned_gpu_plan()
-        else:
-            reason = "named species–Hermite route unavailable for this workload"
-    if plan is not None and plan.auto:
-        shape = (nspecies, Nl, Nm) + tuple(
-            np.size(a) for a in (grid.ky, grid.kx, grid.z)
-        )
-        plan = place_auto(plan, shape, show_progress=show_progress)
-    elif show_progress:
-        if plan is not None:
-            reason = "explicit [parallel] strategy"
-        if str(cfg.time.state_sharding or "none").lower() in {"none", "off"}:
-            print_nonlinear_placement(plan, reason)
+    plan = resolve_nonlinear_placement(
+        plan, cfg, untuned, (nspecies, Nl, Nm), grid, params, terms, show_progress
+    )
     mesh = plan if plan is not None and plan.axis == "species_hermite" else None
     sharded = plan is not None or cfg.time.state_sharding is not None
     warn_unsunk_nyquist(params, terms, int(grid.z.size))
@@ -1454,7 +1421,7 @@ def run_runtime_nonlinear(
         status=status,
         show_progress=show_progress,
         plan=plan,
-        untuned_placement=policy if _auto_place_untuned else None,
+        untuned=policy if _auto_place_untuned else None,
     )
     plan = ctx.placement
     mesh = plan if plan is not None and plan.axis == "species_hermite" else None
