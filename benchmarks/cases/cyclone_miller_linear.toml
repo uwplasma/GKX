@@ -1,5 +1,3 @@
-schema_version = 1
-
 # Cyclone base case in circular Miller geometry (adiabatic electrons), the linear case of the four-code comparison
 # (GKX, GX, GS2, stella; tests/data/four_code_linear.json, inputs of the other three codes in
 # tests/data/four_code/). r/a = 0.5, q = 1.4, s_hat = 0.8, R/a = 2.77778, a/L_T = 2.49, a/L_n = 0.8,
