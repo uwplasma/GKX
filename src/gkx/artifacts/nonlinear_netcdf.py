@@ -955,10 +955,9 @@ def _write_restart_netcdf(
 ) -> str | None:
     """Write the compact restart file and return its path when state exists.
 
-    ``kx`` is in FFT order; the ``kx`` and ``ky`` variables are its wavenumbers.
-    ``dt_next`` is the adaptive controller's next step, so a resumed run takes
-    the step the uninterrupted run would have taken.
-
+    ``kx`` is in FFT order, ``kx`` and ``ky`` hold its wavenumbers, and
+    ``schema_version = 2`` makes GKX 2.10 (which reads 0 or 1 in the old order)
+    refuse the file. ``dt_next`` is the adaptive controller's next step.
     ``ny_full`` is the two-sided ``ky`` length of the grid the state was
     evolved on; the file's dealiased block is a property of it rather than of
     the state's stored row count (:func:`_restart_to_netcdf_layout`).
@@ -970,6 +969,7 @@ def _write_restart_netcdf(
     path = Path(restart_path)
     _ensure_parent(path)
     with Dataset(path, "w") as root:
+        root.setncattr("schema_version", 2)
         root.createDimension("Nspecies", restart_state_layout.shape[0])
         root.createDimension("Nm", restart_state_layout.shape[1])
         root.createDimension("Nl", restart_state_layout.shape[2])
