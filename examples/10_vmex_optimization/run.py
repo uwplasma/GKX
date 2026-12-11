@@ -8,7 +8,7 @@ exact Jacobian of every row in forward mode (implicit equilibrium response,
 implicit eigenvalue derivative), and SciPy's ``least_squares`` takes a few steps
 in the lowest boundary harmonics.
 
-The growth rate is a linear proxy for turbulent transport, not transport.
+The gradients are those of ``../02_linear_stellarator/case.toml``. The growth rate is a linear proxy for turbulent transport, not transport.
 
 Prints a finite-difference check of one Jacobian column, the objective before
 and after. Writes ``summary.json`` and ``vmex_optimization.png`` to
@@ -31,8 +31,6 @@ from vmex.core.turbulence import turbulent_growth_rate
 
 import gkx
 
-print(f"GKX {gkx.__version__} on {jax.devices()}", flush=True)
-
 
 SEED = Path(__file__).parents[1] / "vmec" / "input.LandremanPaul2021_QA_lowres"
 OUTPUT = Path("outputs/10_vmex_optimization")
@@ -50,6 +48,8 @@ MAX_NFEV = 12  # residual evaluations spent by least_squares
 STEP = 0.01  # x_scale of each boundary coefficient, in metres
 FD_INDEX = 0  # boundary coefficient of the finite-difference check
 FD_STEP = 1.0e-5  # its central-difference step
+
+print(f"GKX {gkx.__version__} on {jax.devices()}")
 
 
 def growth_rate(state, runtime):
@@ -96,7 +96,7 @@ problem = opt.VmecProblem.from_tuples(
     max_mode=MAX_MODE,
     restart_from=seed,
 )
-print(f"varied coefficients: {problem.dof_names}", flush=True)
+print(f"varied coefficients: {problem.dof_names}")
 
 # ---- Finite-difference check of one Jacobian column ----
 x0 = np.asarray(problem.x0)
@@ -109,9 +109,8 @@ fd = (np.asarray(problem.residual(x0 + dx)) - np.asarray(problem.residual(x0 - d
 fd_error = np.linalg.norm(jac - fd) / np.linalg.norm(fd)
 print(
     f"d residual / d {problem.dof_names[FD_INDEX]}: autodiff {jac}, central FD {fd}",
-    flush=True,
 )
-print(f"relative error {fd_error:.2e}", flush=True)
+print(f"relative error {fd_error:.2e}")
 
 # ---- Optimize ----
 cost = []
@@ -129,16 +128,13 @@ aspect1 = float(opt.aspect_ratio(final.state, final.runtime))
 iota1 = float(opt.mean_iota(final.state, final.runtime))
 print(
     f"growth rate sum {gamma0:.4f} -> {gamma1:.4f} ({100 * (gamma1 / gamma0 - 1):+.1f}%)",
-    flush=True,
 )
 print(
     f"aspect ratio {aspect0:.3f} -> {aspect1:.3f}, mean iota {iota0:.4f} -> {iota1:.4f}",
-    flush=True,
 )
 print(
     f"{result.nfev} residual and {result.njev} Jacobian evaluations, "
     f"{time.perf_counter() - start:.0f} s",
-    flush=True,
 )
 
 # ---- Outputs ----
@@ -168,4 +164,4 @@ ax_shape.set(
 ax_shape.legend(frameon=False, loc="center")
 fig.tight_layout()
 fig.savefig(OUTPUT / "vmex_optimization.png", dpi=110)
-print(f"wrote {OUTPUT}/summary.json and vmex_optimization.png", flush=True)
+print(f"wrote {OUTPUT}/summary.json and vmex_optimization.png")
