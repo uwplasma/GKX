@@ -386,7 +386,7 @@ GS2 is converged in its grids (``ntheta = 64``, ``nperiod = 4``, ``negrid = 24``
    * - stella, ``nzed`` 32 / 48 / 64 (``nperiod`` 2 / 3 / 4), ``nvgrid`` 16 / 24 / 32, ``nmu`` 8 / 12 / 16
      - 0.2997 / 0.3290 / 0.3405
    * - GKX :math:`(N_l,N_m)=(4,16),(6,16),(8,24),(12,32),(16,48),(24,64)`
-     - 0.2739, 0.2875, 0.3059, 0.3208, 0.3344, 0.3404
+     - 0.2795, 0.2927, 0.3112, 0.3256, 0.3389, 0.3448
 
 Growth rate with collisions, :math:`k_y\rho_i=0.3`, in parentheses the ratio to
 the collisionless rate of the same code and resolution:
@@ -405,40 +405,41 @@ the collisionless rate of the same code and resolution:
    * - 0.01
      - 0.3217 (0.888)
      - 0.2879 (0.961)
-     - 0.2656 (0.970)
+     - 0.2712 (0.970)
      -
-     - 0.2909 (0.951)
+     - 0.2965 (0.953)
      -
-     - 0.2673 (0.976)
+     - 0.2733 (0.978)
    * - 0.05
      - 0.2666 (0.736)
      - 0.2498 (0.833)
-     - 0.2388 (0.872)
-     - 0.2423 (0.843)
-     - 0.2495 (0.816)
-     - 0.2548 (0.794)
-     - 0.2389 (0.872)
+     - 0.2448 (0.876)
+     - 0.2481 (0.848)
+     - 0.2552 (0.820)
+     - 0.2604 (0.800)
+     - 0.2450 (0.877)
    * - 0.1
      - 0.2304 (0.636)
      - 0.2132 (0.711)
-     - 0.2130 (0.778)
-     - 0.2098 (0.730)
+     - 0.2187 (0.782)
+     - 0.2161 (0.738)
      -
      -
-     - 0.2056 (0.751)
+     - 0.2112 (0.756)
 
-At :math:`(4,16)` the Sugama and improved Sugama models give 0.2651, 0.2371 and
-0.2098 at :math:`\nu=0.01, 0.05, 0.1` (improved Sugama identical to four
-digits), the Landau operator 0.2656, 0.2388, 0.2130. At :math:`k_y\rho_i=0.5`
-(collisionless 0.5208 GS2, 0.4605 stella, 0.4269 GKX at :math:`(4,16)`) the ratios at
-:math:`\nu=0.01, 0.05, 0.1` are 0.927, 0.811, 0.730 (GS2), 0.975, 0.888, 0.803 (stella) and 0.975, 0.897, 0.825
-(GKX landau, :math:`(4,16)`; lenard_bernstein 0.980, 0.908, 0.828).
+At :math:`(4,16)` the Sugama and improved Sugama models give 0.2708, 0.2431 and
+0.2156 at :math:`\nu=0.01, 0.05, 0.1` (improved Sugama identical to four
+digits), the Landau operator 0.2712, 0.2448, 0.2187. At :math:`k_y\rho_i=0.5`
+(collisionless 0.5208 GS2, 0.4605 stella, 0.4317 GKX at :math:`(4,16)`) the ratios at
+:math:`\nu=0.01, 0.05, 0.1` are 0.927, 0.811, 0.730 (GS2), 0.975, 0.888, 0.803 (stella) and 0.976, 0.899, 0.829
+(GKX landau, :math:`(4,16)`; lenard_bernstein 0.980, 0.910, 0.831).
 
-Convergence of the GKX ``landau`` rates, :math:`k_y\rho_i=0.3`. Beyond
-:math:`(12,32)` the shift-invert Krylov solve does not fit in memory (it reached
-52 GB resident at :math:`(16,48)`), so these runs integrate in time (``rk4``,
-:math:`\Delta t` 0.0005 to 0.0004, :math:`t_{\max}=40`); at :math:`(4,16)` the two
-methods agree to :math:`10^{-4}` relative.
+Convergence of the GKX ``landau`` rates, :math:`k_y\rho_i=0.3`. These runs
+integrate in time (``rk4``, :math:`\Delta t` 0.0005 to 0.0004,
+:math:`t_{\max}=40`), because beyond :math:`(12,32)` the shift-invert Krylov solve
+does not fit in memory (it reached 52 GB resident at :math:`(16,48)`); at
+:math:`(4,16)` the Krylov rates are 0.2792 and 0.2444 at :math:`\nu=0` and 0.05,
+within :math:`2\times10^{-3}` relative of the integrated ones.
 
 .. list-table::
    :header-rows: 1
@@ -451,58 +452,59 @@ methods agree to :math:`10^{-4}` relative.
      - (16, 48)
      - (24, 64)
    * - :math:`\gamma(\nu=0)`
-     - 0.2739
-     - 0.2875
-     - 0.3059
-     - 0.3208
-     - 0.3344
-     - 0.3404
+     - 0.2795
+     - 0.2927
+     - 0.3112
+     - 0.3256
+     - 0.3389
+     - 0.3448
    * - :math:`\gamma(\nu=0.05)`
-     - 0.2388
-     - 0.2423
-     - 0.2495
-     - 0.2548
-     - 0.2574
-     - 0.2582
+     - 0.2448
+     - 0.2481
+     - 0.2552
+     - 0.2604
+     - 0.2635
+     - 0.2643
    * - ratio
-     - 0.872
-     - 0.843
-     - 0.816
-     - 0.794
-     - 0.770
-     - 0.759
+     - 0.876
+     - 0.848
+     - 0.820
+     - 0.800
+     - 0.778
+     - 0.767
    * - :math:`\gamma(\nu=0.1)`
-     - 0.2130
-     - 0.2098
+     - 0.2187
+     - 0.2161
      -
      -
-     - 0.2197
+     - 0.2258
      -
    * - :math:`\gamma(\nu=0.01)`
-     - 0.2656
+     - 0.2712
      -
-     - 0.2909
+     - 0.2965
      -
-     - 0.3095
+     - 0.3145
      -
 
-The collisional rate converges: its increments are 0.0053, 0.0026, 0.0008 over
-the last three doublings of :math:`N_lN_m` (a power law :math:`N^{-1.7}`), which
-puts the limit at :math:`0.2587\pm0.0006` for :math:`\nu=0.05`, 3% below GS2's
-0.2666. At the other collision frequencies the high-order points are 0.2197 at
-:math:`\nu=0.1` (GS2 0.2304) and 0.3095 at :math:`\nu=0.01` (GS2 0.3217), the latter
-still rising by 0.019 from :math:`(8,24)`: the weaker the collisions, the less
+The collisional rate converges: its increments are 0.0052, 0.0031, 0.0008 over
+the last three doublings of :math:`N_lN_m` (the last two follow a power law
+:math:`N^{-2.0}`), which puts the limit at :math:`0.2646\pm0.0006` for
+:math:`\nu=0.05`, 0.8% below GS2's 0.2666. At the other collision frequencies the
+high-order points are 0.2258 at
+:math:`\nu=0.1` (GS2 0.2304) and 0.3145 at :math:`\nu=0.01` (GS2 0.3217), the latter
+still rising by 0.018 from :math:`(8,24)`: the weaker the collisions, the less
 they regularise, and :math:`\nu=0.01` is not converged. The collisionless rate does not converge on the same scale: its increments
-over the last three doublings of :math:`N_lN_m` are 0.0149, 0.0136, 0.0060.
+over the last three doublings of :math:`N_lN_m` are 0.0144, 0.0133, 0.0059.
 It converges in the Hermite index: at :math:`N_m=32`, :math:`N_l=12` and 16 give
-0.3208 and 0.3200 (-0.3%). A power law :math:`\gamma_\infty-AN_m^{-p}` through
+0.3256 and 0.3249 (-0.2%). A power law :math:`\gamma_\infty-AN_m^{-p}` through
 any three of the last four points has :math:`p\approx1.3` and
-:math:`\gamma_\infty=0.353` to 0.355; a geometric continuation of the last
-increments gives 0.345 to 0.349, and 0.37 if taken per doubling of
-:math:`N_m`. The estimate is :math:`0.354\pm0.010`, which contains GS2's 0.3625
-(2.4% above it) but does not fix it. The limit of the ratio is
-:math:`0.2587/0.354=0.73\pm0.02`, against GS2's 0.736. The drift of
-the ratio with resolution (0.872 to 0.759) is therefore the collisionless rate
+:math:`\gamma_\infty=0.357` to 0.359; a geometric continuation of the last
+increments gives 0.350, and 0.37 if taken per doubling of
+:math:`N_m`. The estimate is :math:`0.358\pm0.010`, which contains GS2's 0.3625
+(1.3% above it) but does not fix it. The limit of the ratio is
+:math:`0.2646/0.358=0.74\pm0.02`, against GS2's 0.736. The drift of
+the ratio with resolution (0.876 to 0.767) is therefore the collisionless rate
 converging, not the collisional reduction changing: collisions regularise the
 velocity-space structure that the collisionless mode develops, and the
 collisional rate is the better-conditioned observable.
@@ -514,9 +516,9 @@ was capped below :math:`x_0` in all four species pairs. It changes the rate at
 :math:`(4,16)` and by -0.2%, -0.2% for :math:`x_0=0.3, 0.6` at :math:`(12,32)`:
 the hypothesis that the singular low-energy frequency limits the convergence is
 not supported. The closure matters at the percent level: the collisionless rate
-at :math:`(12,32)` is 0.3159, 0.3208, 0.3201 for :math:`k_z`-scaled
-hypercollision coefficients 0.5, 1, 2, and without hypercollisions 0.2701 and
-0.2430 at :math:`(4,16)` and :math:`(6,16)` (Krylov), where the reflected
+at :math:`(12,32)` is 0.3209, 0.3256, 0.3250 for :math:`k_z`-scaled
+hypercollision coefficients 0.5, 1, 2, and without hypercollisions 0.2739 and
+0.2478 at :math:`(4,16)` and :math:`(6,16)` (Krylov), where the reflected
 Hermite ladder is not damped.
 
 stella's Fokker-Planck model (``collision_model = "fokker-planck"``, test
@@ -524,8 +526,8 @@ particle part, and with the field part at ``lmax = jmax = 1``) was run on the
 collisional deck at :math:`\nu=0.05` on the 32/16/8 grid, collisionless 0.2997:
 0.2437 (0.813) for the test-particle part, 0.2469 (0.824) with the field part,
 against 0.2498 (0.833) for its Dougherty operator. On the 48/24/12 grid
-(collisionless 0.3290) the test-particle part gives 0.2575 (0.783), within 0.5%
-of the converged GKX ``landau`` value 0.2587 and 3% below GS2. Its field part with
+(collisionless 0.3290) the test-particle part gives 0.2575 (0.783), 2.7% below
+the converged GKX ``landau`` value 0.2646 and 3% below GS2. Its field part with
 ``exact_conservation_tp`` aborts at start-up on two ranks in this build (``free(): invalid
 pointer``); the field part alone runs.
 
@@ -539,11 +541,11 @@ pointer``); the field part alone runs.
 
 What the comparison supports. Collisions lower the growth rate in all three
 codes by the same order, and with the Landau-like models the absolute
-collisional rate agrees across codes to 3% (GKX 0.2587, stella's Fokker-Planck
-test part 0.2575 at its second grid, GS2 0.2666); the collisionless rates differ by 6% at
-the best resolution run (GKX 0.340, estimated limit 0.354 +- 0.010; stella 0.341 at its
+collisional rate agrees across codes to 3% (GKX 0.2646, stella's Fokker-Planck
+test part 0.2575 at its second grid, GS2 0.2666); the collisionless rates differ by 5% at
+the best resolution run (GKX 0.345, estimated limit 0.358 +- 0.010; stella 0.341 at its
 finest and still rising; GS2 0.3625). The reduction depends on the model: GKX ``lenard_bernstein`` and
-stella's Dougherty operator are the same model and agree to 5% at :math:`(4,16)`
+stella's Dougherty operator are the same model and agree to 2% at :math:`(4,16)`
 and :math:`\nu=0.05`, and GS2 with ``zeff = 0`` gives 0.2999 (0.828) there; the
 electron-ion scattering of GS2's ``zeff = 1`` and of the Landau operator makes
 the reduction larger.
