@@ -41,6 +41,13 @@ Residual certification is an algebraic check on the chosen discretization.
 Kinetic Alfven wave
 -------------------
 
+Run the single wave check from the repository root. Set ``GKX_RUN_MANUAL=1``
+to include the full scan and the known GX damping discrepancy (about 17 %).
+
+.. code-block:: bash
+
+   JAX_ENABLE_X64=1 GKX_X64=1 python -m pytest -q -s -m slow tests/validation/physics_gates/test_kinetic_alfven_wave.py
+
 ``benchmarks/cases/kaw_linear.toml`` is a slab kinetic Alfven wave
 (:math:`\hat\beta=\beta/(2m_e/m_i)=10`, :math:`m_e/m_i=5.447\times10^{-4}`,
 :math:`T_i=T_e`, :math:`k_\parallel=1`). The reference is the root of the linear

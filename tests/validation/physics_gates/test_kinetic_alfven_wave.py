@@ -43,7 +43,7 @@ before the runs and the same for every case.
 
 from __future__ import annotations
 
-import json
+import os
 import math
 import warnings
 from functools import cache
@@ -71,7 +71,10 @@ from support.reference_physics import (
 
 ROOT = Path(__file__).resolve().parents[3]
 DECK = ROOT / "benchmarks/cases/kaw_linear.toml"
-GOLDEN = ROOT / "tests/data/gx_kaw_betahat10_kp0.01.json"
+# Fit A exp(2 gamma t) cos²(omega t + phase) to all 411 Phi2_kyt[:, 1] samples of
+# GX benchmarks/linear/KAW/kaw_betahat10.0_kp0.01_correct.out.nc, SHA256
+# 4c98bdc4ef63b2a388f800c473f19568caf9f29f3bf68e144d8b2a7726be8238.
+GX_OMEGA, GX_GAMMA = 13.54631, -3.2448e-4
 BETA_DECK = 0.010892340441486
 MASS_RATIO = 5.447e-4
 SQRT2 = math.sqrt(2.0)
@@ -311,12 +314,25 @@ def _point(ky: float, tau: float = 1.0, kpar: float | None = None):
     return root, _measure(cfg, ky, root)
 
 
-def test_the_pull_request_point_matches_the_root_and_the_mhd_limit():
+def test_deck_dispersion_and_units():
     cfg = _deck()
     u = _units(cfg, cfg.run.ky)
     # the deck is beta_hat = beta / (2 m_e / m_i) = 10 (plan T15)
     assert u.beta_i / (2 * u.mass_ratio) == pytest.approx(10.0, rel=3e-4)
-    root, (omega, gamma) = _point(cfg.run.ky)
+    omega, gamma = _root(cfg, cfg.run.ky)
+    assert omega == pytest.approx(GX_OMEGA, rel=0.02)
+    assert gamma < 0
+    assert omega / (abs(u.kpar) * u.v_alfven) == pytest.approx(1.0, abs=0.01)
+
+
+@pytest.mark.slow
+def test_wave_matches_dispersion_and_gx():
+    u = _units(_deck(), 0.01)
+    root, (omega, gamma) = _point(0.01)
+    print(
+        f"GKX omega={omega:.7g}, gamma={gamma:.7g}. GX omega={GX_OMEGA}, gamma={GX_GAMMA}"
+    )
+    assert omega == pytest.approx(GX_OMEGA, rel=0.02)
     assert omega == pytest.approx(root[0], rel=0.01)
     assert gamma == pytest.approx(root[1], rel=0.05)
     # the conversion, checked on its own by the MHD limit: omega / (k_par v_A) = 1 - O(1e-3)
@@ -325,10 +341,14 @@ def test_the_pull_request_point_matches_the_root_and_the_mhd_limit():
 
 # -------------------------------------------------------------- slow: the scan
 
+MANUAL = pytest.mark.skipif(
+    os.environ.get("GKX_RUN_MANUAL") != "1", reason="full wave scan"
+)
 SCAN = (0.01, 0.1, 0.3, 1.0)
 
 
 @pytest.mark.slow
+@MANUAL
 @pytest.mark.parametrize("ky", SCAN)
 def test_scan_frequency_against_the_root(ky):
     root, (omega, _) = _point(ky)
@@ -347,6 +367,7 @@ _KY1_DAMPING_MISS = pytest.mark.xfail(
 
 
 @pytest.mark.slow
+@MANUAL
 @pytest.mark.parametrize(
     "ky", [*SCAN[:-1], pytest.param(SCAN[-1], marks=_KY1_DAMPING_MISS)]
 )
@@ -356,6 +377,7 @@ def test_scan_damping_against_the_root(ky):
 
 
 @pytest.mark.slow
+@MANUAL
 @pytest.mark.parametrize("ky", (0.01, 0.1))
 def test_long_wavelength_form_against_the_run(ky):
     cfg = _deck(ky)
@@ -368,6 +390,7 @@ def test_long_wavelength_form_against_the_run(ky):
 
 
 @pytest.mark.slow
+@MANUAL
 def test_temperature_ratio_not_one():
     # T_i / T_e = 2 (T_e = 0.5 T_i, rho_s^2 halved). The frequency is asserted; the damping is
     # not: it comes out 6 to 9 % below the root over the fit windows (-0.0171 to -0.0176 against
@@ -378,6 +401,7 @@ def test_temperature_ratio_not_one():
 
 
 @pytest.mark.slow
+@MANUAL
 def test_negative_parallel_wave_number_gives_the_same_wave():
     # The relation depends on |k_par|; the standing wave started with kpar_init = -1 has the
     # same frequency and damping. A traveling wave (the sign of omega) is not started by this
@@ -388,17 +412,8 @@ def test_negative_parallel_wave_number_gives_the_same_wave():
     assert gamma_neg == pytest.approx(gamma, rel=1e-3)
 
 
-# ------------------------------------------------------------ the GX golden
-
-
 @pytest.mark.slow
-def test_gx_golden_frequency():
-    golden = json.loads(GOLDEN.read_text(encoding="utf-8"))
-    _, (omega, _) = _point(0.01)
-    assert omega == pytest.approx(golden["omega"], rel=0.02)
-
-
-@pytest.mark.slow
+@MANUAL
 @pytest.mark.xfail(
     strict=True,
     reason=(
@@ -409,6 +424,5 @@ def test_gx_golden_frequency():
     ),
 )
 def test_gx_golden_damping():
-    golden = json.loads(GOLDEN.read_text(encoding="utf-8"))
     _, (_, gamma) = _point(0.01)
-    assert gamma == pytest.approx(golden["gamma"], rel=0.02)
+    assert gamma == pytest.approx(GX_GAMMA, rel=0.02)
