@@ -2906,19 +2906,15 @@ def test_collisional_zonal_level_matches_hinton_rosenbluth() -> None:
 def test_collisional_tem_growth_rate_by_operator(operator, gamma) -> None:
     """Kinetic-electron TEM (``benchmarks/cases/tem_collisional.toml``), ``k_y = 0.3``,
     ``nu_e = 0.05``, ``(Nl, Nm) = (4, 16)``: every operator lowers the collisionless
-    0.2796 by 12% (13% for the Sugama models). The velocity space is far from
-    converged for kinetic electrons (the collisionless rate is 0.293, 0.311,
-    0.326 at ``(6, 16)``, ``(8, 24)``, ``(12, 32)``), but the reduction is stable:
-    0.847 of the collisionless value at ``(6, 16)``, 0.876 at ``(4, 16)``.
+    0.2796 by 12% (13% for the Sugama models). Velocity space is far from converged
+    (collisionless 0.293, 0.311, 0.326 at ``(6, 16)``, ``(8, 24)``, ``(12, 32)``),
+    but the reduction is stable: 0.847 of it at ``(6, 16)``, 0.876 at ``(4, 16)``.
 
-    The deck's parallel domain (``nperiod = 2``) is not converged either. With
-    ``t_max = 80`` at ``(4, 16)`` the rates converge in ``nperiod`` to 0.2553
-    (landau), 0.2537 (sugama) and 0.2543 (lenard_bernstein), each +-0.0005: the
-    spread of ``nperiod`` 6 and 8, and for lenard_bernstein of ``nperiod`` 5 to 8,
-    ``ntheta`` 32 and 48 and end-layer weights 0.25 and 1. The references are
-    3.7-4.2% below these limits; they are GKX's values at the deck's resolution.
-    The 1% tolerance is above the 0.8% that the end-layer weight (0.25 to 1)
-    moves the rate at ``nperiod = 2`` and below that 4% distance.
+    The deck (``nperiod = 2``) is not converged in the parallel domain either: at
+    ``(4, 16)`` the rates converge in ``nperiod`` to 0.2553 (landau), 0.2537
+    (sugama) and 0.2543 (lenard_bernstein), each +-0.0005. The references are
+    3.7-4.2% below these limits and are GKX's own values at the deck's resolution;
+    the 1% tolerance is not a physical accuracy claim (see docs/validation.rst).
     """
 
     import gkx
