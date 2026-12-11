@@ -173,7 +173,7 @@ Rosenbluth-Hinton residual [Rosenbluth and Hinton 1998]: 0.096 at
 <img src="docs/_static/collision_validation.png" width="860" alt="Collisional trapped-electron mode growth rate against velocity resolution with GS2 and stella; zonal-flow damping of the GKX operators against theory">
 
 GKX has five collision operators, linearized Landau by default ([operators](docs/operators.rst)).
-On a collisional trapped-electron mode Landau gives 0.2587 +- 0.0006 against
+On a collisional trapped-electron mode Landau gives 0.2646 +- 0.0006 against
 0.2666 (GS2) and 0.2575 (stella), and every operator damps a zonal flow to
 0.0051-0.006 against 0.0051 from theory ([validation](docs/validation.rst)).
 
