@@ -446,7 +446,7 @@ recursive = true
 # 73763 -> 73798: itemsize-aware auto placement, once-per-process serial route lines, flushed compile line for cached steps.
 # 73803 -> 73935: free-energy budget at diagnostic rows.
 # 74366 -> 74519: per-device nonlinear placement budgets and CLI reporting.
-baseline = 74567
+baseline = 74575
 target = 45000
 
 [[line_budget_policy.counts]]
@@ -597,7 +597,8 @@ recursive = true
 # 69833 -> 70112: nonlinear placement, CLI overrides, and budget fallback tests.
 # The split collision hook regression checks full RHS parity and conserved moments.
 # The implicit step probe regression covers reuse across trials and rate fits.
-baseline = 71369
+# Grouped electromagnetic parity, default stepper order, and final-state refusal.
+baseline = 71435
 target = 35000
 
 [[line_budget_policy.counts]]
