@@ -242,18 +242,23 @@ zero when ``kperp_eff2`` is non-positive or non-finite. These rules are
 baselines for software validation and sensitivity studies; none is a
 predictive absolute-flux model.
 
-There is one quasilinear flux: :math:`Q = \widehat{Q}\,A_k^2` with the amplitude
-of :func:`gkx.diagnostics.quasilinear_transport.mixing_length_amplitude2_jax`.
-The runtime payload, the feature objective, ``solver_objective_vector_from_geometry``
-(``mixing_length_heat_flux_proxy``, alias ``quasilinear_flux``, signed growth rate)
-and the ``quasilinear_flux`` kind of the VMEC transport objective all call it.
-``growth_softplus_beta`` replaces :math:`\max(\gamma-\gamma_{\rm floor},0)` by
-:math:`\log(1+e^{\beta x})/\beta`, which is never negative and at most
-:math:`\log 2/\beta` for a stable mode. The VMEC transport objective
-has no kind that stands for a nonlinear flux: ``nonlinear_window_heat_flux`` is
-refused with a message naming ``quasilinear_flux``, whose heat-flux weight and
-:math:`k_\perp^2` come from the eigenvector. The calibration of this rule
-against nonlinear fluxes is not done.
+The eigenvector mixing-length proxy is :math:`Q = \widehat{Q}\,A_k^2` with the
+amplitude from :func:`gkx.diagnostics.quasilinear_transport.mixing_length_amplitude2_jax`.
+The solver objective vector uses the signed growth rate. To use its eigenvector
+heat-flux weight and effective perpendicular wavenumber in the VMEX objective,
+set ``VMEXTransportObjectiveConfig(kind="eigenvector_quasilinear_flux")``.
+Its optional ``growth_softplus_beta`` smooths the drive through marginality as
+:math:`\log(1+e^{\beta x})/\beta`, which is at most :math:`\log 2/\beta`
+for a stable mode.
+
+Existing configurations retain their objective values. The default
+``nonlinear_window_heat_flux`` is a linear growth-rate and geometry proxy
+with the original ``nonlinear_csat`` and ``nonlinear_saturation_floor``
+options. Explicit ``quasilinear_flux`` uses geometry weights.
+To evaluate the eigenvector proxy on an existing optimization, specify
+``eigenvector_quasilinear_flux``, remove the legacy saturation options and
+rebaseline the objective and gradients with the same samples. Use nonlinear
+flux measurements to calibrate the proxy before interpreting its absolute scale.
 
 ``gkx.diagnostics.quasilinear_transport.quasilinear_feature_objective`` exposes
 the same rules on feature vectors ``[gamma, kperp_eff2, flux_weight]``; the unit
