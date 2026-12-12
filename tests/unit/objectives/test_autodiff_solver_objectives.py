@@ -1612,18 +1612,18 @@ def test_vmex_transport_objective_transform_scales_large_residuals(
     )
     samples = StellaratorITGSampleSet(surfaces=(0.5,), alphas=(0.0,), ky_values=(0.2,))
     raw_cfg = VMEXTransportObjectiveConfig(
-        kind="quasilinear_flux",
+        kind="eigenvector_quasilinear_flux",
         sample_set=samples,
         objective_transform="raw",
     )
     scaled_cfg = VMEXTransportObjectiveConfig(
-        kind="quasilinear_flux",
+        kind="eigenvector_quasilinear_flux",
         sample_set=samples,
         objective_transform="scaled",
         objective_scale=10.0,
     )
     log_cfg = VMEXTransportObjectiveConfig(
-        kind="quasilinear_flux",
+        kind="eigenvector_quasilinear_flux",
         sample_set=samples,
         objective_transform="log1p",
         objective_scale=10.0,
@@ -1748,10 +1748,7 @@ def test_static_grid_options_rejects_invalid_ky_values(
         ({"n_laguerre": 0}, "n_laguerre and n_hermite must be positive"),
         ({"ny": 2}, "nx must be positive and ny must be at least 3"),
         ({"growth_softplus_beta": 0.0}, "growth_softplus_beta must be positive"),
-        (
-            {"kind": "nonlinear_window_heat_flux"},
-            "use kind='quasilinear_flux'",
-        ),
+        ({"growth_softplus_beta": 10.0}, "growth_softplus_beta requires kind="),
         ({"surface_chunk_size": -1}, "surface_chunk_size must be non-negative"),
         (
             {
@@ -1794,10 +1791,6 @@ def _row_values(**values: float) -> jnp.ndarray:
     return jnp.asarray(row)
 
 
-def test_default_transport_kind_is_the_quasilinear_flux() -> None:
-    assert VMEXTransportObjectiveConfig().kind == "quasilinear_flux"
-
-
 def test_quasilinear_row_is_gamma_weight_over_kperp_from_the_eigenvector(
     monkeypatch,
 ) -> None:
@@ -1826,7 +1819,9 @@ def test_quasilinear_row_is_gamma_weight_over_kperp_from_the_eigenvector(
         "static",
         "indata",
         object(),
-        VMEXTransportObjectiveConfig(sample_set=samples),
+        VMEXTransportObjectiveConfig(
+            kind="eigenvector_quasilinear_flux", sample_set=samples
+        ),
     )
     assert float(value) == pytest.approx(1.2)
     assert seen["selected_ky_index"] == 1
@@ -1844,10 +1839,11 @@ def test_softplus_quasilinear_flux_matches_hand_value_and_stable_bound(
             gamma=gamma, kperp_eff2=kperp, linear_heat_flux_weight=weight
         ),
     )
-    cfg = VMEXTransportObjectiveConfig(growth_softplus_beta=beta)
+    cfg = VMEXTransportObjectiveConfig(
+        kind="eigenvector_quasilinear_flux", growth_softplus_beta=beta
+    )
     row = transport_tables._transport_row_from_geometry(
         object(),
-        "quasilinear_flux",
         selected_ky_index=1,
         config=cfg,
         grid_options={"ny": 4, "ly": 10.0},
@@ -1861,11 +1857,42 @@ def test_softplus_quasilinear_flux_matches_hand_value_and_stable_bound(
         assert flux <= np.log(2.0) * weight / (beta * kperp) * (1 + 1e-6)
 
 
-def test_undefined_nonlinear_kind_names_quasilinear_flux() -> None:
-    with pytest.raises(
-        ValueError, match="nonlinear_window_heat_flux.*quasilinear_flux"
+def test_vmex_transport_preserves_existing_configurations(monkeypatch) -> None:
+    gamma, ky = 0.2, 0.3
+    geom = SimpleNamespace(theta=jnp.linspace(-jnp.pi, jnp.pi, 8, endpoint=False))
+    monkeypatch.setattr(
+        transport_tables,
+        "flux_tube_geometry_from_vmec_boozer_state",
+        lambda *a, **k: geom,
+    )
+    monkeypatch.setattr(
+        transport_tables,
+        "solver_growth_rate_from_geometry",
+        lambda *a, **k: jnp.asarray(gamma),
+    )
+    samples = StellaratorITGSampleSet(surfaces=(0.5,), alphas=(0.0,), ky_values=(ky,))
+    weight = 0.08 + 0.08 * np.sqrt(2.0)
+    kperp = ky**2
+    drive = np.logaddexp(0.0, 18.0 * gamma) / 18.0
+    saturation = 1.0 + 2.2 * kperp + 0.15 * drive
+
+    for options, expected in (
+        ({}, 0.85 * weight * 2.0 * drive / saturation),
+        (
+            {
+                "kind": "nonlinear_window_heat_flux",
+                "nonlinear_csat": 0.4,
+                "nonlinear_saturation_floor": 10.0,
+            },
+            0.4 * weight * 2.0 * drive / 10.0,
+        ),
+        ({"kind": "quasilinear_flux"}, gamma * weight / kperp),
     ):
-        VMEXTransportObjectiveConfig(kind="nonlinear_window_heat_flux")  # type: ignore[arg-type]
+        cfg = VMEXTransportObjectiveConfig(sample_set=samples, **options)
+        got = vmex_transport_objective_from_state(
+            "state", "static", "indata", object(), cfg
+        )
+        assert float(got) == pytest.approx(expected)
 
 
 def test_quasilinear_flux_gradient_through_the_row_matches_central_differences() -> (
@@ -1874,7 +1901,9 @@ def test_quasilinear_flux_gradient_through_the_row_matches_central_differences()
     if not bool(jax.config.read("jax_enable_x64")):
         pytest.skip("the 1e-6 agreement gate is a float64 gate")
     theta = jnp.linspace(-jnp.pi, jnp.pi, 8, endpoint=False)
-    cfg = VMEXTransportObjectiveConfig(n_laguerre=1, n_hermite=2, ny=4)
+    cfg = VMEXTransportObjectiveConfig(
+        kind="eigenvector_quasilinear_flux", n_laguerre=1, n_hermite=2, ny=4
+    )
 
     def flux(parameter: jnp.ndarray) -> jnp.ndarray:
         geom = flux_tube_geometry_from_mapping(
@@ -1882,7 +1911,6 @@ def test_quasilinear_flux_gradient_through_the_row_matches_central_differences()
         )
         row = transport_tables._transport_row_from_geometry(
             geom,
-            "quasilinear_flux",
             selected_ky_index=1,
             config=cfg,
             grid_options={"ny": 4, "ly": 2.0 * np.pi / 0.3},
