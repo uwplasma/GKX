@@ -776,6 +776,40 @@ def test_solver_objective_vector_from_geometry_is_finite_and_exported() -> None:
         solver_objective_vector_from_geometry(geom, n_laguerre=0)
 
 
+@pytest.mark.parametrize(
+    "kperp_eff2, denominator", [(1.0e-15, 1.0e-12), (4.0e-12, 4.0e-12)]
+)
+def test_solver_objective_vector_preserves_kperp_floor(
+    monkeypatch, kperp_eff2: float, denominator: float
+) -> None:
+    import gkx.objectives.core as core
+
+    geom = object()
+    monkeypatch.setattr(
+        core,
+        "_solver_geometry_context",
+        lambda geom, **_: SimpleNamespace(geometry=geom),
+    )
+    monkeypatch.setattr(
+        core,
+        "_dominant_linear_branch",
+        lambda _: SimpleNamespace(eigenvalue=jnp.asarray(-0.25)),
+    )
+    monkeypatch.setattr(
+        core,
+        "_linear_transport_weights",
+        lambda *_: SimpleNamespace(
+            kperp_eff2=jnp.asarray(kperp_eff2),
+            heat_flux_weight=jnp.asarray(2.0),
+            particle_flux_weight=jnp.asarray(0.0),
+        ),
+    )
+    vector = np.asarray(solver_objective_vector_from_geometry(geom))
+    values = dict(zip(SOLVER_OBJECTIVE_NAMES, vector, strict=True))
+    assert values["kperp_eff2"] == pytest.approx(kperp_eff2, abs=0)
+    assert values["mixing_length_heat_flux_proxy"] == pytest.approx(-0.5 / denominator)
+
+
 def _sparse_direct_geometry(parameter: jnp.ndarray):
     theta = jnp.linspace(-jnp.pi, jnp.pi, 16, endpoint=False)
     return flux_tube_geometry_from_mapping(
@@ -1565,29 +1599,31 @@ def test_vmex_transport_objective_transform_scales_large_residuals(
     def fake_geom(*_args, **_kwargs):
         return _fake_geometry()
 
-    def fake_growth(_geom, **_kwargs):
-        return jnp.asarray(20.0)
+    def fake_vector(_geom, **_kwargs):
+        row = np.zeros(len(SOLVER_OBJECTIVE_NAMES))
+        row[SOLVER_OBJECTIVE_NAMES.index("mixing_length_heat_flux_proxy")] = 20.0
+        return jnp.asarray(row)
 
     monkeypatch.setattr(
         transport_tables, "flux_tube_geometry_from_vmec_boozer_state", fake_geom
     )
     monkeypatch.setattr(
-        transport_tables, "solver_growth_rate_from_geometry", fake_growth
+        transport_tables, "solver_objective_vector_from_geometry", fake_vector
     )
     samples = StellaratorITGSampleSet(surfaces=(0.5,), alphas=(0.0,), ky_values=(0.2,))
     raw_cfg = VMEXTransportObjectiveConfig(
-        kind="nonlinear_window_heat_flux",
+        kind="quasilinear_flux",
         sample_set=samples,
         objective_transform="raw",
     )
     scaled_cfg = VMEXTransportObjectiveConfig(
-        kind="nonlinear_window_heat_flux",
+        kind="quasilinear_flux",
         sample_set=samples,
         objective_transform="scaled",
         objective_scale=10.0,
     )
     log_cfg = VMEXTransportObjectiveConfig(
-        kind="nonlinear_window_heat_flux",
+        kind="quasilinear_flux",
         sample_set=samples,
         objective_transform="log1p",
         objective_scale=10.0,
@@ -1711,7 +1747,11 @@ def test_static_grid_options_rejects_invalid_ky_values(
         ({"ntheta": 3}, "ntheta must be >= 4"),
         ({"n_laguerre": 0}, "n_laguerre and n_hermite must be positive"),
         ({"ny": 2}, "nx must be positive and ny must be at least 3"),
-        ({"nonlinear_csat": 0.0}, "nonlinear_csat must be positive"),
+        ({"growth_softplus_beta": 0.0}, "growth_softplus_beta must be positive"),
+        (
+            {"kind": "nonlinear_window_heat_flux"},
+            "use kind='quasilinear_flux'",
+        ),
         ({"surface_chunk_size": -1}, "surface_chunk_size must be non-negative"),
         (
             {
@@ -1747,27 +1787,115 @@ def test_transport_feature_table_rejects_empty_sample_rows() -> None:
         )
 
 
-def test_quasilinear_flux_uses_geometry_transport_weights(monkeypatch) -> None:
-    def fake_geom(*_args, **_kwargs):
-        return _fake_geometry()
+def _row_values(**values: float) -> jnp.ndarray:
+    row = np.zeros(len(SOLVER_OBJECTIVE_NAMES))
+    for name, value in values.items():
+        row[SOLVER_OBJECTIVE_NAMES.index(name)] = value
+    return jnp.asarray(row)
 
-    def fake_growth(_geom, **_kwargs):
-        return jnp.asarray(0.2)
+
+def test_default_transport_kind_is_the_quasilinear_flux() -> None:
+    assert VMEXTransportObjectiveConfig().kind == "quasilinear_flux"
+
+
+def test_quasilinear_row_is_gamma_weight_over_kperp_from_the_eigenvector(
+    monkeypatch,
+) -> None:
+    """Hand-computed: 0.2 * 3.0 / 0.5 = 1.2, with weight and kperp from the solver."""
+
+    seen: dict[str, object] = {}
+
+    def fake_vector(_geom, **kwargs):
+        seen.update(kwargs)
+        return _row_values(
+            gamma=0.2,
+            kperp_eff2=0.5,
+            linear_heat_flux_weight=3.0,
+            mixing_length_heat_flux_proxy=1.2,
+        )
 
     monkeypatch.setattr(
-        transport_tables, "flux_tube_geometry_from_vmec_boozer_state", fake_geom
-    )
-    monkeypatch.setattr(
-        transport_tables, "solver_growth_rate_from_geometry", fake_growth
+        transport_tables, "solver_objective_vector_from_geometry", fake_vector
     )
     samples = StellaratorITGSampleSet(surfaces=(0.5,), alphas=(0.0,), ky_values=(0.2,))
-    cfg = VMEXTransportObjectiveConfig(kind="quasilinear_flux", sample_set=samples)
-
-    value = vmex_transport_objective_from_state(
-        "state", "static", "indata", object(), cfg
+    monkeypatch.setattr(
+        transport_tables, "flux_tube_geometry_from_vmec_boozer_state", lambda *a, **k: 0
     )
+    value = vmex_transport_objective_from_state(
+        "state",
+        "static",
+        "indata",
+        object(),
+        VMEXTransportObjectiveConfig(sample_set=samples),
+    )
+    assert float(value) == pytest.approx(1.2)
+    assert seen["selected_ky_index"] == 1
 
-    assert float(value) > 0.0
+
+@pytest.mark.parametrize("gamma", [0.3, 0.0, -0.5])
+def test_softplus_quasilinear_flux_matches_hand_value_and_stable_bound(
+    monkeypatch, gamma: float
+) -> None:
+    beta, weight, kperp = 10.0, 2.0, 0.5
+    monkeypatch.setattr(
+        transport_tables,
+        "solver_objective_vector_from_geometry",
+        lambda _geom, **_kw: _row_values(
+            gamma=gamma, kperp_eff2=kperp, linear_heat_flux_weight=weight
+        ),
+    )
+    cfg = VMEXTransportObjectiveConfig(growth_softplus_beta=beta)
+    row = transport_tables._transport_row_from_geometry(
+        object(),
+        "quasilinear_flux",
+        selected_ky_index=1,
+        config=cfg,
+        grid_options={"ny": 4, "ly": 10.0},
+    )
+    flux = float(row[SOLVER_OBJECTIVE_NAMES.index("mixing_length_heat_flux_proxy")])
+    assert flux == pytest.approx(
+        weight * np.log1p(np.exp(beta * gamma)) / beta / kperp, rel=1e-5
+    )
+    assert flux > 0.0
+    if gamma <= 0.0:
+        assert flux <= np.log(2.0) * weight / (beta * kperp) * (1 + 1e-6)
+
+
+def test_undefined_nonlinear_kind_names_quasilinear_flux() -> None:
+    with pytest.raises(
+        ValueError, match="nonlinear_window_heat_flux.*quasilinear_flux"
+    ):
+        VMEXTransportObjectiveConfig(kind="nonlinear_window_heat_flux")  # type: ignore[arg-type]
+
+
+def test_quasilinear_flux_gradient_through_the_row_matches_central_differences() -> (
+    None
+):
+    if not bool(jax.config.read("jax_enable_x64")):
+        pytest.skip("the 1e-6 agreement gate is a float64 gate")
+    theta = jnp.linspace(-jnp.pi, jnp.pi, 8, endpoint=False)
+    cfg = VMEXTransportObjectiveConfig(n_laguerre=1, n_hermite=2, ny=4)
+
+    def flux(parameter: jnp.ndarray) -> jnp.ndarray:
+        geom = flux_tube_geometry_from_mapping(
+            solver_ready_geometry_mapping(parameter, theta), validate_finite=False
+        )
+        row = transport_tables._transport_row_from_geometry(
+            geom,
+            "quasilinear_flux",
+            selected_ky_index=1,
+            config=cfg,
+            grid_options={"ny": 4, "ly": 2.0 * np.pi / 0.3},
+        )
+        return row[SOLVER_OBJECTIVE_NAMES.index("mixing_length_heat_flux_proxy")]
+
+    base = jnp.asarray([0.05, 0.20])
+    grad = np.asarray(jax.grad(flux)(base))
+    h = 1e-5
+    fd = np.asarray(
+        [(flux(base + h * e) - flux(base - h * e)) / (2 * h) for e in jnp.eye(2)]
+    )
+    np.testing.assert_allclose(grad, fd, rtol=1e-6, atol=1e-9)
 
 
 # ---- from test_vmex_qa_transport_optimization.py ----
