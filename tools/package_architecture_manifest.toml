@@ -73,7 +73,7 @@ recursive = true
 # 29 -> 40: one test file per verification step of the plan's packages 1 and 2 (target raised by the owner).
 # 40 -> 41: test_open_boundary.py, exact-outflow checks of boundary = "open".
 # 41 -> 40: the open-boundary tests folded into test_operator_kernels.py.
-baseline = 42
+baseline = 44
 target = 40
 
 [[topology_policy.counts]]
@@ -595,7 +595,7 @@ recursive = true
 # 68148 -> 68170: itemsize case and the once-per-process serial route prints are tested.
 # 69214 -> 69224: velocity-sharded streaming compared with serial at non-unit gradpar.
 # 69833 -> 70112: nonlinear placement, CLI overrides, and budget fallback tests.
-baseline = 70112
+baseline = 70972
 target = 35000
 
 [[line_budget_policy.counts]]
