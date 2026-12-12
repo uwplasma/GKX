@@ -1,0 +1,135 @@
+# Cyclone base case in circular Miller geometry (kinetic electrons, electrostatic, collisionless), the linear case of the four-code comparison
+# (GKX, GX, GS2, stella; tests/data/four_code_linear.json, archived kinetic references). r/a = 0.5, q = 1.4, s_hat = 0.8, R/a = 2.77778, a/L_T = 2.49, a/L_n = 0.8,
+# T_i = T_e, k_y in 1/rho_i. m_e/m_i = 1/3670 = 2.7248e-4. The four-code scan is k_y = 0.2 to 0.6.
+# Run one mode:  gkx benchmarks/cases/cyclone_miller_kinetic_linear.toml     (solver = "krylov": [time] is unused)
+
+[[species]]
+name = "ion"
+charge = 1.0
+mass = 1.0
+density = 1.0
+temperature = 1.0
+tprim = 2.49
+fprim = 0.8
+nu = 0.0
+kinetic = true
+
+[[species]]
+name = "electron"
+charge = -1.0
+mass = 2.724795640327e-4
+density = 1.0
+temperature = 1.0
+tprim = 2.49
+fprim = 0.8
+nu = 0.0
+kinetic = true
+
+[grid]
+Nx = 1
+Ny = 24
+Nz = 96
+Lx = 62.8
+Ly = 62.8
+boundary = "linked"
+y0 = 20.0
+ntheta = 32
+nperiod = 2
+
+[time]
+# Used only by solver = "time", as in the four-code record: rk4 to t = 60 a/v_ti with the small step the
+# electron thermal speed needs (120000 steps). gamma * t_max = 14 at k_y = 0.3.
+t_max = 60.0
+dt = 0.0005
+method = "rk4"
+sample_stride = 20
+progress_bar = true
+
+[geometry]
+model = "miller"
+rhoc = 0.5
+q = 1.4
+s_hat = 0.8
+R0 = 2.77778
+R_geo = 2.77778
+shift = 0.0
+akappa = 1.0
+akappri = 0.0
+tri = 0.0
+tripri = 0.0
+betaprim = 0.0
+
+[init]
+init_field = "density"
+init_amp = 1.0e-10
+gaussian_init = true
+gaussian_width = 0.5
+
+[physics]
+linear = true
+nonlinear = false
+electrostatic = true
+electromagnetic = false
+adiabatic_electrons = false
+tau_e = 1.0
+collisions = true
+hypercollisions = true
+
+[collisions]
+nu_hermite = 1.0
+nu_laguerre = 2.0
+nu_hyper = 0.0
+p_hyper = 4.0
+hypercollisions_const = 0.0
+hypercollisions_kz = 1.0
+damp_ends_widthfrac = 0.125
+
+[normalization]
+contract = "cyclone"
+diagnostic_norm = "none"
+
+[terms]
+streaming = 1.0
+mirror = 1.0
+curvature = 1.0
+gradb = 1.0
+diamagnetic = 1.0
+collisions = 1.0
+hypercollisions = 1.0
+end_damping = 1.0
+apar = 0.0
+bpar = 0.0
+nonlinear = 0.0
+
+[run]
+# (Nl, Nm) = (12, 48) per species is the resolution of the four-code record; GX used the same.
+ky = 0.3
+Nl = 12
+Nm = 48
+solver = "krylov"
+
+[scan]
+ky = [0.2, 0.3, 0.4, 0.5, 0.6]
+Nl = 12
+Nm = 48
+solver = "krylov"
+
+[fit]
+# window_method is left at the default "stationary", which selects the longest
+# window over which the instantaneous gamma(t) is stationary and enforces a
+# two-growth-time floor. This is the analogue of what GX does -- its check.py
+# averages the instantaneous gamma over the back half of the trace -- and it is
+# what every other shipped deck uses. The former "loglinear" override scored
+# candidate windows instead and, with min_points an absolute sample count, took
+# the shortest legal window: 0.32 time units, 0.2% of this run.
+#
+# mode_method stays "z_index": GX computes its growth rate from phi at a single
+# midplane z index (growthRates in src/device_funcs.cu), so this is the
+# parity-matched observable. "project" converges faster from a short horizon but
+# measures a different quantity than the reference.
+auto_window = true
+window_fraction = 0.3
+start_fraction = 0.58
+min_points = 80
+min_amp_fraction = 0.05
+mode_method = "z_index"
