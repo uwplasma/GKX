@@ -1228,6 +1228,21 @@ def test_runtime_nonlinear_disable_diagnostics(method, fixed_dt, tmp_path) -> No
     assert res.phi2 == pytest.approx(float(np.mean(np.abs(reference.fields.phi) ** 2)))
 
 
+def test_runtime_nonlinear_final_state_refuses_collision_split() -> None:
+    base = _nonlinear_ion_cfg()
+    cfg = replace(
+        base,
+        species=(replace(base.species[0], nu=0.1),),
+        time=replace(base.time, method="rk2", fixed_dt=True, collision_split=True),
+    )
+    with pytest.raises(
+        ValueError, match="collision_split = true requires nonlinear diagnostic"
+    ):
+        run_runtime_nonlinear(
+            cfg, ky_target=0.2, Nl=3, Nm=4, dt=0.01, steps=3, diagnostics=False
+        )
+
+
 def test_runtime_nonlinear_validates_dt_steps_and_fixed_mode_contract() -> None:
     cfg = _nonlinear_ion_cfg()
 
