@@ -431,6 +431,57 @@ def collisions_contribution(
     return base + weight * corr
 
 
+def _collision_contribution_or_zero(
+    H: jnp.ndarray,
+    *,
+    G: jnp.ndarray,
+    Jl: jnp.ndarray,
+    JlB: jnp.ndarray,
+    b: jnp.ndarray,
+    nu: jnp.ndarray,
+    collision_lam: jnp.ndarray,
+    lb_lam: jnp.ndarray,
+    weight: jnp.ndarray,
+    mu_grid: tuple[jnp.ndarray, jnp.ndarray] | None = None,
+    nu_ei: jnp.ndarray | None = None,
+) -> jnp.ndarray:
+    """Skip the collision operator when the configured operator is exactly zero."""
+
+    real_dtype = jnp.real(G).dtype
+
+    if _is_static_zero(weight, real_dtype):
+        return jnp.zeros_like(H)
+
+    collision_nu = nu if nu_ei is None else nu + nu_ei
+    no_preexpanded_operator = collision_lam.size == 0
+    if no_preexpanded_operator and _is_static_zero(collision_nu, real_dtype):
+        return jnp.zeros_like(H)
+
+    zero_nu_operator = jnp.logical_and(
+        no_preexpanded_operator, jnp.all(collision_nu == 0.0)
+    )
+    skip = jnp.logical_or(jnp.all(weight == 0.0), zero_nu_operator)
+
+    return jax.lax.cond(
+        skip,
+        lambda _: jnp.zeros_like(H),
+        lambda _: collisions_contribution(
+            H,
+            G=G,
+            Jl=Jl,
+            JlB=JlB,
+            b=b,
+            nu=nu,
+            nu_ei=nu_ei,
+            collision_lam=collision_lam,
+            lb_lam=lb_lam,
+            weight=weight,
+            mu_grid=mu_grid,
+        ),
+        operand=None,
+    )
+
+
 def collision_invariant_rates(contribution: jnp.ndarray) -> CollisionInvariantRates:
     """Return density, parallel-momentum, and thermal-energy collision rates.
 
