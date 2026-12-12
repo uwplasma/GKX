@@ -833,10 +833,13 @@ def solver_objective_vector_from_geometry(
     weights = _linear_transport_weights(context.geometry, context, branch)
     gamma = jnp.real(branch.eigenvalue)
     omega = -jnp.imag(branch.eigenvalue)  # the runtime's sign: omega = -Im(lambda)
+    kperp_for_flux = jnp.maximum(
+        weights.kperp_eff2, jnp.asarray(1.0e-12, dtype=weights.kperp_eff2.dtype)
+    )
     ql_proxy = saturated_flux_from_linear_weight(
         weights.heat_flux_weight,
         gamma,
-        weights.kperp_eff2,
+        kperp_for_flux,
         include_stable_modes=True,
     )
     return jnp.asarray(

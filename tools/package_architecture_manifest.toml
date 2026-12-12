@@ -596,7 +596,8 @@ recursive = true
 # 69214 -> 69224: velocity-sharded streaming compared with serial at non-unit gradpar.
 # 69833 -> 70112: nonlinear placement, CLI overrides, and budget fallback tests.
 # Quasilinear objective tests cover the shared flux rule and the VMEC transport API.
-baseline = 71094
+# The solver objective regression checks flux below and above the wavenumber floor.
+baseline = 71128
 target = 35000
 
 [[line_budget_policy.counts]]

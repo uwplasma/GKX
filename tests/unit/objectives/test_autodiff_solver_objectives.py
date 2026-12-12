@@ -776,6 +776,40 @@ def test_solver_objective_vector_from_geometry_is_finite_and_exported() -> None:
         solver_objective_vector_from_geometry(geom, n_laguerre=0)
 
 
+@pytest.mark.parametrize(
+    "kperp_eff2, denominator", [(1.0e-15, 1.0e-12), (4.0e-12, 4.0e-12)]
+)
+def test_solver_objective_vector_preserves_kperp_floor(
+    monkeypatch, kperp_eff2: float, denominator: float
+) -> None:
+    import gkx.objectives.core as core
+
+    geom = object()
+    monkeypatch.setattr(
+        core,
+        "_solver_geometry_context",
+        lambda geom, **_: SimpleNamespace(geometry=geom),
+    )
+    monkeypatch.setattr(
+        core,
+        "_dominant_linear_branch",
+        lambda _: SimpleNamespace(eigenvalue=jnp.asarray(-0.25)),
+    )
+    monkeypatch.setattr(
+        core,
+        "_linear_transport_weights",
+        lambda *_: SimpleNamespace(
+            kperp_eff2=jnp.asarray(kperp_eff2),
+            heat_flux_weight=jnp.asarray(2.0),
+            particle_flux_weight=jnp.asarray(0.0),
+        ),
+    )
+    vector = np.asarray(solver_objective_vector_from_geometry(geom))
+    values = dict(zip(SOLVER_OBJECTIVE_NAMES, vector, strict=True))
+    assert values["kperp_eff2"] == pytest.approx(kperp_eff2, abs=0)
+    assert values["mixing_length_heat_flux_proxy"] == pytest.approx(-0.5 / denominator)
+
+
 def _sparse_direct_geometry(parameter: jnp.ndarray):
     theta = jnp.linspace(-jnp.pi, jnp.pi, 16, endpoint=False)
     return flux_tube_geometry_from_mapping(
