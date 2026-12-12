@@ -73,7 +73,7 @@ recursive = true
 # 29 -> 40: one test file per verification step of the plan's packages 1 and 2 (target raised by the owner).
 # 40 -> 41: test_open_boundary.py, exact-outflow checks of boundary = "open".
 # 41 -> 40: the open-boundary tests folded into test_operator_kernels.py.
-baseline = 44
+baseline = 45
 target = 40
 
 [[topology_policy.counts]]
@@ -238,7 +238,7 @@ path = "solvers/nonlinear/diagnostics.py"
 # 2961 -> 2967: stiff_linear_split takes the fast-species mask for traced params (after merging main).
 # 2962 -> 2968: stiff_linear_split takes the fast-species mask for traced params (after merging main, #625).
 # 2968 -> 3012: free-energy budget at diagnostic rows.
-baseline_lines = 3012
+baseline_lines = 3020
 target_lines = 1200
 reason = "The explicit and IMEX diagnostic drivers, the state integrators and the cached RHS share one set of kernels and options; the split modules only forwarded names to each other."
 
@@ -447,7 +447,7 @@ recursive = true
 # 73803 -> 73935: free-energy budget at diagnostic rows.
 # 74366 -> 74519: per-device nonlinear placement budgets and CLI reporting.
 # Retain both geometry-weighted transport objectives during the migration.
-baseline = 74591
+baseline = 74639
 target = 45000
 
 [[line_budget_policy.counts]]
@@ -596,10 +596,12 @@ recursive = true
 # 68148 -> 68170: itemsize case and the once-per-process serial route prints are tested.
 # 69214 -> 69224: velocity-sharded streaming compared with serial at non-unit gradpar.
 # 69833 -> 70112: nonlinear placement, CLI overrides, and budget fallback tests.
+# The split collision hook regression checks full RHS parity and conserved moments.
+# The implicit step probe regression covers reuse across trials and rate fits.
 # Quasilinear objective tests cover the shared flux rule and the VMEC transport API.
 # The solver objective regression checks flux below and above the wavenumber floor.
 # Cover the omitted objective kind and both legacy transport formulas.
-baseline = 71156
+baseline = 71553
 target = 35000
 
 [[line_budget_policy.counts]]
