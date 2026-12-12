@@ -302,7 +302,7 @@ class TimeConfig:
     cfl: float = 0.9
     cfl_fac: float | None = None
     nstep_restart: int | None = None
-    # True: explicit steppers apply collisions once per step (first order in time).
+    # True: explicit diagnostic scans apply collisions after the stages (first order).
     collision_split: bool = False
     # Explicit steppers: apply the split collision operator every N steps.
     collision_interval: int = 1

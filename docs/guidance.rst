@@ -1357,6 +1357,17 @@ needs the velocity resolution of the case; a factor is built once (0.5 s at
 ``lenard_bernstein`` is cheaper and not accurate at high :math:`\nu`
 (21% low on a Cyclone scan at :math:`\nu_i = 0.1`).
 
+Explicit Runge--Kutta runs keep collisions in the stages by default.
+``[time] collision_split = true`` trades temporal accuracy for fewer collision
+evaluations by applying one first-order collision update per step. The
+collision-only implementation of that update was 9.8x and 6.0x faster than
+the previous full-RHS implementation on two warm, electrostatic Dougherty
+CPU cases (8 x 8 x 8 and 24 x 24 x 16, respectively, each with 4 Laguerre
+and 8 Hermite moments). Those timings cover the update alone. Compare total
+runtime and the observables you need at the same accuracy before choosing
+the split. See :doc:`inputs` for the first-order convergence and stability
+limits.
+
 Eigensolver
 -----------
 
