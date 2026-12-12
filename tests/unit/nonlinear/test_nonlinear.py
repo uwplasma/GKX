@@ -980,6 +980,44 @@ def test_collision_only_rhs_conserves_density_momentum_and_energy():
         assert float(jnp.abs(rate).max()) <= 1e-6 * float(jnp.abs(zonal).max())
 
 
+def test_explicit_collision_split_matches_full_rhs_and_preserves_zonal_moments():
+    from gkx.operators.linear.dissipation import collision_invariant_rates
+    from gkx.solvers.nonlinear.diagnostics import _explicit_collision_split_fn
+
+    # Keep ky index 1 inside the dealiased band for the external potential.
+    params, cache, template, terms = _collision_case("dougherty", n=4)
+    G = jnp.zeros_like(template)
+    for ell, m, value in (
+        (0, 0, 0.3),
+        (0, 1, -0.2),
+        (0, 2, 0.4),
+        (1, 0, -0.1),
+        (0, 3, 0.5),
+    ):
+        G = G.at[ell, m, :2, 0, :].set(value)
+    external_phi = jnp.zeros_like(G[0, 0]).at[1, 0, :].set(0.2)
+    rhs, _ = nonlinear_rhs_cached(G, cache, params, terms, external_phi=external_phi)
+    unforced_rhs, _ = nonlinear_rhs_cached(G, cache, params, terms)
+    assert float(jnp.max(jnp.abs(rhs - unforced_rhs))) > 1e-5
+    apply_split = _explicit_collision_split_fn(terms, cache, params, external_phi)
+
+    np.testing.assert_array_equal(apply_split(G, None, 0.0, "implicit"), G)
+    dt = 0.05
+    full_step = apply_split(G, None, dt, "implicit")
+    half_step = apply_split(G, None, dt / 2, "implicit")
+    atol = 1e-12 if G.dtype == jnp.complex128 else 2e-7
+    np.testing.assert_allclose(full_step, G + dt * rhs, rtol=0, atol=atol)
+    np.testing.assert_allclose(half_step, G + (dt / 2) * rhs, rtol=0, atol=atol)
+    increment = full_step - G
+    np.testing.assert_allclose(increment, 2 * (half_step - G), rtol=0, atol=3 * atol)
+
+    zonal_increment = increment[:, :, :1, :1, :]
+    assert float(jnp.max(jnp.abs(zonal_increment[0, 3]))) > 1e-4
+    assert np.all(np.abs(full_step[0, 3, 0, 0]) < np.abs(G[0, 3, 0, 0]))
+    for moment in collision_invariant_rates(zonal_increment):
+        np.testing.assert_allclose(moment, 0, rtol=0, atol=4 * atol)
+
+
 def test_collision_update_does_not_evaluate_the_other_terms():
     """Its compiled memory traffic is a fraction of one RHS, not as much as one RHS.
 

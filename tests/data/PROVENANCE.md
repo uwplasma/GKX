@@ -23,7 +23,31 @@ factor is applied in the test, not in the stored file, so that a unit slip fails
 - Licence: MIT (the licence of this repository); the numbers are the owner's own runs.
 - Date: runs 2026-11-09/10, copied 2026-12-01.
 
-## Data requested, not present
+### Reproduce the adiabatic Cyclone comparison
+
+The archived runs used `gx_ad_ky0.3.in`, `gs2_ad_ky0.3.in` and `stella_ad_ky0.3.in`.
+
+The three MIT-licensed inputs in `tests/data/four_code/` match the adiabatic
+reference at GKX k_y = 0.3. In GKX units, the (growth rate, frequency) pairs
+are GX (0.12546, 0.21818), GS2 (0.12542, 0.21609) and stella (0.12515, 0.21648).
+Multiply GS2 and stella frequencies and growth rates by sqrt(2). The reduced
+GKX grid (12, 24) gave (0.125462, 0.218300) against (0.125466, 0.218185) at (12, 48).
+
+Run from the repository root with GKX installed. The first command compares
+against archived scalars. The remaining commands rerun the external solvers
+when installed, keeping their outputs outside the checkout.
+
+```sh
+set -eu
+JAX_ENABLE_X64=1 GKX_X64=1 python -m pytest -s -m slow tests/validation/benchmarks/test_cyclone_linear.py
+work=$(mktemp -d)
+cp tests/data/four_code/*_ad_ky0.3.in "$work/"
+(cd "$work" && gx gx_ad_ky0.3.in && gs2 gs2_ad_ky0.3.in && stella stella_ad_ky0.3.in)
+```
+
+Set `GKX_RUN_MANUAL=1` to include both full scans. The kinetic comparison
+uses archived reference rows. Its k_y = 0.6 stella growth difference
+(6.03%) exceeds the 6% tolerance.
 
 ### `gonzalez_jerez_2022.json` (not added)
 
