@@ -115,6 +115,7 @@ from gkx.solvers.time_explicit import (
 )
 from gkx.terms.assembly import (
     _is_static_zero,
+    assemble_rhs_cached,
     assemble_rhs_cached_electrostatic_jit,
     assemble_rhs_cached_jit,
     compute_fields_cached,
@@ -699,8 +700,15 @@ def _explicit_collision_split_fn(
 
     def apply(G, damping, dt_local, scheme):
         if collision_terms is not None:
-            dC, _ = nonlinear_rhs_cached(
-                G, cache, params, collision_terms, external_phi=external_phi
+            dC, _ = assemble_rhs_cached(
+                G,
+                cache,
+                params,
+                terms=collision_terms,
+                external_phi=external_phi,
+                force_electrostatic_fields=_is_static_zero(collision_terms.apar)
+                and _is_static_zero(collision_terms.bpar),
+                collisions_only=True,
             )
             G = G + dt_local * dC.astype(G.dtype)
         return (
