@@ -189,6 +189,12 @@ def gate(route: str, multiple: float) -> tuple[float, float]:
     return float(err), float(lam.real.max() - b.lead.real)
 
 
+def test_rk4_stable_step_on_the_imaginary_axis():
+    # For lambda = i, |R4(dt i)|^2 - 1 = dt^6 (dt^2 - 8) / 576.
+    assert rk4_stable_step(np.array([1j])) == pytest.approx(2 * np.sqrt(2), rel=1e-8)
+
+
+@pytest.mark.slow
 def test_the_box_is_stiff_where_kinetic_electrons_are():
     b = box()
     assert b.lead.real > 0.0  # a growing mode to resolve
@@ -199,6 +205,7 @@ def test_the_box_is_stiff_where_kinetic_electrons_are():
     assert rk4_stable_step(b.eigenvalues) * b.lead.real < 0.02
 
 
+@pytest.mark.slow
 @pytest.mark.skipif(
     not jax.config.jax_enable_x64,
     reason="the stable step is read off float64 eigenvalues; in float32 the operator's rounding moves it",
@@ -209,11 +216,13 @@ def test_the_gate_rejects_an_explicit_step_past_its_limit():
     assert growth > GROWTH_SLACK
 
 
+@pytest.mark.slow
 def test_the_gate_accepts_rk4_below_its_limit():
     err, growth = gate("rk4", 0.9)
     assert err < LEAD_RTOL and growth < GROWTH_SLACK
 
 
+@pytest.mark.slow
 @pytest.mark.parametrize("multiple", MULTIPLES)
 def test_imex_ark3_holds_the_linear_gate(multiple):
     err, growth = gate("imex-ark3", multiple)
