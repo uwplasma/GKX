@@ -1045,10 +1045,15 @@ def test_collision_update_does_not_evaluate_the_other_terms():
 
 
 @pytest.mark.parametrize(
-    "method,order,split",
-    [("rk3", 3, False), ("sspx3", 3, False), ("rk4", 4, False), ("rk4", 1, True)],
+    "method,order,options",
+    [
+        ("rk3", 3, {}),
+        ("sspx3", 3, {}),
+        ("rk4", 4, {}),
+        ("rk4", 1, {"collision_split": True}),
+    ],
 )
-def test_lenard_bernstein_hermite_decay_keeps_the_stepper_order(method, order, split):
+def test_lenard_bernstein_hermite_decay_keeps_the_stepper_order(method, order, options):
     """A pure Hermite moment decays at the Lenard-Bernstein rate nu (m + 2 l + b).
 
     Its moments m <= 2 and l <= 1 vanish, so the conserving corrections are zero
@@ -1070,7 +1075,7 @@ def test_lenard_bernstein_hermite_decay_keeps_the_stepper_order(method, order, s
             np.asarray(
                 integrate_nonlinear_explicit_diagnostics_state(
                     G, grid, geom, params, dt=T / n, steps=n, method=method,
-                    cache=cache, terms=terms, collision_split=split,
+                    cache=cache, terms=terms, **options,
                 )[2]
             )
             - exact
@@ -4066,6 +4071,32 @@ def _tiny_kinetic_electron_box(
     cache = build_linear_cache(grid, geom, params, nl, nm)
     shape = (2, nl, nm, grid.ky.size, grid.kx.size, grid.z.size)
     return cfg, params, cache, shape
+
+
+def test_collision_split_matches_grouped_electromagnetic_rhs():
+    from gkx.solvers.nonlinear.diagnostics import _explicit_collision_split_fn
+
+    _, params, cache, shape = _tiny_kinetic_electron_box(
+        nu=0.05, nl=3, nm=6, ion_counts=(2, 4)
+    )
+    assert cache.groups is not None and len(cache.groups) == 2
+    dtype = jnp.complex128 if jax.config.x64_enabled else jnp.complex64
+    G = jnp.zeros(shape, dtype=dtype)
+    G = G.at[1, 0, 1, 1, 0, :].set(0.3 + 0.2j)
+    G = G.at[1, 1, 2, 1, 0, :].set(-0.4)
+    G = G.at[0, 0, 3, 1, 0, :].set(0.5)
+    off = dict.fromkeys(TermConfig.__dataclass_fields__, 0.0)
+    terms = TermConfig(**{**off, "collisions": 1.0, "apar": 1.0})
+    rhs, fields = nonlinear_rhs_cached(G, cache, params, terms)
+    assert fields.apar is not None and float(jnp.abs(fields.apar).max()) > 0
+    assert float(jnp.abs(rhs).max()) > 1e-4
+
+    update = _explicit_collision_split_fn(terms, cache, params, None)
+    dt = 0.01
+    tol = 1e-12 if G.dtype == jnp.complex128 else 1e-6
+    np.testing.assert_allclose(
+        update(G, None, dt, "implicit"), G + dt * rhs, rtol=tol, atol=tol
+    )
 
 
 def _ke_dense(op, shape, dtype):
