@@ -3931,6 +3931,55 @@ def test_runtime_linear_kinetic_electron_time_route_step_limits() -> None:
     )  # every step vs every 10th
 
 
+def test_implicit_step_search_reuses_one_trace_for_trials_and_rate_fits(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from gkx.solvers.linear import implicit
+    from gkx.workflows import linear
+
+    ctx = SimpleNamespace(
+        initial_state=None,
+        grid=None,
+        geom=None,
+        params=LinearParams(),
+        n_laguerre=1,
+        n_hermite=1,
+        terms=None,
+        selection=SimpleNamespace(ky_index=0, kx_index=0, z_index=0),
+    )
+    traces = []
+
+    def integrate(_state, _cache, _params, dt, steps, **options):
+        assert isinstance(dt, jax.core.Tracer)
+        traces.append(steps)
+        rate_probe = options.get("rate_probe")
+        active_steps = steps if rate_probe is None else rate_probe[0]
+        # The mapped rate changes at dt=1/2 and is constant on either side.
+        gamma = jnp.where(dt >= 0.5, 0.1, 0.05)
+        index = jnp.arange(1, steps + 1)
+        amplitude = jnp.where(
+            index <= active_steps, jnp.exp(-index * jnp.log1p(-dt * gamma)), 0.0
+        )
+        samples = jnp.stack((amplitude, jnp.zeros_like(amplitude)), axis=-1)
+        if options.get("return_solve_stats"):
+            stats = ImplicitSolveStats(
+                jnp.asarray(0.0),
+                jnp.where(dt >= 1.0, 101, 100),
+                jnp.asarray(active_steps),
+                jnp.asarray(0),
+            )
+            return None, samples, stats
+        return None, samples
+
+    monkeypatch.setattr(linear, "build_linear_cache", lambda *_args: object())
+    monkeypatch.setattr(implicit, "_integrate_linear_implicit_cached", integrate)
+    tcfg = TimeConfig(t_max=2.0, method="implicit")
+
+    # The iteration limit rejects 1, then the rate comparison rejects 1/2.
+    assert linear._implicit_probe_dt(ctx, tcfg, dt_cfl=0.125, dt_cap=1.0) == 0.25
+    assert traces == [16]
+
+
 def test_implicit_runs_sample_at_most_every_second_step() -> None:
     """Two steps a sample keep the backward-Euler phase branch unique; a stride of
     10 becomes 2 with t_max rounded up to whole samples, other methods keep it."""

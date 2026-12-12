@@ -409,15 +409,16 @@ def _implicit_probe_dt(
 ) -> float:
     """Largest ``dt_cfl * 2**k`` that converges and keeps the rate accurate.
 
-    Each doubled step runs three backward-Euler steps (one compile, ``dt``
-    traced) and stops at the first solve that fails or takes more than half the
-    GMRES budget of 200; ``dt_cap`` keeps the samples the fit needs. The step is
-    then halved while the mapped rate fitted over the second half of ``t_max``
+    Each doubled step runs three backward-Euler steps and stops at the first
+    solve that fails or takes more than half the GMRES budget of 200.
+    ``dt_cap`` keeps the samples the fit needs. The step is then halved while
+    the mapped rate fitted over the second half of ``t_max``
     moves by more than ``IMPLICIT_RATE_TOL / 2`` between ``dt`` and ``dt / 2``:
     backward Euler's mapped rate is first order in ``dt`` for a mode mixture,
     so twice that change estimates its error. A better preconditioner therefore
-    never buys a less accurate default step. Deterministic for a given deck and
-    platform.
+    never buys a less accurate default step. Both checks share a compiled probe
+    with traced ``dt`` and active step count. Deterministic for a given deck
+    and platform.
     """
 
     import jax
@@ -428,47 +429,40 @@ def _implicit_probe_dt(
         ImplicitSolveSummary,
         _integrate_linear_implicit_cached,
     )
-    from gkx.solvers.linear.integrators import integrate_linear
 
     params = params_for_collision_operator(ctx.params, tcfg.collision_operator)
     cache = build_linear_cache(
         ctx.grid, ctx.geom, params, ctx.n_laguerre, ctx.n_hermite
     )
 
-    @jax.jit
-    def probe(dt: Any) -> Any:
-        return integrate_linear(
-            ctx.initial_state, ctx.grid, ctx.geom, params, dt, 3, method="implicit",
-            cache=cache, terms=ctx.terms, implicit_maxiter=200,
-            implicit_restart=int(tcfg.implicit_restart),
-            implicit_preconditioner=tcfg.implicit_preconditioner,
-            return_solve_stats=True,
-        )[-1]  # fmt: skip
-
-    step = dt_cfl
-    while 2.0 * step <= dt_cap:
-        stats = ImplicitSolveSummary.from_stats(probe(2.0 * step))
-        if not stats.converged or stats.max_iterations > 100:
-            break
-        step *= 2.0
-
     capacity = max(4, round(float(tcfg.t_max) / dt_cfl))
     sel = ctx.selection
 
     @jax.jit
-    def trace(dt: Any, steps: int) -> Any:
-        return _integrate_linear_implicit_cached(
+    def probe(dt: Any, steps: int) -> Any:
+        _, samples, stats = _integrate_linear_implicit_cached(
             ctx.initial_state, cache, params, dt, capacity,
             terms=ctx.terms, implicit_maxiter=200,
             implicit_restart=int(tcfg.implicit_restart),
             implicit_preconditioner=tcfg.implicit_preconditioner,
+            return_solve_stats=True,
             rate_probe=(jnp.asarray(steps), (sel.ky_index, sel.kx_index, sel.z_index)),
-        )[1]  # fmt: skip
+        )  # fmt: skip
+        return samples, stats
+
+    step = dt_cfl
+    while 2.0 * step <= dt_cap:
+        _, stats = probe(2.0 * step, 3)
+        summary = ImplicitSolveSummary.from_stats(stats)
+        if not summary.converged or summary.max_iterations > 100:
+            break
+        step *= 2.0
 
     @functools.lru_cache(maxsize=None)
     def rate(dt: float) -> np.ndarray:
         n = max(4, round(float(tcfg.t_max) / dt))
-        norm, phase = np.asarray(trace(dt, n))[n // 2 : n].T
+        samples, _ = probe(dt, n)
+        norm, phase = np.asarray(samples)[n // 2 : n].T
         t = dt * np.arange(n // 2 + 1, n + 1)
         g = np.polyfit(t, np.log(norm), 1)[0]
         w = -np.polyfit(t, np.unwrap(phase), 1)[0]

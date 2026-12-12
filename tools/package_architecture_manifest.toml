@@ -446,7 +446,7 @@ recursive = true
 # 73763 -> 73798: itemsize-aware auto placement, once-per-process serial route lines, flushed compile line for cached steps.
 # 73803 -> 73935: free-energy budget at diagnostic rows.
 # 74366 -> 74519: per-device nonlinear placement budgets and CLI reporting.
-baseline = 74519
+baseline = 74513
 target = 45000
 
 [[line_budget_policy.counts]]
@@ -595,7 +595,7 @@ recursive = true
 # 68148 -> 68170: itemsize case and the once-per-process serial route prints are tested.
 # 69214 -> 69224: velocity-sharded streaming compared with serial at non-unit gradpar.
 # 69833 -> 70112: nonlinear placement, CLI overrides, and budget fallback tests.
-baseline = 70972
+baseline = 71021
 target = 35000
 
 [[line_budget_policy.counts]]
