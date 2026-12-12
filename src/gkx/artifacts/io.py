@@ -984,8 +984,8 @@ def load_netcdf_restart_state(
     with Dataset(Path(path), "r") as root:
         if "G" not in root.variables:
             raise ValueError(f"restart file {path} does not contain variable 'G'")
-        # GKX 2.x restart files carry schema_version and no kx; their kx rows are
-        # [negative, positive]. No writer sets the attribute now: keep the check.
+        # Restart files of GKX 2.10 and earlier carry schema_version and no kx;
+        # their kx rows are [negative, positive].
         if "kx" not in root.variables and "schema_version" in root.ncattrs():
             raise ValueError(
                 f"{path} predates the FFT-ordered kx restart layout; regenerate it"

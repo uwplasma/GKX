@@ -1128,8 +1128,10 @@ per-term diagnostic RHS raise ``NotImplementedError`` with unequal counts;
 Runtime parallelization controls
 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
-The ``[parallel]`` section is parsed by ``RuntimeParallelConfig`` and is
-serial by default:
+The ``[parallel]`` section is parsed by ``RuntimeParallelConfig``. To keep a
+nonlinear CLI run on one device regardless of the memory estimate, set
+``strategy = "serial"``. With no explicit parallel settings, eligible
+single-process GPU runs use :ref:`placement`.
 
 .. code-block:: toml
 

@@ -40,7 +40,7 @@ Quasilinear observables and fitted saturation models require calibration and
 holdout checks for the intended geometry and regime. They do not by themselves
 establish absolute nonlinear heat flux or transfer to another regime.
 
-Parallel execution defaults to serial. Independent batches preserve separate
+An untuned nonlinear CLI run uses one device when it fits. Independent batches preserve separate
 solver calls; a species--Hermite mesh partitions one nonlinear state under
 explicit support checks. Distributed perpendicular FFTs and whole-state
 field-line decomposition are outside the supported nonlinear runtime. See

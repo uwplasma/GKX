@@ -223,12 +223,3 @@ def test_imex_ark3_holds_the_linear_gate(multiple):
     assert growth < GROWTH_SLACK, (
         f"a mode grows {growth:.2e} faster than the leading one"
     )
-
-
-@pytest.mark.skip(
-    reason="the streaming-resolvent solve has not landed; register it in ROUTES and drop this skip"
-)
-@pytest.mark.parametrize("multiple", MULTIPLES)
-def test_streaming_resolvent_route_holds_the_linear_gate(multiple):
-    err, growth = gate("streaming-resolvent", multiple)
-    assert err < LEAD_RTOL and growth < GROWTH_SLACK

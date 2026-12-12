@@ -36,7 +36,7 @@ import numpy as np
 
 import gkx
 
-print(f"GKX {gkx.__version__} on {jax.devices()}", flush=True)
+print(f"GKX {gkx.__version__} on {jax.devices()}")
 
 CASE = Path(__file__).with_name("case.toml")
 OUTPUT = Path("outputs/07_collisions")
@@ -56,7 +56,6 @@ case = gkx.load(CASE)
 default = gkx.solve(case, show_progress=True)
 print(
     f"default operator: gamma = {default.gamma:+.5f}, omega = {default.omega:+.5f}",
-    flush=True,
 )
 
 # ---- Research path: every operator at every collisionality ----
@@ -82,7 +81,6 @@ for nu in NU:
         )
         print(
             f"nu = {nu:<5} {model:<22} gamma = {result.gamma:+.5f}  omega = {result.omega:+.5f}",
-            flush=True,
         )
 
 # ---- Outputs ----
@@ -103,4 +101,4 @@ ax.set(
 ax.legend()
 fig.tight_layout()
 fig.savefig(OUTPUT / "collisions.png", dpi=150)
-print(f"wrote {OUTPUT}/summary.json and {OUTPUT}/collisions.png", flush=True)
+print(f"wrote {OUTPUT}/summary.json and {OUTPUT}/collisions.png")

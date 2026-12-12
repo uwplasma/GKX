@@ -38,6 +38,72 @@ branch identity and conditioning. Increase velocity and spatial resolution,
 and vary timestep, domain and numerical regularization independently.
 Residual certification is an algebraic check on the chosen discretization.
 
+Kinetic Alfven wave
+-------------------
+
+Run the single wave check from the repository root. Set ``GKX_RUN_MANUAL=1``
+to include the full scan and the known GX damping discrepancy (about 17 %).
+
+.. code-block:: bash
+
+   JAX_ENABLE_X64=1 GKX_X64=1 python -m pytest -q -s -m slow tests/validation/physics_gates/test_kinetic_alfven_wave.py
+
+``benchmarks/cases/kaw_linear.toml`` is a slab kinetic Alfven wave
+(:math:`\hat\beta=\beta/(2m_e/m_i)=10`, :math:`m_e/m_i=5.447\times10^{-4}`,
+:math:`T_i=T_e`, :math:`k_\parallel=1`). The reference is the root of the linear
+gyrokinetic dispersion relation of a uniform two-species plasma, the determinant
+of Howes et al., ApJ 651, 590 (2006), Eq. (C15), solved with the Fried-Conte
+function; Eqs. (41) and (C16) are :math:`A` times that determinant. The paper
+uses :math:`v_{th}=\sqrt{2T/m}`, so its :math:`k_\perp\rho_i` is
+:math:`\sqrt2\,k_y` of the deck, and :math:`\omega=\bar\omega\,k_\parallel v_A`
+with :math:`v_A=\sqrt{2/\beta}` in GKX units. The standing wave of a real initial
+density perturbation is fitted as :math:`A e^{\gamma t}\cos(\omega t+\varphi)` over
+:math:`[t_{\max}/4,t_{\max}]`. Each row is one run of
+``tests/validation/physics_gates/test_kinetic_alfven_wave.py`` (float64,
+:math:`(N_l,N_m,N_z)=(16,64,16)`, :math:`t_{\max}=1.25`):
+
+.. list-table::
+   :header-rows: 1
+
+   * - :math:`k_y\rho_i` (GKX)
+     - root :math:`\omega,\ \gamma`
+     - GKX :math:`\omega,\ \gamma`
+     - difference in :math:`\omega`, :math:`\gamma`
+   * - 0.01
+     - 13.5479, -2.694e-4
+     - 13.5480, -2.773e-4
+     - +3e-6, +2.9 %
+   * - 0.1
+     - 13.6590, -0.02691
+     - 13.6636, -0.02763
+     - +3.4e-4, +2.6 %
+   * - 0.3
+     - 14.5257, -0.2404
+     - 14.5675, -0.2413
+     - +2.9e-3, +0.4 %
+   * - 1.0
+     - 22.0798, -2.4982
+     - 21.9620, -2.1295
+     - -5.3e-3, -14.8 %
+
+The damping is not converged in :math:`N_m`. At :math:`k_y\rho_i=0.01` the fitted :math:`\gamma` is
+:math:`-2.81\times10^{-4}`, :math:`-2.77\times10^{-4}` and :math:`-2.32\times10^{-4}` at
+:math:`N_m=32,64,128`, against the root :math:`-2.69\times10^{-4}`; with the hypercollisions off it
+drifts to :math:`+1.3\times10^{-4}` over the late windows. At :math:`k_y\rho_i=1` it is
+:math:`+1.4\%`, :math:`-15\%` and :math:`+7` to :math:`+18\%` from the root, and the signal also
+carries the slow-wave roots :math:`(1.65,-1.36)` of the same relation, so the one-mode fit moves
+by several per cent with the window. That row is recorded as an expected failure in the test. Doubling
+:math:`N_l` or :math:`N_z`, or halving the time step, changes nothing visible in the fit (checked at
+:math:`k_y\rho_i=1`). The frequency is within 1 % of the root at every row at the deck resolution; at
+:math:`k_y\rho_i=1` it moves to :math:`+1.5\%` at :math:`N_m=32` and :math:`+1.6` to :math:`+6.9\%` at
+:math:`N_m=128`.
+
+The long-wavelength form :math:`\omega^2=k_\parallel^2v_A^2[1+k_\perp^2(\tfrac34\rho_i^2
++\rho_s^2)]` (:math:`\rho_i=\sqrt{T_i/m_i}/\Omega_i`, :math:`\rho_s=\sqrt{T_e/m_i}/\Omega_i`)
+agrees with the root to 0.05 % in :math:`\omega` at :math:`k_y\rho_i=0.1`. Its remainder is
+:math:`-\tfrac32\beta_i\kappa` with :math:`\kappa=k_\perp^2(\tfrac34\rho_i^2+\rho_s^2)`, plus
+:math:`O(\kappa^2)`, plus :math:`O(m_e/m_i)`.
+
 Zonal-flow response
 -------------------
 
@@ -77,6 +143,17 @@ At :math:`(8,24)` the residual at :math:`\epsilon=0.05, 0.1, 0.2` is 0.0757,
 and 0.05 it is 0.0947 and 0.0953. The formula is the :math:`\epsilon\to0`
 limit at :math:`k_x\rho_\theta\ll1`; the comparison at other :math:`\epsilon`
 is at fixed velocity resolution, which is coarser for the narrower trapped region.
+
+Oracle of each test. The s-alpha tests (:math:`q=1`, :math:`\epsilon=0.18`,
+:math:`k\rho_\theta=0.28`; :math:`q=1.4`, :math:`k\rho_\theta=0.39`) assert the
+residual of Xiao and Catto, Phys. Plasmas 13, 102311 (2006), Eqs. (13)-(16),
+which keeps the finite-:math:`\epsilon` and finite-:math:`k\rho_\theta` terms
+and is 0.1871 and 0.1068; the slow one runs :math:`N_m=32, 64, 128` at :math:`N_l=8`, 66 :math:`R_0/v_t`
+and asserts the last step under 1% before the 3%. The Miller test asserts the GAM frequency
+against the Sugama-Watanabe root (1.0218 :math:`v_t/a`) at 3% and keeps the
+Rosenbluth-Hinton residual at 12% as a smoke bound: at :math:`k\rho_\theta=0.7`
+the formula gives 0.0879, and the finite-:math:`\epsilon` (-9.9%) and
+finite-:math:`k\rho_\theta` (+6.5%) terms nearly cancel.
 
 Collisional damping. All four operators of :doc:`operators` act on the same
 initial state and relax :math:`\langle\phi\rangle` to a common level of about
@@ -170,7 +247,7 @@ The level at :math:`\nu=0.02` is 0.0100, 0.0067, 0.0064 at :math:`(N_l,N_m)=(4,8
 Comparison with Hinton-Rosenbluth and Xiao-Catto-Molvig. Not validated.
 The decay rate does not agree: at converged velocity resolution GKX is 2--3
 times slower than the formula, and which :math:`\nu_{ii}` the formula uses (a
-factor of two) is open. Only the long-time level and its independence of
+factor of two) is open. Only the long-time level (at :math:`k\rho_p\ll1`) and its independence of
 :math:`\nu` and of the operator are consistent with it. The primary papers
 [HR99]_ and [XCM07]_ could not be retrieved: the publisher, repository and
 mirror pages refused automated access. The formulas are read from two open
@@ -190,7 +267,71 @@ which starts from the collisionless residual :math:`1/(1+q^2\Theta/\epsilon^2)`
 0.095) and relaxes to :math:`\beta/(1+\beta)=0.0051` independent of
 :math:`\nu_{ii}`, at the rate :math:`3.80\,\nu_{ii}`. GKX's level, 0.0051 to
 0.006 at :math:`t=300`--400, and its independence of :math:`\nu` and of the
-operator agree with that. The rate depends on what :math:`\nu_{ii}` is.
+operator agree with that.
+
+The excess of the level over 0.0051 is the finite :math:`k\rho_p` that both
+papers exclude. At :math:`\nu=0.05`, :math:`(8,24)`, landau, the mean over whole
+GAM periods of :math:`t\in[150,200]` is 0.00682, 0.00551 and 0.00506 at
+:math:`k_x\rho_i=0.05, 0.025, 0.01` (:math:`k\rho_p=0.70, 0.35, 0.14`), that is
++34%, +8.5% and -0.4% of 0.00508: the excess falls as :math:`(k\rho_p)^2`.
+The Miller circle's own :math:`\langle B_p^2/B^2\rangle` is
+:math:`a^2/(1+a^2)` with :math:`a=(\epsilon/q)/\sqrt{1-\epsilon^2}`, because
+:math:`B_p/B_t` is constant on the surface; it gives 0.00513, 1% above
+:math:`(\epsilon/q)^2/(1+(\epsilon/q)^2)`, so the geometry accounts for 1% of
+the 24%. ``test_collisional_zonal_level_matches_hinton_rosenbluth`` asserts the
+:math:`k_x\rho_i=0.01` value.
+
+The decay rate is separated the same way, one factor at a time, on the
+:math:`\nu=0.005` deck unless stated. The tail rate is the exponent of
+:math:`\langle\phi\rangle` after three passes of a one-GAM-period moving average,
+fitted for :math:`t\ge40` with the level fixed at 0.0051, in units of :math:`\nu`
+(float64, :math:`(N_\ell,N_m)=(8,24)` unless stated; the first row of the
+formula is 3.80):
+
+.. list-table::
+   :header-rows: 1
+
+   * - Varied
+     - Values (tail rate / :math:`\nu`)
+   * - Definition of :math:`\nu`
+     - none: the Landau operator with this :math:`\nu` has the like-species
+       momentum relaxation rate :math:`1/\tau_i` of Braginskii, and the
+       Xiao-Catto-Molvig operator built with the same :math:`\nu` (Lorentz
+       scattering with :math:`\nu_D=\nu[\mathrm{erf}-G]/x^3` plus the
+       momentum-restoring term, no energy diffusion) gives 1.43, against 1.47
+       for ``landau``
+   * - :math:`k_x\rho_i` = 0.05, 0.025, 0.01
+     - 1.47, 1.52, 1.53 (finite :math:`k\rho_p` does not change the rate)
+   * - operator: landau, sugama, lenard_bernstein
+     - 1.47, 1.62, 2.81: the rate follows the operator's momentum
+       relaxation rate (the Lenard-Bernstein one is 1.88 times larger)
+   * - :math:`(N_\ell,N_m)` at :math:`\nu=0.005`, XCM operator
+     - 1.43 at (8, 24), 1.83 at (16, 48); ``landau``: 1.47 at (8, 24), 1.76 at (12, 36)
+   * - :math:`(N_\ell,N_m)` at :math:`\nu=0.002`, XCM operator
+     - 1.92 at (12, 36), 2.31 at (16, 48), 2.32 at (24, 64)
+   * - :math:`\nu` at (12, 36), XCM operator
+     - 1.34 (0.01), 1.92 (0.002), 2.02 (0.001); ``landau``: 1.76 (0.005)
+
+So the factor 2 is not the definition of :math:`\nu`, the operator or the
+finite :math:`k\rho_p`. Most of it is velocity resolution at low collisionality
+(1.4 at (8, 24) to 2.3 at (16, 48) and (24, 64) at :math:`\nu=0.002`). What
+remains is a factor 1.6 between 2.3 and 3.80, and 1.6 in the integrated decay time
+(the area of :math:`\langle\phi\rangle-0.0051` over time, about 17 against 10 for
+both Eq. (94) and Hinton-Rosenbluth Eq. (33) at :math:`\nu=0.002`, the first 30
+time units estimated). The tail of
+Hinton-Rosenbluth Eq. (29) decays at 2.63 :math:`\nu` (Braginskii
+:math:`\tau_{ii}` in units of this :math:`\nu`), which is between the measured
+2.3 and the formula's 3.80; the single exponential of Eq. (94) is a resummation
+of an expansion for :math:`p\tau_{ii}\gg1` continued to
+:math:`p\tau_{ii}\sim\epsilon`, and the paper derives it by transit averaging,
+which is a banana-regime result, whereas :math:`\nu_*=0.17` at
+:math:`\nu=0.002` with the :math:`\nu_{ii}` of the formula (0.09 with the Braginskii one). Runs below :math:`\nu=0.002` or above :math:`(24,64)` need
+a stable time integrator: with ``rk2``, :math:`dt=0.005` and no hypercollisions the
+deck develops an exponentially growing mode of rate about 0.08 at
+:math:`t\approx650` for :math:`(12,36)` and at :math:`t\approx200` for
+:math:`(24,64)`, and ``rk4`` shows one at :math:`t\approx950` for the
+:math:`\nu=0.001` XCM-operator run; the collisionless ``rk4`` run to
+:math:`t=1400` is clean. The rate depends on what :math:`\nu_{ii}` is.
 The extracted text of the source defines :math:`1/\tau_{ii}` as
 :math:`4\pi e^4 n\ln\Lambda/(m^{1/2}(2T)^{3/2})`, which is GKX's ``nu``
 (:math:`C=4.443`, the first convention in the warning of :doc:`operators`;
@@ -253,7 +394,15 @@ nonzero ``nu`` and no positive damping, that is when ``nu_hermite`` and
 The slow tests ``test_collisions_relax_the_zonal_flow_to_the_same_residual`` and
 ``test_collisional_tem_growth_rate_by_operator`` are regression pins of GKX's own
 values (the 0.0063 level and the :math:`\nu_e=0.05` rates at :math:`(4,16)`), not
-comparisons with another code or a published number.
+comparisons with another code or a published number. On a longer parallel domain
+the TEM rates at :math:`(4,16)` converge to 0.2553, 0.2537 and 0.2543
+(``landau``, ``sugama``, ``lenard_bernstein``, each :math:`\pm0.0005` over
+``nperiod`` 6 and 8, and for ``lenard_bernstein`` also over ``ntheta`` and the
+end-layer weight, 0.25 and 1, and ``nperiod`` 5 to 8, ``ntheta`` 32 and 48,
+with ``t_max = 80``); the deck's ``nperiod = 2`` values are 3.7--4.2% below these
+limits. The 1% test tolerance is above the 0.8% that the end-layer weight moves
+the deck's rate and below that distance, so it is a regression bound, not an
+accuracy claim.
 
 Collisional trapped-electron mode
 ---------------------------------
@@ -303,7 +452,7 @@ GS2 is converged in its grids (``ntheta = 64``, ``nperiod = 4``, ``negrid = 24``
    * - stella, ``nzed`` 32 / 48 / 64 (``nperiod`` 2 / 3 / 4), ``nvgrid`` 16 / 24 / 32, ``nmu`` 8 / 12 / 16
      - 0.2997 / 0.3290 / 0.3405
    * - GKX :math:`(N_l,N_m)=(4,16),(6,16),(8,24),(12,32),(16,48),(24,64)`
-     - 0.2739, 0.2875, 0.3059, 0.3208, 0.3344, 0.3404
+     - 0.2795, 0.2927, 0.3112, 0.3256, 0.3389, 0.3448
 
 Growth rate with collisions, :math:`k_y\rho_i=0.3`, in parentheses the ratio to
 the collisionless rate of the same code and resolution:
@@ -322,40 +471,41 @@ the collisionless rate of the same code and resolution:
    * - 0.01
      - 0.3217 (0.888)
      - 0.2879 (0.961)
-     - 0.2656 (0.970)
+     - 0.2712 (0.970)
      -
-     - 0.2909 (0.951)
+     - 0.2965 (0.953)
      -
-     - 0.2673 (0.976)
+     - 0.2733 (0.978)
    * - 0.05
      - 0.2666 (0.736)
      - 0.2498 (0.833)
-     - 0.2388 (0.872)
-     - 0.2423 (0.843)
-     - 0.2495 (0.816)
-     - 0.2548 (0.794)
-     - 0.2389 (0.872)
+     - 0.2448 (0.876)
+     - 0.2481 (0.848)
+     - 0.2552 (0.820)
+     - 0.2604 (0.800)
+     - 0.2450 (0.877)
    * - 0.1
      - 0.2304 (0.636)
      - 0.2132 (0.711)
-     - 0.2130 (0.778)
-     - 0.2098 (0.730)
+     - 0.2187 (0.782)
+     - 0.2161 (0.738)
      -
      -
-     - 0.2056 (0.751)
+     - 0.2112 (0.756)
 
-At :math:`(4,16)` the Sugama and improved Sugama models give 0.2651, 0.2371 and
-0.2098 at :math:`\nu=0.01, 0.05, 0.1` (improved Sugama identical to four
-digits), the Landau operator 0.2656, 0.2388, 0.2130. At :math:`k_y\rho_i=0.5`
-(collisionless 0.5208 GS2, 0.4605 stella, 0.4269 GKX at :math:`(4,16)`) the ratios at
-:math:`\nu=0.01, 0.05, 0.1` are 0.927, 0.811, 0.730 (GS2), 0.975, 0.888, 0.803 (stella) and 0.975, 0.897, 0.825
-(GKX landau, :math:`(4,16)`; lenard_bernstein 0.980, 0.908, 0.828).
+At :math:`(4,16)` the Sugama and improved Sugama models give 0.2708, 0.2431 and
+0.2156 at :math:`\nu=0.01, 0.05, 0.1` (improved Sugama identical to four
+digits), the Landau operator 0.2712, 0.2448, 0.2187. At :math:`k_y\rho_i=0.5`
+(collisionless 0.5208 GS2, 0.4605 stella, 0.4317 GKX at :math:`(4,16)`) the ratios at
+:math:`\nu=0.01, 0.05, 0.1` are 0.927, 0.811, 0.730 (GS2), 0.975, 0.888, 0.803 (stella) and 0.976, 0.899, 0.829
+(GKX landau, :math:`(4,16)`; lenard_bernstein 0.980, 0.910, 0.831).
 
-Convergence of the GKX ``landau`` rates, :math:`k_y\rho_i=0.3`. Beyond
-:math:`(12,32)` the shift-invert Krylov solve does not fit in memory (it reached
-52 GB resident at :math:`(16,48)`), so these runs integrate in time (``rk4``,
-:math:`\Delta t` 0.0005 to 0.0004, :math:`t_{\max}=40`); at :math:`(4,16)` the two
-methods agree to :math:`10^{-4}` relative.
+Convergence of the GKX ``landau`` rates, :math:`k_y\rho_i=0.3`. These runs
+integrate in time (``rk4``, :math:`\Delta t` 0.0005 to 0.0004,
+:math:`t_{\max}=40`), because beyond :math:`(12,32)` the shift-invert Krylov solve
+does not fit in memory (it reached 52 GB resident at :math:`(16,48)`); at
+:math:`(4,16)` the Krylov rates are 0.2792 and 0.2444 at :math:`\nu=0` and 0.05,
+within :math:`2\times10^{-3}` relative of the integrated ones.
 
 .. list-table::
    :header-rows: 1
@@ -368,58 +518,59 @@ methods agree to :math:`10^{-4}` relative.
      - (16, 48)
      - (24, 64)
    * - :math:`\gamma(\nu=0)`
-     - 0.2739
-     - 0.2875
-     - 0.3059
-     - 0.3208
-     - 0.3344
-     - 0.3404
+     - 0.2795
+     - 0.2927
+     - 0.3112
+     - 0.3256
+     - 0.3389
+     - 0.3448
    * - :math:`\gamma(\nu=0.05)`
-     - 0.2388
-     - 0.2423
-     - 0.2495
-     - 0.2548
-     - 0.2574
-     - 0.2582
+     - 0.2448
+     - 0.2481
+     - 0.2552
+     - 0.2604
+     - 0.2635
+     - 0.2643
    * - ratio
-     - 0.872
-     - 0.843
-     - 0.816
-     - 0.794
-     - 0.770
-     - 0.759
+     - 0.876
+     - 0.848
+     - 0.820
+     - 0.800
+     - 0.778
+     - 0.767
    * - :math:`\gamma(\nu=0.1)`
-     - 0.2130
-     - 0.2098
+     - 0.2187
+     - 0.2161
      -
      -
-     - 0.2197
+     - 0.2258
      -
    * - :math:`\gamma(\nu=0.01)`
-     - 0.2656
+     - 0.2712
      -
-     - 0.2909
+     - 0.2965
      -
-     - 0.3095
+     - 0.3145
      -
 
-The collisional rate converges: its increments are 0.0053, 0.0026, 0.0008 over
-the last three doublings of :math:`N_lN_m` (a power law :math:`N^{-1.7}`), which
-puts the limit at :math:`0.2587\pm0.0006` for :math:`\nu=0.05`, 3% below GS2's
-0.2666. At the other collision frequencies the high-order points are 0.2197 at
-:math:`\nu=0.1` (GS2 0.2304) and 0.3095 at :math:`\nu=0.01` (GS2 0.3217), the latter
-still rising by 0.019 from :math:`(8,24)`: the weaker the collisions, the less
+The collisional rate converges: its increments are 0.0052, 0.0031, 0.0008 over
+the last three doublings of :math:`N_lN_m` (the last two follow a power law
+:math:`N^{-2.0}`), which puts the limit at :math:`0.2646\pm0.0006` for
+:math:`\nu=0.05`, 0.8% below GS2's 0.2666. At the other collision frequencies the
+high-order points are 0.2258 at
+:math:`\nu=0.1` (GS2 0.2304) and 0.3145 at :math:`\nu=0.01` (GS2 0.3217), the latter
+still rising by 0.018 from :math:`(8,24)`: the weaker the collisions, the less
 they regularise, and :math:`\nu=0.01` is not converged. The collisionless rate does not converge on the same scale: its increments
-over the last three doublings of :math:`N_lN_m` are 0.0149, 0.0136, 0.0060.
+over the last three doublings of :math:`N_lN_m` are 0.0144, 0.0133, 0.0059.
 It converges in the Hermite index: at :math:`N_m=32`, :math:`N_l=12` and 16 give
-0.3208 and 0.3200 (-0.3%). A power law :math:`\gamma_\infty-AN_m^{-p}` through
+0.3256 and 0.3249 (-0.2%). A power law :math:`\gamma_\infty-AN_m^{-p}` through
 any three of the last four points has :math:`p\approx1.3` and
-:math:`\gamma_\infty=0.353` to 0.355; a geometric continuation of the last
-increments gives 0.345 to 0.349, and 0.37 if taken per doubling of
-:math:`N_m`. The estimate is :math:`0.354\pm0.010`, which contains GS2's 0.3625
-(2.4% above it) but does not fix it. The limit of the ratio is
-:math:`0.2587/0.354=0.73\pm0.02`, against GS2's 0.736. The drift of
-the ratio with resolution (0.872 to 0.759) is therefore the collisionless rate
+:math:`\gamma_\infty=0.357` to 0.359; a geometric continuation of the last
+increments gives 0.350, and 0.37 if taken per doubling of
+:math:`N_m`. The estimate is :math:`0.358\pm0.010`, which contains GS2's 0.3625
+(1.3% above it) but does not fix it. The limit of the ratio is
+:math:`0.2646/0.358=0.74\pm0.02`, against GS2's 0.736. The drift of
+the ratio with resolution (0.876 to 0.767) is therefore the collisionless rate
 converging, not the collisional reduction changing: collisions regularise the
 velocity-space structure that the collisionless mode develops, and the
 collisional rate is the better-conditioned observable.
@@ -431,9 +582,9 @@ was capped below :math:`x_0` in all four species pairs. It changes the rate at
 :math:`(4,16)` and by -0.2%, -0.2% for :math:`x_0=0.3, 0.6` at :math:`(12,32)`:
 the hypothesis that the singular low-energy frequency limits the convergence is
 not supported. The closure matters at the percent level: the collisionless rate
-at :math:`(12,32)` is 0.3159, 0.3208, 0.3201 for :math:`k_z`-scaled
-hypercollision coefficients 0.5, 1, 2, and without hypercollisions 0.2701 and
-0.2430 at :math:`(4,16)` and :math:`(6,16)` (Krylov), where the reflected
+at :math:`(12,32)` is 0.3209, 0.3256, 0.3250 for :math:`k_z`-scaled
+hypercollision coefficients 0.5, 1, 2, and without hypercollisions 0.2739 and
+0.2478 at :math:`(4,16)` and :math:`(6,16)` (Krylov), where the reflected
 Hermite ladder is not damped.
 
 stella's Fokker-Planck model (``collision_model = "fokker-planck"``, test
@@ -441,8 +592,8 @@ particle part, and with the field part at ``lmax = jmax = 1``) was run on the
 collisional deck at :math:`\nu=0.05` on the 32/16/8 grid, collisionless 0.2997:
 0.2437 (0.813) for the test-particle part, 0.2469 (0.824) with the field part,
 against 0.2498 (0.833) for its Dougherty operator. On the 48/24/12 grid
-(collisionless 0.3290) the test-particle part gives 0.2575 (0.783), within 0.5%
-of the converged GKX ``landau`` value 0.2587 and 3% below GS2. Its field part with
+(collisionless 0.3290) the test-particle part gives 0.2575 (0.783), 2.7% below
+the converged GKX ``landau`` value 0.2646 and 3% below GS2. Its field part with
 ``exact_conservation_tp`` aborts at start-up on two ranks in this build (``free(): invalid
 pointer``); the field part alone runs.
 
@@ -456,11 +607,11 @@ pointer``); the field part alone runs.
 
 What the comparison supports. Collisions lower the growth rate in all three
 codes by the same order, and with the Landau-like models the absolute
-collisional rate agrees across codes to 3% (GKX 0.2587, stella's Fokker-Planck
-test part 0.2575 at its second grid, GS2 0.2666); the collisionless rates differ by 6% at
-the best resolution run (GKX 0.340, estimated limit 0.354 +- 0.010; stella 0.341 at its
+collisional rate agrees across codes to 3% (GKX 0.2646, stella's Fokker-Planck
+test part 0.2575 at its second grid, GS2 0.2666); the collisionless rates differ by 5% at
+the best resolution run (GKX 0.345, estimated limit 0.358 +- 0.010; stella 0.341 at its
 finest and still rising; GS2 0.3625). The reduction depends on the model: GKX ``lenard_bernstein`` and
-stella's Dougherty operator are the same model and agree to 5% at :math:`(4,16)`
+stella's Dougherty operator are the same model and agree to 2% at :math:`(4,16)`
 and :math:`\nu=0.05`, and GS2 with ``zeff = 0`` gives 0.2999 (0.828) there; the
 electron-ion scattering of GS2's ``zeff = 1`` and of the Landau operator makes
 the reduction larger.
@@ -1004,12 +1155,12 @@ standard error, then the fraction of ``|phi|^2`` in the zonal row ``k_y = 0``):
      - 7.84 / 7.38
      - 7.39 / 7.69
      - 7.64 / 7.38
-   * - ``nu = 0.01``, Landau operator
+   * - ``nu = 0.01``, Landau operator, no ``z``-Nyquist sink
      - 6.89 +- 0.13; 0.45
      - 6.90 +- 0.17; 0.56
      - 6.66 +- 0.03; 0.60
      - 4.76 +- 0.16; 0.81
-   * - ``nu = 0``
+   * - ``nu = 0``, no ``z``-Nyquist sink
      - 6.97 +- 0.11; 0.64
      - 6.76 +- 0.14; 0.75
      - 5.08 +- 0.19; 0.86
@@ -1028,18 +1179,81 @@ standard error, then the fraction of ``|phi|^2`` in the zonal row ``k_y = 0``):
 With the Dougherty operator at ``nu_ii = 0.01``, the deck's collisionality, the
 flux and the zonal fraction are stationary to ``t = 3000`` in GKX and in GX, at
 the deck's resolution and at the converged one, and in a box 1.6 times longer in
-``x``. Without collisions GKX is not: from ``t`` of about 1000 the zonal fraction
-rises to 0.97, mostly at the box scale, and the flux falls to 2.0. Changing the end
-damping (rate 3.8 instead of 9.8), tripling the hypercollisions, the ``rk3``
-stepper, doubling ``D_hyper`` or running the full mode grid
-(``compact_modes = false``) does not stop the fall (two seeds each, one for the
-last; 1.7-2.9 over ``t = 2000 .. 3000``). GX without collisions does not lose its flux: in two seeds the zonal fraction
-rises to 0.85-0.89 over ``t = 1000 .. 2000`` and falls back, and ``Q_i`` stays at
-6.6-6.9. The linearized Landau
-operator at the same ``nu`` holds the flux to ``t = 2000`` and then loses a third
-of it, with the zonal fraction climbing as in the collisionless runs: its
-``nu`` is in the Sugama normalisation (:doc:`operators`), not GX's, so the same
-number is a weaker collisionality for the zonal flow here.
+``x``. The two rows marked "no ``z``-Nyquist sink" ran without the
+:math:`|k_z|` sink of the real-row ``z``-Nyquist wave (:doc:`operators`): from
+``t`` of about 1000 the zonal fraction rises to 0.81-0.97, mostly at the box
+scale, and the flux falls to 2.0 without collisions and to 4.8 with the Landau
+operator. Without the sink, changing the end damping (rate 3.8 instead of 9.8),
+tripling the hypercollisions, the ``rk3`` stepper, doubling ``D_hyper`` or the
+full mode grid (``compact_modes = false``) does not stop the fall (1.7-2.9 over
+``t = 2000 .. 3000``). A collapsed collisionless run at the matched resolution
+below holds 23% of its zonal :math:`|G|^2` in the ``z``-Nyquist mode, and two
+collapsed Landau runs 37% and 46%. The Landau operator's ``nu`` is in the
+Sugama normalisation (:doc:`operators`), not GX's, so the same number is a
+weaker collisionality for the zonal flow.
+
+Matched to GX at ``(8, 16)``. The same Cyclone case at GX's resolution and
+numerics (``Nx = 192``, ``Ny = 64``, one poloidal period of 24 points,
+``(Nl, Nm) = (8, 16)``, ``p_hyper_m = 4``, ``D_hyper = 0.05``), run to
+``t = 3000`` with the sink, two seeds per row, against GX (one seed). GX uses
+``rk3`` and GKX its adaptive ``rk4-pi``; the two codes draw their initial
+noise differently, so a common seed number is not a common initial state.
+``Q_i`` with the ten-block standard error of one run, then the fraction of
+:math:`|\phi|^2` in the zonal row:
+
+.. list-table::
+   :header-rows: 1
+   :widths: 28 18 18 18 18
+
+   * - Run
+     - ``t`` = 200-1000
+     - 1000-2000
+     - 2000-3000
+     - 200-3000
+   * - GKX, ``nu = 0``, seed 22
+     - 6.77 +- 0.24; 0.85
+     - 7.07 +- 0.20; 0.84
+     - 6.87 +- 0.17; 0.88
+     - 6.91
+   * - GKX, ``nu = 0``, seed 1
+     - 6.54 +- 0.13; 0.84
+     - 7.00 +- 0.14; 0.92
+     - 6.47 +- 0.08; 0.96
+     - 6.68
+   * - GX, ``nu = 0``, seed 22
+     - 7.14 +- 0.13; 0.80
+     - 7.00 +- 0.15; 0.90
+     - 6.66 +- 0.14; 0.95
+     - 6.92
+   * - GKX, ``nu_ii = 0.01`` Dougherty, seed 22
+     - 7.82 +- 0.19; 0.66
+     - 7.24 +- 0.12; 0.64
+     - 7.43 +- 0.13; 0.57
+     - 7.47
+   * - GKX, ``nu_ii = 0.01`` Dougherty, seed 1
+     - 7.06 +- 0.09; 0.62
+     - 7.53 +- 0.19; 0.65
+     - 7.50 +- 0.14; 0.61
+     - 7.38
+   * - GX, ``nu_ii = 0.01`` Dougherty, seed 22
+     - 7.40 +- 0.22; 0.56
+     - 7.40 +- 0.24; 0.67
+     - 7.69 +- 0.17; 0.67
+     - 7.50
+
+The last column is the mean over ``t = 200 .. 3000``. Over the whole window the
+two GKX seeds give 6.68 and 6.91 without collisions (GX 6.92) and 7.38 and 7.47
+with Dougherty collisions (GX 7.50). Over ``t = 2000 .. 3000`` their means are
+6.67 against GX's 6.66 without collisions and 7.46 against 7.69 (2.9% lower)
+with them. The seed spread of GKX (0.23 and 0.09 over the whole window) is as
+large as the difference to GX, and one GX run per row does not give GX's own
+spread. Neither GKX run collapses. The zonal share differs more than the flux:
+0.88 in GKX against 0.95 in GX on seed 22 without collisions over
+``t = 2000 .. 3000`` (0.96 on GKX seed 1), and 0.57-0.61 against 0.67 with
+collisions. The zonal share of the free energy ``Wg + Wphi`` stays at 0.07-0.11
+in both codes. At the end of the runs the ``z``-Nyquist mode holds 2e-5 of the
+zonal :math:`|G|^2` in GKX and 1.4e-4 in GX. These runs do not test convergence
+in parallel extent, perpendicular grid or velocity space.
 
 The time scale fits collisional zonal-flow damping. The Hinton-Rosenbluth decay
 rate written above, with ``epsilon = 0.18`` and ``q = 1.4``, is
@@ -1052,17 +1266,12 @@ grows without them. Near the Dimits threshold the zonal state of collisionless
 flux-tube runs is known to evolve on long times: Dimits et al. [Dimits00]_ see
 the flux at ``R/L_T`` = 5.3 and 6.0 quench after a transient, and Ivanov,
 Schekochihin and Dorland (J. Plasma Phys. 2022, arXiv:2203.02769; abstract read)
-describe long-lived zonal staircases in that regime. Which part of the GKX
-collisionless decline is physics and which numerics is not settled here:
-the two codes agree with collisions at every window and differ without them
-after ``t`` of about 1000, and none of the GKX dissipation knobs tried closes the
-difference. It is an open item (the collisionless zonal-flow dynamics at long
-times), not a property of the shipped deck.
+describe long-lived zonal staircases in that regime. The long collisionless decline in the
+rows above comes with the undamped ``z``-Nyquist wave; with the sink, GKX and GX
+agree to ``t = 3000`` in the matched runs.
 
 The shipped deck's heat flux, 6.98 +- 0.02 over ``t = 100 .. 1000``, is
-therefore the steady value of that deck; it is not a transient-phase mean. A
-collisionless number from GKX is a mean of its first phase and should name its
-window (``t`` up to about 1000).
+therefore the steady value of that deck; it is not a transient-phase mean.
 
 Resolution and numerical parameters. Hypercollisions keep GX's exponent
 ``p_hyper_m = Nm/2`` [GX]_:

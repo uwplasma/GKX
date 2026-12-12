@@ -622,6 +622,98 @@ def test_cpu_scan_defaults_to_one_pinned_process_per_cache_domain(
     assert out.stdout.strip() == "False", out.stderr[-2000:]
 
 
+@pytest.mark.parametrize(
+    ("parallel", "untuned"),
+    [
+        ({}, True),
+        ({"parallel": {"strategy": "serial"}}, False),
+        ({"parallel": {"auto": False}}, False),
+        ({"parallel": {"strategy": "shard_map", "axis": "species_hermite"}}, False),
+    ],
+)
+def test_nonlinear_cli_placement_preserves_explicit_parallel_settings(
+    monkeypatch, parallel, untuned
+):
+    patch_runtime(
+        monkeypatch, "load_runtime_from_toml", lambda _path: (RuntimeConfig(), parallel)
+    )
+
+    def run(_cfg, *, auto_place_untuned, **_kwargs):
+        assert auto_place_untuned is untuned
+        return nonlinear_result(simple_diag()), {}
+
+    patch_runtime(monkeypatch, "run_runtime_nonlinear_with_artifacts", run)
+    assert run_runtime_nonlinear_command(_nonlinear_namespace()) == 0
+
+
+def test_nonlinear_cli_reports_placement_memory_error_without_traceback(
+    monkeypatch, capsys
+):
+    from gkx.workflows.runtime.parallel_nonlinear import NonlinearPlacementMemoryError
+
+    patch_runtime(
+        monkeypatch, "load_runtime_from_toml", lambda _path: (RuntimeConfig(), {})
+    )
+
+    def cannot_fit(*_args, **_kwargs):
+        raise NonlinearPlacementMemoryError(
+            "Reduce the resolution or expose more suitable GPUs."
+        )
+
+    patch_runtime(monkeypatch, "run_runtime_nonlinear_with_artifacts", cannot_fit)
+    assert run_runtime_nonlinear_command(_nonlinear_namespace()) == 2
+    assert capsys.readouterr().err == (
+        "gkx: error: Reduce the resolution or expose more suitable GPUs.\n"
+    )
+
+
+@pytest.mark.parametrize("explicit_serial", [False, True])
+def test_nonlinear_cli_accepts_backend_string_as_default_device(
+    tmp_path: Path, explicit_serial: bool
+) -> None:
+    import os
+
+    netcdf4 = pytest.importorskip("netCDF4")
+    deck = tmp_path / "case.toml"
+    content = (REPO_ROOT / "examples/03_nonlinear_tokamak/case.toml").read_text()
+    if explicit_serial:
+        content += "\n[parallel]\nstrategy = 'serial'\n"
+    deck.write_text(content)
+    out = tmp_path / "run.out.nc"
+    env = {
+        **os.environ,
+        "JAX_PLATFORMS": "cpu",
+        "JAX_DEFAULT_DEVICE": "cpu",
+        "PYTHONPATH": str(REPO_ROOT / "src"),
+    }
+    result = subprocess.run(
+        [
+            sys.executable,
+            "-m",
+            "gkx",
+            str(deck),
+            "--steps",
+            "1",
+            "--progress",
+            "--no-plots",
+            "--out",
+            str(out),
+        ],
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=120,
+    )
+    assert result.returncode == 0, result.stderr
+    assert "gkx placement: serial on cpu:0" in result.stdout
+    with netcdf4.Dataset(out) as output:
+        assert output["Grids/time"].size == 1
+        assert output["Grids/time"][-1] > 0
+        assert np.isfinite(output["Diagnostics/Wg_st"][:]).all()
+    with netcdf4.Dataset(tmp_path / "run.restart.nc") as restart:
+        assert np.isfinite(restart["G"][:]).all()
+
+
 @pytest.mark.parametrize("no_progress", [False, True])
 def test_nonlinear_run_command_branches(
     monkeypatch, capsys, tmp_path: Path, no_progress: bool
@@ -2577,6 +2669,55 @@ def test_cli_split_adaptive_restart_equals_uninterrupted_run(tmp_path: Path) -> 
     np.testing.assert_array_equal(files[1]["dt_next"][:], files[0]["dt_next"][:])
 
 
+def test_cli_distributed_startup_and_rank0_output_guard(monkeypatch) -> None:
+    import os
+
+    import jax
+    from gkx.cli import _start_distributed
+    from gkx.workflows.runtime.artifacts import write_command_outputs
+
+    calls: list[object] = []
+    monkeypatch.setattr(
+        jax.distributed, "initialize", lambda **kw: calls.append(kw["local_device_ids"])
+    )
+    monkeypatch.setattr(os, "environ", dict(os.environ))  # the NCCL defaults stay here
+    monkeypatch.delenv("CUDA_VISIBLE_DEVICES", raising=False)
+    monkeypatch.setattr(jax.config, "update", lambda *_a: None)
+    # A batch script's own gkx is one task, whatever the allocation holds.
+    monkeypatch.setenv("SLURM_NTASKS", "4")
+    monkeypatch.delenv("SLURM_STEP_NUM_TASKS", raising=False)
+    monkeypatch.delenv("OMPI_COMM_WORLD_SIZE", raising=False)
+    _start_distributed()
+    assert calls == []
+    monkeypatch.setenv("SLURM_STEP_NUM_TASKS", "4")  # srun -n 4
+    monkeypatch.setenv("GKX_DISTRIBUTED", "0")
+    _start_distributed()
+    assert calls == []
+    monkeypatch.delenv("GKX_DISTRIBUTED")
+    _start_distributed()  # every GPU visible: JAX binds task k to SLURM_LOCALID
+    monkeypatch.setenv("CUDA_VISIBLE_DEVICES", "0,1,2,3")
+    _start_distributed()
+    monkeypatch.delenv("NCCL_P2P_DISABLE", raising=False)
+    monkeypatch.setenv("NCCL_SHM_DISABLE", "0")  # a user's choice stays
+    monkeypatch.setenv("CUDA_VISIBLE_DEVICES", "2")  # srun --gpus-per-task=1
+    _start_distributed()
+    assert calls == [None, None, [0]]
+    assert (os.environ["NCCL_P2P_DISABLE"], os.environ["NCCL_SHM_DISABLE"]) == (
+        "1",
+        "0",
+    )
+
+    written: list[object] = []
+    monkeypatch.setattr(jax, "process_index", lambda: 1)
+    got = write_command_outputs(
+        "ignored.out.nc",
+        object(),
+        writer=lambda p, d: written.append((p, d)) or {"out": str(p)},
+        display_keys=("out",),
+    )
+    assert got == {} and written == []
+
+
 _MESH_TASK = """
 import os, sys, jax
 jax.config.update("jax_cpu_collectives_implementation", "gloo")
@@ -2610,13 +2751,13 @@ def test_species_hermite_mesh_across_two_processes_matches_serial(tmp_path) -> N
         procs.append(subprocess.Popen([*cmd, *mesh, *out], env=task))
     assert [p.wait(timeout=300) for p in procs] == [0, 0, 0]
     csv = dict(delimiter=",", names=True)
-    serial, *mesh_rows = (
+    assert not (tmp_path / "mesh1.diagnostics.csv").exists()  # only task 0 writes
+    serial, got = (
         np.genfromtxt(tmp_path / f"{run}.diagnostics.csv", **csv)
-        for run in ("serial", "mesh0", "mesh1")
+        for run in ("serial", "mesh0")
     )
-    for got in mesh_rows:
-        for key in ("t", "Wg", "Wphi", "heat_flux"):
-            np.testing.assert_allclose(got[key], serial[key], rtol=1e-4)
+    for key in ("t", "Wg", "Wphi", "heat_flux"):
+        np.testing.assert_allclose(got[key], serial[key], rtol=1e-4)
 
 
 _HOST_TASK = """
