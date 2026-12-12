@@ -255,7 +255,7 @@ def test_fit_growth_rate_auto_fallback_does_not_fit_a_transient() -> None:
     t = np.linspace(0.0, 40.0, 1600)
     signal = np.exp((0.16 - 0.3j) * t) * (1.0 + 0.6 * np.cos(1.5 * t))
 
-    with pytest.warns(RuntimeWarning, match="no stationary growth window"):
+    with pytest.warns(RuntimeWarning, match="no stationary growth window.*log-linear fit"):
         gamma, omega, tmin, tmax = fit_growth_rate_auto(
             t,
             signal,
@@ -293,13 +293,13 @@ def test_select_ky_index_keeps_zonal_when_request_is_closer_to_zero() -> None:
 
 
 @pytest.mark.parametrize("dtype", [np.float32, np.float64])
-def test_select_ky_index_breaks_a_halfway_tie_toward_the_larger_row(dtype) -> None:
-    """Example 02 (rows 0.2 apart, request 0.3) ran k_y 0.2 in float32 and 0.4 in
-    float64: the two distances differed only by round-off."""
+@pytest.mark.parametrize("sign", [1, -1])
+def test_select_ky_index_breaks_a_halfway_tie_toward_the_larger_row(dtype, sign) -> None:
+    """A round-off tie must resolve to the same signed row in both precisions."""
 
-    ky = np.arange(7, dtype=dtype) * dtype(0.2)
-    with pytest.warns(RuntimeWarning, match=r"^ky=0.3 is halfway .* ky=0.4$"):
-        assert select_ky_index(ky, 0.3) == 2
+    ky = np.arange(7, dtype=dtype) * dtype(sign * 0.2)
+    with pytest.warns(RuntimeWarning, match=rf"^ky={sign * 0.3} is halfway .* ky={sign * 0.4}$"):
+        assert select_ky_index(ky, sign * 0.3) == 2
 
 
 def test_select_ky_index_refuses_target_beyond_grid() -> None:
