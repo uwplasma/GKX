@@ -446,7 +446,8 @@ recursive = true
 # 73763 -> 73798: itemsize-aware auto placement, once-per-process serial route lines, flushed compile line for cached steps.
 # 73803 -> 73935: free-energy budget at diagnostic rows.
 # 74366 -> 74519: per-device nonlinear placement budgets and CLI reporting.
-baseline = 74504
+# Retain both geometry-weighted transport objectives during the migration.
+baseline = 74639
 target = 45000
 
 [[line_budget_policy.counts]]
@@ -599,7 +600,8 @@ recursive = true
 # The implicit step probe regression covers reuse across trials and rate fits.
 # Quasilinear objective tests cover the shared flux rule and the VMEC transport API.
 # The solver objective regression checks flux below and above the wavenumber floor.
-baseline = 71525
+# Cover the omitted objective kind and both legacy transport formulas.
+baseline = 71553
 target = 35000
 
 [[line_budget_policy.counts]]
