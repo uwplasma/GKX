@@ -284,14 +284,22 @@ collision rate: an adaptive step is capped at :math:`1/|\lambda|` (largest
 collision eigenvalue, measured at start-up), inside every stepper's real-axis
 stability limit. ``collision_split = true`` instead applies the collision operator
 once per step after the stages, as one forward-Euler step with its field-particle
-corrections, and also splits the diagonal hypercollisions. It evaluates the
-operator once per step instead of once per stage, but it is first order in
-time: on the kinetic-electron deck of example 05 (4 x 4 x 8, linked, (2, 4),
+corrections, and also splits the diagonal hypercollisions. The split uses the
+collision-only assembly automatically and is first order in time. Leave the
+default ``collision_split = false`` for accuracy-sensitive runs and time-step
+studies. Consider enabling it when collision evaluation is a measured cost and
+the fluxes or other observables pass a time-step refinement check. For fixed
+steps, use ``[time] diagnostics = true`` to select the diagnostic scan.
+The fixed-step final-state-only route requires ``collision_split = false``.
+
+On the kinetic-electron deck of example 05 (4 x 4 x 8, linked, (2, 4),
 nonlinear term off, :math:`\nu_e = 0.61`), ``rk4`` converges at order 1.1 to 1.6
 instead of 4, with an error 1.3 times that of the unsplit run at
 :math:`\nu_e \Delta t = 1.2\times10^{-3}` and 500 times at :math:`1.5\times10^{-4}`
 (``rk3``: the same error at :math:`1.2\times10^{-3}`, 5 times at
-:math:`1.5\times10^{-4}`). It refuses a fixed step above :math:`1/|\lambda|`.
+:math:`1.5\times10^{-4}`). The split refuses a fixed update interval above
+:math:`1/|\lambda|`, with an interval of :math:`N\Delta t` if
+``collision_interval = N``.
 The chain IMEX methods keep collisions in the RHS. The ``collision_scheme`` key
 selects the hypercollision update:
 ``implicit`` (backward-Euler), ``exp`` (exact diagonal exponential), and
@@ -582,7 +590,7 @@ rates and departures from the stepper carry a comment (:ref:`common-deck`).
    "``cfl``","float","``0.9``","CFL safety factor of the step controller."
    "``cfl_fac``","float","unset","Stability prefactor of the CFL bound; per-method, moment-scaled default."
    "``nstep_restart``","int","unset","Write a restart checkpoint every this many steps."
-   "``collision_split``","bool","``false``","``true``: explicit steppers apply the collisions and hypercollisions once per step after the stages (first order in time); ``false``: in every stage."
+   "``collision_split``","bool","``false``","``true``: explicit diagnostic scans apply collisions and hypercollisions after the stages (first order in time). ``false``: apply them in the stages."
    "``collision_interval``","int","``1``","Apply the split collision operator every N steps with N times the step. N > 1 requires a single fixed-step diagnostic scan with an active explicit collision split and a step count divisible by N. Adaptive horizons, host chunks, checkpoint/restart and sharding require N = 1."
    "``collision_scheme``","str","``""implicit""``","Split update: ``implicit``, ``exp``, ``sts`` or ``rkc``."
    "``collision_operator``","str","``""landau""``","Collision model: ``landau``, ``none``, ``lenard_bernstein``, ``sugama``, ``improved_sugama``, ``coulomb_finite_kperp``. ``none`` switches collisions off whatever the species ``nu``."

@@ -1385,6 +1385,26 @@ def test_integrate_nonlinear_from_config_rejects_ungated_z_state_sharding():
         integrate_nonlinear_from_config(G, grid, geom, params, cfg.time)
 
 
+@pytest.mark.parametrize("state_sharding", [None, "ky"])
+def test_integrate_nonlinear_from_config_requires_diagnostics_for_split(state_sharding):
+    cfg = CycloneBaseCase(grid=GridConfig(Nx=1, Ny=4, Nz=4, Lx=6.0, Ly=6.0))
+    grid = build_spectral_grid(cfg.grid)
+    geom = SAlphaGeometry.from_config(cfg.geometry)
+    G = jnp.zeros((2, 2, grid.ky.size, grid.kx.size, grid.z.size), dtype=jnp.complex64)
+    time = TimeConfig(
+        t_max=0.2,
+        dt=0.1,
+        method="rk2",
+        state_sharding=state_sharding,
+        collision_split=True,
+    )
+
+    with pytest.raises(
+        ValueError, match="collision_split = true requires nonlinear diagnostic"
+    ):
+        integrate_nonlinear_from_config(G, grid, geom, LinearParams(nu=0.1), time)
+
+
 def test_integrate_nonlinear_from_config_imex_honours_implicit_settings(monkeypatch):
     """The final-state IMEX route passes the deck's preconditioner and restart
     length to the implicit solve, as the diagnosed route does."""

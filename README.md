@@ -177,6 +177,9 @@ On a collisional trapped-electron mode Landau gives 0.2646 +- 0.0006 against
 0.2666 (GS2) and 0.2575 (stella), and every operator damps a zonal flow to
 0.0051-0.006 against 0.0051 from theory ([validation](docs/validation.rst)).
 
+Explicit Runge–Kutta steppers apply collisions in every stage by default
+([accuracy and cost guidance](docs/guidance.rst#collisions)).
+
 `collision_operator` in `[time]` selects the model; `nu` sets the collision
 frequency for all of them.
 

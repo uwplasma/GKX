@@ -205,10 +205,18 @@ def integrate_nonlinear_from_config(
 ) -> tuple:
     """Integrate the nonlinear system using TimeConfig settings.
 
+    For a collision split, use the nonlinear diagnostic integrator.
+
     ``return_solve_stats=True`` appends the IMEX implicit solve summary
     (``None`` for explicit and sharded runs, which have no implicit solve).
     """
 
+    if time_cfg.collision_split:
+        raise ValueError(
+            "collision_split = true requires nonlinear diagnostic integration. "
+            "Enable [time] diagnostics in the run deck or use "
+            "integrate_nonlinear_explicit_diagnostics."
+        )
     steps = _steps_from_time(time_cfg)
     params = params_for_collision_operator(params, time_cfg.collision_operator)
     show_progress_use = bool(
