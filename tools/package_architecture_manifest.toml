@@ -446,8 +446,8 @@ recursive = true
 # 73763 -> 73798: itemsize-aware auto placement, once-per-process serial route lines, flushed compile line for cached steps.
 # 73803 -> 73935: free-energy budget at diagnostic rows.
 # 74366 -> 74519: per-device nonlinear placement budgets and CLI reporting.
-# 74575 -> 74588: refuse a one-process two-axis species-Hermite mesh on GPUs.
-baseline = 74588
+# 74575 -> 74601: refuse a two-axis species-Hermite mesh whose GPUs share a process; auto falls back.
+baseline = 74601
 target = 45000
 
 [[line_budget_policy.counts]]
@@ -600,7 +600,7 @@ recursive = true
 # The implicit step probe regression covers reuse across trials and rate fits.
 # Grouped electromagnetic parity, default stepper order, and final-state refusal.
 # The one-process two-axis GPU mesh refusal.
-baseline = 71459
+baseline = 71469
 target = 35000
 
 [[line_budget_policy.counts]]

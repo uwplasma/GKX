@@ -28,6 +28,7 @@ shards and exchange only error scalars.
 
 from __future__ import annotations
 
+from collections import Counter
 from dataclasses import dataclass, replace
 from typing import Any, Callable
 
@@ -470,6 +471,17 @@ def place_auto(
     return chosen
 
 
+def _hangs_in_one_process(chunks: Any, devices: Any) -> bool:
+    """Both mesh axes split and one process driving more than one of its GPUs."""
+
+    per_process = Counter(d.process_index for d in devices)
+    return (
+        min(int(chunks.get("s", 1)), int(chunks.get("m", 1))) > 1
+        and max(per_process.values(), default=0) > 1
+        and any(d.platform == "gpu" for d in devices)
+    )
+
+
 def resolve_species_hermite_mesh(
     state: Any, plan: NonlinearParallelPlan
 ) -> NonlinearParallelPlan:
@@ -496,7 +508,12 @@ def resolve_species_hermite_mesh(
             (
                 n
                 for n in feasible
-                if n >= 2 and (not balanced or n % jax.process_count() == 0)
+                if n >= 2
+                and (not balanced or n % jax.process_count() == 0)
+                and not _hangs_in_one_process(
+                    build_species_hermite_mesh_plan(shape, num_devices=n).chunks,
+                    devices[:n],
+                )
             ),
             default=count,
         )
@@ -518,17 +535,13 @@ def resolve_species_hermite_mesh(
             f"{', '.join(str(count) for count in supported)} devices."
         ) from exc
     chunks = mesh_plan.chunks
-    if (
-        jax.process_count() == 1
-        and min(int(chunks.get("s", 1)), int(chunks.get("m", 1))) > 1
-        and any(d.platform == "gpu" for d in devices[:count])
-    ):
+    if _hangs_in_one_process(chunks, devices[:count]):
         raise NonlinearParallelRoutingError(
-            f"a {chunks['s']} species x {chunks['m']} Hermite mesh on GPUs driven by one "
+            f"a {chunks['s']} species x {chunks['m']} Hermite mesh with GPUs sharing a "
             "process can hang in XLA's first all-reduce ('Expected 2 threads to join "
-            "the rendezvous'; 5 of 12 runs on A100 nodes); run one process per GPU (for example "
-            f"srun -n {count} --gpus-per-task=1 gkx run ...), where the same mesh runs, "
-            "or use a device count that splits only one of the two axes"
+            "the rendezvous'; 5 of 12 runs on A100 nodes); run one process per GPU (for "
+            f"example srun -n {count} --gpus-per-task=1 gkx run ...), where the same mesh "
+            f"runs, or set num_devices = {chunks['s']} to split only the species axis"
         )
     if balanced:
         selected = tuple(sorted(devices[:count], key=lambda d: d.process_index))

@@ -1018,6 +1018,16 @@ def test_one_process_two_axis_gpu_mesh_is_refused(platform) -> None:
             resolve_species_hermite_mesh(two_species, plan)
     one_species = jnp.zeros((1, 2, 8, 3, 4, 4), dtype=jnp.complex64)
     assert resolve_species_hermite_mesh(one_species, plan).mesh_shape == (1, 4)
+    if platform == "gpu":  # auto mode falls back to the species-only split
+        auto = resolve_species_hermite_mesh(two_species, replace(plan, auto=True))
+        assert auto.mesh_shape == (2, 1)
+        two_per_process = tuple(
+            SimpleNamespace(platform="gpu", process_index=i // 2) for i in range(4)
+        )
+        with pytest.raises(NonlinearParallelRoutingError, match="num_devices = 2"):
+            resolve_species_hermite_mesh(
+                two_species, replace(plan, devices=two_per_process)
+            )
 
 
 def test_independent_worker_options_are_rejected() -> None:
