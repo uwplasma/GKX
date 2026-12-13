@@ -5,18 +5,10 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Any
 
-import jax.numpy as jnp
 import numpy as np
 from scipy.interpolate import InterpolatedUnivariateSpline
 
 from gkx.geometry.kernels import finite_diff_nonuniform
-
-
-def _rms_with_floor(arr: jnp.ndarray, epsilon: jnp.ndarray | float) -> jnp.ndarray:
-    """Return a differentiable RMS with a small floor for zero-valued tensors."""
-
-    values = jnp.asarray(arr)
-    return jnp.sqrt(jnp.mean(values * values) + epsilon)
 
 
 class _Struct:
@@ -860,5 +852,4 @@ __all__ = [
     "_fieldline_gradient_vectors",
     "_pack_fieldline_metric_drifts",
     "_fieldline_metric_drifts",
-    "_rms_with_floor",
 ]

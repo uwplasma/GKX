@@ -8,7 +8,6 @@ from importlib import resources
 import numpy as np
 
 from gkx.core_grid import SpectralGrid
-from gkx.diagnostics.modes import ModeSelection
 from gkx.diagnostics.normalization import (
     CYCLONE_NORMALIZATION,
     ETG_NORMALIZATION,
@@ -175,18 +174,6 @@ class CycloneScanResult:
     omega: np.ndarray
 
 
-@dataclass(frozen=True)
-class LinearRunResult:
-    t: np.ndarray
-    phi_t: np.ndarray
-    gamma: float
-    omega: float
-    ky: float
-    selection: ModeSelection
-    gamma_t: np.ndarray | None = None
-    omega_t: np.ndarray | None = None
-
-
 def _load_csv_reference(filename: str) -> CycloneReference:
     data_path = resources.files("gkx").joinpath("data", filename)
     arr = np.loadtxt(str(data_path), delimiter=",", skiprows=1)
@@ -247,7 +234,6 @@ __all__ = [
     "TEM_KRYLOV_DEFAULT",
     "CycloneReference",
     "CycloneScanResult",
-    "LinearRunResult",
     "_load_csv_reference",
     "load_cyclone_reference",
     "load_cyclone_reference_kinetic",
