@@ -757,10 +757,12 @@ def _integrate_species_hermite_final_state(
         rows, nkx = int(step_cache.ky.size), int(step_cache.kx.size)
         nyc, nx = int(cache.ky.size), int(cache.kx.size)
         sharding = ctx.G0.sharding
-        state = jax.jit(partial(kept_block, rows=rows, nkx=nkx), out_shardings=sharding)(
-            ctx.G0
+        state = jax.jit(
+            partial(kept_block, rows=rows, nkx=nkx), out_shardings=sharding
+        )(ctx.G0)
+        widen = jax.jit(
+            partial(pad_kept_block, rows=nyc, nx=nx), out_shardings=sharding
         )
-        widen = jax.jit(partial(pad_kept_block, rows=nyc, nx=nx), out_shardings=sharding)
 
     advance = _prepare_nonlinear_species_hermite(
         state,
