@@ -204,8 +204,13 @@ process:
      - 2.98x (6)
 
 The serial scans took 95 s and 464 s; every worker count gave the serial
-growth rates digit for digit. A spawned worker starts in about 0.3 s and
-compiles its own solve (CROSSOVER_PLACEHOLDER).
+growth rates digit for digit. A spawned worker imports JAX in 0.2--0.3 s on the
+M3 Max (4 s on a loaded Xeon) and compiles its own solve, so processes stop
+paying when each worker gets one short solve: six Krylov points of about 4 s
+ran 2.1x faster on six threads and 1.7x on six processes (M3 Max), and two on
+the two-core Xeon ran 1.9x slower in two pinned processes than in one; use
+``--parallel-executor thread`` there. Pinned processes run a smaller pool, so
+their Krylov growth rates can differ from serial in the eleventh digit.
 
 Measured on one AMD EPYC 7763 (64 cores, 128 hardware threads, four NUMA
 domains, eight 32 MB L3 domains) of a NERSC Perlmutter GPU node with
