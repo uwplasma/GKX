@@ -752,6 +752,8 @@ def integrate_linear(
     cache = _linear_cache_or_build(
         G0, grid, geom, params, cache, cache_builder=build_linear_cache
     )
+    if getattr(parallel, "strategy", "serial") != "serial":
+        refuse_open(cache, "parallel linear integration")  # its reason comes first
     parallel_strategy = _linear_parallel_strategy(parallel)
     force_electrostatic_fields = _is_electrostatic_field_terms(terms)
     if method in IMEX_CHAIN_METHODS:
