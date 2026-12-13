@@ -719,6 +719,10 @@ def _hypercollision_kz_source(
     if ny_full is None:
         return rate * G
     nyquist = (G - _real_fft_nyquist_derivative(G, ny_full)).at[..., 1:, :, :].set(0.0)
+    # Not on m = 1: there the sink drives the k_y = 0 electron omega_H wave unstable
+    # at a rate proportional to the sink (docs/operators.rst, Hypercollisions).
+    current = hermite_index_of(hermite_window, G.shape[-4]) == 1
+    top = jnp.where(current[:, None, None, None], 0.0, top)
     return rate * G - top * nyquist  # ky = 0 only: Ny/2 is a reported ky > 0 row
 
 
