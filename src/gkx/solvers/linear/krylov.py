@@ -117,7 +117,7 @@ class EigenSolveStatus:
     produced the pair and is ``None`` for every other route.
     ``dominance_verified`` says whether the pair is shown to be the rightmost
     eigenvalue: true only when ``banded`` without a shift had the dense spectrum
-    of the whole operator and the pair is unambiguously its rightmost eigenvalue;
+    of the whole operator and the pair is its rightmost (``dominance_shown``);
     false (not established, never disproved) when ``auto``, ``banded`` or
     ``adaptive`` returned the fastest-growing pair without that evidence (a small
     residual is not it); ``None`` when no such claim is made.
@@ -904,7 +904,7 @@ def _pick_certified(
         tolerance=float(gates[selected]),
         certified=True,
         dominance_verified=dominance_shown(
-            values[selected], residuals[selected], spectrum, norm, certified[selected]
+            values[selected], residuals[selected], spectrum, certified[selected]
         ),
     )
     return values[selected], vectors[selected], status

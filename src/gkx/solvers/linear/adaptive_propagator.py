@@ -586,11 +586,18 @@ _BAND_TOL = (
 )
 
 
+class DenseSpectrum(NamedTuple):
+    """Every eigenvalue of the whole operator's complex64 blocks, and their Frobenius norm."""
+
+    values: np.ndarray
+    norm: float
+
+
 def _dense_estimate(
     lower, diag, upper, laguerre: np.ndarray, nl: int, nodal: bool = False
-) -> tuple[complex, np.ndarray | None]:
+) -> tuple[complex, DenseSpectrum | None]:
     """Fastest-growing eigenvalue of a dense leading truncation of the blocks, and
-    all its eigenvalues when that truncation is the whole operator (else ``None``).
+    its :class:`DenseSpectrum` when that truncation is the whole operator.
 
     The whole operator if it has at most ``_DENSE_N`` unknowns, else Laguerre
     < ``_COARSE_NL`` of as many leading Hermite pairs (at least two) as fit.
@@ -616,41 +623,48 @@ def _dense_estimate(
             ]
     values = np.linalg.eigvals(dense)
     whole = cut == nl and len(rows) == len(laguerre)
-    return complex(values[np.argmax(values.real)]), values if whole else None
+    spectrum = DenseSpectrum(values, float(np.linalg.norm(dense))) if whole else None
+    return complex(values[np.argmax(values.real)]), spectrum
 
 
-_MATCH = 10.0  # identification tolerance, in units of residual plus block rounding
+_MATCH = 10.0  # separation, in match tolerances, of the rightmost from any other
+_PAIR = float(np.sqrt(np.finfo(np.complex64).eps))  # largest residual taken as a pair
 
 
 def dominance_shown(
-    value: complex, residual: float, spectrum, norm: float, certified: bool
+    value: complex, residual: float, dense: DenseSpectrum | None, certified: bool
 ) -> bool | None:
     """Whether a pair is identified with the rightmost eigenvalue of a dense spectrum.
 
-    ``spectrum`` holds every eigenvalue of the operator's complex64 blocks; ``None``
-    makes no claim and an empty array (a truncation) shows nothing. ``residual`` is
-    the pair's relative residual and ``norm`` an estimate of ``||A||``. Within
-    ``_MATCH (residual max(|value|, norm) + eps_complex64 norm)`` of ``value`` must
-    lie exactly one dense eigenvalue, the rightmost, leading the next in real part
-    by more than that. False means not established, never disproved. The
-    tolerance uses the residual and a norm estimate, not the eigenvalue condition
-    number: for an ill-conditioned rightmost the flag is not guaranteed either way.
+    ``None`` without a dense spectrum (no claim); false (not established, never
+    disproved) for a truncation (no eigenvalues), an uncertified pair, a relative
+    ``residual`` above ``_PAIR`` or any non-finite input. With the match tolerance
+    ``e = residual |value| / (1 - residual) + eps_complex64 ||A||_F`` (the pair's
+    error plus the rounding of the blocks), true only when ``value`` lies within ``e``
+    of the rightmost dense eigenvalue, no other lies within ``_MATCH e`` of it, and
+    the rightmost leads the next by more than ``_MATCH e``. ``e`` holds no eigenvalue
+    condition number: for an ill-conditioned rightmost the flag is not guaranteed
+    either way.
     """
 
-    if spectrum is None:
+    if dense is None:
         return None
-    spectrum = np.asarray(spectrum)
-    inputs = np.array([value, residual, norm], complex)
-    if not (certified and spectrum.size and np.isfinite(spectrum).all()):
+    values = np.asarray(dense.values)
+    inputs = np.array([value, residual, dense.norm], complex)
+    if not (certified and values.size and np.isfinite(values).all()):
         return False  # a truncation, or a NaN/Inf dense eigenvalue that would sort anywhere
-    if not (np.isfinite(inputs).all() and residual >= 0 and norm >= 0):
+    if not (np.isfinite(inputs).all() and 0 <= residual <= _PAIR and dense.norm >= 0):
         return False
     eps = float(np.finfo(np.complex64).eps)
-    tol = _MATCH * (residual * max(abs(value), norm) + eps * norm)
-    order = np.argsort(-spectrum.real)
-    near = np.abs(spectrum - complex(value)) <= tol
-    lead = np.diff(spectrum.real[order[:2]])  # empty for a single eigenvalue
-    return bool(near.sum() == 1 and near[order[0]] and not np.any(-lead <= tol))
+    e = residual * abs(value) / (1 - residual) + eps * dense.norm
+    order = np.argsort(-values.real)
+    lead = np.diff(values.real[order[:2]])  # empty for a single eigenvalue
+    near = np.abs(values - complex(value)) <= _MATCH * e
+    return bool(
+        abs(values[order[0]] - complex(value)) <= e
+        and near.sum() == 1
+        and not np.any(-lead <= _MATCH * e)
+    )
 
 
 def _step_growth(
@@ -701,15 +715,15 @@ def _banded_ritz_pairs(
     term_cfg,
     shift: complex | None,
     status: Callable[[str], None] | None,
-) -> tuple[jnp.ndarray, jnp.ndarray, complex, np.ndarray | None]:
+) -> tuple[jnp.ndarray, jnp.ndarray, complex, DenseSpectrum | None]:
     """Return ``_RITZ`` eigenpairs of the operator nearest ``shift``, the shift, and
-    the dense spectrum a pair can be identified in (:func:`dominance_shown`).
+    the :class:`DenseSpectrum` a pair can be identified in (:func:`dominance_shown`).
 
     ``v0`` fixes the state shape ``(..., Nl, Nm, ky, kx, z)`` and dtype. On a
     linked cache only the chain modes are unknowns. Vectors come back in the
     full state shape; none is certified here. The last item is ``None`` for an
-    explicit ``shift``; without one it is every eigenvalue of the dense estimate
-    when that was the whole operator, else empty. Past a truncated estimate the
+    explicit ``shift``; without one it is the dense estimate's spectrum when that
+    was the whole operator, else one with no eigenvalues. Past a truncated estimate the
     Cayley check cannot stand in: a mode ``delta`` right of the pair
     at frequency ``omega`` gains at most ``asinh(delta / |omega|)`` per step for
     any real pole, under ``_GROWTH_TOL`` for every ``|omega| > 100 delta``.
@@ -915,7 +929,7 @@ def _banded_ritz_pairs(
         note(f"banded shift moved to the Cayley state's Rayleigh quotient {shift:.5g}")
     spectrum = None
     if auto_shift:
-        spectrum = np.zeros(0, complex) if dense is None else dense
+        spectrum = DenseSpectrum(np.zeros(0, complex), 0.0) if dense is None else dense
     return (
         jnp.asarray(values, v0.dtype),
         jnp.asarray(vectors.T, v0.dtype).reshape((-1, *shape)),
@@ -926,6 +940,7 @@ def _banded_ritz_pairs(
 
 __all__ = [
     "AdaptivePropagatorSolution",
+    "DenseSpectrum",
     "adaptive_propagator_eigenpair",
     "banded_fits",
     "banded_ritz_pairs",

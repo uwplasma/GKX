@@ -1620,9 +1620,10 @@ def test_dense_estimate_is_the_fastest_eigenvalue_of_the_leading_truncation(
     everything = [np.arange(size)] * nb
     value, spectrum = ap._dense_estimate(lower, diag, upper, laguerre, nl)
     assert value == pytest.approx(fastest(dense(everything, nb)))
-    assert np.sort_complex(spectrum) == pytest.approx(
+    assert np.sort_complex(spectrum.values) == pytest.approx(
         np.sort_complex(np.linalg.eigvals(dense(everything, nb)))
     )
+    assert spectrum.norm == pytest.approx(np.linalg.norm(dense(everything, nb)))
     monkeypatch.setattr(ap, "_DENSE_N", 12)
     monkeypatch.setattr(ap, "_COARSE_NL", 2)
     kept = [
@@ -1728,45 +1729,75 @@ def test_dominance_is_an_identification_in_the_dense_spectrum() -> None:
 
     A non-normal 6 x 6 matrix with eigenvalues 0.001 + i and 0.0005 + i: the exact
     0.0005 pair lies 5e-4 from the rightmost, inside the old 1e-3 * scale search
-    offset, and is not the rightmost. A pair nearer two dense eigenvalues than the
-    match tolerance, a rightmost that leads the next by less than it, and an
-    uncertified pair are not shown either; no dense spectrum makes no claim.
+    offset, and is not the rightmost. Ambiguous, tied, uncertified, loosely
+    converged and non-finite cases are not shown; no dense spectrum makes no claim.
     """
 
     rng = np.random.default_rng(7)
     eigenvalues = np.array([0.001 + 1j, 0.0005 + 1j, -0.2, -0.3 + 2j, -0.5 - 1j, -1.0])
     basis = np.eye(6) + 0.3 * rng.standard_normal((6, 6))
     matrix = basis @ np.diag(eigenvalues) @ np.linalg.inv(basis)
-    spectrum = np.linalg.eigvals(matrix)
-    norm = float(np.linalg.norm(matrix, 2))
+    dense = ap.DenseSpectrum(np.linalg.eigvals(matrix), float(np.linalg.norm(matrix)))
 
-    def shown(k, certified=True, spectrum=spectrum):
+    def shown(k, certified=True, values=dense.values, norm=dense.norm):
         value, vector = eigenvalues[k], basis[:, k]
         residual = _pair_residual(matrix, value, vector)
-        return ap.dominance_shown(value, residual, spectrum, norm, certified)
+        spectrum = None if values is None else ap.DenseSpectrum(values, norm)
+        return ap.dominance_shown(value, residual, spectrum, certified)
 
     assert shown(0) is True
     assert shown(1) is False  # exact pair, 5e-4 left of the rightmost
     assert shown(0, certified=False) is False
-    assert shown(0, spectrum=np.zeros(0, complex)) is False  # a truncation
-    assert shown(0, spectrum=None) is None  # an explicit shift
-    twin = np.append(spectrum, 0.001 + 1j + 1e-9)  # two within the tolerance
-    assert shown(0, spectrum=twin) is False
-    tied = np.append(spectrum, 0.001 - 1e-9 + 3j)  # leads the next by 1e-9
-    assert shown(0, spectrum=tied) is False
+    assert shown(0, values=np.zeros(0, complex)) is False  # a truncation
+    assert shown(0, values=None) is None  # an explicit shift
+    assert shown(0, values=np.append(dense.values, 0.001 + 1j + 1e-9)) is False  # twin
+    assert shown(0, values=np.append(dense.values, 0.001 - 1e-9 + 3j)) is False  # tied
+    assert shown(0, norm=-1.0) is False
+
+    def bare(value, residual, values, norm=1.0):
+        return ap.dominance_shown(value, residual, ap.DenseSpectrum(values, norm), True)
+
     for bad in (np.nan, complex(0.0, np.nan), -np.inf):  # True before the guard
-        assert (
-            ap.dominance_shown(0.001 + 1j, 0.0, [0.001 + 1j, bad], 1.0, True) is False
-        )
-    for value, residual, norm in (
-        (complex(np.nan, 1.0), 0.0, 1.0),
-        (0.001 + 1j, 0.0, -1.0),
-        (0.001 + 1j, 0.0, np.inf),
-        (0.001 + 1j, -1e-12, 1.0),
-        (0.001 + 1j, np.nan, 1.0),
-    ):
-        assert ap.dominance_shown(value, residual, [0.001 + 1j], norm, True) is False
-    assert ap.dominance_shown(0.001 + 1j, 0.0, [0.001 + 1j], 1.0, True) is True
+        assert bare(0.001 + 1j, 0.0, [0.001 + 1j, bad]) is False
+    assert bare(complex(np.nan, 1.0), 0.0, [0.001 + 1j]) is False
+    assert bare(0.001 + 1j, 0.0, [0.001 + 1j], norm=np.inf) is False
+    assert bare(0.001 + 1j, -1e-12, [0.001 + 1j]) is False
+    assert bare(0.001 + 1j, np.nan, [0.001 + 1j]) is False
+    assert bare(0.001 + 1j, 0.0, [0.001 + 1j]) is True
+    # A value the dense rounding cannot place on the rightmost: e = 0.119 < 1.
+    assert bare(-1.0, 0.0, [0.0, -100.0, -1e6], norm=1e6) is False
+    # Residuals of no pair: 0.05 and 1 relative.
+    assert bare(50.0, 0.05, [1.0, -1000.0], norm=1e3) is False
+    assert bare(-1000.0, 1.0, [0.001 + 1j], norm=1e6) is False
+
+
+def test_explicit_shift_and_adaptive_make_no_dominance_claim(monkeypatch) -> None:
+    """None for a pair asked for near a shift; False for adaptive's Krylov pick.
+
+    The adaptive solve is replaced by one that returns the banded pair as
+    converged, so the test checks the status the adaptive route attaches.
+    """
+
+    cache, params, seed, terms = _selected_linked_case()
+    target = _dense_chain_target(
+        cache, params, linear_terms_to_term_config(terms), seed
+    )
+    value, vector, status = lk.dominant_eigenpair(
+        seed, cache, params, terms=terms, shift=target + 0.01, return_status=True
+    )
+    assert status.route == "banded" and status.dominance_verified is None
+    assert lk.eigen_status_payload(status)["eigen_dominance_verified"] is None
+    fields = ap.AdaptivePropagatorSolution._fields
+    solution = ap.AdaptivePropagatorSolution._make(
+        [value, vector, 0.0, True, True] + [0] * (len(fields) - 5)
+    )
+    monkeypatch.setattr(lk, "adaptive_propagator_eigenpair", lambda *a, **k: solution)
+    _value, _vector, status = lk.dominant_eigenpair(
+        seed, cache, params, terms=terms, method="adaptive", return_status=True
+    )
+    assert status.route == "adaptive" and status.dominance_verified is False
+    assert lk.eigen_status_payload(status)["eigen_dominance_verified"] is False
+    assert lk.eigen_status_payload(None)["eigen_dominance_verified"] is None
 
 
 def test_auto_pins_the_dense_rightmost_kinetic_electron_mode(tmp_path) -> None:

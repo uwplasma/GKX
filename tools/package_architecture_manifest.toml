@@ -446,8 +446,8 @@ recursive = true
 # 73763 -> 73798: itemsize-aware auto placement, once-per-process serial route lines, flushed compile line for cached steps.
 # 73803 -> 73935: free-energy budget at diagnostic rows.
 # 74366 -> 74519: per-device nonlinear placement budgets and CLI reporting.
-# 74575 -> 74640: the banded eigenpair reports whether it is identified as the dense rightmost.
-baseline = 74640
+# 74575 -> 74663: the banded eigenpair reports whether it is identified as the dense rightmost; a damped unverified Krylov value warns.
+baseline = 74663
 target = 45000
 
 [[line_budget_policy.counts]]
@@ -599,8 +599,8 @@ recursive = true
 # The split collision hook regression checks full RHS parity and conserved moments.
 # The implicit step probe regression covers reuse across trials and rate fits.
 # Grouped electromagnetic parity, default stepper order, and final-state refusal.
-# A damped spectrum past a truncated estimate; dense identification; the kinetic-electron dense pin.
-baseline = 71558
+# A damped spectrum past a truncated estimate; dense identification and its adversarial inputs; status of explicit shifts and adaptive; the damped warning; the kinetic-electron dense pin.
+baseline = 71614
 target = 35000
 
 [[line_budget_policy.counts]]
