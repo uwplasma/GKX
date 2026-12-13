@@ -341,10 +341,12 @@ Truncated to 256 unknowns it gives :math:`-0.0104-1.540i`; two modes gain up to
 per step: from a random start they dominate only after about 130 steps. Both pairs
 have residuals below :math:`10^{-12}`. ``EigenSolveStatus.dominance_verified``
 (``eigen_dominance_verified`` in a run's summary) says what was shown: true only
-when the dense estimate was the whole operator (at most 3072 unknowns) and the
-pair is its rightmost eigenvalue; false for ``auto`` or ``banded`` past a
-truncated estimate and for ``adaptive``; ``None`` for an explicit shift and the
-raw routes. Production grids exceed 3072 unknowns, so their pairs are reported
+when the dense estimate was the whole operator (at most 3072 unknowns) and
+exactly one of its eigenvalues lies within ten times the pair's residual plus
+the complex64 rounding of the blocks, that one is the rightmost, and it leads the
+next by more than that; false (not established, never disproved) otherwise, for
+``auto`` or ``banded`` past a truncated estimate and for ``adaptive``; ``None``
+for an explicit shift and the raw routes. Production grids exceed 3072 unknowns, so their pairs are reported
 unverified: still eigenpairs, and on every growing case compared with a dense
 operator the rightmost one, but a damped-only spectrum can hide a slower-decaying
 mode at another frequency.

@@ -21,6 +21,7 @@ from gkx.solvers.linear.adaptive_propagator import (
     banded_fits,
     banded_ritz_pairs,
     certifiable_residual_tolerance,
+    dominance_shown,
 )
 from gkx.solvers.linear.krylov_algorithms import (
     _advance_imex2,
@@ -116,9 +117,10 @@ class EigenSolveStatus:
     produced the pair and is ``None`` for every other route.
     ``dominance_verified`` says whether the pair is shown to be the rightmost
     eigenvalue: true only when ``banded`` without a shift had the dense spectrum
-    of the whole operator; false when ``auto``, ``banded`` or ``adaptive``
-    returned it as the fastest-growing pair without that evidence (a small
-    residual is not that evidence); ``None`` when no such claim is made.
+    of the whole operator and the pair is unambiguously its rightmost eigenvalue;
+    false (not established, never disproved) when ``auto``, ``banded`` or
+    ``adaptive`` returned the fastest-growing pair without that evidence (a small
+    residual is not it); ``None`` when no such claim is made.
     """
 
     method: str
@@ -846,7 +848,7 @@ def _pick_certified(
     shift: complex,
     select_overlap: bool,
     route: str,
-    dominance: bool | None = None,
+    spectrum=None,
 ) -> tuple[jnp.ndarray, jnp.ndarray, EigenSolveStatus]:
     """Gate shift-invert candidates on the original operator and pick one.
 
@@ -901,9 +903,9 @@ def _pick_certified(
         residual=float(residuals[selected]),
         tolerance=float(gates[selected]),
         certified=True,
-        # The route's dominance evidence is about its fastest Ritz value only.
-        dominance_verified=dominance
-        and selected == int(np.argmax(np.asarray(values).real)),
+        dominance_verified=dominance_shown(
+            values[selected], residuals[selected], spectrum, norm, certified[selected]
+        ),
     )
     return values[selected], vectors[selected], status
 
@@ -1013,7 +1015,7 @@ def _dispatch_dominant_eigenpair(
             select_overlap=select_overlap,
         )
     if cfg.method == "banded":  # Hermite-banded direct shift-invert
-        values, vectors, shift, dominance = banded_ritz_pairs(
+        values, vectors, shift, spectrum = banded_ritz_pairs(
             v0, cache, params, term_cfg, cfg.shift, status_callback
         )
         return _pick_certified(
@@ -1029,7 +1031,7 @@ def _dispatch_dominant_eigenpair(
             shift=shift,
             select_overlap=select_overlap,
             route="banded",
-            dominance=dominance,
+            spectrum=spectrum,
         )
     if cfg.method == "power":
         pair = _power_branch(v0, cache, params, term_cfg, cfg, status_callback)

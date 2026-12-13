@@ -588,9 +588,9 @@ _BAND_TOL = (
 
 def _dense_estimate(
     lower, diag, upper, laguerre: np.ndarray, nl: int, nodal: bool = False
-) -> tuple[complex, bool]:
+) -> tuple[complex, np.ndarray | None]:
     """Fastest-growing eigenvalue of a dense leading truncation of the blocks, and
-    whether that truncation is the whole operator.
+    all its eigenvalues when that truncation is the whole operator (else ``None``).
 
     The whole operator if it has at most ``_DENSE_N`` unknowns, else Laguerre
     < ``_COARSE_NL`` of as many leading Hermite pairs (at least two) as fit.
@@ -616,7 +616,36 @@ def _dense_estimate(
             ]
     values = np.linalg.eigvals(dense)
     whole = cut == nl and len(rows) == len(laguerre)
-    return complex(values[np.argmax(values.real)]), whole
+    return complex(values[np.argmax(values.real)]), values if whole else None
+
+
+_MATCH = 10.0  # identification tolerance, in units of residual plus block rounding
+
+
+def dominance_shown(
+    value: complex, residual: float, spectrum, norm: float, certified: bool
+) -> bool | None:
+    """Whether a pair is identified with the rightmost eigenvalue of a dense spectrum.
+
+    ``spectrum`` holds every eigenvalue of the operator's complex64 blocks; ``None``
+    makes no claim and an empty array (a truncation) shows nothing. ``residual`` is
+    the pair's relative residual and ``norm`` an estimate of ``||A||``. Within
+    ``_MATCH (residual max(|value|, norm) + eps_complex64 norm)`` of ``value`` must
+    lie exactly one dense eigenvalue, the rightmost, leading the next in real part
+    by more than that. False means not established, never disproved.
+    """
+
+    if spectrum is None:
+        return None
+    spectrum = np.asarray(spectrum)
+    if not certified or spectrum.size == 0:
+        return False
+    eps = float(np.finfo(np.complex64).eps)
+    tol = _MATCH * (residual * max(abs(value), norm) + eps * norm)
+    order = np.argsort(-spectrum.real)
+    near = np.abs(spectrum - complex(value)) <= tol
+    lead = np.diff(spectrum.real[order[:2]])  # empty for a single eigenvalue
+    return bool(near.sum() == 1 and near[order[0]] and not np.any(-lead <= tol))
 
 
 def _step_growth(
@@ -667,16 +696,16 @@ def _banded_ritz_pairs(
     term_cfg,
     shift: complex | None,
     status: Callable[[str], None] | None,
-) -> tuple[jnp.ndarray, jnp.ndarray, complex, bool | None]:
+) -> tuple[jnp.ndarray, jnp.ndarray, complex, np.ndarray | None]:
     """Return ``_RITZ`` eigenpairs of the operator nearest ``shift``, the shift, and
-    whether the fastest-growing of them is shown to be the rightmost eigenvalue.
+    the dense spectrum a pair can be identified in (:func:`dominance_shown`).
 
     ``v0`` fixes the state shape ``(..., Nl, Nm, ky, kx, z)`` and dtype. On a
     linked cache only the chain modes are unknowns. Vectors come back in the
     full state shape; none is certified here. The last item is ``None`` for an
-    explicit ``shift``; without one it is true only when the dense estimate was
-    the whole operator and the pair is its rightmost eigenvalue. Past a truncated
-    estimate the Cayley check cannot stand in: a mode ``delta`` right of the pair
+    explicit ``shift``; without one it is every eigenvalue of the dense estimate
+    when that was the whole operator, else empty. Past a truncated estimate the
+    Cayley check cannot stand in: a mode ``delta`` right of the pair
     at frequency ``omega`` gains at most ``asinh(delta / |omega|)`` per step for
     any real pole, under ``_GROWTH_TOL`` for every ``|omega| > 100 delta``.
     """
@@ -746,7 +775,7 @@ def _banded_ritz_pairs(
     if shift is None:
         # Dense eigenvalues of a leading truncation: everything if it is small, else
         # Laguerre < _COARSE_NL of as many Hermite pairs as fit in _DENSE_N unknowns.
-        estimate, whole = _dense_estimate(
+        estimate, dense = _dense_estimate(
             lower, diag, upper, laguerre, shape[-5], getattr(cache, "mu_grid", False)
         )
         shift = estimate
@@ -879,15 +908,14 @@ def _banded_ritz_pairs(
             )
         shift = _rayleigh(apply, jnp.asarray(grown, v0.dtype))
         note(f"banded shift moved to the Cayley state's Rayleigh quotient {shift:.5g}")
-    dominant = None
+    spectrum = None
     if auto_shift:
-        dominant = bool(whole and abs(best - estimate) <= _OFFSET * scale)
-        note(f"banded dominance {'shown' if dominant else 'unverified'} for {best:.4g}")
+        spectrum = np.zeros(0, complex) if dense is None else dense
     return (
         jnp.asarray(values, v0.dtype),
         jnp.asarray(vectors.T, v0.dtype).reshape((-1, *shape)),
         sigma,
-        dominant,
+        spectrum,
     )
 
 
@@ -897,5 +925,6 @@ __all__ = [
     "banded_fits",
     "banded_ritz_pairs",
     "certifiable_residual_tolerance",
+    "dominance_shown",
     "dominant_eigenpairs_propagator_cached",
 ]

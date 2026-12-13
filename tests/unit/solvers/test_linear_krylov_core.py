@@ -1561,7 +1561,7 @@ def test_banded_refinement_requests_no_dtype_jax_has_disabled() -> None:
     with jax.enable_x64(False), warnings.catch_warnings():
         warnings.filterwarnings("error", message="Explicitly requested dtype")
         cache, params, seed, terms = _selected_linked_case()
-        values, _vectors, _shift, _dominant = ap.banded_ritz_pairs(
+        values, _vectors, _shift, _spectrum = ap.banded_ritz_pairs(
             seed,
             cache,
             params,
@@ -1618,15 +1618,18 @@ def test_dense_estimate_is_the_fastest_eigenvalue_of_the_leading_truncation(
         return values[np.argmax(values.real)]
 
     everything = [np.arange(size)] * nb
-    value, whole = ap._dense_estimate(lower, diag, upper, laguerre, nl)
-    assert value == pytest.approx(fastest(dense(everything, nb))) and whole
+    value, spectrum = ap._dense_estimate(lower, diag, upper, laguerre, nl)
+    assert value == pytest.approx(fastest(dense(everything, nb)))
+    assert np.sort_complex(spectrum) == pytest.approx(
+        np.sort_complex(np.linalg.eigvals(dense(everything, nb)))
+    )
     monkeypatch.setattr(ap, "_DENSE_N", 12)
     monkeypatch.setattr(ap, "_COARSE_NL", 2)
     kept = [
         np.flatnonzero(row < 2) for row in laguerre
     ]  # 4 unknowns a block: 3 pairs fit
-    value, whole = ap._dense_estimate(lower, diag, upper, laguerre, nl)
-    assert value == pytest.approx(fastest(dense(kept, 3))) and not whole
+    value, spectrum = ap._dense_estimate(lower, diag, upper, laguerre, nl)
+    assert value == pytest.approx(fastest(dense(kept, 3))) and spectrum is None
 
 
 def _diagonal_auto(monkeypatch, spectrum, coupling=None, dense_n=320):
@@ -1704,22 +1707,62 @@ def test_auto_does_not_claim_dominance_past_a_truncated_estimate(monkeypatch) ->
     whole operator in the dense estimate the rightmost is found and shown.
     """
 
-    value, trail, status = _diagonal_auto(monkeypatch, _damped_spectrum)
+    value, _, status = _diagonal_auto(monkeypatch, _damped_spectrum)
     assert status.certified and status.residual < 1e-6
     tol = by_precision(1.0e-6, 1.0e-4)
     assert abs(value - (-0.010 + 0.5j)) < tol  # the slower pair, kept
     assert status.dominance_verified is False
-    assert any("dominance unverified" in m for m in trail)
     value, _, status = _diagonal_auto(monkeypatch, _damped_spectrum, dense_n=3072)
     assert abs(value - (-0.007 + 10.0j)) < tol
     assert status.dominance_verified is True
+
+
+def _pair_residual(matrix, value, vector) -> float:
+    image = matrix @ vector
+    scale = max(np.linalg.norm(image), abs(value) * np.linalg.norm(vector))
+    return float(np.linalg.norm(image - value * vector) / scale)
+
+
+def test_dominance_is_an_identification_in_the_dense_spectrum() -> None:
+    """A pair is the rightmost only if it is that dense eigenvalue, unambiguously.
+
+    A non-normal 6 x 6 matrix with eigenvalues 0.001 + i and 0.0005 + i: the exact
+    0.0005 pair lies 5e-4 from the rightmost, inside the old 1e-3 * scale search
+    offset, and is not the rightmost. A pair nearer two dense eigenvalues than the
+    match tolerance, a rightmost that leads the next by less than it, and an
+    uncertified pair are not shown either; no dense spectrum makes no claim.
+    """
+
+    rng = np.random.default_rng(7)
+    eigenvalues = np.array([0.001 + 1j, 0.0005 + 1j, -0.2, -0.3 + 2j, -0.5 - 1j, -1.0])
+    basis = np.eye(6) + 0.3 * rng.standard_normal((6, 6))
+    matrix = basis @ np.diag(eigenvalues) @ np.linalg.inv(basis)
+    spectrum = np.linalg.eigvals(matrix)
+    norm = float(np.linalg.norm(matrix, 2))
+
+    def shown(k, certified=True, spectrum=spectrum):
+        value, vector = eigenvalues[k], basis[:, k]
+        residual = _pair_residual(matrix, value, vector)
+        return ap.dominance_shown(value, residual, spectrum, norm, certified)
+
+    assert shown(0) is True
+    assert shown(1) is False  # exact pair, 5e-4 left of the rightmost
+    assert shown(0, certified=False) is False
+    assert shown(0, spectrum=np.zeros(0, complex)) is False  # a truncation
+    assert shown(0, spectrum=None) is None  # an explicit shift
+    twin = np.append(spectrum, 0.001 + 1j + 1e-9)  # two within the tolerance
+    assert shown(0, spectrum=twin) is False
+    tied = np.append(spectrum, 0.001 - 1e-9 + 3j)  # leads the next by 1e-9
+    assert shown(0, spectrum=tied) is False
 
 
 def test_auto_pins_the_dense_rightmost_kinetic_electron_mode(tmp_path) -> None:
     """Cyclone Miller with kinetic electrons at (Nl, Nm) = (2, 12), k_y = 0.3 alone.
 
     The pin is the rightmost eigenvalue of the dense operator assembled column by
-    column from the solver's own action (1152 unknowns), 0.25482988 - 0.28188708i.
+    column from the solver's own action (1152 unknowns), 0.25482988 - 0.28188708i,
+    on the grid Ny = 4, y0 = 1/0.3 set here: at the deck's Ny = 24, y0 = 20 the
+    same k_y gives 0.25483549 - 0.28190678i, so the grid is part of the pin.
     A time fit reaches it only once settled: at t_max = 2 it reads 3.6 times high.
     """
 
