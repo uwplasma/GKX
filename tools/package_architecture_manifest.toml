@@ -238,8 +238,8 @@ path = "solvers/nonlinear/diagnostics.py"
 # 2961 -> 2967: stiff_linear_split takes the fast-species mask for traced params (after merging main).
 # 2962 -> 2968: stiff_linear_split takes the fast-species mask for traced params (after merging main, #625).
 # 2968 -> 3012: free-energy budget at diagnostic rows.
-# 3020 -> 3039: the named species-Hermite RHS is built on the kept block.
-baseline_lines = 3039
+# 3020 -> 3041: the named species-Hermite RHS is built on the kept block.
+baseline_lines = 3041
 target_lines = 1200
 reason = "The explicit and IMEX diagnostic drivers, the state integrators and the cached RHS share one set of kernels and options; the split modules only forwarded names to each other."
 
@@ -447,8 +447,8 @@ recursive = true
 # 73763 -> 73798: itemsize-aware auto placement, once-per-process serial route lines, flushed compile line for cached steps.
 # 73803 -> 73935: free-energy budget at diagnostic rows.
 # 74366 -> 74519: per-device nonlinear placement budgets and CLI reporting.
-# 74575 -> 74647: the species-Hermite mesh steps the kept 2/3 block.
-baseline = 74647
+# 74575 -> 74649: the species-Hermite mesh steps the kept 2/3 block.
+baseline = 74649
 target = 45000
 
 [[line_budget_policy.counts]]

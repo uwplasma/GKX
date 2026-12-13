@@ -1006,7 +1006,9 @@ def _build_explicit_scan_closures(
         prepared = replace(
             prepared,
             cache=cache,
-            G0=cut(prepared.G0),
+            # A named RHS is rebuilt inside the jitted run, where the state is a baked
+            # (possibly multi-process) constant: only its shape is read there.
+            G0=cut(prepared.G0) if rhs_fn is None else jax.eval_shape(cut, prepared.G0),
             project_state=lambda G: project(cut(G)),
         )
         pad = partial(jax.tree.map, partial(pad_kept_block, rows=nyc, nx=nx))
