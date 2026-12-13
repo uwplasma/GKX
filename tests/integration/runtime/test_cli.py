@@ -2729,6 +2729,16 @@ sys.exit(main())
 """
 
 
+def test_multi_task_step_runs_without_the_persistent_cache() -> None:
+    from gkx.compilation_cache import compilation_cache_enabled as enabled
+
+    assert enabled({}) and enabled({"SLURM_STEP_NUM_TASKS": "1"})
+    assert not enabled({"SLURM_STEP_NUM_TASKS": "2"})
+    assert not enabled({"OMPI_COMM_WORLD_SIZE": "4"})
+    assert enabled({"SLURM_STEP_NUM_TASKS": "2", "GKX_JAX_CACHE": "1"})
+    assert enabled({"SLURM_STEP_NUM_TASKS": "2", "GKX_DISTRIBUTED": "0"})
+
+
 def test_species_hermite_mesh_across_two_processes_matches_serial(tmp_path) -> None:
     """Two real processes (Gloo on CPU) share one Hermite mesh and match the serial run."""
     import os

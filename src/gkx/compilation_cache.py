@@ -3,8 +3,9 @@
 Compiled kernels are reused across processes, which cuts the first chunk of a
 nonlinear run several-fold. ``import gkx`` installs the cache. Set
 ``GKX_JAX_CACHE=0`` to disable it and ``GKX_JAX_CACHE_DIR`` to choose the
-directory. The default is ``$XDG_CACHE_HOME/gkx/jax`` (``~/.cache/gkx/jax``),
-separated by JAX version. A cache directory the user already configured, through
+directory. A multi-task ``srun`` or ``mpirun`` step runs without it unless
+``GKX_JAX_CACHE=1``. The default is ``$XDG_CACHE_HOME/gkx/jax``
+(``~/.cache/gkx/jax``), separated by JAX version. A cache directory the user already configured, through
 ``JAX_COMPILATION_CACHE_DIR`` or ``jax.config``, is left alone.
 
 JAX keys entries by the compiled program, compilation options and device.
@@ -31,6 +32,11 @@ def compilation_cache_enabled(env: Mapping[str, str] | None = None) -> bool:
 
     environ = os.environ if env is None else env
     raw = str(environ.get(ENABLE_ENV_VAR, "")).strip().lower()
+    tasks = environ.get("SLURM_STEP_NUM_TASKS") or environ.get("OMPI_COMM_WORLD_SIZE")
+    if not raw and str(tasks).isdecimal() and int(tasks) > 1:
+        # Only the first task writes entries, so a warm replay mixes cached and
+        # fresh executables across tasks; on jax 0.12.1 that hung the collectives.
+        return environ.get("GKX_DISTRIBUTED") == "0"
     return raw not in _FALSEY
 
 
