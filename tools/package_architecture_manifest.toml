@@ -601,8 +601,8 @@ recursive = true
 # The implicit step probe regression covers reuse across trials and rate fits.
 # Grouped electromagnetic parity, default stepper order, and final-state refusal.
 # Species-sharded linear and nonlinear-mesh end damping match the serial route.
-# Parallel test fixtures follow the x64 setting.
-baseline = 71486
+# Parallel test fixtures follow the x64 setting; end damping checked across species orders and a 3-step mesh.
+baseline = 71494
 target = 35000
 
 [[line_budget_policy.counts]]
