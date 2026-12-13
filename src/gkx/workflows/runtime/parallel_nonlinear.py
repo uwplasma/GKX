@@ -29,6 +29,7 @@ shards and exchange only error scalars.
 from __future__ import annotations
 
 from dataclasses import dataclass, replace
+from functools import partial
 from typing import Any, Callable
 
 import jax
@@ -689,6 +690,26 @@ def _species_hermite_diagnostic_rhs(
     )
 
 
+def _kept_block_carries(cfg: Any, cache: Any, G0: Any) -> bool:
+    """Whether the kept 2/3 block holds this mesh run exactly, as for the serial step."""
+
+    from gkx.core_ky_layout import kept_block, kept_rows, pad_kept_block
+
+    ny_full = getattr(cache, "ny_full", None)
+    if (
+        not cfg.time.compact_modes
+        or not cfg.time.nonlinear_dealias
+        or not cfg.time.compressed_real_fft
+        or ny_full is None
+        or int(cache.ky.size) == int(ny_full)
+        or getattr(cache, "ntft_m0", None) is not None
+    ):
+        return False
+    nyc, nx = int(cache.ky.size), int(cache.kx.size)
+    block = kept_block(G0, rows=kept_rows(ny_full), nkx=1 + 2 * ((nx - 1) // 3))
+    return bool(jnp.array_equal(pad_kept_block(block, rows=nyc, nx=nx), G0))
+
+
 def _integrate_species_hermite_final_state(
     cfg: Any,
     ctx: Any,
@@ -727,10 +748,23 @@ def _integrate_species_hermite_final_state(
         else build_linear_cache(ctx.grid, ctx.geom, ctx.params, *ctx.G0.shape[1:3])
     )
     params, terms = ctx.params, ctx.terms
+    step_cache, state, widen = cache, ctx.G0, None
+    if prepared is None and _kept_block_carries(cfg, cache, ctx.G0):
+        from gkx.core_ky_layout import kept_block, pad_kept_block
+        from gkx.operators.linear.cache_model import compact_cache
+
+        step_cache = compact_cache(cache)
+        rows, nkx = int(step_cache.ky.size), int(step_cache.kx.size)
+        nyc, nx = int(cache.ky.size), int(cache.kx.size)
+        sharding = ctx.G0.sharding
+        state = jax.jit(partial(kept_block, rows=rows, nkx=nkx), out_shardings=sharding)(
+            ctx.G0
+        )
+        widen = jax.jit(partial(pad_kept_block, rows=nyc, nx=nx), out_shardings=sharding)
 
     advance = _prepare_nonlinear_species_hermite(
-        ctx.G0,
-        cache,
+        state,
+        step_cache,
         params,
         dt=ctx.dt,
         steps=ctx.steps,
@@ -776,7 +810,9 @@ def _integrate_species_hermite_final_state(
             _run_raw=execute,
             _run_dynamic_raw=reject_dynamic,
         )
-    sharded_state = advance(ctx.G0).state
+    sharded_state = advance(state).state
+    if widen is not None:
+        sharded_state = widen(sharded_state)
     # Shard by shard: a reduction over the global array allocated about the
     # whole state on each GPU of a mesh that holds it only in shards.
     shards = sharded_state.addressable_shards

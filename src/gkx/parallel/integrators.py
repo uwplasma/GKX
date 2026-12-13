@@ -672,6 +672,7 @@ def _species_hermite_local_rhs(
         kx_grid=cache.kx_grid,
         ky_grid=cache.ky_grid,
         ny_full=getattr(cache, "ny_full", None),
+        nx_full=getattr(cache, "nx_full", None),
         dealias_mask=cache.dealias_mask,
         kxfac=cache.kxfac,
         weight=jnp.asarray(term_cfg.nonlinear, dtype=real_dtype),

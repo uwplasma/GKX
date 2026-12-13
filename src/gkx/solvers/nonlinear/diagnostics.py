@@ -1247,6 +1247,15 @@ def _kept_block_holds_the_run(
     return bool(jnp.array_equal(pad_kept_block(block, rows=ny, nx=nx), G0))
 
 
+def _on_kept_block(prepared: Any, diagnose: Any) -> Any:
+    """``prepared`` cut to the kept block when the step runs there, for a named RHS."""
+
+    cut = getattr(diagnose, "kept_block", (None,))[0]
+    if cut is None:
+        return prepared
+    return replace(prepared, cache=compact_cache(prepared.cache), G0=cut(prepared.G0))
+
+
 def _run_explicit_scan_components(
     components: _ExplicitScanComponents,
     params: LinearParams,
@@ -1328,7 +1337,6 @@ def prepare_explicit_nonlinear_diagnostics_impl(
         or fixed_mode_kx_index is not None
     ):
         raise ValueError("named diagnostics require supported explicit policy")
-    compact_modes = compact_modes and _rhs_factory is None  # sharded: full grid
     options = _explicit_options_from_values(locals())
     components = _build_explicit_scan_components(
         G0,
@@ -1340,7 +1348,11 @@ def prepare_explicit_nonlinear_diagnostics_impl(
         options=options,
     )
     named_rhs, named_sharding = (
-        _rhs_factory(components.prepared, components.policies, params)
+        _rhs_factory(
+            _on_kept_block(components.prepared, components.compute_diag_from_state),
+            components.policies,
+            params,
+        )
         if _rhs_factory is not None
         else (None, None)
     )
@@ -1445,7 +1457,11 @@ def prepare_explicit_nonlinear_diagnostics_impl(
             collision_split=options.collision_split,
         )
         dynamic_rhs = (
-            _rhs_factory(dynamic_prepared, dynamic_policies, dynamic_params)[0]
+            _rhs_factory(
+                _on_kept_block(dynamic_prepared, components.compute_diag_from_state),
+                dynamic_policies,
+                dynamic_params,
+            )[0]
             if _rhs_factory is not None
             else None
         )
