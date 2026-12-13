@@ -25,7 +25,10 @@ def _log_amp_phase(signal: np.ndarray) -> Tuple[np.ndarray, np.ndarray]:
     signal = np.where(finite, signal, 0.0) if not np.all(finite) else signal
     scale = scale if np.isfinite(scale) and scale > 0.0 else 1.0
     scaled = signal / scale
-    log_amp = np.log(np.maximum(np.abs(scaled), 1.0e-30)) + np.log(scale)
+    # Only exact zeros take the floor: a floor at 1e-30 of the peak flattened the
+    # early samples of any window spanning more than 69 e-folds and fitted it low.
+    amplitude = np.abs(scaled)
+    log_amp = np.log(np.where(amplitude > 0.0, amplitude, 1.0e-30)) + np.log(scale)
     return log_amp, np.unwrap(np.angle(scaled))
 
 

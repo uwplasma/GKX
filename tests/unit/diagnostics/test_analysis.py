@@ -637,6 +637,18 @@ def test_log_amp_phase_handles_empty_and_nonfinite() -> None:
     assert np.all(np.isfinite(phase))
 
 
+def test_fit_growth_rate_is_exact_over_a_window_of_many_e_folds() -> None:
+    """A window of 100 e-folds: amplitudes below 1e-30 of the peak are data, not floor.
+
+    With the old floor the fit read 0.772 of gamma here and 0.977 at 76 e-folds.
+    """
+
+    gamma, omega = 0.25, 0.3
+    t = np.linspace(0.0, 100.0 / gamma, 2001)
+    fit = fit_growth_rate(t, 1.0e-10 * np.exp((gamma - 1j * omega) * t))
+    assert fit == pytest.approx((gamma, omega), rel=1.0e-12)
+
+
 def test_extract_mode_time_series_project_falls_back_to_z_index_when_all_rows_invalid() -> (
     None
 ):
