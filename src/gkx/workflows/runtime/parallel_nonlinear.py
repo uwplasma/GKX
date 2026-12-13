@@ -691,9 +691,13 @@ def _species_hermite_diagnostic_rhs(
 
 
 def _kept_block_carries(cfg: Any, cache: Any, G0: Any) -> bool:
-    """Whether the kept 2/3 block holds this mesh run exactly, as for the serial step."""
+    """Whether the kept 2/3 block holds this mesh run exactly, as for the serial step.
 
-    from gkx.core_ky_layout import kept_block, kept_rows, pad_kept_block
+    Checked shard by shard (the plane is never split): no copy of the global
+    state and no reduction across the mesh, only one flag per process.
+    """
+
+    from gkx.core_ky_layout import kept_rows
 
     ny_full = getattr(cache, "ny_full", None)
     if (
@@ -705,9 +709,18 @@ def _kept_block_carries(cfg: Any, cache: Any, G0: Any) -> bool:
         or getattr(cache, "ntft_m0", None) is not None
     ):
         return False
-    nyc, nx = int(cache.ky.size), int(cache.kx.size)
-    block = kept_block(G0, rows=kept_rows(ny_full), nkx=1 + 2 * ((nx - 1) // 3))
-    return bool(jnp.array_equal(pad_kept_block(block, rows=nyc, nx=nx), G0))
+    rows, nx = kept_rows(ny_full), int(cache.kx.size)
+    nkx = 1 + 2 * ((nx - 1) // 3)
+    half = (nkx + 1) // 2
+
+    def empty(x: Any) -> bool:
+        return not bool(jnp.any(x[..., rows:, :, :])) and not bool(
+            jnp.any(x[..., :rows, half : nx - (nkx - half), :])
+        )
+
+    shards = getattr(G0, "addressable_shards", None)
+    local = all(empty(s.data) for s in shards) if shards else empty(G0)
+    return bool(process_allgather(np.asarray(local)).all())
 
 
 def _integrate_species_hermite_final_state(

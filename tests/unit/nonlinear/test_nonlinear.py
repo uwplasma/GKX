@@ -5328,6 +5328,27 @@ def _compact_modes_deck(method: str = "rk4-pi", **time):
     )
 
 
+def test_compact_cache_builds_inside_a_trace() -> None:
+    """A named mesh RHS rebuilds its kept-block closures inside a jitted call, where
+    the chain indices are traced: the cut is the same, the cover check is skipped."""
+    from gkx.geometry import apply_geometry_grid_defaults
+    from gkx.operators.linear.cache_model import compact_cache
+    from gkx.workflows.runtime.startup import (
+        build_runtime_geometry,
+        build_runtime_linear_params,
+    )
+
+    cfg = _compact_modes_deck()
+    geom = build_runtime_geometry(cfg)
+    grid = build_spectral_grid(apply_geometry_grid_defaults(geom, cfg.grid))
+    params = build_runtime_linear_params(cfg, Nm=3, geom=geom, nonlinear=True)
+    geom = ensure_flux_tube_geometry_data(geom, grid.z)
+    cache = build_linear_cache(grid, geom, params, 2, 3)
+    concrete = compact_cache(cache).linked_inverse_permutation
+    traced = jax.jit(lambda c: compact_cache(c).linked_inverse_permutation)(cache)
+    np.testing.assert_array_equal(np.asarray(traced), np.asarray(concrete))
+
+
 def _compact_and_full(cfg, nl=2, nm=4, monkeypatch=None):
     """Run ``cfg`` with the flag off and on; return both results."""
     from gkx.runtime import run_runtime_nonlinear
