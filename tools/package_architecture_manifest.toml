@@ -598,7 +598,8 @@ recursive = true
 # The split collision hook regression checks full RHS parity and conserved moments.
 # The implicit step probe regression covers reuse across trials and rate fits.
 # Grouped electromagnetic parity, default stepper order, and final-state refusal.
-baseline = 71435
+# 71435 -> 71457: the release-surface coverage floor reads the combined wide coverage.
+baseline = 71457
 target = 35000
 
 [[line_budget_policy.counts]]
