@@ -66,6 +66,7 @@ from gkx.workflows.runtime.diagnostic_arrays import (
 from gkx.workflows.runtime.parallel_nonlinear import (
     NonlinearParallelPlan,
     _integrate_species_hermite_final_state,
+    _supports_species_hermite_final_state,
     _supports_species_hermite_policy,
     _species_hermite_diagnostic_rhs,
     assert_nonlinear_parallel_identity,
@@ -1241,19 +1242,35 @@ def _run_once(
     return replace(result, integrator=used), G_final
 
 
-def _mesh_refusal(cfg, ctx, policy, method) -> str:
-    """Say why a species x Hermite request runs on whole-state placement."""
-    t, off = cfg.time, not policy.diagnostics_on
+def _mesh_refusal(cfg, ctx, policy, method) -> list[str]:
+    """The settings that sent a species x Hermite request to whole-state placement.
+
+    Mirrors ``_run_sharded``: with diagnostics on or an adaptive dt only the
+    policy check can refuse; with neither, the final-state check can too."""
+    t, (nl, nm), m = cfg.time, ctx.G0.shape[1:3], method or cfg.time.method
+    name = "rk4-pi" if t.method == "auto" else t.method
     why = [w for w, bad in (
-        ("an adaptive dt", off and not t.fixed_dt),
-        (f"method='{t.method}'", off and t.method in {"auto", "rk4-pi"}),
-        (f"run_to='{t.run_to}' (set 't_max')", off and str(t.run_to).lower() != "t_max"),
-        ("a setting the mesh does not run", not _supports_species_hermite_policy(
-            cfg, policy, method=method, moments=ctx.G0.shape[1:3],
-            params=ctx.params, terms=ctx.terms)),
+        ("a fixed mode", policy.fixed_mode_on), ("a source", policy.source_on),
+        ("checkpoint", t.checkpoint), ("collision_split", t.collision_split),
+        ("state_sharding", t.state_sharding), (f"method='{m}'", m != t.method),
+        (f"method='{t.method}'", name not in {"rk2", "rk3", "rk4", "sspx3", "rk4-pi"}),
+        ("per-species Nl/Nm or closure", any(
+            sp.Nl not in (None, nl) or sp.Nm not in (None, nm)
+            or sp.hermite_closure != "hypercollision" for sp in cfg.species if sp.kinetic)),
+        ("collisions with nu != 0", float(ctx.terms.collisions) != 0.0
+            and bool(np.any(np.asarray(ctx.params.nu) != 0.0))),
     ) if bad]  # fmt: skip
-    return (f"[parallel] asked for the species x Hermite mesh, but {', '.join(why)} "
-            "route the run to whole-state placement (correct, not the mesh)")  # fmt: skip
+    if not _supports_species_hermite_policy(
+        cfg, policy, method=method, moments=(nl, nm), params=ctx.params, terms=ctx.terms
+    ):
+        return why or ["a setting the named mesh does not run"]
+    if policy.diagnostics_on or not t.fixed_dt:
+        return []  # the named diagnostic route ran
+    final = [w for w, bad in (
+        (f"method='{t.method}' (use a fixed-step method)", t.method in {"auto", "rk4-pi"}),
+        (f"run_to='{t.run_to}' (set 't_max')", str(t.run_to).strip().lower() != "t_max"),
+    ) if bad]  # fmt: skip
+    return final if not _supports_species_hermite_final_state(cfg, policy) else []
 
 
 def _run_sharded(
@@ -1308,7 +1325,15 @@ def _run_sharded(
             return named
         if named is None:
             if plan.axis == "species_hermite":
-                warnings.warn(_mesh_refusal(cfg, ctx, policy, method), RuntimeWarning)
+                why = (
+                    ", ".join(_mesh_refusal(cfg, ctx, policy, method))
+                    or "these settings"
+                )
+                warnings.warn(
+                    f"[parallel] asked for the species x Hermite mesh, but {why} route "
+                    "the run to whole-state placement (correct, not the mesh)",
+                    RuntimeWarning,
+                )
             status(
                 "using whole-state placement; named collectives do not support these settings"
             )
