@@ -92,10 +92,9 @@ from gkx.operators.linear.params import (
 from gkx.solvers.linear.integrators import (
     _integrate_linear_cached_impl,
 )
-from gkx.solvers.linear.parallel import (
+from gkx.solvers.linear.parallel_common import (
     _is_electrostatic_field_terms,
     _is_electrostatic_slice_terms,
-    _is_streaming_only_terms,
     _resolve_parallel_devices,
 )
 from gkx.solvers.linear.implicit import (
@@ -2580,13 +2579,10 @@ def test_gyroaverage_cache_helper_matches_species_vmap_convention() -> None:
 
 
 def test_linear_term_classifiers_and_parallel_device_validation(only_terms) -> None:
-    streaming_only = only_terms(streaming=1.0)
     electrostatic_slices = only_terms(
         streaming=1.0, mirror=1.0, curvature=1.0, gradb=1.0, diamagnetic=1.0
     )
 
-    assert _is_streaming_only_terms(streaming_only) is True
-    assert _is_streaming_only_terms(LinearTerms()) is False
     assert _is_electrostatic_slice_terms(electrostatic_slices) is True
     assert _is_electrostatic_slice_terms(LinearTerms(collisions=1.0)) is False
     assert _is_electrostatic_field_terms(LinearTerms(apar=0.0, bpar=0.0)) is True

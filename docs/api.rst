@@ -429,31 +429,10 @@ Linear Integrators
    :members:
    :private-members:
 
-Linear Parallel RHS
--------------------
-
-.. automodule:: gkx.solvers.linear.parallel
-   :members:
-   :private-members:
-
-Linear Parallel Policy
-----------------------
+Linear Species-Parallel Inputs
+------------------------------
 
 .. automodule:: gkx.solvers.linear.parallel_common
-   :members:
-   :private-members:
-
-Linear Parallel Streaming
--------------------------
-
-.. automodule:: gkx.solvers.linear.parallel_streaming
-   :members:
-   :private-members:
-
-Linear Parallel Electrostatic Slices
-------------------------------------
-
-.. automodule:: gkx.solvers.linear.parallel_electrostatic
    :members:
    :private-members:
 
@@ -611,21 +590,13 @@ Parallel Independent Tasks
    :members:
    :private-members:
 
-Velocity Sharding Plans
------------------------
-
-.. automodule:: gkx.parallel.velocity
-   :members:
-   :no-index:
+Species x Hermite Mesh Plans
+----------------------------
 
 .. automodule:: gkx.parallel.velocity_plan
    :members:
 
 .. automodule:: gkx.parallel.velocity_hermite
-   :members:
-   :private-members:
-
-.. automodule:: gkx.parallel.velocity_drive
    :members:
    :private-members:
 
