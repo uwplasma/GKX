@@ -5328,6 +5328,28 @@ def _compact_modes_deck(method: str = "rk4-pi", **time):
     )
 
 
+def test_a_repeated_collisional_run_compiles_nothing_new() -> None:
+    """The collision-rate power iteration reuses its executable across runs of a
+    deck: a second identical run triggers no backend compilation."""
+    from gkx.runtime import run_runtime_nonlinear
+
+    cfg = _compact_modes_deck(method="rk4", fixed_dt=True, dt=0.02)
+    compiles = []
+
+    def count(event, duration, **_):
+        if event == "/jax/core/compile/backend_compile_duration":
+            compiles.append(duration)
+
+    jax.monitoring.register_event_duration_secs_listener(count)
+    try:
+        for _ in range(2):
+            compiles.clear()
+            run_runtime_nonlinear(cfg, Nl=2, Nm=4, steps=4, return_state=True)
+    finally:
+        jax.monitoring.unregister_event_duration_listener(count)
+    assert not compiles, f"{len(compiles)} compilations on a repeated run"
+
+
 def _compact_and_full(cfg, nl=2, nm=4, monkeypatch=None):
     """Run ``cfg`` with the flag off and on; return both results."""
     from gkx.runtime import run_runtime_nonlinear
