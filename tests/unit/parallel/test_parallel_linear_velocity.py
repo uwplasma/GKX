@@ -3096,3 +3096,28 @@ def test_magnetic_flutter_uses_cross_shard_hermite_neighbors(ns, nm, ky_layout):
         assert float(scale) > 0.0
         error = jnp.linalg.norm(observed - reference) / scale
         assert float(error) < (1e-9 if jax.config.x64_enabled else 5e-5)
+
+
+def test_species_pmap_end_damping_uses_the_fastest_species_rate() -> None:
+    from gkx.solvers.linear.integrators import integrate_linear
+
+    if len(jax.devices()) < 2:
+        pytest.skip("requires two logical CPU devices or two accelerators")
+    state, cache, params, grid, geom = _small_kinetic_electron_problem(linked=True)
+    state = state.astype(jnp.complex128 if jax.config.x64_enabled else jnp.complex64)
+    terms = replace(_electrostatic_slice_terms(), end_damping=1.0)
+    run = dict(dt=1e-3, steps=3, method="rk2", cache=cache, terms=terms)
+    undamped, _ = integrate_linear(
+        state, grid, geom, params, **{**run, "terms": _electrostatic_slice_terms()}
+    )
+    serial, serial_phi = integrate_linear(state, grid, geom, params, **run)
+    parallel = SimpleNamespace(
+        strategy="velocity", backend="auto", axis="species", num_devices=2
+    )
+    sharded, sharded_phi = integrate_linear(
+        state, grid, geom, params, parallel=parallel, **run
+    )
+    # The ion layer is damped at the electron rate on every route.
+    assert float(jnp.max(jnp.abs(serial[0] - undamped[0]))) > 1e-8
+    np.testing.assert_allclose(sharded, serial, rtol=1e-6, atol=1e-9)
+    np.testing.assert_allclose(sharded_phi, serial_phi, rtol=1e-6, atol=1e-9)

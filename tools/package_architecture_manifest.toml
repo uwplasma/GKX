@@ -246,7 +246,8 @@ reason = "The explicit and IMEX diagnostic drivers, the state integrators and th
 path = "solvers/linear/integrators.py"
 # 1114 -> 1280: linear imex-ars3/imex-ark3: chain factor, its tangent rule, dense GPU inverse, run plumbing.
 # 1280 -> 1296: a factor of another dt or method is refused; dense budget from free memory; the factor rides in the scan carry.
-baseline_lines = 1296
+# 1296 -> 1298: the species-sharded route damps the end layer at the run-wide rate.
+baseline_lines = 1298
 target_lines = 1200
 reason = "The linear time integrators share one scan, sampler and RHS binding; the chain step is one more advance of the same scan."
 
@@ -446,7 +447,8 @@ recursive = true
 # 73763 -> 73798: itemsize-aware auto placement, once-per-process serial route lines, flushed compile line for cached steps.
 # 73803 -> 73935: free-energy budget at diagnostic rows.
 # 74366 -> 74519: per-device nonlinear placement budgets and CLI reporting.
-baseline = 74575
+# 74575 -> 74577: run-wide end-damping rate on the species-sharded linear route.
+baseline = 74577
 target = 45000
 
 [[line_budget_policy.counts]]
@@ -598,7 +600,8 @@ recursive = true
 # The split collision hook regression checks full RHS parity and conserved moments.
 # The implicit step probe regression covers reuse across trials and rate fits.
 # Grouped electromagnetic parity, default stepper order, and final-state refusal.
-baseline = 71435
+# Species-sharded linear end damping matches the serial trajectory.
+baseline = 71460
 target = 35000
 
 [[line_budget_policy.counts]]
