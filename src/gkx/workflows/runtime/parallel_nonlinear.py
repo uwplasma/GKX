@@ -517,6 +517,19 @@ def resolve_species_hermite_mesh(
             "Nm exactly, so this grid supports "
             f"{', '.join(str(count) for count in supported)} devices."
         ) from exc
+    chunks = mesh_plan.chunks
+    if (
+        jax.process_count() == 1
+        and min(int(chunks.get("s", 1)), int(chunks.get("m", 1))) > 1
+        and any(d.platform == "gpu" for d in devices[:count])
+    ):
+        raise NonlinearParallelRoutingError(
+            f"a {chunks['s']} species x {chunks['m']} Hermite mesh on GPUs driven by one "
+            "process can hang in XLA's first all-reduce ('Expected 2 threads to join "
+            "the rendezvous'; 5 of 12 runs on A100 nodes); run one process per GPU (for example "
+            f"srun -n {count} --gpus-per-task=1 gkx run ...), where the same mesh runs, "
+            "or use a device count that splits only one of the two axes"
+        )
     if balanced:
         selected = tuple(sorted(devices[:count], key=lambda d: d.process_index))
         devices = selected + tuple(d for d in plan.devices if d not in selected)

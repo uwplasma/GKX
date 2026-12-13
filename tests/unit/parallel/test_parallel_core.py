@@ -996,6 +996,30 @@ def test_indivisible_device_count_names_the_counts_that_work() -> None:
     assert "divide" in message
 
 
+@pytest.mark.parametrize("platform", ["gpu", "cpu"])
+def test_one_process_two_axis_gpu_mesh_is_refused(platform) -> None:
+    """2 species x 2 Hermite on GPUs of one process aborted in XLA's first
+    all-reduce on A100s; refused there, kept on CPUs and for one split axis."""
+
+    from gkx.workflows.runtime.parallel_nonlinear import (
+        NonlinearParallelPlan,
+        resolve_species_hermite_mesh,
+    )
+
+    devices = tuple(
+        SimpleNamespace(platform=platform, process_index=0) for _ in range(4)
+    )
+    plan = NonlinearParallelPlan("species_hermite", devices, strict_identity=False)
+    two_species = jnp.zeros((2, 2, 8, 3, 4, 4), dtype=jnp.complex64)
+    if platform == "cpu":
+        assert resolve_species_hermite_mesh(two_species, plan).mesh_shape == (2, 2)
+    else:
+        with pytest.raises(NonlinearParallelRoutingError, match="one process per GPU"):
+            resolve_species_hermite_mesh(two_species, plan)
+    one_species = jnp.zeros((1, 2, 8, 3, 4, 4), dtype=jnp.complex64)
+    assert resolve_species_hermite_mesh(one_species, plan).mesh_shape == (1, 4)
+
+
 def test_independent_worker_options_are_rejected() -> None:
     with pytest.raises(NonlinearParallelRoutingError, match="worker pool"):
         resolve_nonlinear_parallel_plan(
