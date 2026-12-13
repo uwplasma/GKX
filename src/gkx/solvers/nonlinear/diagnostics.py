@@ -1347,6 +1347,9 @@ def prepare_explicit_nonlinear_diagnostics_impl(
         terms=terms,
         options=options,
     )
+    # The components fell back to the full grid if the block does not hold the run.
+    kept = getattr(components.compute_diag_from_state, "kept_block", None) is not None
+    options = replace(options, compact_modes=kept)
     named_rhs, named_sharding = (
         _rhs_factory(
             _on_kept_block(components.prepared, components.compute_diag_from_state),
