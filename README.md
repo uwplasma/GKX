@@ -265,10 +265,14 @@ newer than 2.10.0 installed in the environment the step runs in (the container
 form is in the docs). The first task writes the outputs. The tasks share the kinetic-electron
 IMEX chain solve: a whole step of the 48 x 48 x 48 Cyclone box runs 1.7 times
 faster on 4 A100s (40 GB) than on one, and 2.0 times faster on 16. The
-species-Hermite mesh of `[parallel]` lowers the memory per GPU of explicit
-runs; it does not speed up a case that fits on one GPU. `gkx scan --workers N`
-runs k_y points side by side on one machine, and every worker uses the default
-device. Limits, memory per GPU and measurements are in
+species-Hermite mesh of `[parallel]` divides the memory per GPU by the GPU
+count and speeds up explicit runs once each GPU keeps about 16 Hermite moments:
+for the 192 x 64 x 24 Cyclone box in float64 on A100s, 2.15 times faster on 4
+GPUs than on one at Nm = 64, but 2 GPUs are slower than one at Nm = 16 (December
+2026). On CPUs it does not pay; run one process with all cores. `gkx scan
+--workers N` runs k_y points side by side on one machine; on a CPU use worker
+processes: eight k_y ran 3.5 times faster in 8 processes on an M3 Max, and 0.94
+times in 8 threads. Limits, memory per GPU and measurements are in
 [parallelization](docs/parallelization.rst).
 
 `[parallel] auto = true` chooses the device route for one nonlinear run (auto
