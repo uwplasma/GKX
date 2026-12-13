@@ -546,7 +546,11 @@ def _validate_parallel_linear_time_path(ctx: _LinearRuntimeContext, tcfg: Any) -
     )
     if parallel_strategy == "serial":
         return
-    if ctx.solver_key == "explicit_time" and parallel_strategy in {"velocity", "state"}:
+    explicit = parallel_strategy in {"velocity", "state"} or (
+        parallel_strategy == "shard_map"
+        and not getattr(ctx.cfg.parallel, "auto", False)
+    )  # auto=true also resolves to shard_map and may run on one device
+    if ctx.solver_key == "explicit_time" and explicit:
         raise NotImplementedError(
             f"[parallel] strategy={parallel_strategy} needs solver=time; "
             "solver=explicit_time runs on one device"

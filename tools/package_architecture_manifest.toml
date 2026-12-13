@@ -446,8 +446,8 @@ recursive = true
 # 73763 -> 73798: itemsize-aware auto placement, once-per-process serial route lines, flushed compile line for cached steps.
 # 73803 -> 73935: free-energy budget at diagnostic rows.
 # 74366 -> 74519: per-device nonlinear placement budgets and CLI reporting.
-# 74575 -> 74580: explicit_time refuses a sharded linear request instead of running serial.
-baseline = 74580
+# 74575 -> 74584: explicit_time refuses a sharded linear request (velocity, state, explicit shard_map) instead of running serial.
+baseline = 74584
 target = 45000
 
 [[line_budget_policy.counts]]
@@ -599,8 +599,8 @@ recursive = true
 # The split collision hook regression checks full RHS parity and conserved moments.
 # The implicit step probe regression covers reuse across trials and rate fits.
 # Grouped electromagnetic parity, default stepper order, and final-state refusal.
-# explicit_time refuses a sharded linear request.
-baseline = 71447
+# explicit_time refuses velocity, state and explicit shard_map requests and accepts serial and auto.
+baseline = 71461
 target = 35000
 
 [[line_budget_policy.counts]]
