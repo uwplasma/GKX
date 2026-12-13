@@ -1202,9 +1202,11 @@ rightmost eigenvalue of the dense operator at ``t_max`` = 1, 2, 4, 8, 16 and 30
 (1.0003 at the deck's 60); every fit up to ``t_max = 16`` is flagged unsettled.
 Exact propagation gives the same numbers, so this is the transient of the
 operator, not step error. A short run says little about the growth rate: extend
-it until the flag is set, or use ``solver = "krylov"``. A fit window may span
-any number of e-folds: amplitudes are not floored below the peak (a floor at
-:math:`10^{-30}` of the peak read 0.977 of the rate over 76 e-folds).
+it until the flag is set, or use ``solver = "krylov"``. Only amplitudes that
+are exactly zero take the :math:`10^{-30}` floor; a floor at that fraction of the
+peak read 0.977 of the rate over 76 e-folds. A sample still underflows to zero
+below the smallest float, about 740 e-folds under the peak in float64 and about
+100 in float32, so a window must stay within that range.
 
 Custom collision operators
 --------------------------
