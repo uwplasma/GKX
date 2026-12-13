@@ -781,11 +781,15 @@ def _small_periodic_field_problem():
     cache = build_linear_cache(grid, geom, params, Nl=2, Nm=6)
     z = jnp.linspace(0.0, 2.0 * jnp.pi, grid.z.size, endpoint=False)
     state = jnp.zeros(
-        (2, 6, grid.ky.size, grid.kx.size, grid.z.size), dtype=jnp.complex64
+        (2, 6, grid.ky.size, grid.kx.size, grid.z.size), dtype=_complex_dtype()
     )
     state = state.at[0, 0, min(1, grid.ky.size - 1), 0, :].set(0.2 * jnp.exp(1j * z))
     state = state.at[1, 0, min(2, grid.ky.size - 1), 0, :].set(0.1 * jnp.exp(2j * z))
     return state, cache, params
+
+
+def _complex_dtype():
+    return jnp.complex128 if jax.config.x64_enabled else jnp.complex64
 
 
 def _small_kinetic_electron_problem(*, linked: bool = False):
@@ -829,7 +833,7 @@ def _small_kinetic_electron_problem(*, linked: bool = False):
     cache = build_linear_cache(grid, geom, params, Nl=2, Nm=6)
     z = jnp.linspace(0.0, 2.0 * jnp.pi, grid.z.size, endpoint=False)
     state = jnp.zeros(
-        (2, 2, 6, grid.ky.size, grid.kx.size, grid.z.size), dtype=jnp.complex64
+        (2, 2, 6, grid.ky.size, grid.kx.size, grid.z.size), dtype=_complex_dtype()
     )
     ky = min(1, grid.ky.size - 1)
     state = state.at[0, 0, 0, ky, 0, :].set(0.2 * jnp.exp(1j * z))
@@ -2322,7 +2326,7 @@ def test_periodic_streaming_reference_matches_production_streaming_term() -> Non
     ns, nl, nm, ny, nx, nz = 1, 2, 4, 2, 1, 8
     z = jnp.linspace(0.0, 2.0 * jnp.pi, nz, endpoint=False)
     kz = jnp.fft.fftfreq(nz, d=float(z[1] - z[0])) * 2.0 * jnp.pi
-    state = jnp.zeros((ns, nl, nm, ny, nx, nz), dtype=jnp.complex64)
+    state = jnp.zeros((ns, nl, nm, ny, nx, nz), dtype=_complex_dtype())
     state = state.at[0, 0, 1, 0, 0, :].set(jnp.exp(1j * z))
     sqrt_p, sqrt_m = hermite_ladder_coeffs(nm - 1)
     sqrt_p = sqrt_p[:nm].reshape((1, 1, nm, 1, 1, 1))
@@ -2347,7 +2351,7 @@ def test_periodic_streaming_shard_map_noops_to_reference_for_single_chunk() -> N
     nz = 8
     z = jnp.linspace(0.0, 2.0 * jnp.pi, nz, endpoint=False)
     kz = jnp.fft.fftfreq(nz, d=float(z[1] - z[0])) * 2.0 * jnp.pi
-    state = jnp.zeros((1, 2, 5, 2, 1, nz), dtype=jnp.complex64)
+    state = jnp.zeros((1, 2, 5, 2, 1, nz), dtype=_complex_dtype())
     state = state.at[0, 0, 2, 0, 0, :].set(jnp.exp(2j * z))
     plan = build_velocity_sharding_plan(state.shape, num_devices=1, axes=("hermite",))
 
@@ -2372,7 +2376,7 @@ def test_periodic_streaming_shard_map_matches_reference_when_logical_devices_ava
     nz = 8
     z = jnp.linspace(0.0, 2.0 * jnp.pi, nz, endpoint=False)
     kz = jnp.fft.fftfreq(nz, d=float(z[1] - z[0])) * 2.0 * jnp.pi
-    state = jnp.zeros((1, 2, 6, 2, 1, nz), dtype=jnp.complex64)
+    state = jnp.zeros((1, 2, 6, 2, 1, nz), dtype=_complex_dtype())
     state = state.at[0, 0, 2, 0, 0, :].set(jnp.exp(2j * z))
     plan = build_velocity_sharding_plan(state.shape, num_devices=2, axes=("hermite",))
 
@@ -2405,7 +2409,7 @@ def test_linear_rhs_parallel_cached_streaming_only_matches_serial_call_graph() -
     cache = build_linear_cache(grid, geom, params, Nl=2, Nm=4)
     z = jnp.linspace(0.0, 2.0 * jnp.pi, grid.z.size, endpoint=False)
     state = jnp.zeros(
-        (2, 4, grid.ky.size, grid.kx.size, grid.z.size), dtype=jnp.complex64
+        (2, 4, grid.ky.size, grid.kx.size, grid.z.size), dtype=_complex_dtype()
     )
     state = state.at[0, 2, min(1, grid.ky.size - 1), 0, :].set(jnp.exp(1j * z))
     terms = _streaming_only_terms()
@@ -2778,7 +2782,7 @@ def _species_hermite_problem(
     state = 1e-3 * (rng.standard_normal(shape) + 1j * rng.standard_normal(shape))
     vol_fac, flux_fac = fieldline_quadrature_weights(geom, grid)
     return (
-        jnp.asarray(state, dtype=jnp.complex64),
+        jnp.asarray(state, dtype=_complex_dtype()),
         cache,
         params,
         grid,
@@ -2965,12 +2969,12 @@ def test_species_hermite_trajectory_and_fused_traces_match_serial(
     project = _make_hermitian_projector(
         np.asarray(cache.ky), int(np.asarray(cache.kx).size)
     )
-    dt_val = jnp.asarray(dt, dtype=jnp.float32)
+    dt_val = jnp.asarray(dt, dtype=jnp.real(state).dtype)
 
     def serial_step(carry, _unused):
-        value = jnp.asarray(project(carry), dtype=jnp.complex64)
+        value = jnp.asarray(project(carry), dtype=state.dtype)
         k1, fields = nonlinear_rhs_cached(value, cache, params, terms)
-        mid = jnp.asarray(project(value + 0.5 * dt_val * k1), dtype=jnp.complex64)
+        mid = jnp.asarray(project(value + 0.5 * dt_val * k1), dtype=state.dtype)
         k2, _f = nonlinear_rhs_cached(mid, cache, params, terms)
         head = value[:, :, :4, ...]
         zero = jnp.zeros_like(fields.phi)
@@ -2988,7 +2992,7 @@ def test_species_hermite_trajectory_and_fused_traces_match_serial(
                 )
             ),
         )
-        return jnp.asarray(project(value + dt_val * k2), dtype=jnp.complex64), scalars
+        return jnp.asarray(project(value + dt_val * k2), dtype=state.dtype), scalars
 
     serial_final, serial_traces = jax.lax.scan(
         jax.jit(serial_step), state, xs=None, length=steps
