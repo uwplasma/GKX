@@ -13,6 +13,8 @@ from types import SimpleNamespace
 import jax
 import jax.numpy as jnp
 import numpy as np
+import warnings
+
 import pytest
 
 import gkx
@@ -1441,6 +1443,23 @@ def _inject_shard_perturbation(monkeypatch) -> None:
         return sharded + jnp.asarray(1.0e-3, dtype=sharded.dtype)
 
     monkeypatch.setattr(nonlinear_workflow, "shard_nonlinear_state", perturbed)
+
+
+def test_a_refused_mesh_warns_and_names_the_setting() -> None:
+    """run_to='saturation' (the default) keeps a diagnostics-off run off the mesh."""
+
+    _require_devices(2)
+    mesh = RuntimeParallelConfig(
+        strategy="shard_map", axis="species_hermite", num_devices=2,
+        strict_identity=False,
+    )  # fmt: skip
+    cfg = _nonlinear_cfg(mesh)
+    with pytest.warns(RuntimeWarning, match="run_to='saturation'.*t_max"):
+        run_runtime_nonlinear(cfg, diagnostics=False, **_RUN_KWARGS)
+    fixed = replace(cfg, time=replace(cfg.time, run_to="t_max"))
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", RuntimeWarning)
+        run_runtime_nonlinear(fixed, diagnostics=False, **_RUN_KWARGS)
 
 
 def test_strict_identity_raises_when_the_sharded_answer_drifts(monkeypatch) -> None:

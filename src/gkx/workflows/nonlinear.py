@@ -1241,6 +1241,21 @@ def _run_once(
     return replace(result, integrator=used), G_final
 
 
+def _mesh_refusal(cfg, ctx, policy, method) -> str:
+    """Say why a species x Hermite request runs on whole-state placement."""
+    t, off = cfg.time, not policy.diagnostics_on
+    why = [w for w, bad in (
+        ("an adaptive dt", off and not t.fixed_dt),
+        (f"method='{t.method}'", off and t.method in {"auto", "rk4-pi"}),
+        (f"run_to='{t.run_to}' (set 't_max')", off and str(t.run_to).lower() != "t_max"),
+        ("a setting the mesh does not run", not _supports_species_hermite_policy(
+            cfg, policy, method=method, moments=ctx.G0.shape[1:3],
+            params=ctx.params, terms=ctx.terms)),
+    ) if bad]  # fmt: skip
+    return (f"[parallel] asked for the species x Hermite mesh, but {', '.join(why)} "
+            "route the run to whole-state placement (correct, not the mesh)")  # fmt: skip
+
+
 def _run_sharded(
     cfg: RuntimeConfig,
     ctx: _RunContext,
@@ -1292,6 +1307,8 @@ def _run_sharded(
                 raise ValueError("unsupported fixed-step parallel preparation policy")
             return named
         if named is None:
+            if plan.axis == "species_hermite":
+                warnings.warn(_mesh_refusal(cfg, ctx, policy, method), RuntimeWarning)
             status(
                 "using whole-state placement; named collectives do not support these settings"
             )
