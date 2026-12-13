@@ -713,6 +713,50 @@ def test_config_to_dict():
     assert d["reference_alignment"]["enabled"] is True
 
 
+@pytest.mark.parametrize(
+    "name",
+    [
+        "CYCLONE_KRYLOV_DEFAULT",
+        "KINETIC_KRYLOV_DEFAULT",
+        "KBM_KRYLOV_DEFAULT",
+        "TEM_KRYLOV_DEFAULT",
+    ],
+)
+def test_krylov_presets_solve_a_kinetic_electron_case(tmp_path, name) -> None:
+    """Cyclone Miller, kinetic electrons, (2, 12), ntheta 8, Ny 4, y0 1/0.3, k_y 0.3.
+
+    With method="shift_invert" every preset raised here (outer residual 0.33-1.0,
+    inner solves unconverged). The pin is the dense operator's rightmost eigenvalue.
+    """
+
+    import gkx.benchmarking_shared as presets
+    from gkx.workflows.linear import run_runtime_linear
+    from gkx.workflows.runtime.toml import load
+    from support.paths import REPO_ROOT
+
+    text = (
+        REPO_ROOT / "benchmarks/cases/cyclone_miller_kinetic_linear.toml"
+    ).read_text()
+    for old, new in (
+        ("ntheta = 32", "ntheta = 8"),
+        ("Ny = 24", "Ny = 4"),
+        ("y0 = 20.0", "y0 = 3.3333333333333335"),
+    ):
+        text = text.replace(old, new)
+    (tmp_path / "deck.toml").write_text(text)
+    result = run_runtime_linear(
+        load(tmp_path / "deck.toml"),
+        ky_target=0.3,
+        Nl=2,
+        Nm=12,
+        solver="krylov",
+        krylov_cfg=getattr(presets, name),
+    )
+    tol = by_precision(1.0e-6, 1.0e-4)
+    assert result.gamma == pytest.approx(0.2548298757, rel=tol)
+    assert result.omega == pytest.approx(0.2818870822, rel=tol)
+
+
 def test_benchmark_case_presets_keep_stable_public_exports() -> None:
     """Benchmark presets are owned directly by the public config module."""
 
