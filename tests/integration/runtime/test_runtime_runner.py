@@ -2454,6 +2454,18 @@ def test_solver_level_strategy_reaches_the_per_ky_worker_untouched(
     assert _scan_worker_strategies(cfg, [0.15, 0.35]) == [strategy, strategy]
 
 
+def test_explicit_time_refuses_a_sharded_linear_request() -> None:
+    """The CFL-controlled integrator has no sharded route; it must not run serial."""
+
+    cfg = replace(
+        _ion_cfg(), parallel=RuntimeParallelConfig(strategy="velocity", axis="species")
+    )
+    with pytest.raises(NotImplementedError, match="explicit_time"):
+        run_runtime_linear(
+            cfg, ky_target=0.3, Nl=2, Nm=3, solver="explicit_time", fit_signal="phi"
+        )
+
+
 def test_every_allowed_parallel_strategy_is_classified_for_ky_workers() -> None:
     """A strategy added to the deck vocabulary cannot reach a worker unclassified."""
 

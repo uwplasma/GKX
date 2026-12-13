@@ -546,6 +546,11 @@ def _validate_parallel_linear_time_path(ctx: _LinearRuntimeContext, tcfg: Any) -
     )
     if parallel_strategy == "serial":
         return
+    if ctx.solver_key == "explicit_time" and parallel_strategy in {"velocity", "state"}:
+        raise NotImplementedError(
+            f"[parallel] strategy={parallel_strategy} needs solver=time; "
+            "solver=explicit_time runs on one device"
+        )
     if need_density:
         raise NotImplementedError(
             "parallel linear RHS runtime path currently requires fit_signal='phi'"
