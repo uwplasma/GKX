@@ -632,7 +632,9 @@ def dominance_shown(
     the pair's relative residual and ``norm`` an estimate of ``||A||``. Within
     ``_MATCH (residual max(|value|, norm) + eps_complex64 norm)`` of ``value`` must
     lie exactly one dense eigenvalue, the rightmost, leading the next in real part
-    by more than that. False means not established, never disproved.
+    by more than that. False means not established, never disproved. The
+    tolerance uses the residual and a norm estimate, not the eigenvalue condition
+    number: for an ill-conditioned rightmost the flag is not guaranteed either way.
     """
 
     if spectrum is None:

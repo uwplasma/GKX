@@ -346,7 +346,10 @@ exactly one of its eigenvalues lies within ten times the pair's residual plus
 the complex64 rounding of the blocks, that one is the rightmost, and it leads the
 next by more than that; false (not established, never disproved) otherwise, for
 ``auto`` or ``banded`` past a truncated estimate and for ``adaptive``; ``None``
-for an explicit shift and the raw routes. Production grids exceed 3072 unknowns, so their pairs are reported
+for an explicit shift and the raw routes. The tolerance uses the residual and
+an estimate of the operator norm, not the eigenvalue condition number, so for an
+ill-conditioned rightmost eigenvalue the flag is not guaranteed in either
+direction. Production grids exceed 3072 unknowns, so their pairs are reported
 unverified: still eigenpairs, and on every growing case compared with a dense
 operator the rightmost one, but a damped-only spectrum can hide a slower-decaying
 mode at another frequency.

@@ -446,8 +446,8 @@ recursive = true
 # 73763 -> 73798: itemsize-aware auto placement, once-per-process serial route lines, flushed compile line for cached steps.
 # 73803 -> 73935: free-energy budget at diagnostic rows.
 # 74366 -> 74519: per-device nonlinear placement budgets and CLI reporting.
-# 74575 -> 74635: the banded eigenpair reports whether it is identified as the dense rightmost.
-baseline = 74635
+# 74575 -> 74637: the banded eigenpair reports whether it is identified as the dense rightmost.
+baseline = 74637
 target = 45000
 
 [[line_budget_policy.counts]]
