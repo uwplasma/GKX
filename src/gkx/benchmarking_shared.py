@@ -61,8 +61,11 @@ def _midplane_index(grid: SpectralGrid) -> int:
     return min(idx, int(grid.z.size) - 1)
 
 
+# The shift-invert presets raised on kinetic electrons (matrix-free inner solves
+# unconverged); ``auto`` ignores their omega_*, shift_source/tol/maxiter/restart,
+# shift_preconditioner, mode_family, power_* and fallback_* fields.
 CYCLONE_KRYLOV_DEFAULT = KrylovConfig(
-    method="shift_invert",
+    method="auto",
     krylov_dim=16,
     restarts=1,
     omega_target_factor=0.3,
@@ -78,7 +81,7 @@ CYCLONE_KRYLOV_DEFAULT = KrylovConfig(
 )
 
 KINETIC_KRYLOV_DEFAULT = KrylovConfig(
-    method="shift_invert",
+    method="auto",
     krylov_dim=16,
     restarts=1,
     omega_min_factor=0.05,
@@ -121,7 +124,7 @@ ETG_KRYLOV_DEFAULT = KrylovConfig(
 )
 
 KBM_KRYLOV_DEFAULT = KrylovConfig(
-    method="shift_invert",
+    method="auto",
     krylov_dim=16,
     restarts=1,
     omega_min_factor=0.0,
@@ -142,7 +145,7 @@ KBM_KRYLOV_DEFAULT = KrylovConfig(
 )
 
 TEM_KRYLOV_DEFAULT = KrylovConfig(
-    method="shift_invert",
+    method="auto",
     krylov_dim=16,
     restarts=1,
     omega_min_factor=0.05,
