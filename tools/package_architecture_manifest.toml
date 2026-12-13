@@ -601,7 +601,7 @@ recursive = true
 # The implicit step probe regression covers reuse across trials and rate fits.
 # Grouped electromagnetic parity, default stepper order, and final-state refusal.
 # A repeated collisional run compiles nothing new.
-baseline = 71457
+baseline = 71466
 target = 35000
 
 [[line_budget_policy.counts]]

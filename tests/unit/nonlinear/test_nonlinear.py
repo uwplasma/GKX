@@ -5330,24 +5330,33 @@ def _compact_modes_deck(method: str = "rk4-pi", **time):
 
 def test_a_repeated_collisional_run_compiles_nothing_new() -> None:
     """The collision-rate power iteration reuses its executable across runs of a
-    deck: a second identical run triggers no backend compilation."""
+    deck: the first run compiles (the listener sees it), an identical second run
+    compiles nothing."""
     from gkx.runtime import run_runtime_nonlinear
 
     cfg = _compact_modes_deck(method="rk4", fixed_dt=True, dt=0.02)
-    compiles = []
+    compiles: list[float] = []
+    live = [True]
 
     def count(event, duration, **_):
-        if event == "/jax/core/compile/backend_compile_duration":
+        if live[0] and event == "/jax/core/compile/backend_compile_duration":
             compiles.append(duration)
 
     jax.monitoring.register_event_duration_secs_listener(count)
+    jax.clear_caches()  # the first run below must compile
+    seen = []
     try:
         for _ in range(2):
             compiles.clear()
             run_runtime_nonlinear(cfg, Nl=2, Nm=4, steps=4, return_state=True)
+            seen.append(len(compiles))
     finally:
-        jax.monitoring.unregister_event_duration_listener(count)
-    assert not compiles, f"{len(compiles)} compilations on a repeated run"
+        live[0] = False  # jax < 0.10 has no public unregister
+        unregister = getattr(jax.monitoring, "unregister_event_duration_listener", None)
+        if unregister is not None:
+            unregister(count)
+    assert seen[0] > 0, "the listener saw no compilation on a cold run"
+    assert seen[1] == 0, f"{seen[1]} compilations on a repeated run"
 
 
 def _compact_and_full(cfg, nl=2, nm=4, monkeypatch=None):
