@@ -173,8 +173,39 @@ on one exclusive Perlmutter GPU node's EPYC 7763 (``JAX_PLATFORMS=cpu``):
 
 Outside the CLI, start a process with ``taskset -c 0-7`` (or ``srun
 --cpu-bind``) to the same effect; the mask must be in place before JAX starts.
-macOS has no affinity call: it keeps one pool for all cores, and ``--workers``
-runs threads unless ``--parallel-executor process`` asks for processes.
+macOS has no affinity call, so its scan workers are unpinned processes; with
+``--parallel-executor thread`` they share one XLA:CPU pool instead, which
+barely helps. Eight ``k_y`` of the kinetic-electron Cyclone deck (``(Nl, Nm) =
+(4, 8)``, ``explicit_time``, float64), from process start to exit, against one
+process:
+
+.. list-table::
+   :header-rows: 1
+
+   * - Workers
+     - Apple M3 Max, threads
+     - processes
+     - Xeon W-2295, 3 cores, threads
+     - processes
+   * - 2
+     - 1.11x
+     - 1.75x
+     - 1.57x
+     - 2.36x
+   * - 3 or 4
+     - 1.14x (4)
+     - 2.44x (4)
+     - 1.46x (3)
+     - 3.27x (3)
+   * - 6 or 8
+     - 0.94x (8)
+     - 3.53x (8)
+     - 1.14x (6)
+     - 2.98x (6)
+
+The serial scans took 95 s and 464 s; every worker count gave the serial
+growth rates digit for digit. A spawned worker starts in about 0.3 s and
+compiles its own solve (CROSSOVER_PLACEHOLDER).
 
 Measured on one AMD EPYC 7763 (64 cores, 128 hardware threads, four NUMA
 domains, eight 32 MB L3 domains) of a NERSC Perlmutter GPU node with

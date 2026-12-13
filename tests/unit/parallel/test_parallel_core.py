@@ -1940,16 +1940,17 @@ def test_cpu_threads_with_real_affinity_calls() -> None:
     assert sorted(set().union(*map(set, masks))) == two
 
 
-def test_scan_workers_are_processes_only_where_they_can_be_pinned() -> None:
-    """macOS has no affinity call: ``--workers 4`` stays four threads there."""
+def test_scan_workers_are_processes_on_a_cpu() -> None:
+    """Pinned or not (macOS), ``--workers 4`` on a CPU is four processes."""
 
     import argparse
 
     args = argparse.Namespace(workers=4, cpu_threads=None, parallel_executor=None)
-    pinnable = hasattr(os, "sched_setaffinity") and parallel_batch.jax_runs_on_cpu()
     assert parallel_batch.scan_workers(args, split=True) == {
         "workers": 4,
-        "parallel_executor": "process" if pinnable else "thread",
+        "parallel_executor": "process"
+        if parallel_batch.jax_runs_on_cpu()
+        else "thread",
     }
 
 
