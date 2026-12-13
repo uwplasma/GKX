@@ -1754,6 +1754,19 @@ def test_dominance_is_an_identification_in_the_dense_spectrum() -> None:
     assert shown(0, spectrum=twin) is False
     tied = np.append(spectrum, 0.001 - 1e-9 + 3j)  # leads the next by 1e-9
     assert shown(0, spectrum=tied) is False
+    for bad in (np.nan, complex(0.0, np.nan), -np.inf):  # True before the guard
+        assert (
+            ap.dominance_shown(0.001 + 1j, 0.0, [0.001 + 1j, bad], 1.0, True) is False
+        )
+    for value, residual, norm in (
+        (complex(np.nan, 1.0), 0.0, 1.0),
+        (0.001 + 1j, 0.0, -1.0),
+        (0.001 + 1j, 0.0, np.inf),
+        (0.001 + 1j, -1e-12, 1.0),
+        (0.001 + 1j, np.nan, 1.0),
+    ):
+        assert ap.dominance_shown(value, residual, [0.001 + 1j], norm, True) is False
+    assert ap.dominance_shown(0.001 + 1j, 0.0, [0.001 + 1j], 1.0, True) is True
 
 
 def test_auto_pins_the_dense_rightmost_kinetic_electron_mode(tmp_path) -> None:

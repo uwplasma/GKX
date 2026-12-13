@@ -640,7 +640,10 @@ def dominance_shown(
     if spectrum is None:
         return None
     spectrum = np.asarray(spectrum)
-    if not certified or spectrum.size == 0:
+    inputs = np.array([value, residual, norm], complex)
+    if not (certified and spectrum.size and np.isfinite(spectrum).all()):
+        return False  # a truncation, or a NaN/Inf dense eigenvalue that would sort anywhere
+    if not (np.isfinite(inputs).all() and residual >= 0 and norm >= 0):
         return False
     eps = float(np.finfo(np.complex64).eps)
     tol = _MATCH * (residual * max(abs(value), norm) + eps * norm)
