@@ -588,8 +588,9 @@ _BAND_TOL = (
 
 def _dense_estimate(
     lower, diag, upper, laguerre: np.ndarray, nl: int, nodal: bool = False
-) -> complex:
-    """Fastest-growing eigenvalue of a dense leading truncation of the blocks.
+) -> tuple[complex, bool]:
+    """Fastest-growing eigenvalue of a dense leading truncation of the blocks, and
+    whether that truncation is the whole operator.
 
     The whole operator if it has at most ``_DENSE_N`` unknowns, else Laguerre
     < ``_COARSE_NL`` of as many leading Hermite pairs (at least two) as fit.
@@ -614,7 +615,8 @@ def _dense_estimate(
                 np.ix_(r, rows[b + 1])
             ]
     values = np.linalg.eigvals(dense)
-    return complex(values[np.argmax(values.real)])
+    whole = cut == nl and len(rows) == len(laguerre)
+    return complex(values[np.argmax(values.real)]), whole
 
 
 def _step_growth(
@@ -665,12 +667,18 @@ def _banded_ritz_pairs(
     term_cfg,
     shift: complex | None,
     status: Callable[[str], None] | None,
-) -> tuple[jnp.ndarray, jnp.ndarray, complex]:
-    """Return ``_RITZ`` eigenpairs of the operator nearest ``shift`` and the shift.
+) -> tuple[jnp.ndarray, jnp.ndarray, complex, bool | None]:
+    """Return ``_RITZ`` eigenpairs of the operator nearest ``shift``, the shift, and
+    whether the fastest-growing of them is shown to be the rightmost eigenvalue.
 
     ``v0`` fixes the state shape ``(..., Nl, Nm, ky, kx, z)`` and dtype. On a
     linked cache only the chain modes are unknowns. Vectors come back in the
-    full state shape; none is certified here.
+    full state shape; none is certified here. The last item is ``None`` for an
+    explicit ``shift``; without one it is true only when the dense estimate was
+    the whole operator and the pair is its rightmost eigenvalue. Past a truncated
+    estimate the Cayley check cannot stand in: a mode ``delta`` right of the pair
+    at frequency ``omega`` gains at most ``asinh(delta / |omega|)`` per step for
+    any real pole, under ``_GROWTH_TOL`` for every ``|omega| > 100 delta``.
     """
 
     from scipy.sparse.linalg import ArpackNoConvergence, LinearOperator, eigs
@@ -738,9 +746,10 @@ def _banded_ritz_pairs(
     if shift is None:
         # Dense eigenvalues of a leading truncation: everything if it is small, else
         # Laguerre < _COARSE_NL of as many Hermite pairs as fit in _DENSE_N unknowns.
-        shift = _dense_estimate(
+        estimate, whole = _dense_estimate(
             lower, diag, upper, laguerre, shape[-5], getattr(cache, "mu_grid", False)
         )
+        shift = estimate
         note(f"banded shift from a dense truncation: sigma={shift:.5g}")
     sigma = complex(shift)
     if not scale > 0:  # k_y = 0 or no gradient: take the spectrum's own scale
@@ -870,10 +879,15 @@ def _banded_ritz_pairs(
             )
         shift = _rayleigh(apply, jnp.asarray(grown, v0.dtype))
         note(f"banded shift moved to the Cayley state's Rayleigh quotient {shift:.5g}")
+    dominant = None
+    if auto_shift:
+        dominant = bool(whole and abs(best - estimate) <= _OFFSET * scale)
+        note(f"banded dominance {'shown' if dominant else 'unverified'} for {best:.4g}")
     return (
         jnp.asarray(values, v0.dtype),
         jnp.asarray(vectors.T, v0.dtype).reshape((-1, *shape)),
         sigma,
+        dominant,
     )
 
 

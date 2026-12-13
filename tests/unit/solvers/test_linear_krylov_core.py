@@ -1561,7 +1561,7 @@ def test_banded_refinement_requests_no_dtype_jax_has_disabled() -> None:
     with jax.enable_x64(False), warnings.catch_warnings():
         warnings.filterwarnings("error", message="Explicitly requested dtype")
         cache, params, seed, terms = _selected_linked_case()
-        values, _vectors, _shift = ap.banded_ritz_pairs(
+        values, _vectors, _shift, _dominant = ap.banded_ritz_pairs(
             seed,
             cache,
             params,
@@ -1618,20 +1618,18 @@ def test_dense_estimate_is_the_fastest_eigenvalue_of_the_leading_truncation(
         return values[np.argmax(values.real)]
 
     everything = [np.arange(size)] * nb
-    assert ap._dense_estimate(lower, diag, upper, laguerre, nl) == pytest.approx(
-        fastest(dense(everything, nb))
-    )
+    value, whole = ap._dense_estimate(lower, diag, upper, laguerre, nl)
+    assert value == pytest.approx(fastest(dense(everything, nb))) and whole
     monkeypatch.setattr(ap, "_DENSE_N", 12)
     monkeypatch.setattr(ap, "_COARSE_NL", 2)
     kept = [
         np.flatnonzero(row < 2) for row in laguerre
     ]  # 4 unknowns a block: 3 pairs fit
-    assert ap._dense_estimate(lower, diag, upper, laguerre, nl) == pytest.approx(
-        fastest(dense(kept, 3))
-    )
+    value, whole = ap._dense_estimate(lower, diag, upper, laguerre, nl)
+    assert value == pytest.approx(fastest(dense(kept, 3))) and not whole
 
 
-def _diagonal_auto(monkeypatch, spectrum, coupling=None):
+def _diagonal_auto(monkeypatch, spectrum, coupling=None, dense_n=320):
     """``auto`` on the linked test case with ``A = diag(spectrum)`` (+ ``coupling``)."""
 
     cache, params, seed, terms = _selected_linked_case(nm=8)
@@ -1643,13 +1641,18 @@ def _diagonal_auto(monkeypatch, spectrum, coupling=None):
 
     for module in (ap, lk, ka):
         monkeypatch.setattr(module, "_apply_operator", apply)
-    monkeypatch.setattr(ap, "_DENSE_N", 320)  # the first two Hermite pairs
+    monkeypatch.setattr(ap, "_DENSE_N", dense_n)  # 320: the first two Hermite pairs
     trail: list[str] = []
-    value, _ = lk.dominant_eigenpair(
-        seed, cache, params, terms=terms, status_callback=trail.append
+    value, _, status = lk.dominant_eigenpair(
+        seed,
+        cache,
+        params,
+        terms=terms,
+        status_callback=trail.append,
+        return_status=True,
     )
     assert not any("using adaptive" in m for m in trail), trail  # banded certified it
-    return complex(value) / unit, trail
+    return complex(value) / unit, trail, status
 
 
 def _tem_spectrum(shape):
@@ -1676,8 +1679,72 @@ def test_auto_does_not_certify_a_damped_pair_beside_a_growing_mode(monkeypatch) 
     Hermite pair, puts the same spectrum outside the truncation.
     """
 
-    value, _ = _diagonal_auto(monkeypatch, _tem_spectrum)
+    value, _, status = _diagonal_auto(monkeypatch, _tem_spectrum)
     assert abs(value - (0.6114 + 1.2020j)) < 1e-4
+    assert status.dominance_verified is False  # found past a truncated estimate
+
+
+def _damped_spectrum(shape):
+    """Damped only: the truncation's fastest mode is not the rightmost one (#638)."""
+
+    rng = np.random.default_rng(3)
+    spectrum = -0.06 - rng.random(shape) + 1j * rng.uniform(-2, 2, shape)
+    spectrum[0, 0, 0, 0, 0] = -0.010 + 0.5j  # inside the truncation
+    spectrum[1, -1, 0, 0, 4] = -0.007 + 10.0j  # rightmost, last Hermite pair
+    return spectrum
+
+
+def test_auto_does_not_claim_dominance_past_a_truncated_estimate(monkeypatch) -> None:
+    """The rightmost mode sits 0.003 right of the truncation's pick at frequency 10.
+
+    For any real Cayley pole it gains at most asinh(0.003 / 10) = 3e-4 per step,
+    under the 1% threshold, so the check passes the slower pair, as on the
+    damped Cyclone probe of #638 (pair -0.0104 or -0.0059 for -0.0039). The pair
+    is a true eigenpair; its status must not claim it is the rightmost. With the
+    whole operator in the dense estimate the rightmost is found and shown.
+    """
+
+    value, trail, status = _diagonal_auto(monkeypatch, _damped_spectrum)
+    assert status.certified and status.residual < 1e-6
+    tol = by_precision(1.0e-6, 1.0e-4)
+    assert abs(value - (-0.010 + 0.5j)) < tol  # the slower pair, kept
+    assert status.dominance_verified is False
+    assert any("dominance unverified" in m for m in trail)
+    value, _, status = _diagonal_auto(monkeypatch, _damped_spectrum, dense_n=3072)
+    assert abs(value - (-0.007 + 10.0j)) < tol
+    assert status.dominance_verified is True
+
+
+def test_auto_pins_the_dense_rightmost_kinetic_electron_mode(tmp_path) -> None:
+    """Cyclone Miller with kinetic electrons at (Nl, Nm) = (2, 12), k_y = 0.3 alone.
+
+    The pin is the rightmost eigenvalue of the dense operator assembled column by
+    column from the solver's own action (1152 unknowns), 0.25482988 - 0.28188708i.
+    A time fit reaches it only once settled: at t_max = 2 it reads 3.6 times high.
+    """
+
+    import gkx
+    from gkx.workflows.runtime.toml import load
+
+    deck = (
+        Path(__file__).parents[3]
+        / "benchmarks/cases/cyclone_miller_kinetic_linear.toml"
+    )
+    text = deck.read_text()
+    for old, new in (
+        ("ntheta = 32", "ntheta = 8"),
+        ("Ny = 24", "Ny = 4"),
+        ("y0 = 20.0", "y0 = 3.3333333333333335"),
+    ):
+        assert old in text
+        text = text.replace(old, new)
+    (tmp_path / "deck.toml").write_text(text)
+    result = gkx.solve(
+        load(tmp_path / "deck.toml"), ky_target=0.3, solver="krylov", Nl=2, Nm=12
+    )
+    tol = by_precision(1.0e-6, 1.0e-4)  # float32: 2.0e-5 measured
+    assert result.gamma == pytest.approx(0.2548298757, rel=tol)
+    assert result.omega == pytest.approx(0.2818870822, rel=tol)
 
 
 def test_auto_accepts_a_defective_rightmost_pair(monkeypatch) -> None:
@@ -1696,7 +1763,7 @@ def test_auto_accepts_a_defective_rightmost_pair(monkeypatch) -> None:
         s[1, -1, 0, 0, 5] = s[1, -1, 0, 0, 4]
         return s
 
-    value, trail = _diagonal_auto(monkeypatch, spectrum, jordan)
+    value, trail, _ = _diagonal_auto(monkeypatch, spectrum, jordan)
     assert abs(value - (0.6114 + 1.2020j)) < 1e-3
     assert any("returns" in m and "accepted" in m for m in trail)
 
@@ -1705,7 +1772,7 @@ def test_auto_survives_a_zero_drift_frequency(monkeypatch) -> None:
     """k_y = 0 or no gradient gives omega_scale = 0; a real spectrum must not divide by it."""
 
     monkeypatch.setattr(ap, "_omega_scale", lambda *_a: jnp.asarray(0.0))
-    value, _ = _diagonal_auto(
+    value, _, _ = _diagonal_auto(
         monkeypatch, lambda shape: -0.1 - np.random.default_rng(5).random(shape) + 0j
     )
     assert -0.11 < value.real < -0.1 and abs(value.imag) < 1e-6
