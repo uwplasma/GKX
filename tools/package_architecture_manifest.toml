@@ -446,8 +446,8 @@ recursive = true
 # 73763 -> 73798: itemsize-aware auto placement, once-per-process serial route lines, flushed compile line for cached steps.
 # 73803 -> 73935: free-energy budget at diagnostic rows.
 # 74366 -> 74519: per-device nonlinear placement budgets and CLI reporting.
-# 74575 -> 74581: no persistent compilation cache in a multi-task step by default.
-baseline = 74581
+# 74575 -> 74595: no persistent compilation cache in a multi-task step by default; one on/off reader for GKX_DISTRIBUTED.
+baseline = 74595
 target = 45000
 
 [[line_budget_policy.counts]]
@@ -599,8 +599,8 @@ recursive = true
 # The split collision hook regression checks full RHS parity and conserved moments.
 # The implicit step probe regression covers reuse across trials and rate fits.
 # Grouped electromagnetic parity, default stepper order, and final-state refusal.
-# A multi-task step runs without the persistent compilation cache.
-baseline = 71445
+# A multi-task step runs without the persistent compilation cache; launcher and switch precedence.
+baseline = 71454
 target = 35000
 
 [[line_budget_policy.counts]]

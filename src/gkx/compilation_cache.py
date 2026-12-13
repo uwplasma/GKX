@@ -27,17 +27,25 @@ DIRECTORY_ENV_VAR = "GKX_JAX_CACHE_DIR"
 _FALSEY = frozenset({"0", "off", "false", "no", "none", "disable", "disabled"})
 
 
+def switched_off(value: str | None) -> bool:
+    """Return whether an on/off environment value reads as off (``0``, ``false``, ...)."""
+
+    return str(value or "").strip().lower() in _FALSEY
+
+
 def compilation_cache_enabled(env: Mapping[str, str] | None = None) -> bool:
     """Return whether the persistent compilation cache should be installed."""
 
     environ = os.environ if env is None else env
     raw = str(environ.get(ENABLE_ENV_VAR, "")).strip().lower()
-    tasks = environ.get("SLURM_STEP_NUM_TASKS") or environ.get("OMPI_COMM_WORLD_SIZE")
-    if not raw and (tasks or "").isdecimal() and int(tasks or 0) > 1:
+    counts = (
+        environ.get(k, "") for k in ("SLURM_STEP_NUM_TASKS", "OMPI_COMM_WORLD_SIZE")
+    )
+    if not raw and any(c.strip().isdecimal() and int(c) > 1 for c in counts):
         # Only the first task writes entries, so a warm replay mixes cached and
         # fresh executables across tasks; on jax 0.12.1 that hung the collectives.
-        return environ.get("GKX_DISTRIBUTED") == "0"
-    return raw not in _FALSEY
+        return switched_off(environ.get("GKX_DISTRIBUTED"))
+    return not switched_off(raw)
 
 
 def compilation_cache_directory(env: Mapping[str, str] | None = None) -> Path:
@@ -108,4 +116,5 @@ __all__ = [
     "compilation_cache_directory",
     "compilation_cache_enabled",
     "enable_persistent_compilation_cache",
+    "switched_off",
 ]

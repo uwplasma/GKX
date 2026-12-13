@@ -19,6 +19,7 @@ from gkx.workflows.runtime.toml import (
     load_toml,
 )
 from gkx._version import __version__
+from gkx.compilation_cache import switched_off
 from gkx.config import LINEAR_SOLVERS
 from gkx.geometry.miller_eik import generate_runtime_miller_eik
 from gkx.geometry.vmec_eik import generate_runtime_vmec_eik
@@ -642,7 +643,11 @@ def _start_distributed() -> None:
     """
     env = os.environ
     tasks = env.get("SLURM_STEP_NUM_TASKS") or env.get("OMPI_COMM_WORLD_SIZE") or "1"
-    if env.get("GKX_DISTRIBUTED") != "0" and tasks.isdecimal() and int(tasks) > 1:
+    if (
+        not switched_off(env.get("GKX_DISTRIBUTED"))
+        and tasks.isdecimal()
+        and int(tasks) > 1
+    ):
         import jax
 
         if not jax.distributed.is_initialized():

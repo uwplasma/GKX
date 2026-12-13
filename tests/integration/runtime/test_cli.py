@@ -2692,6 +2692,8 @@ def test_cli_distributed_startup_and_rank0_output_guard(monkeypatch) -> None:
     monkeypatch.setenv("SLURM_STEP_NUM_TASKS", "4")  # srun -n 4
     monkeypatch.setenv("GKX_DISTRIBUTED", "0")
     _start_distributed()
+    monkeypatch.setenv("GKX_DISTRIBUTED", "false")  # read like GKX_JAX_CACHE
+    _start_distributed()
     assert calls == []
     monkeypatch.delenv("GKX_DISTRIBUTED")
     _start_distributed()  # every GPU visible: JAX binds task k to SLURM_LOCALID
@@ -2737,6 +2739,13 @@ def test_multi_task_step_runs_without_the_persistent_cache() -> None:
     assert not enabled({"OMPI_COMM_WORLD_SIZE": "4"})
     assert enabled({"SLURM_STEP_NUM_TASKS": "2", "GKX_JAX_CACHE": "1"})
     assert enabled({"SLURM_STEP_NUM_TASKS": "2", "GKX_DISTRIBUTED": "0"})
+    assert enabled({"SLURM_STEP_NUM_TASKS": "2", "GKX_DISTRIBUTED": " False "})
+    assert not enabled(
+        {"SLURM_STEP_NUM_TASKS": "2", "GKX_DISTRIBUTED": "0", "GKX_JAX_CACHE": "0"}
+    )
+    assert enabled({"OMPI_COMM_WORLD_SIZE": "1"})
+    # any launcher that reports more than one task counts
+    assert not enabled({"SLURM_STEP_NUM_TASKS": "1", "OMPI_COMM_WORLD_SIZE": "4"})
 
 
 def test_species_hermite_mesh_across_two_processes_matches_serial(tmp_path) -> None:
