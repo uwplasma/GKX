@@ -3121,3 +3121,25 @@ def test_species_pmap_end_damping_uses_the_fastest_species_rate() -> None:
     assert float(jnp.max(jnp.abs(serial[0] - undamped[0]))) > 1e-8
     np.testing.assert_allclose(sharded, serial, rtol=1e-6, atol=1e-9)
     np.testing.assert_allclose(sharded_phi, serial_phi, rtol=1e-6, atol=1e-9)
+
+
+def test_species_hermite_mesh_end_damping_uses_the_fastest_species_rate():
+    from gkx.parallel.integrators import _prepare_species_hermite_rhs
+    from gkx.solvers.nonlinear.diagnostics import nonlinear_rhs_cached
+    from gkx.terms.config import TermConfig
+
+    if len(jax.devices()) < 2:
+        pytest.skip("requires two logical CPU devices or two accelerators")
+    state, cache, params, *_ = _species_hermite_problem()
+    cache = replace(cache, damp_profile=jnp.ones_like(cache.damp_profile))
+    off = dict.fromkeys(("streaming", "mirror", "curvature", "gradb", "diamagnetic"))
+    terms = TermConfig(
+        **dict.fromkeys(off, 0.0), collisions=0.0, hypercollisions=0.0,
+        end_damping=1.0, nonlinear=0.0, apar=0.0, bpar=0.0,
+    )  # fmt: skip
+    rhs, _ = _prepare_species_hermite_rhs(
+        state, cache, params, terms=terms, plan=None, devices=jax.devices()[:2]
+    )
+    serial = nonlinear_rhs_cached(state, cache, params, terms)[0]
+    assert float(jnp.max(jnp.abs(serial[0]))) > 0.0
+    np.testing.assert_allclose(jax.jit(lambda v: rhs(v)[0])(state), serial, rtol=1e-5)

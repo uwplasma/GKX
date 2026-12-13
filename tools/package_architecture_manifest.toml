@@ -447,8 +447,8 @@ recursive = true
 # 73763 -> 73798: itemsize-aware auto placement, once-per-process serial route lines, flushed compile line for cached steps.
 # 73803 -> 73935: free-energy budget at diagnostic rows.
 # 74366 -> 74519: per-device nonlinear placement budgets and CLI reporting.
-# 74575 -> 74577: run-wide end-damping rate on the species-sharded linear route.
-baseline = 74577
+# 74575 -> 74579: run-wide end-damping rate on the species-sharded linear route and nonlinear mesh.
+baseline = 74579
 target = 45000
 
 [[line_budget_policy.counts]]
@@ -600,8 +600,8 @@ recursive = true
 # The split collision hook regression checks full RHS parity and conserved moments.
 # The implicit step probe regression covers reuse across trials and rate fits.
 # Grouped electromagnetic parity, default stepper order, and final-state refusal.
-# Species-sharded linear end damping matches the serial trajectory.
-baseline = 71460
+# Species-sharded linear and nonlinear-mesh end damping match the serial route.
+baseline = 71482
 target = 35000
 
 [[line_budget_policy.counts]]
