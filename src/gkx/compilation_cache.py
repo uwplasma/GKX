@@ -33,7 +33,7 @@ def compilation_cache_enabled(env: Mapping[str, str] | None = None) -> bool:
     environ = os.environ if env is None else env
     raw = str(environ.get(ENABLE_ENV_VAR, "")).strip().lower()
     tasks = environ.get("SLURM_STEP_NUM_TASKS") or environ.get("OMPI_COMM_WORLD_SIZE")
-    if not raw and str(tasks).isdecimal() and int(tasks) > 1:
+    if not raw and (tasks or "").isdecimal() and int(tasks or 0) > 1:
         # Only the first task writes entries, so a warm replay mixes cached and
         # fresh executables across tasks; on jax 0.12.1 that hung the collectives.
         return environ.get("GKX_DISTRIBUTED") == "0"
