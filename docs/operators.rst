@@ -874,7 +874,7 @@ sampled z-Nyquist wave :math:`(-1)^j` has zero parallel derivative (the row is r
 so the derivative of that wave is zero), streaming never carries it to the moments
 :math:`m > 2` the branch damps, and nothing else removes it at :math:`m \le 2`
 without collisions. There the branch acts on every moment but the current
-(:math:`m = 1`) at the top moment's rate,
+(global :math:`m = 1`, every Laguerre :math:`l`) at the top moment's rate,
 :math:`-w_{hyper}\nu_{k_z}|k_N|\,P_N G` with :math:`P_N` the projection on that
 wave, so it adds no rate the explicit step does not already resolve (acting on
 :math:`h` would multiply the rate by the field response, as for the end layer). It
@@ -893,6 +893,13 @@ flux bursts and the step collapses
 and the row is stable with the sink on all moments (``Nz = 24``, ``(4, 8)``). On the s-alpha geometry the :math:`|k_z|` branch on
 :math:`m \ge 3` still drives the same wave at low ``Nm`` (0.36 at ``Nm = 4``, 0.10 at
 ``Nm = 8``, no sink), so electrostatic kinetic-electron runs should still check the row.
+Sparing only :math:`l = 0` gives the same largest growth rate wherever the row is
+unstable on that deck (to five digits, :math:`k_x \rho_i \le 0.14`, ``Nl`` up to 4),
+because there :math:`J_{l \ge 1} \approx 0` cuts the higher Laguerre currents off
+from :math:`\phi`; at larger :math:`k_\perp` they couple through :math:`J_l` and the
+mirror force like the :math:`l = 0` current, so the exemption keeps every :math:`l`.
+The explicit and Hermite-sharded right-hand sides and the implicit line inverse take
+it from one mask on the global Hermite index (``nyquist_sink_spared``).
 Without it turbulence piles free energy into the wave until the zonal flow it carries
 quenches the flux: half the zonal free energy on the ETG deck of Nevins et al.
 (2006, Phys. Plasmas 13, 122306) by ``t ~ 1000 L_T/v_te``, and a third of it on
