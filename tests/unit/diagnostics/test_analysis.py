@@ -637,6 +637,48 @@ def test_log_amp_phase_handles_empty_and_nonfinite() -> None:
     assert np.all(np.isfinite(phase))
 
 
+def test_fit_growth_rate_is_exact_over_a_window_of_many_e_folds() -> None:
+    """A window of 100 e-folds: amplitudes below 1e-30 of the peak are data, not floor.
+
+    With the old floor the fit read 0.772 of gamma here and 0.977 at 76 e-folds.
+    """
+
+    gamma, omega = 0.25, 0.3
+    t = np.linspace(0.0, 100.0 / gamma, 2001)
+    fit = fit_growth_rate(t, 1.0e-10 * np.exp((gamma - 1j * omega) * t))
+    assert fit == pytest.approx((gamma, omega), rel=1.0e-12)
+
+
+@pytest.mark.parametrize("sample", [np.nan, np.inf, 0.0, -1.0])
+def test_fit_edge_samples_behave_as_before_the_floor_change(sample) -> None:
+    """One bad sample in a 40 a/v window, as on main before only zeros were floored.
+
+    NaN and Inf are dropped by the fit and, like an exact zero, take the floor in
+    the log amplitude; a negative sample keeps its modulus. A zero sample is kept
+    by the fit and leaves it unsettled.
+    """
+
+    from gkx.workflows.runtime.diagnostics import half_horizon_settled_probe
+
+    t = np.linspace(0.0, 40.0, 401)
+    signal = 1.0e-6 * np.exp((0.25 - 0.3j) * t)
+    peak = float(np.abs(signal).max())
+    signal[200] = sample * abs(signal[200]) if sample == -1.0 else sample
+    log_amp, _phase = _log_amp_phase(signal)
+    floor = np.log(1.0e-30) + np.log(peak)
+    assert log_amp[200] == pytest.approx(
+        floor if sample != -1.0 else np.log(abs(signal[200]))
+    )
+    if sample == 0.0:
+        with pytest.warns(RuntimeWarning, match="not settled"):
+            _drift, settled = half_horizon_settled_probe(
+                t, signal, gamma=0.25, tmin=None, tmax=None
+            )
+        assert settled is False
+    else:
+        assert fit_growth_rate(t, signal) == pytest.approx((0.25, 0.3), rel=1e-12)
+
+
 def test_extract_mode_time_series_project_falls_back_to_z_index_when_all_rows_invalid() -> (
     None
 ):
