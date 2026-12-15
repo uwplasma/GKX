@@ -954,9 +954,9 @@ def fit_growth_rate_auto(
                 tmin, tmax = window
             else:
                 warnings.warn(
-                    "no stationary growth window found; the fit window is "
-                    "chosen by the log-linear score instead",
+                    "no stationary growth window. Check the late-time slope before trusting the log-linear fit",
                     RuntimeWarning,
+                    stacklevel=2,
                 )
                 window_method = "loglinear"
                 # A window of a few samples sits inside a transient and wins on
