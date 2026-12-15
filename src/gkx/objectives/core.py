@@ -976,6 +976,48 @@ def solver_growth_rate_from_geometry(
     return jnp.real(_sparse_direct_eigenvalue(context, complex(shift), candidates))
 
 
+def finite_time_growth_rate(
+    matrix: jnp.ndarray, horizon: float, *, start_columns: int = 1
+) -> jnp.ndarray:
+    """Growth rate of the linear propagator over a fixed horizon; no mode is picked.
+
+    ``log(||exp(T A) V||_F / ||V||_F) / T`` for a fixed start block ``V`` of
+    ``start_columns`` columns with unit-modulus golden-ratio phases (the start of
+    the adaptive propagator route). No eigenvalue is selected, so the value is
+    smooth where two branches swap dominance or merge, where the dominant
+    ``Re(lambda)`` has a kink or a square-root branch point. It tends to the
+    largest ``Re(lambda)`` as ``O(1/T)``: the offset is the log of the start's
+    weight on the dominant mode (and the non-normal transient) divided by ``T``.
+    ``exp(T A)`` is the dense Pade ``expm``, differentiable in both modes. Keep
+    ``T max Re(lambda)`` inside the exponent range (about 700 in float64).
+    """
+
+    a = jnp.asarray(matrix)
+    if a.ndim != 2 or a.shape[0] != a.shape[1]:
+        raise ValueError("matrix must be square")
+    if not float(horizon) > 0.0 or int(start_columns) < 1:
+        raise ValueError("horizon and start_columns must be positive")
+    dtype = jnp.result_type(a.dtype, jnp.complex64)
+    phases = np.outer(np.arange(1, a.shape[0] + 1), np.arange(1, start_columns + 1))
+    start = jnp.asarray(np.exp(1j * 0.6180339887498948 * phases), dtype)
+    image = jax.scipy.linalg.expm(float(horizon) * a.astype(dtype)) @ start
+    ratio = jnp.sum(jnp.abs(image) ** 2) / jnp.sum(jnp.abs(start) ** 2)
+    return 0.5 * jnp.log(ratio) / float(horizon)
+
+
+def solver_finite_time_growth_from_geometry(
+    geom: Any, *, horizon: float, start_columns: int = 1, **operator_options: Any
+) -> jnp.ndarray:
+    """:func:`finite_time_growth_rate` of the operator of :func:`solver_growth_rate_from_geometry`.
+
+    ``operator_options`` are those of
+    :func:`solver_linear_operator_matrix_from_geometry`.
+    """
+
+    matrix = solver_linear_operator_matrix_from_geometry(geom, **operator_options)
+    return finite_time_growth_rate(matrix, horizon, start_columns=start_columns)
+
+
 def _sparse_direct_eigenvalue(
     context: _SolverGeometryContext, shift: complex, candidates: int
 ) -> jnp.ndarray:
@@ -1050,8 +1092,10 @@ __all__ = [
     "LinearEigensolver",
     "SOLVER_OBJECTIVE_NAMES",
     "SolverScalarObjective",
+    "finite_time_growth_rate",
     "_default_gradient_linear_params",
     "_default_gradient_linear_terms",
+    "solver_finite_time_growth_from_geometry",
     "solver_growth_rate_from_geometry",
     "solver_linear_operator_matrix_from_geometry",
     "solver_objective_table_from_geometries",
