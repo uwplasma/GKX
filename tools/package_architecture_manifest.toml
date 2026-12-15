@@ -447,7 +447,8 @@ recursive = true
 # 73803 -> 73935: free-energy budget at diagnostic rows.
 # 74366 -> 74519: per-device nonlinear placement budgets and CLI reporting.
 # Retain both geometry-weighted transport objectives during the migration.
-baseline = 74647
+# 74647 -> 74650: growth-rate fits floor only zero amplitudes.
+baseline = 74650
 target = 45000
 
 [[line_budget_policy.counts]]
@@ -601,7 +602,8 @@ recursive = true
 # Quasilinear objective tests cover the shared flux rule and the VMEC transport API.
 # The solver objective regression checks flux below and above the wavenumber floor.
 # Cover the omitted objective kind and both legacy transport formulas.
-baseline = 71619
+# A growth-rate fit over 100 e-folds is exact; edge samples fit as before.
+baseline = 71661
 target = 35000
 
 [[line_budget_policy.counts]]
