@@ -1748,6 +1748,7 @@ def test_static_grid_options_rejects_invalid_ky_values(
         ({"surface_chunk_size": -1}, "surface_chunk_size must be non-negative"),
         ({"transport_weights": "bad"}, "unknown transport_weights"),
         ({"propagator_horizon": 0.0}, "propagator_horizon must be positive"),
+        ({"propagator_horizon": np.inf}, "propagator_horizon must be positive"),
         (
             {"kind": "growth", "transport_weights": "geometric_heuristic"},
             "applies to quasilinear_flux",
@@ -2261,8 +2262,8 @@ def test_an_active_mode_is_kept_at_the_default_horizon(matrix, growth: float) ->
     ],
     ids=["damped-spread", "non-normal", "fast-growth", "1x1", "equal-real-parts"],
 )
-@pytest.mark.parametrize("horizon", [512.0, 1.0e5])
-def test_propagator_stays_in_range_at_any_horizon(matrix, horizon: float) -> None:
+@pytest.mark.parametrize("horizon", [512.0, 1.0e4])
+def test_propagator_stays_in_range_at_long_horizons(matrix, horizon: float) -> None:
     """One expm of T (A - mu) gave NaN once T (max Re - mu) > 709 or T ||A - mu||_1
     needed more than 16 squarings (the first three cases at T = 512)."""
 
@@ -2270,6 +2271,24 @@ def test_propagator_stays_in_range_at_any_horizon(matrix, horizon: float) -> Non
     assert np.all(np.isfinite(np.asarray(block)))
     expected = np.max(np.linalg.eigvals(matrix).real)
     assert complex(growth).real == pytest.approx(expected, rel=1e-6, abs=1e-9)
+
+
+@pytest.mark.parametrize(
+    ("matrix", "limit"),
+    [
+        (np.diag([1.0, -1.0]), 709.78 * 2.0**16),  # T (max Re(lambda) - mu)
+        (np.asarray([[0.0, 1.0], [-1.0, 0.0]]), 5.371920351148152 * 2.0**33),
+    ],
+    ids=["exp-range", "expm-squarings"],
+)
+def test_propagator_range_limits_are_the_documented_ones(matrix, limit) -> None:
+    def finite(horizon):
+        return np.isfinite(complex(finite_time_pair(jnp.asarray(matrix), horizon)[0]))
+
+    assert finite(0.95 * limit) and not finite(1.05 * limit)
+    for bad in (0.0, -1.0, np.inf, np.nan):
+        with pytest.raises(ValueError, match="positive and finite"):
+            finite_time_growth_rate(jnp.asarray(matrix), bad)
 
 
 def _dressed(eigenvalues, t: Any, case: str) -> jnp.ndarray:

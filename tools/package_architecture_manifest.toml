@@ -459,8 +459,8 @@ recursive = true
 # 74987 -> 74993: convergence needs N_e >= min_efolds.
 # 74993 -> 75054: chooser from the dense spectrum (marginal / converged / mixed_modes / unconverged); vmex_transport_horizons.
 # 75054 -> 75073: horizons inside expm's norm range, short horizon for fast modes; flux test of the configured kind; horizons sliced with surface chunks.
-# 75073 -> 74877: trace propagator (every start column, rescaled squarings): horizon chooser, statuses and start-vector options removed.
-baseline = 74877
+# 75073 -> 74886: trace propagator (every start column, rescaled squarings): horizon chooser, statuses and start-vector options removed; finite horizons only.
+baseline = 74886
 target = 45000
 
 [[line_budget_policy.counts]]
@@ -624,8 +624,8 @@ recursive = true
 # 72284 -> 72297: gapped modes wait for four e-folds.
 # 72297 -> 72342: spectrum chooser statuses, hidden active modes (damped transients), exponent range, frozen horizons and their gradient.
 # 72342 -> 72413: expm norm range, fast growth, gamma_1 = mu spectra; flux test of the configured kind and surface chunks with per-sample horizons.
-# 72413 -> 72414: trace weights at degeneracies, basis invariance, neutral samples, any horizon in range; chooser tests removed.
-baseline = 72414
+# 72413 -> 72433: trace weights at degeneracies, basis invariance, neutral samples, long horizons and the range limits; chooser tests removed.
+baseline = 72433
 target = 35000
 
 [[line_budget_policy.counts]]

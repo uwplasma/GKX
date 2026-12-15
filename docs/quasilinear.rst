@@ -272,12 +272,17 @@ swap, are degenerate or meet at an exceptional point. Each mode enters with
 weight :math:`e^{4\gamma_k T}`, so the leading mode's values are recovered
 once :math:`4\,\Delta\gamma\,T` exceeds :math:`\log n` plus the accepted
 error (``n`` modes; the growth rate needs :math:`2\,\Delta\gamma\,T`), and a
-nearly degenerate cluster gives a smooth growth-weighted mixture. The default
+nearly degenerate cluster gives a smooth growth-weighted mixture. For a
+non-normal operator such as the gyrokinetic one, cross terms between modes
+decay only as :math:`e^{-2\Delta\gamma\,T}`, the rate of gamma. The default
 ``propagator_horizon`` :math:`T = 512` gives :math:`\gamma_{\rm ref} T \approx 5`
 e-folds per window; much shorter horizons are swamped by the many
 weakly damped modes. One :math:`T` serves every sample (one per ``(surface,
-alpha, ky)`` sample is also accepted); :math:`e^{TA/2^{16}}` is squared with
-rescaling, so no horizon overflows. The flux counts gamma by its
+alpha, ky)`` sample is also accepted). :math:`e^{T(A-\mu)/2^{16}}`, with
+:math:`\mu` the mean real part of the spectrum, is squared with rescaling,
+so the value stays finite while :math:`T(\max\mathrm{Re}\,\lambda-\mu) <
+709\cdot 2^{16}` and :math:`T\|A-\mu\|_1 < 5.37\cdot 2^{33}`, about
+:math:`4.6\times10^7` and :math:`4.6\times10^{10}`. The flux counts gamma by its
 e-folds over the window, :math:`N_e = \gamma T`:
 :math:`\log(1+e^{aN_e})/(aT)\,\sigma(a(N_e-N_0))`, half weight at
 :math:`N_e = N_0` (``propagator_efold_threshold``, default 2: an

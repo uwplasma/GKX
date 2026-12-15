@@ -22,9 +22,12 @@ def finite_time_growth_rate(matrix: jnp.ndarray, horizon: Any) -> jnp.ndarray:
     ``Delta T`` above about ``log(n) / 2``); a Jordan block of size ``k``
     leaves ``(k - 1) log 2 / T``.
 
-    ``exp(T A / 2^16)`` is squared 16 times, each product divided by its largest
-    entry (no gradient; the logarithm is added back exactly), so no ``T`` and
-    no spread of ``Re(lambda)`` overflows. ``exp(2 T A)`` is never formed: the
+    ``exp(T (A - mu) / 2^16)``, ``mu = Re(tr A) / n`` (no gradient; added back
+    exactly), is squared 16 times, each product divided by its largest entry
+    (no gradient; the logarithm is added back exactly). The result is finite
+    while ``T ||A - mu||_1 < 5.37 * 2^33`` (expm's own 16 squarings) and ``T
+    (max Re(lambda) - mu) < 709 * 2^16`` (float64 ``exp``), about ``4.6e10`` and
+    ``4.6e7``; beyond either it is NaN. ``exp(2 T A)`` is never formed: the
     second window applies ``M(T)`` to the unit-norm ``M(T)``.
     """
 
@@ -39,8 +42,9 @@ def _propagated_block(
     a = jnp.asarray(matrix)
     if a.ndim != 2 or a.shape[0] != a.shape[1]:
         raise ValueError("matrix must be square")
-    if not isinstance(horizon, jax.core.Tracer) and not np.all(np.asarray(horizon) > 0):
-        raise ValueError("horizon must be positive")
+    concrete = not isinstance(horizon, jax.core.Tracer)
+    if concrete and not np.all(np.isfinite(horizon) & (np.asarray(horizon) > 0)):
+        raise ValueError("horizon must be positive and finite")
     dtype = jnp.result_type(a.dtype, jnp.complex64)
     a, t = a.astype(dtype), jnp.asarray(horizon, jnp.real(jnp.zeros((), dtype)).dtype)
     tiny = jnp.finfo(t.dtype).tiny
@@ -49,13 +53,15 @@ def _propagated_block(
         scale = jnp.maximum(jax.lax.stop_gradient(jnp.max(jnp.abs(image))), tiny)
         return image / scale, jnp.log(scale)
 
-    propagator, log_scale = scaled(jax.scipy.linalg.expm(t / 2**_SQUARINGS * a))
+    mu = jax.lax.stop_gradient(jnp.real(jnp.trace(a)) / a.shape[0])
+    shifted = t / 2**_SQUARINGS * (a - mu * jnp.eye(a.shape[0], dtype=dtype))
+    propagator, log_scale = scaled(jax.scipy.linalg.expm(shifted))
     for _ in range(_SQUARINGS):
         propagator, log_step = scaled(propagator @ propagator)
         log_scale = 2.0 * log_scale + log_step
     image, log_step = scaled(propagator @ (propagator / jnp.linalg.norm(propagator)))
     log_norm = log_scale + log_step + 0.5 * jnp.log(jnp.sum(jnp.abs(image) ** 2))
-    return log_norm / t, image
+    return mu + log_norm / t, image
 
 
 def finite_time_pair(

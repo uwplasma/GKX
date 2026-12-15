@@ -685,7 +685,9 @@ def _linear_transport_weights(
 
     One column for an eigenvector; for the propagated block of
     :func:`_finite_time_branch` the sums are traces, ``tr(X^H H X) / tr(X^H N
-    X)``, with ``N`` the ``phi`` norm.
+    X)``, with ``N`` the ``phi`` norm. Each column's norm is floored at 1e-30
+    (:func:`phi_norm2`): a block whose every column has ``phi = 0`` gives zero
+    weights with derivatives up to 1e30.
     """
 
     vol_fac, flux_fac = fieldline_quadrature_weights(geom, context.grid)

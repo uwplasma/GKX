@@ -546,8 +546,9 @@ class VMEXTransportObjectiveConfig:
                 raise ValueError("growth_softplus_beta is not for growth or geometric")
         if self.transport_weights not in get_args(VMEXTransportWeights):
             raise ValueError(f"unknown transport_weights {self.transport_weights!r}")
-        if not np.all(np.asarray(self.propagator_horizon, dtype=float) > 0.0):
-            raise ValueError("propagator_horizon must be positive")
+        horizon = np.asarray(self.propagator_horizon, dtype=float)
+        if not np.all(np.isfinite(horizon) & (horizon > 0.0)):
+            raise ValueError("propagator_horizon must be positive and finite")
         if self.transport_weights != "eigenvector" and self.kind not in (
             "quasilinear_flux",
             "nonlinear_window_heat_flux",
