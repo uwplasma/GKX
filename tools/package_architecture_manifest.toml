@@ -447,8 +447,9 @@ recursive = true
 # 73803 -> 73935: free-energy budget at diagnostic rows.
 # 74366 -> 74519: per-device nonlinear placement budgets and CLI reporting.
 # Retain both geometry-weighted transport objectives during the migration.
-# 74647 -> 74656: explicit_time refuses a sharded linear request (velocity, state, explicit shard_map) instead of running serial.
-baseline = 74656
+# 74647 -> 74650: growth-rate fits floor only zero amplitudes.
+# 74650 -> 74659: explicit_time refuses a sharded linear request (velocity, state, explicit shard_map) instead of running serial.
+baseline = 74659
 target = 45000
 
 [[line_budget_policy.counts]]
@@ -602,8 +603,9 @@ recursive = true
 # Quasilinear objective tests cover the shared flux rule and the VMEC transport API.
 # The solver objective regression checks flux below and above the wavenumber floor.
 # Cover the omitted objective kind and both legacy transport formulas.
+# A growth-rate fit over 100 e-folds is exact; edge samples fit as before.
 # explicit_time refuses velocity, state and explicit shard_map requests and accepts serial and auto.
-baseline = 71645
+baseline = 71687
 target = 35000
 
 [[line_budget_policy.counts]]
