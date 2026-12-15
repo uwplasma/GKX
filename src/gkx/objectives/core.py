@@ -16,7 +16,11 @@ from gkx.diagnostics import (
     heat_flux_species,
     particle_flux_species,
 )
-from gkx.diagnostics.quasilinear_transport import effective_kperp2, phi_norm2
+from gkx.diagnostics.quasilinear_transport import (
+    effective_kperp2,
+    phi_norm2,
+    saturated_flux_from_linear_weight,
+)
 from gkx.core_grid import build_spectral_grid, select_ky_grid
 from gkx.objectives.autodiff_validation import explicit_complex_operator_matrix
 from gkx.objectives.eigen import dominant_eigenpair
@@ -829,13 +833,14 @@ def solver_objective_vector_from_geometry(
     weights = _linear_transport_weights(context.geometry, context, branch)
     gamma = jnp.real(branch.eigenvalue)
     omega = -jnp.imag(branch.eigenvalue)  # the runtime's sign: omega = -Im(lambda)
-    ql_proxy = (
-        gamma
-        * weights.heat_flux_weight
-        / jnp.maximum(
-            weights.kperp_eff2,
-            jnp.asarray(1.0e-12, dtype=weights.kperp_eff2.dtype),
-        )
+    kperp_for_flux = jnp.maximum(
+        weights.kperp_eff2, jnp.asarray(1.0e-12, dtype=weights.kperp_eff2.dtype)
+    )
+    ql_proxy = saturated_flux_from_linear_weight(
+        weights.heat_flux_weight,
+        gamma,
+        kperp_for_flux,
+        include_stable_modes=True,
     )
     return jnp.asarray(
         [
