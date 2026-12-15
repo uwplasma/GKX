@@ -447,9 +447,9 @@ recursive = true
 # 73803 -> 73935: free-energy budget at diagnostic rows.
 # 74366 -> 74519: per-device nonlinear placement budgets and CLI reporting.
 # Retain both geometry-weighted transport objectives during the migration.
-# 74647 -> 74663: eigenvector transport weights by default, batched over tubes and ky; geometric formula kept as an option.
-# 74663 -> 74714: finite-time propagator growth rate (no eigenvalue selection), shifted and scaled against overflow.
-baseline = 74714
+# 74647 -> 74664: eigenvector transport weights by default, batched over tubes and ky; geometric formula kept as an option.
+# 74664 -> 74715: finite-time propagator growth rate (no eigenvalue selection), shifted and scaled against overflow.
+baseline = 74715
 target = 45000
 
 [[line_budget_policy.counts]]
@@ -603,9 +603,9 @@ recursive = true
 # Quasilinear objective tests cover the shared flux rule and the VMEC transport API.
 # The solver objective regression checks flux below and above the wavenumber floor.
 # Cover the omitted objective kind and both legacy transport formulas.
-# 71619 -> 71788: batched transport table equals the tube loop; its gradient against central differences. Smooth heat weight and one softplus beta.
-# 71788 -> 71968: finite-time growth: horizon limit, branch swap, exceptional points, T gamma = +-400, gyrokinetic gradient.
-baseline = 71968
+# 71619 -> 71811: batched transport table equals the tube loop; its gradient against central differences. Smooth heat weight, neutral sample and one softplus beta.
+# 71811 -> 71991: finite-time growth: horizon limit, branch swap, exceptional points, T gamma = +-400, gyrokinetic gradient.
+baseline = 71991
 target = 35000
 
 [[line_budget_policy.counts]]
