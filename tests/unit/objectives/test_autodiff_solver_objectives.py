@@ -2093,13 +2093,22 @@ def _two_branch(p: jnp.ndarray) -> jnp.ndarray:
 def test_finite_time_growth_tends_to_the_dominant_growth_rate() -> None:
     errors = np.asarray(
         [
-            float(finite_time_growth_rate(_two_branch(0.3), horizon)) - 0.3
+            float(
+                finite_time_growth_rate(
+                    _two_branch(0.3), horizon, estimator="single-window"
+                )
+            )
+            - 0.3
             for horizon in (5.0, 20.0, 80.0, 320.0)
         ]
     )
     assert np.all(np.diff(np.abs(errors)) < 0.0) and abs(errors[-1]) < 1.0e-3
-    # O(1/T): each fourfold horizon cuts the offset fourfold
+    # single window O(1/T): each fourfold horizon cuts the offset fourfold
     np.testing.assert_allclose(errors[1:] / errors[:-1], 0.25, rtol=0.07)
+    # two windows cancel that offset; what is left decays as exp(-2 gap T)
+    assert abs(float(finite_time_growth_rate(_two_branch(0.3), 20.0)) - 0.3) < 1e-6
+    with pytest.raises(ValueError, match="estimator"):
+        finite_time_growth_rate(_two_branch(0.3), 1.0, estimator="three")
     with pytest.raises(ValueError, match="horizon and start_columns"):
         finite_time_growth_rate(_two_branch(0.3), 0.0)
     with pytest.raises(ValueError, match="square"):
@@ -2208,7 +2217,7 @@ def _central_errors(f, x, steps):
 
 @pytest.mark.parametrize("shift", [40.0, -40.0])
 def test_finite_time_growth_survives_large_horizon_times_growth(shift: float) -> None:
-    """T max Re(lambda) = +-400: squaring exp(400) overflowed, exp(-400) underflowed."""
+    """2 T max Re(lambda) = +-800 for the two windows; exp(+-800) is out of range."""
 
     if not bool(jax.config.read("jax_enable_x64")):
         pytest.skip("float64 finite-difference gate")
@@ -2249,7 +2258,37 @@ def test_finite_time_growth_is_smooth_at_an_exceptional_point(size: int) -> None
         return finite_time_growth_rate(_jordan(eps, size), 5.0, start_columns=size // 2)
 
     errors = _central_errors(growth, 0.0, (1.0e-3, 1.0e-5))
-    assert errors[0] < 1.0e-5 and errors[1] < 1.0e-9
+    assert errors[0] < 1.0e-4 and errors[1] < 1.0e-8
     # the eigenvalue route: its implicit derivative divides by the vanishing gap
     eigen = float(jax.grad(lambda e: dominant_real_eigenvalue(_jordan(e, size)))(0.0))
     assert not np.isfinite(eigen) or abs(eigen) > 1.0e6
+
+
+def test_two_window_bias_at_a_jordan_block_is_log_2_over_t() -> None:
+    """Size-2 block: ||G(t)|| ~ t exp(0.2 t), so two windows leave log 2 / T + O(1/T^2)."""
+
+    bias = {
+        estimator: float(
+            finite_time_growth_rate(_jordan(0.0, 2), 128.0, estimator=estimator)
+        )
+        - 0.2
+        for estimator in ("single-window", "two-window")
+    }
+    assert bias["two-window"] == pytest.approx(np.log(2.0) / 128.0, rel=1e-2)
+    assert bias["single-window"] > 6.0 * bias["two-window"]
+
+
+def test_two_window_growth_at_a_high_frequency_crossing() -> None:
+    """Re(lambda) = +-0.01 swap at p = 0 with Im(lambda) = +-0.5 (the windows beat)."""
+
+    if not bool(jax.config.read("jax_enable_x64")):
+        pytest.skip("float64 finite-difference gate")
+
+    def crossing(p, estimator="two-window"):
+        a = jnp.asarray([[p + 0.01 + 0.5j, 2.0], [0.0, -p - 0.01 - 0.5j]])
+        return finite_time_growth_rate(a, 64.0, estimator=estimator)
+
+    assert abs(float(crossing(0.0)) - 0.01) < 1.0e-3
+    assert abs(float(crossing(0.0, "single-window")) - 0.01) > 1.0e-2
+    errors = _central_errors(crossing, 0.0, (1.0e-3, 1.0e-5))
+    assert errors[0] < 5.0e-3 and errors[1] < 1.0e-6 and errors[0] / errors[1] > 1.0e3
