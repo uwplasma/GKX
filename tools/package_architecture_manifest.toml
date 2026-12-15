@@ -238,7 +238,8 @@ path = "solvers/nonlinear/diagnostics.py"
 # 2961 -> 2967: stiff_linear_split takes the fast-species mask for traced params (after merging main).
 # 2962 -> 2968: stiff_linear_split takes the fast-species mask for traced params (after merging main, #625).
 # 2968 -> 3012: free-energy budget at diagnostic rows.
-baseline_lines = 3020
+# 3020 -> 3021: the collision-rate probe reuses its executable across runs.
+baseline_lines = 3021
 target_lines = 1200
 reason = "The explicit and IMEX diagnostic drivers, the state integrators and the cached RHS share one set of kernels and options; the split modules only forwarded names to each other."
 
@@ -451,7 +452,8 @@ recursive = true
 # 74647 -> 74650: growth-rate fits floor only zero amplitudes.
 # 74650 -> 74659: explicit_time refuses a sharded linear request (velocity, state, explicit shard_map) instead of running serial.
 # 74659 -> 74663: run-wide end-damping rate on the species-sharded linear route and nonlinear mesh.
-baseline = 74663
+# 74663 -> 74667: the collision-rate probe reuses its executable across runs.
+baseline = 74667
 target = 45000
 
 [[line_budget_policy.counts]]
@@ -609,7 +611,8 @@ recursive = true
 # explicit_time refuses velocity, state and explicit shard_map requests and accepts serial and auto.
 # Species-sharded linear and nonlinear-mesh end damping match the serial route.
 # Parallel test fixtures follow the x64 setting; end damping checked across species orders and a 3-step mesh.
-baseline = 71746
+# A repeated collisional run compiles nothing new.
+baseline = 71777
 target = 35000
 
 [[line_budget_policy.counts]]
