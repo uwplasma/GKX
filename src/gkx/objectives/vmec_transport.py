@@ -658,10 +658,8 @@ class VMEXTransportObjectiveConfig:
                 or self.growth_softplus_beta <= 0.0
             ):
                 raise ValueError("growth_softplus_beta must be positive and finite")
-            if self.kind != "eigenvector_quasilinear_flux":
-                raise ValueError(
-                    "growth_softplus_beta requires kind='eigenvector_quasilinear_flux'"
-                )
+            if self.kind == "growth" or self.transport_weights != "eigenvector":
+                raise ValueError("growth_softplus_beta applies to eigenvector fluxes")
         if self.transport_weights not in ("eigenvector", "geometric_heuristic"):
             raise ValueError(f"unknown transport_weights {self.transport_weights!r}")
         if self.transport_weights != "eigenvector" and self.kind not in (
@@ -728,21 +726,17 @@ def _solver_table_to_nonlinear_window_proxy(
 ) -> jnp.ndarray:
     """Map linear solver rows to a smooth reduced nonlinear heat-flux proxy."""
 
-    idx = _SOLVER_OBJECTIVE_INDEX
-    gamma = jnp.asarray(table[..., idx["gamma"]])
-    kperp_eff2 = jnp.asarray(table[..., idx["kperp_eff2"]])
-    heat_weight = jnp.asarray(table[..., idx["linear_heat_flux_weight"]])
-    gamma_plus = _smooth_positive(gamma, beta=18.0)
-    saturation = 1.0 + 2.2 * jnp.maximum(kperp_eff2, 0.0) + 0.15 * gamma_plus
-    mean_energy = (
-        2.0
-        * gamma_plus
-        / jnp.maximum(
-            saturation,
-            jnp.asarray(config.nonlinear_saturation_floor, dtype=gamma_plus.dtype),
-        )
-    )
-    return float(config.nonlinear_csat) * jnp.maximum(heat_weight, 0.0) * mean_energy
+    idx, beta = _SOLVER_OBJECTIVE_INDEX, _softplus_beta(config)
+    gamma_plus = _smooth_positive(table[..., idx["gamma"]], beta=beta)
+    kperp_eff2 = jnp.maximum(table[..., idx["kperp_eff2"]], 0.0)
+    saturation = 1.0 + 2.2 * kperp_eff2 + 0.15 * gamma_plus
+    floor = float(config.nonlinear_saturation_floor)
+    mean_energy = 2.0 * gamma_plus / jnp.maximum(saturation, floor)
+    # the geometric weight is at least 0.08; an eigenvector weight changes sign
+    weight = table[..., idx["linear_heat_flux_weight"]]
+    if config.transport_weights == "eigenvector":
+        weight = _smooth_positive(weight, beta=beta)
+    return float(config.nonlinear_csat) * weight * mean_energy
 
 
 def _normalized_axis_weights(values: Sequence[float] | None, size: int) -> np.ndarray:
@@ -903,23 +897,28 @@ def _tube_linear_params(geom: Any) -> Any:
     return replace(_default_gradient_linear_params(), kpar_scale=gradpar)
 
 
+def _softplus_beta(config: VMEXTransportObjectiveConfig) -> float:
+    return 18.0 if config.growth_softplus_beta is None else config.growth_softplus_beta
+
+
 def _with_eigenvector_flux(
     rows: jnp.ndarray, config: VMEXTransportObjectiveConfig
 ) -> jnp.ndarray:
     """Set the flux column of eigenvector rows (last axis) for the configured kind.
 
-    ``quasilinear_flux`` takes the smooth positive part of gamma (``beta = 18``,
-    as the nonlinear-window proxy), so a stable mode adds at most
-    ``log 2 W_Q / (18 kperp_eff2)`` and the objective has no kink at marginality.
-    ``eigenvector_quasilinear_flux`` keeps the signed gamma unless
-    ``growth_softplus_beta`` is given.
+    ``quasilinear_flux`` takes the smooth positive part of gamma with
+    :func:`_softplus_beta`, so a stable mode adds at most
+    ``log 2 W_Q / (beta kperp_eff2)``. ``eigenvector_quasilinear_flux`` keeps
+    the signed gamma unless ``growth_softplus_beta`` is given.
     """
 
-    beta = config.growth_softplus_beta
-    if config.kind == "eigenvector_quasilinear_flux" and beta is None:
+    if (
+        config.kind == "eigenvector_quasilinear_flux"
+        and not config.growth_softplus_beta
+    ):
         return rows
     index = _SOLVER_OBJECTIVE_INDEX
-    gamma = _smooth_positive(rows[..., index["gamma"]], beta=beta or 18.0)
+    gamma = _smooth_positive(rows[..., index["gamma"]], beta=_softplus_beta(config))
     kperp = jnp.maximum(rows[..., index["kperp_eff2"]], 1.0e-12)
     flux = saturated_flux_from_linear_weight(
         rows[..., index["linear_heat_flux_weight"]],

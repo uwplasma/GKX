@@ -253,8 +253,11 @@ for a stable mode.
 
 ``quasilinear_flux`` and the default ``nonlinear_window_heat_flux`` also take
 the eigenvector's heat-flux weight and ``kperp_eff2``. ``quasilinear_flux`` uses
-the smooth positive part of the growth rate (``beta = 18``), so a stable mode
-adds at most :math:`\log 2\,\widehat{Q}/(18\,k_{\perp,{\rm eff}}^2)`.
+the smooth positive part of the growth rate, so a stable mode adds at most
+:math:`\log 2\,\widehat{Q}/(\beta\,k_{\perp,{\rm eff}}^2)`; the
+nonlinear-window proxy also takes the smooth positive part of the heat-flux
+weight, which changes sign. ``growth_softplus_beta`` sets :math:`\beta`
+(default 18) for both.
 The rows of every tube and ``ky`` come from one vmapped call of
 :func:`gkx.objectives.core.solver_objective_table_from_geometries`.
 ``transport_weights="geometric_heuristic"`` restores the earlier fixed formula

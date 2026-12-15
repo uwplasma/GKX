@@ -1741,7 +1741,10 @@ def test_static_grid_options_rejects_invalid_ky_values(
         ({"n_laguerre": 0}, "n_laguerre and n_hermite must be positive"),
         ({"ny": 2}, "nx must be positive and ny must be at least 3"),
         ({"growth_softplus_beta": 0.0}, "growth_softplus_beta must be positive"),
-        ({"growth_softplus_beta": 10.0}, "growth_softplus_beta requires kind="),
+        (
+            {"kind": "growth", "growth_softplus_beta": 10.0},
+            "applies to eigenvector fluxes",
+        ),
         ({"surface_chunk_size": -1}, "surface_chunk_size must be non-negative"),
         ({"transport_weights": "bad"}, "unknown transport_weights"),
         (
@@ -1864,6 +1867,52 @@ def test_softplus_quasilinear_flux_matches_hand_value_and_stable_bound(
     assert flux > 0.0
     if gamma <= 0.0:
         assert flux <= np.log(2.0) * weight / (beta * kperp) * (1 + 1e-6)
+
+
+def test_nonlinear_window_proxy_is_smooth_where_the_heat_weight_changes_sign() -> None:
+    cfg = VMEXTransportObjectiveConfig()
+
+    def proxy(weight):
+        row = _row_values(gamma=0.2, kperp_eff2=0.5)
+        row = row.at[SOLVER_OBJECTIVE_NAMES.index("linear_heat_flux_weight")].set(
+            weight
+        )
+        return transport_tables._solver_table_to_nonlinear_window_proxy(row, cfg)
+
+    slopes = [float(jax.grad(proxy)(w)) for w in (-1.0e-4, 0.0, 1.0e-4)]
+    # max(W, 0) jumped from 0 to the full slope here; the smooth part moves by O(beta h)
+    assert slopes[0] > 0.0 and abs(slopes[2] - slopes[0]) < 0.01 * slopes[1]
+    fd = (float(proxy(1.0e-6)) - float(proxy(-1.0e-6))) / 2.0e-6
+    assert fd == pytest.approx(slopes[1], rel=1e-8)
+
+
+@pytest.mark.parametrize("kind", ["quasilinear_flux", "nonlinear_window_heat_flux"])
+def test_growth_softplus_beta_sets_every_smooth_positive_part(
+    monkeypatch, kind: str
+) -> None:
+    gamma, weight, kperp, beta = -0.1, -0.05, 0.5, 5.0
+    monkeypatch.setattr(
+        transport_tables, "flux_tube_geometry_from_vmec_boozer_state", lambda *a, **k: 0
+    )
+    _patch_batched_table(
+        monkeypatch,
+        _row_values(gamma=gamma, kperp_eff2=kperp, linear_heat_flux_weight=weight),
+    )
+    samples = StellaratorITGSampleSet(surfaces=(0.5,), alphas=(0.0,), ky_values=(0.2,))
+    cfg = VMEXTransportObjectiveConfig(
+        kind=kind, sample_set=samples, growth_softplus_beta=beta
+    )
+    got = float(vmex_transport_objective_from_state("s", "t", "i", object(), cfg))
+
+    def plus(x):
+        return np.logaddexp(0.0, beta * x) / beta
+
+    if kind == "quasilinear_flux":
+        expected = weight * plus(gamma) / kperp
+    else:
+        energy = 2.0 * plus(gamma) / (1.0 + 2.2 * kperp + 0.15 * plus(gamma))
+        expected = 0.85 * plus(weight) * energy
+    assert got == pytest.approx(expected, rel=1e-12)
 
 
 def test_geometric_heuristic_weights_keep_their_values(monkeypatch) -> None:
