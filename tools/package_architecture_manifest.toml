@@ -453,7 +453,8 @@ recursive = true
 # 74650 -> 74659: explicit_time refuses a sharded linear request (velocity, state, explicit shard_map) instead of running serial.
 # 74659 -> 74663: run-wide end-damping rate on the species-sharded linear route and nonlinear mesh.
 # 74663 -> 74667: the collision-rate probe reuses its executable across runs.
-baseline = 74667
+# 74667 -> 74687: no persistent compilation cache in a multi-task step by default; one on/off reader for GKX_DISTRIBUTED.
+baseline = 74687
 target = 45000
 
 [[line_budget_policy.counts]]
@@ -612,7 +613,8 @@ recursive = true
 # Species-sharded linear and nonlinear-mesh end damping match the serial route.
 # Parallel test fixtures follow the x64 setting; end damping checked across species orders and a 3-step mesh.
 # A repeated collisional run compiles nothing new.
-baseline = 71777
+# A multi-task step runs without the persistent compilation cache; launcher and switch precedence.
+baseline = 71796
 target = 35000
 
 [[line_budget_policy.counts]]
