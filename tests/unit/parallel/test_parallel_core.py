@@ -900,14 +900,15 @@ def test_serial_strategy_resolves_to_no_plan() -> None:
 
 @pytest.mark.parametrize(
     "strategy",
-    ["batch", "combined_ky", "state", "velocity"],
+    ["batch", "combined_ky", "velocity"],
 )
 def test_unsupported_strategy_raises_instead_of_running_serial(strategy: str) -> None:
     """A strategy with no nonlinear route must fail, not quietly run serially."""
 
+    axis = "species" if strategy == "velocity" else "ky"  # the one velocity axis left
     with pytest.raises(NonlinearParallelRoutingError) as excinfo:
         resolve_nonlinear_parallel_plan(
-            RuntimeParallelConfig(strategy=strategy, axis="ky", num_devices=2)
+            RuntimeParallelConfig(strategy=strategy, axis=axis, num_devices=2)
         )
     message = str(excinfo.value)
     assert strategy in message

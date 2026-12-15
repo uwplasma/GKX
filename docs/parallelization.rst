@@ -30,6 +30,48 @@ Spawned workers re-import the calling script, so guard its entry point with
 (for example one ``srun`` task per GPU). Choose worker counts that fit both
 device memory and host resources.
 
+One linear solve
+----------------
+
+A linear solve runs on one device. The one split it keeps is one species per
+device, ``strategy = "velocity"``, ``axis = "species"`` with ``solver =
+"time"``: it gains only when the dissipative terms are off, and each call
+recompiles. The Hermite and species--Hermite linear routes and ``strategy =
+"state"`` were removed in favour of independent ``k_y``: none was faster than
+a serial solve. Measured on two cores (four hardware threads) of a Xeon
+W-2295, float64, logical CPU devices, kinetic-electron Cyclone, one ``k_y``,
+December 2026; with end damping off the final states agree with serial to
+1e-15:
+
+.. list-table::
+   :header-rows: 1
+
+   * - Route
+     - ``(Nl, Nm)``
+     - ms per step, serial
+     - ms per step, split
+     - Extra per call
+   * - species, 2 devices, no collisions, hypercollisions or end damping
+     - (4, 8) / (16, 128)
+     - 1.9--2.1 / 60--72
+     - 0.85--1.15 / 48
+     - 1.9--2.2 s
+   * - species, 2 devices, the deck's terms
+     - (4, 8) / (16, 128)
+     - 1.9--2.0 / 68
+     - 1.1--1.9 / 76
+     - 2.5--3.5 s
+   * - Hermite (removed), 2 or 4 devices, one RHS, single species
+     - (2, 8) / (8, 64)
+     - 0.18 / 41
+     - 7.3--8.0 / 59--61
+     - fails inside ``jit``
+   * - species--Hermite (removed), 4 devices, ``rk2``
+     - (4, 8) / (16, 128)
+     - 0.82 / 26
+     - 0.76 / 50
+     - 1.5 s
+
 Nonlinear species--Hermite mesh
 -------------------------------
 
@@ -185,8 +227,8 @@ Limits and verification
 The ``ky`` nonlinear axis is a routing diagnostic. It does not establish
 distributed perpendicular FFT execution. A whole-state ``z`` split is
 unsupported because the production streaming operator uses a spectral FFT
-along that coordinate. Diagnostic split/reassemble and linear-slice helpers
-do not establish nonlinear transport accuracy or multi-device speedup.
+along that coordinate. Diagnostic split/reassemble helpers do not establish
+nonlinear transport accuracy or multi-device speedup.
 
 For each new mesh, compare the same initial state, timestep policy, precision,
 collision model and output sampling against serial execution. Check final

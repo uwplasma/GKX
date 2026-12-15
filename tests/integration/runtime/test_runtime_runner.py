@@ -2235,14 +2235,18 @@ def test_run_command_uses_toml_output_path_for_a_linear_case(
     assert (tmp_path / "linear_case.summary.json").exists()
 
 
-def test_solve_toml_velocity_auto_reaches_parallel_rhs(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+@pytest.mark.parametrize(
+    ("strategy", "axis"),
+    [("velocity", "hermite"), ("velocity", "species_hermite"), ("state", "ky")],
+)
+def test_removed_linear_routes_are_refused_by_name(
+    tmp_path: Path, strategy: str, axis: str
 ) -> None:
-    import gkx.solvers.linear.integrators as linear_integrators
+    """The removed Hermite, species x Hermite and state routes name what to use."""
 
     cfg_path = tmp_path / "velocity_auto.toml"
     cfg_path.write_text(
-        """
+        f"""
 [grid]
 Nx = 1
 Ny = 4
@@ -2287,8 +2291,8 @@ apar = 0.0
 bpar = 0.0
 
 [parallel]
-strategy = "velocity"
-axis = "hermite"
+strategy = "{strategy}"
+axis = "{axis}"
 backend = "auto"
 num_devices = 1
 
@@ -2303,24 +2307,10 @@ fit_signal = "phi"
 """,
         encoding="utf-8",
     )
-    calls: list[str] = []
-
-    def _fake_parallel_rhs(G, cache, params, **kwargs):
-        parallel = kwargs["parallel"]
-        calls.append(f"{parallel.strategy}:{parallel.axis}:{parallel.backend}")
-        return jnp.zeros_like(G), jnp.ones(G.shape[-3:], dtype=G.dtype)
-
-    monkeypatch.setattr(
-        linear_integrators, "linear_rhs_parallel_cached", _fake_parallel_rhs
-    )
-
     import gkx
 
-    result = gkx.solve(gkx.load(cfg_path), fit_signal="phi")
-
-    assert result.ky == pytest.approx(0.1)
-    assert calls
-    assert set(calls) == {"velocity:hermite:auto"}
+    with pytest.raises(ValueError, match="was removed.*scan --workers"):
+        gkx.load(cfg_path)
 
 
 def test_run_command_uses_toml_output_path_for_a_nonlinear_case(
@@ -2394,14 +2384,14 @@ def test_run_runtime_scan_batch_ky_rejects_krylov() -> None:
 
 # ---- which [parallel] strategies a per-ky worker may inherit ----
 # strategy="batch" once reached the worker's own solve and killed the shipped
-# examples/11_parallel_scan deck with NotImplementedError, because the sharded
-# linear RHS implements only strategy="velocity". combined_ky (on the axes where
+# examples/11_parallel_scan deck with NotImplementedError, because a linear
+# solve splits only with strategy="velocity". combined_ky (on the axes where
 # it does not route to the combined-ky solver) was then measured failing in that
 # worker with the identical error. These pin the classification that keeps both
 # out of the inner solve, and that keeps the solver-level strategies in it.
 
 _SCAN_LEVEL_STRATEGIES = ("batch", "combined_ky")
-_SOLVER_LEVEL_STRATEGIES = ("serial", "shard_map", "state", "velocity")
+_SOLVER_LEVEL_STRATEGIES = ("serial", "shard_map", "velocity")
 
 
 def _scan_worker_strategies(cfg: RuntimeConfig, ky_values: list[float]) -> list[str]:
@@ -2448,7 +2438,7 @@ def test_solver_level_strategy_reaches_the_per_ky_worker_untouched(
     """
 
     cfg = replace(
-        _ion_cfg(), parallel=RuntimeParallelConfig(strategy=strategy, axis="hermite")
+        _ion_cfg(), parallel=RuntimeParallelConfig(strategy=strategy, axis="species")
     )
 
     assert _scan_worker_strategies(cfg, [0.15, 0.35]) == [strategy, strategy]

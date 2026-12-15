@@ -1621,7 +1621,6 @@ def test_repository_validation_manifest_is_well_formed() -> None:
     for module in (
         "gkx.terms.assembly",
         "gkx.operators.linear.cache_builder",
-        "gkx.solvers.linear.parallel",
         "gkx.operators.nonlinear.rhs",
         "gkx.operators.nonlinear.diagnostic_state",
         "gkx.solvers.nonlinear.explicit",
