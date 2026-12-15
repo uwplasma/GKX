@@ -2196,3 +2196,60 @@ def test_finite_time_growth_of_the_gyrokinetic_operator_matches_central_differen
         ]
     )
     assert np.max(np.abs(grad - fd)) / np.max(np.abs(fd)) < 1.0e-7
+
+
+def _central_errors(f, x, steps):
+    grad = float(jax.grad(f)(x))
+    return [
+        abs(grad - (float(f(x + h)) - float(f(x - h))) / (2 * h)) / abs(grad)
+        for h in steps
+    ]
+
+
+@pytest.mark.parametrize("shift", [40.0, -40.0])
+def test_finite_time_growth_survives_large_horizon_times_growth(shift: float) -> None:
+    """T max Re(lambda) = +-400: squaring exp(400) overflowed, exp(-400) underflowed."""
+
+    if not bool(jax.config.read("jax_enable_x64")):
+        pytest.skip("float64 finite-difference gate")
+
+    def growth(p, c=shift):
+        return finite_time_growth_rate(_two_branch(p) + c * jnp.eye(2), 10.0)
+
+    value = float(growth(0.0))
+    assert np.isfinite(value) and value == pytest.approx(
+        shift + float(growth(0.0, 0.0))
+    )
+    errors = _central_errors(growth, 0.0, (1.0e-3, 1.0e-5))
+    assert errors[0] < 1.0e-3 and errors[1] < 1.0e-7
+
+
+def _jordan(eps, size):
+    """Defective at eps = 0: blocks [[a, 1], [eps, a]] with eigenvalues a +- sqrt(eps)."""
+
+    blocks = [(0.2 + 0.5j, 0.0), (0.1 - 0.3j, 0.5)][: size // 2]
+    a = jnp.zeros((size, size), complex)
+    for i, (diag, coupling) in enumerate(blocks):
+        k = 2 * i
+        a = a.at[k, k].set(diag).at[k + 1, k + 1].set(diag)
+        a = a.at[k, k + 1].set(1.0).at[k + 1, k].set(eps)
+        if i:
+            a = a.at[0, k].set(coupling).at[1, k + 1].set(coupling)
+    return a
+
+
+@pytest.mark.parametrize("size", [2, 4])
+def test_finite_time_growth_is_smooth_at_an_exceptional_point(size: int) -> None:
+    """At eps = 0 the dominant Re(lambda) = 0.2 + sqrt(max(eps, 0)) has infinite slope."""
+
+    if not bool(jax.config.read("jax_enable_x64")):
+        pytest.skip("float64 finite-difference gate")
+
+    def growth(eps):
+        return finite_time_growth_rate(_jordan(eps, size), 5.0, start_columns=size // 2)
+
+    errors = _central_errors(growth, 0.0, (1.0e-3, 1.0e-5))
+    assert errors[0] < 1.0e-5 and errors[1] < 1.0e-9
+    # the eigenvalue route: its implicit derivative divides by the vanishing gap
+    eigen = float(jax.grad(lambda e: dominant_real_eigenvalue(_jordan(e, size)))(0.0))
+    assert not np.isfinite(eigen) or abs(eigen) > 1.0e6

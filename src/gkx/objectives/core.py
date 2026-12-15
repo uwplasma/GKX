@@ -988,8 +988,11 @@ def finite_time_growth_rate(
     ``Re(lambda)`` has a kink or a square-root branch point. It tends to the
     largest ``Re(lambda)`` as ``O(1/T)``: the offset is the log of the start's
     weight on the dominant mode (and the non-normal transient) divided by ``T``.
-    ``exp(T A)`` is the dense Pade ``expm``, differentiable in both modes. Keep
-    ``T max Re(lambda)`` inside the exponent range (about 700 in float64).
+    ``exp(T A)`` is the dense Pade ``expm``, differentiable in both modes. It is
+    applied to ``A - mu I`` with ``mu = Re(tr A) / n`` (no gradient; the shift is
+    added back exactly), and the norm is taken after scaling by the largest
+    entry, so only ``T`` times the spread of ``Re(lambda)`` about ``mu`` must
+    stay inside the float64 exponent range (about 700).
     """
 
     a = jnp.asarray(matrix)
@@ -1000,9 +1003,13 @@ def finite_time_growth_rate(
     dtype = jnp.result_type(a.dtype, jnp.complex64)
     phases = np.outer(np.arange(1, a.shape[0] + 1), np.arange(1, start_columns + 1))
     start = jnp.asarray(np.exp(1j * 0.6180339887498948 * phases), dtype)
-    image = jax.scipy.linalg.expm(float(horizon) * a.astype(dtype)) @ start
-    ratio = jnp.sum(jnp.abs(image) ** 2) / jnp.sum(jnp.abs(start) ** 2)
-    return 0.5 * jnp.log(ratio) / float(horizon)
+    a = a.astype(dtype)
+    mu = jax.lax.stop_gradient(jnp.real(jnp.trace(a)) / a.shape[0])
+    shifted = a - mu * jnp.eye(a.shape[0], dtype=dtype)
+    image = jax.scipy.linalg.expm(float(horizon) * shifted) @ start
+    scale = jax.lax.stop_gradient(jnp.max(jnp.abs(image)))
+    ratio = jnp.sum(jnp.abs(image / scale) ** 2) / jnp.sum(jnp.abs(start) ** 2)
+    return mu + (jnp.log(scale) + 0.5 * jnp.log(ratio)) / float(horizon)
 
 
 def solver_finite_time_growth_from_geometry(

@@ -447,8 +447,8 @@ recursive = true
 # 73803 -> 73935: free-energy budget at diagnostic rows.
 # 74366 -> 74519: per-device nonlinear placement budgets and CLI reporting.
 # Retain both geometry-weighted transport objectives during the migration.
-# 74647 -> 74691: finite-time propagator growth rate (no eigenvalue selection).
-baseline = 74691
+# 74647 -> 74698: finite-time propagator growth rate (no eigenvalue selection), shifted and scaled against overflow.
+baseline = 74698
 target = 45000
 
 [[line_budget_policy.counts]]
@@ -602,8 +602,8 @@ recursive = true
 # Quasilinear objective tests cover the shared flux rule and the VMEC transport API.
 # The solver objective regression checks flux below and above the wavenumber floor.
 # Cover the omitted objective kind and both legacy transport formulas.
-# 71619 -> 71742: finite-time growth: horizon limit, branch-swap smoothness, gyrokinetic gradient.
-baseline = 71742
+# 71619 -> 71799: finite-time growth: horizon limit, branch swap, exceptional points, T gamma = +-400, gyrokinetic gradient.
+baseline = 71799
 target = 35000
 
 [[line_budget_policy.counts]]
