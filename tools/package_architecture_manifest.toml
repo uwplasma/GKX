@@ -61,7 +61,8 @@ recursive = true
 # 132 -> 133: gkx/doctor.py, the environment report behind gkx doctor.
 # 132 -> 133: geometry/gvec_state.py, GVEC state files read without GVEC.
 # 134 -> 133: the gkx/api package (188-name root table) becomes the module gkx/api.py.
-baseline = 133
+# 133 -> 134: objectives/tube_reductions.py, the multi-tube reductions out of vmec_transport.py.
+baseline = 134
 target = 45
 
 [[topology_policy.counts]]
@@ -447,8 +448,8 @@ recursive = true
 # 73803 -> 73935: free-energy budget at diagnostic rows.
 # 74366 -> 74519: per-device nonlinear placement budgets and CLI reporting.
 # Retain both geometry-weighted transport objectives during the migration.
-# 74647 -> 74664: eigenvector transport weights by default, batched over tubes and ky; geometric formula kept as an option.
-baseline = 74664
+# 74647 -> 74702: eigenvector transport weights by default, batched over tubes and ky; geometric formula kept as an option. Smooth positive part without offset.
+baseline = 74702
 target = 45000
 
 [[line_budget_policy.counts]]
@@ -602,8 +603,8 @@ recursive = true
 # Quasilinear objective tests cover the shared flux rule and the VMEC transport API.
 # The solver objective regression checks flux below and above the wavenumber floor.
 # Cover the omitted objective kind and both legacy transport formulas.
-# 71619 -> 71811: batched transport table equals the tube loop; its gradient against central differences. Smooth heat weight, neutral sample and one softplus beta.
-baseline = 71811
+# 71619 -> 71828: batched transport table equals the tube loop; its gradient against central differences. Smooth heat weight, neutral sample and one softplus beta.
+baseline = 71828
 target = 35000
 
 [[line_budget_policy.counts]]

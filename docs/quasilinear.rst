@@ -252,12 +252,14 @@ Its optional ``growth_softplus_beta`` smooths the drive through marginality as
 for a stable mode.
 
 ``quasilinear_flux`` and the default ``nonlinear_window_heat_flux`` also take
-the eigenvector's heat-flux weight and ``kperp_eff2``. ``quasilinear_flux`` uses
-the smooth positive part of the growth rate, so a stable mode adds at most
-:math:`\log 2\,\widehat{Q}/(\beta\,k_{\perp,{\rm eff}}^2)`; the
-nonlinear-window proxy weights the heat-flux weight, which changes sign, by
-:math:`\sigma(\beta\widehat{Q})`: smooth, and zero for a neutral mode.
-``growth_softplus_beta`` sets :math:`\beta` (default 18) for both.
+the eigenvector's heat-flux weight and ``kperp_eff2``. Both use the smooth
+positive part :math:`x\,\sigma(\beta x)` of gamma and of the heat-flux weight:
+zero at :math:`x=0`, :math:`x` once :math:`\beta x \gg 1`, never below
+:math:`-0.28/\beta`. Gamma is in :math:`v_t/a`; the default
+:math:`\beta = 4/\gamma_{\rm ref}` with :math:`\gamma_{\rm ref} = 0.01`
+(``growth_softplus_beta`` overrides it). The softplus used before had a
+:math:`\log 2/\beta` offset at zero, so a marginal mode counted as one growing
+at :math:`0.04\,v_t/a`.
 The rows of every tube and ``ky`` come from one vmapped call of
 :func:`gkx.objectives.core.solver_objective_table_from_geometries`.
 ``transport_weights="geometric_heuristic"`` restores the earlier fixed formula

@@ -620,6 +620,18 @@ fast_tests = [
 artifact_paths = ["docs/_static/solver_objective_gradient_gate.png"]
 
 [[modules]]
+module = "gkx.objectives.tube_reductions"
+path = "src/gkx/objectives/tube_reductions.py"
+owner_lane = "VMEX transport objective configuration, sample tables, reductions, and callback"
+status = "active"
+coverage_priority = "high"
+coverage_target_percent = 95.0
+fast_tests = [
+  "tests/unit/objectives/test_multitube_objective.py",
+]
+artifact_paths = []
+
+[[modules]]
 module = "gkx.objectives.vmec_transport"
 path = "src/gkx/objectives/vmec_transport.py"
 owner_lane = "VMEX transport objective configuration, sample tables, reductions, and callback"

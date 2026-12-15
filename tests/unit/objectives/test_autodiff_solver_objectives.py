@@ -1879,7 +1879,7 @@ def test_nonlinear_window_proxy_is_smooth_where_the_heat_weight_changes_sign() -
         )
         return transport_tables._solver_table_to_nonlinear_window_proxy(row, cfg)
 
-    slopes = [float(jax.grad(proxy)(w)) for w in (-1.0e-4, 0.0, 1.0e-4)]
+    slopes = [float(jax.grad(proxy)(w)) for w in (-1.0e-6, 0.0, 1.0e-6)]
     # max(W, 0) jumped from 0 to the full slope here; W sigmoid(beta W) moves by O(beta h)
     assert slopes[0] > 0.0 and abs(slopes[2] - slopes[0]) < 0.01 * slopes[1]
     fd = (float(proxy(1.0e-6)) - float(proxy(-1.0e-6))) / 2.0e-6
@@ -1928,14 +1928,31 @@ def test_growth_softplus_beta_sets_every_smooth_positive_part(
     got = float(vmex_transport_objective_from_state("s", "t", "i", object(), cfg))
 
     def plus(x):
-        return np.logaddexp(0.0, beta * x) / beta
+        return x / (1.0 + np.exp(-beta * x))
 
     if kind == "quasilinear_flux":
-        expected = weight * plus(gamma) / kperp
+        expected = plus(weight) * plus(gamma) / kperp
     else:
         energy = 2.0 * plus(gamma) / (1.0 + 2.2 * kperp + 0.15 * plus(gamma))
-        expected = 0.85 * weight / (1.0 + np.exp(-beta * weight)) * energy
+        expected = 0.85 * plus(weight) * energy
     assert got == pytest.approx(expected, rel=1e-12)
+
+
+def test_smooth_positive_part_has_no_offset_at_marginality() -> None:
+    """softplus_18 gave 0.0398 for gamma = 0.00265 (15 gamma), as much as a mode at 0.04."""
+
+    beta = transport_tables._softplus_beta(VMEXTransportObjectiveConfig())
+    gamma = jnp.asarray([0.0, 0.00265, 0.0239, 0.1])
+    smooth = np.asarray(transport_tables._smooth_positive(gamma, beta=beta))
+    assert smooth[0] == 0.0 and np.all(smooth[1:] <= np.asarray(gamma[1:]))
+    np.testing.assert_allclose(smooth[2:], gamma[2:], rtol=1e-3)  # resolved growth
+    assert (
+        -0.28 / beta < float(transport_tables._smooth_positive(-0.002, beta=beta)) < 0
+    )
+    slope = jax.grad(lambda x: transport_tables._smooth_positive(x, beta=beta))
+    assert float(slope(0.0)) == pytest.approx(0.5) and float(
+        slope(0.1)
+    ) == pytest.approx(1.0, abs=1e-12)
 
 
 def test_geometric_heuristic_weights_keep_their_values(monkeypatch) -> None:

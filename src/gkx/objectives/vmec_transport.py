@@ -19,6 +19,15 @@ from gkx.geometry.vmec_boozer_core import (
     flux_tube_geometry_from_vmec_boozer_state,
 )
 from gkx.diagnostics.quasilinear_transport import saturated_flux_from_linear_weight
+from gkx.objectives.tube_reductions import (
+    cvar,
+    effective_tubes,
+    mean_smooth_max,
+    smooth_max,
+    solve_temperature,
+    surface_sum,
+    volume_weighted_mean,
+)
 from gkx.objectives.core import (
     SOLVER_OBJECTIVE_NAMES,
     _default_gradient_linear_params,
@@ -340,147 +349,6 @@ def aggregate_objective_portfolio(
     raise ValueError("reduction must be one of 'weighted_mean', 'mean', or 'max'")
 
 
-# ---- Smooth reductions over the tubes of one surface (tubes on the last axis;
-# leading axes batch surfaces). Pure and traceable; ``tau`` is a float frozen per
-# optimization stage: solve it once on the seed table with ``solve_temperature``.
-def _tube_weights(q: jnp.ndarray, weights: Any, volumes: Any) -> jnp.ndarray:
-    """Quadrature weight times tube volume, normalized to sum to one."""
-
-    w = jnp.ones(q.shape[-1], q.dtype) if weights is None else jnp.asarray(weights)
-    if volumes is not None:
-        w = w * jnp.asarray(volumes)
-    return w / jnp.sum(w, axis=-1, keepdims=True)
-
-
-def volume_weighted_mean(q: Any, weights: Any = None, volumes: Any = None):
-    """Mean over tubes with weights ``w_i V_i`` (the surface mean of a flux)."""
-
-    q = jnp.asarray(q)
-    return jnp.sum(_tube_weights(q, weights, volumes) * q, axis=-1)
-
-
-def smooth_max(q: Any, tau: float):
-    """``tau log sum_i exp(q_i / tau)``, between ``max q`` and ``max q + tau log N``."""
-
-    return tau * jax.scipy.special.logsumexp(jnp.asarray(q) / tau, axis=-1)
-
-
-def effective_tubes(q: Any, tau: float):
-    """``1 / sum_i p_i^2`` of the smooth-maximum weights ``p = softmax(q / tau)``."""
-
-    p = jax.nn.softmax(jnp.asarray(q) / tau, axis=-1)
-    return 1.0 / jnp.sum(p * p, axis=-1)
-
-
-def solve_temperature(q: Any, target: float, *, tol: float = 1.0e-13) -> float:
-    """The ``tau`` at which ``effective_tubes(q, tau) = target`` for a 1-D table.
-
-    The effective number rises monotonically from 1 (``tau -> 0``) to N
-    (``tau -> inf``) unless the tubes tie, so ``target`` must lie in (1, N) and
-    the table must not be constant. Concrete values only: the result is a
-    frozen float, never differentiated.
-    """
-
-    values = np.asarray(q, dtype=np.float64)
-    n = values.size
-    if values.ndim != 1 or not 1.0 < target < n:
-        raise ValueError("q must be 1-D and target must lie strictly between 1 and N")
-    spread = float(values.max() - values.min())
-    if spread == 0.0:
-        raise ValueError("a constant table has effective number N at every tau")
-
-    def eff(tau: float) -> float:
-        p = np.exp((values - values.max()) / tau)
-        p /= p.sum()
-        return 1.0 / float(np.sum(p * p))
-
-    lo, hi = np.log(spread) - 40.0, np.log(spread) + 40.0
-    if not eff(np.exp(lo)) < target < eff(np.exp(hi)):
-        raise ValueError("target effective number is not bracketed by the table")
-    for _ in range(300):
-        mid = 0.5 * (lo + hi)
-        lo, hi = (mid, hi) if eff(np.exp(mid)) < target else (lo, mid)
-        if hi - lo < tol:
-            break
-    return float(np.exp(0.5 * (lo + hi)))
-
-
-def mean_smooth_max(
-    q: Any,
-    *,
-    smooth_weight: float,
-    temperature: float,
-    weights: Any = None,
-    volumes: Any = None,
-    normalization: Any = None,
-):
-    """Surface term ``(1 - lambda) qbar + lambda S_tau(q)``.
-
-    ``qbar`` is the weighted mean of :func:`volume_weighted_mean`; the smooth
-    maximum takes every tube with weight one. ``normalization`` (the seed's
-    surface mean, one number per surface) divides ``q`` first.
-    """
-
-    q = jnp.asarray(q)
-    if normalization is not None:
-        q = q / jnp.asarray(normalization)[..., None]
-    mean = volume_weighted_mean(q, weights, volumes)
-    return (1.0 - smooth_weight) * mean + smooth_weight * smooth_max(q, temperature)
-
-
-def cvar(
-    q: Any,
-    *,
-    level: float,
-    temperature: float,
-    weights: Any = None,
-    volumes: Any = None,
-    iterations: int = 80,
-):
-    """Smoothed conditional value at risk of the tubes (Rockafellar-Uryasev).
-
-    ``min_eta eta + sum_i w_i softplus_tau(q_i - eta) / (1 - level)``. The
-    minimizer is found by bisection and held fixed in the derivative, which is
-    exact by the envelope theorem. ``tau -> 0`` gives the mean of the worst
-    ``1 - level`` fraction of the weight; the smoothed value is above it.
-    """
-
-    q = jnp.asarray(q)
-    w = _tube_weights(q, weights, volumes)
-    tau = jnp.asarray(temperature, q.dtype)
-
-    def slope(eta):  # derivative of the objective in eta
-        return 1.0 - jnp.sum(w * jax.nn.sigmoid((q - eta[..., None]) / tau), -1) / (
-            1.0 - level
-        )
-
-    def bisect(_, bounds):
-        lo, hi = bounds
-        mid = 0.5 * (lo + hi)
-        up = slope(mid) > 0.0  # slope rises with eta: the minimum lies below mid
-        return jnp.where(up, lo, mid), jnp.where(up, mid, hi)
-
-    pad = 40.0 * tau
-    lo, hi = jax.lax.stop_gradient(
-        jax.lax.fori_loop(
-            0,
-            iterations,
-            bisect,
-            (jnp.min(q, -1) - pad, jnp.max(q, -1) + pad),
-        )
-    )
-    eta = jax.lax.stop_gradient(0.5 * (lo + hi))
-    excess = tau * jax.nn.softplus((q - eta[..., None]) / tau)
-    return eta + jnp.sum(w * excess, axis=-1) / (1.0 - level)
-
-
-def surface_sum(values: Any, surface_weights: Any):
-    """``sum_j W_j F_j`` with the surface weights normalized to sum to one."""
-
-    w = jnp.asarray(surface_weights)
-    return jnp.sum(w / jnp.sum(w) * jnp.asarray(values), axis=-1)
-
-
 VMEXTransportObjectiveKind = Literal[
     "growth",
     "quasilinear_flux",
@@ -491,12 +359,20 @@ VMEXTransportObjectiveTransform = Literal["raw", "scaled", "log1p"]
 VMEXTransportWeights = Literal["eigenvector", "geometric_heuristic"]
 
 
-def _smooth_positive(x: jnp.ndarray | float, *, beta: float = 18.0) -> jnp.ndarray:
-    """Smooth positive part used to keep objectives differentiable near marginality."""
+# Growth rates are in v_t / a. Below this a mode counts as marginal: the smooth
+# positive part x sigmoid(beta x) uses beta = 4 / rate (0.98 x at x = rate).
+_REFERENCE_GROWTH = 0.01
+
+
+def _smooth_positive(x: jnp.ndarray | float, *, beta: float) -> jnp.ndarray:
+    """``x sigmoid(beta x)``: 0 at 0, ``x`` once ``beta x >> 1``, never below ``-0.28 / beta``.
+
+    Unlike ``softplus_beta(x)`` it has no ``log 2 / beta`` offset at ``x = 0``,
+    which made a marginal mode count as one growing at ``0.04 v_t / a``.
+    """
 
     arr = jnp.asarray(x)
-    beta_arr = jnp.asarray(beta, dtype=arr.dtype)
-    return jax.nn.softplus(beta_arr * arr) / beta_arr
+    return arr * jax.nn.sigmoid(jnp.asarray(beta, dtype=arr.dtype) * arr)
 
 
 @dataclass(frozen=True)
@@ -727,16 +603,18 @@ def _solver_table_to_nonlinear_window_proxy(
     """Map linear solver rows to a smooth reduced nonlinear heat-flux proxy."""
 
     idx, beta = _SOLVER_OBJECTIVE_INDEX, _softplus_beta(config)
-    gamma_plus = _smooth_positive(table[..., idx["gamma"]], beta=beta)
+    gamma, weight = table[..., idx["gamma"]], table[..., idx["linear_heat_flux_weight"]]
+    if config.transport_weights == "eigenvector":
+        gamma_plus, weight = (
+            _smooth_positive(gamma, beta=beta),
+            _smooth_positive(weight, beta=beta),
+        )
+    else:  # the geometric option keeps its softplus (beta 18) and its weight >= 0.08
+        gamma_plus = jax.nn.softplus(18.0 * gamma) / 18.0
     kperp_eff2 = jnp.maximum(table[..., idx["kperp_eff2"]], 0.0)
     saturation = 1.0 + 2.2 * kperp_eff2 + 0.15 * gamma_plus
     floor = float(config.nonlinear_saturation_floor)
     mean_energy = 2.0 * gamma_plus / jnp.maximum(saturation, floor)
-    # geometric weights are >= 0.08. Eigenvector weights change sign: W sigmoid(beta W)
-    # is smooth and 0 at W = 0, where neutral modes (degenerate gamma) sit
-    weight = table[..., idx["linear_heat_flux_weight"]]
-    if config.transport_weights == "eigenvector":
-        weight = weight * jax.nn.sigmoid(beta * weight)
     return float(config.nonlinear_csat) * weight * mean_energy
 
 
@@ -899,7 +777,8 @@ def _tube_linear_params(geom: Any) -> Any:
 
 
 def _softplus_beta(config: VMEXTransportObjectiveConfig) -> float:
-    return 18.0 if config.growth_softplus_beta is None else config.growth_softplus_beta
+    beta = config.growth_softplus_beta
+    return 4.0 / _REFERENCE_GROWTH if beta is None else beta
 
 
 def _with_eigenvector_flux(
@@ -907,26 +786,33 @@ def _with_eigenvector_flux(
 ) -> jnp.ndarray:
     """Set the flux column of eigenvector rows (last axis) for the configured kind.
 
-    ``quasilinear_flux`` takes the smooth positive part of gamma with
-    :func:`_softplus_beta`, so a stable mode adds at most
-    ``log 2 W_Q / (beta kperp_eff2)``. ``eigenvector_quasilinear_flux`` keeps
-    the signed gamma unless ``growth_softplus_beta`` is given.
+    ``quasilinear_flux``: :func:`_smooth_positive` of gamma and of ``W_Q``, so a
+    stable mode or a ``W_Q < 0`` transient adds almost nothing.
+    ``eigenvector_quasilinear_flux`` keeps the signed gamma, or main's
+    ``softplus_beta(gamma)`` when ``growth_softplus_beta`` is given.
     """
 
-    if (
-        config.kind == "eigenvector_quasilinear_flux"
-        and not config.growth_softplus_beta
-    ):
+    index, beta = _SOLVER_OBJECTIVE_INDEX, config.growth_softplus_beta
+    if config.kind == "eigenvector_quasilinear_flux" and beta is None:
         return rows
-    index = _SOLVER_OBJECTIVE_INDEX
-    gamma = _smooth_positive(rows[..., index["gamma"]], beta=_softplus_beta(config))
-    kperp = jnp.maximum(rows[..., index["kperp_eff2"]], 1.0e-12)
-    flux = saturated_flux_from_linear_weight(
+    gamma, weight = (
+        rows[..., index["gamma"]],
         rows[..., index["linear_heat_flux_weight"]],
-        gamma,
-        kperp,
-        include_stable_modes=True,
     )
+    kperp = jnp.maximum(rows[..., index["kperp_eff2"]], 1.0e-12)
+    if config.kind == "eigenvector_quasilinear_flux":
+        flux = saturated_flux_from_linear_weight(
+            weight, gamma, kperp, growth_softplus_beta=beta
+        )
+    else:
+        beta = _softplus_beta(config)
+        weight, gamma = (
+            _smooth_positive(weight, beta=beta),
+            _smooth_positive(gamma, beta=beta),
+        )
+        flux = saturated_flux_from_linear_weight(
+            weight, gamma, kperp, include_stable_modes=True
+        )
     return rows.at[..., index["mixing_length_heat_flux_proxy"]].set(flux)
 
 
