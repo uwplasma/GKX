@@ -446,8 +446,9 @@ recursive = true
 # 73763 -> 73798: itemsize-aware auto placement, once-per-process serial route lines, flushed compile line for cached steps.
 # 73803 -> 73935: free-energy budget at diagnostic rows.
 # 74366 -> 74519: per-device nonlinear placement budgets and CLI reporting.
-# 74575 -> 74595: no persistent compilation cache in a multi-task step by default; one on/off reader for GKX_DISTRIBUTED.
-baseline = 74595
+# Retain both geometry-weighted transport objectives during the migration.
+# 74647 -> 74667: no persistent compilation cache in a multi-task step by default; one on/off reader for GKX_DISTRIBUTED.
+baseline = 74667
 target = 45000
 
 [[line_budget_policy.counts]]
@@ -598,9 +599,11 @@ recursive = true
 # 69833 -> 70112: nonlinear placement, CLI overrides, and budget fallback tests.
 # The split collision hook regression checks full RHS parity and conserved moments.
 # The implicit step probe regression covers reuse across trials and rate fits.
-# Grouped electromagnetic parity, default stepper order, and final-state refusal.
+# Quasilinear objective tests cover the shared flux rule and the VMEC transport API.
+# The solver objective regression checks flux below and above the wavenumber floor.
+# Cover the omitted objective kind and both legacy transport formulas.
 # A multi-task step runs without the persistent compilation cache; launcher and switch precedence.
-baseline = 71454
+baseline = 71638
 target = 35000
 
 [[line_budget_policy.counts]]

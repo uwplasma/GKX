@@ -242,6 +242,24 @@ zero when ``kperp_eff2`` is non-positive or non-finite. These rules are
 baselines for software validation and sensitivity studies; none is a
 predictive absolute-flux model.
 
+The eigenvector mixing-length proxy is :math:`Q = \widehat{Q}\,A_k^2` with the
+amplitude from :func:`gkx.diagnostics.quasilinear_transport.mixing_length_amplitude2_jax`.
+The solver objective vector uses the signed growth rate. To use its eigenvector
+heat-flux weight and effective perpendicular wavenumber in the VMEX objective,
+set ``VMEXTransportObjectiveConfig(kind="eigenvector_quasilinear_flux")``.
+Its optional ``growth_softplus_beta`` smooths the drive through marginality as
+:math:`\log(1+e^{\beta x})/\beta`, which is at most :math:`\log 2/\beta`
+for a stable mode.
+
+Existing configurations retain their objective values. The default
+``nonlinear_window_heat_flux`` is a linear growth-rate and geometry proxy
+with the original ``nonlinear_csat`` and ``nonlinear_saturation_floor``
+options. Explicit ``quasilinear_flux`` uses geometry weights.
+To evaluate the eigenvector proxy on an existing optimization, specify
+``eigenvector_quasilinear_flux``, remove the legacy saturation options and
+rebaseline the objective and gradients with the same samples. Use nonlinear
+flux measurements to calibrate the proxy before interpreting its absolute scale.
+
 ``gkx.diagnostics.quasilinear_transport.quasilinear_feature_objective`` exposes
 the same rules on feature vectors ``[gamma, kperp_eff2, flux_weight]``; the unit
 tests check its Jacobians against central finite differences.
