@@ -859,6 +859,12 @@ Finite-Time Propagator Objectives
    :members:
    :private-members:
 
+Multi-Tube Reductions
+---------------------
+
+.. automodule:: gkx.objectives.tube_reductions
+   :members:
+
 VMEX Transport Objective
 ------------------------
 
