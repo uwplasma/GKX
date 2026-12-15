@@ -344,6 +344,14 @@ def _run_krylov_linear(
         rho_star=float(np.asarray(ctx.params.rho_star)),
         diagnostic_norm=ctx.cfg.normalization.diagnostic_norm,
     )
+    if gamma < 0.0 and not (eigen_status and eigen_status.dominance_verified):
+        message = (
+            f"damped eigenvalue gamma={gamma:.6g} omega={omega:.6g}: an eigenvalue "
+            "near the shift, not established as the least damped "
+            "(eigen_dominance_verified is not true)"
+        )
+        _status(status_callback, message)
+        warnings.warn(message, RuntimeWarning, stacklevel=2)
     _status(
         status_callback, f"Krylov solve complete: gamma={gamma:.6f} omega={omega:.6f}"
     )
