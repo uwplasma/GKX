@@ -260,6 +260,11 @@ nonlinear-window proxy weights the heat-flux weight, which changes sign, by
 ``growth_softplus_beta`` sets :math:`\beta` (default 18) for both.
 The rows of every tube and ``ky`` come from one vmapped call of
 :func:`gkx.objectives.core.solver_objective_table_from_geometries`.
+``transport_weights="propagator"`` selects no eigenpair: gamma is the
+finite-time growth rate over ``propagator_horizon`` and the weights are evaluated
+on the propagated state :math:`e^{TA}v_0`, which tends to the dominant
+eigenvector as :math:`T` grows. It stays differentiable where branches cross or
+are degenerate, at the price of an :math:`O(1/T)` bias in gamma.
 ``transport_weights="geometric_heuristic"`` restores the earlier fixed formula
 of field-line metric and drift moments, with the signed growth rate, and the
 objective values it gave. Use nonlinear flux measurements to calibrate the

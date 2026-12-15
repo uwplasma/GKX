@@ -1747,6 +1747,7 @@ def test_static_grid_options_rejects_invalid_ky_values(
         ),
         ({"surface_chunk_size": -1}, "surface_chunk_size must be non-negative"),
         ({"transport_weights": "bad"}, "unknown transport_weights"),
+        ({"propagator_horizon": 0.0}, "propagator_horizon must be positive"),
         (
             {"kind": "growth", "transport_weights": "geometric_heuristic"},
             "applies to quasilinear_flux",
@@ -2045,14 +2046,15 @@ _TUBE_SAMPLES = StellaratorITGSampleSet(
 )
 
 
+@pytest.mark.parametrize("weights", ["eigenvector", "propagator"])
 def test_default_transport_table_is_batched_and_equals_the_tube_loop(
-    monkeypatch,
+    monkeypatch, weights: str
 ) -> None:
     monkeypatch.setattr(
         transport_tables, "flux_tube_geometry_from_vmec_boozer_state", _tube_from_state
     )
     cfg = VMEXTransportObjectiveConfig(
-        kind="quasilinear_flux", sample_set=_TUBE_SAMPLES
+        kind="quasilinear_flux", sample_set=_TUBE_SAMPLES, transport_weights=weights
     )
     grid = transport_tables._static_grid_options_from_ky_values(
         _TUBE_SAMPLES.ky_values, min_ny=cfg.ny
@@ -2116,6 +2118,66 @@ def test_default_transport_objective_gradient_matches_central_differences(
         errors.append(np.max(np.abs(grad - fd)) / np.max(np.abs(fd)))
     # the central-difference error falls as h^2, to 1e-9
     assert errors[0] < 1.0e-4 and errors[1] < 1.0e-8 and errors[0] / errors[1] > 1.0e3
+
+
+def test_propagated_state_weights_tend_to_the_eigenvector_weights() -> None:
+    """Strong drive (a/L_T = 8), a clear dominant mode: G(T) turns into its eigenvector."""
+
+    geom = _tube_from_state(
+        jnp.asarray([1.4, 0.8, 0.18]), 0, 0, 0, torflux=0.0, alpha=0.0
+    )
+    params = replace(_default_gradient_linear_params(), tprim=8.0, kpar_scale=0.7)
+    options = dict(n_laguerre=2, n_hermite=3, ny=8, ly=12.0, params_linear=params)
+    exact = np.asarray(solver_objective_vector_from_geometry(geom, **options))
+    errors = []
+    for horizon in (32.0, 64.0, 128.0):
+        row = solver_objective_vector_from_geometry(
+            geom, eigensolver="finite-time", horizon=horizon, **options
+        )
+        errors.append(np.abs(np.asarray(row)[1:4] - exact[1:4]) / np.abs(exact[1:4]))
+        # the growth rate comes from the start vector's norm: low by O(1/T)
+        assert 0.0 < float(row[0]) < exact[0]
+    errors = np.max(np.asarray(errors), axis=1)  # omega, kperp_eff2, W_Q
+    assert np.all(np.diff(errors) < 0.0) and errors[-1] < 1.0e-5
+
+
+@pytest.mark.parametrize("ky_weights", [None, (0.0, 0.0, 1.0)], ids=["gaps", "neutral"])
+def test_propagator_weights_gradient_at_the_default_drive(
+    monkeypatch, ky_weights
+) -> None:
+    """a/L_T = 2.49: branch gaps of 0.002 to 0.01, and a sample whose modes are all neutral.
+
+    The eigenvector weights gave 0.69 relative error at h = 1e-3 on the same tubes.
+    """
+
+    if not bool(jax.config.read("jax_enable_x64")):
+        pytest.skip("float64 finite-difference gate")
+    monkeypatch.setattr(
+        transport_tables, "flux_tube_geometry_from_vmec_boozer_state", _tube_from_state
+    )
+    samples = replace(_TUBE_SAMPLES, ky_weights=ky_weights)
+    if ky_weights is not None:
+        samples = replace(samples, surfaces=(0.4,), alphas=(0.0,))
+    cfg = VMEXTransportObjectiveConfig(
+        sample_set=samples, transport_weights="propagator"
+    )
+    objective = jax.jit(
+        lambda x: vmex_transport_objective_from_state(x, None, None, None, cfg)
+    )
+    state = jnp.asarray([1.4, 0.8, 0.18])
+    grad = np.asarray(jax.grad(objective)(state))
+    errors = []
+    for h in (1.0e-3, 1.0e-5):
+        fd = np.asarray(
+            [
+                (float(objective(state + h * e)) - float(objective(state - h * e)))
+                / (2.0 * h)
+                for e in jnp.eye(3)
+            ]
+        )
+        errors.append(np.max(np.abs(grad - fd)) / np.max(np.abs(fd)))
+    # falls as h^2 (no kink); the neutral sample is strongly curved: 0.24 at h = 1e-3
+    assert errors[1] < 1.0e-4 and errors[0] / errors[1] > 1.0e3
 
 
 # ---- from test_vmex_qa_transport_optimization.py ----

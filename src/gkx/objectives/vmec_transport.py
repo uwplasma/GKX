@@ -8,7 +8,7 @@ import importlib
 import os
 from pathlib import Path
 from types import SimpleNamespace
-from typing import Any, Literal, cast
+from typing import Any, Literal, cast, get_args
 import jax
 import jax.numpy as jnp
 import numpy as np
@@ -488,7 +488,7 @@ VMEXTransportObjectiveKind = Literal[
     "eigenvector_quasilinear_flux",
 ]
 VMEXTransportObjectiveTransform = Literal["raw", "scaled", "log1p"]
-VMEXTransportWeights = Literal["eigenvector", "geometric_heuristic"]
+VMEXTransportWeights = Literal["eigenvector", "geometric_heuristic", "propagator"]
 
 
 def _smooth_positive(x: jnp.ndarray | float, *, beta: float = 18.0) -> jnp.ndarray:
@@ -628,9 +628,11 @@ class VMEXTransportObjectiveConfig:
     surface_chunk_size: int = 0
     validate_finite: bool = True
     growth_softplus_beta: float | None = None
-    # heat weight and kperp^2 of the flux kinds: the dominant eigenvector's, or
-    # the earlier fixed formula of metric and drift moments (kept for comparison)
+    # heat weight and kperp^2 of the flux kinds: the dominant eigenvector's, the
+    # state propagated over propagator_horizon (no eigenpair selected), or the
+    # earlier fixed formula of metric and drift moments (kept for comparison)
     transport_weights: VMEXTransportWeights = "eigenvector"
+    propagator_horizon: float = 8.0
 
     def __post_init__(self) -> None:
         if self.kind not in (
@@ -658,17 +660,19 @@ class VMEXTransportObjectiveConfig:
                 or self.growth_softplus_beta <= 0.0
             ):
                 raise ValueError("growth_softplus_beta must be positive and finite")
-            if self.kind == "growth" or self.transport_weights != "eigenvector":
+            if self.kind == "growth" or self.transport_weights == "geometric_heuristic":
                 raise ValueError("growth_softplus_beta applies to eigenvector fluxes")
-        if self.transport_weights not in ("eigenvector", "geometric_heuristic"):
+        if self.transport_weights not in get_args(VMEXTransportWeights):
             raise ValueError(f"unknown transport_weights {self.transport_weights!r}")
+        if not float(self.propagator_horizon) > 0.0:
+            raise ValueError("propagator_horizon must be positive")
         if self.transport_weights != "eigenvector" and self.kind not in (
             "quasilinear_flux",
             "nonlinear_window_heat_flux",
         ):
             raise ValueError(
-                "transport_weights='geometric_heuristic' applies to quasilinear_flux "
-                "and nonlinear_window_heat_flux only"
+                f"transport_weights={self.transport_weights!r} applies to "
+                "quasilinear_flux and nonlinear_window_heat_flux only"
             )
         if self.objective_transform not in ("raw", "scaled", "log1p"):
             raise ValueError(
@@ -732,10 +736,9 @@ def _solver_table_to_nonlinear_window_proxy(
     saturation = 1.0 + 2.2 * kperp_eff2 + 0.15 * gamma_plus
     floor = float(config.nonlinear_saturation_floor)
     mean_energy = 2.0 * gamma_plus / jnp.maximum(saturation, floor)
-    # geometric weights are >= 0.08. Eigenvector weights change sign: W sigmoid(beta W)
-    # is smooth and 0 at W = 0, where neutral modes (degenerate gamma) sit
+    # W sigmoid(beta W): smooth, and 0 for neutral modes; geometric W is >= 0.08
     weight = table[..., idx["linear_heat_flux_weight"]]
-    if config.transport_weights == "eigenvector":
+    if config.transport_weights != "geometric_heuristic":
         weight = weight * jax.nn.sigmoid(beta * weight)
     return float(config.nonlinear_csat) * weight * mean_energy
 
@@ -850,7 +853,7 @@ def _geometric_heuristic_row(
 
     Heat weight ``0.08 + 0.35 ripple + 0.08 metric + 0.22 drift`` of
     Jacobian-weighted field-line moments, ``kperp^2 = ky^2 <gds2>`` and the
-    signed flux ``gamma W / kperp^2``; no eigenvector enters.
+    signed flux ``gamma W / kperp^2``; no eigenvector enters and omega is 0.
     """
 
     theta = jnp.asarray(getattr(geom, "theta"))
@@ -876,18 +879,9 @@ def _geometric_heuristic_row(
     ky = jnp.asarray(2.0 * np.pi * float(selected_ky_index) / float(ly), dtype=dtype)
     kperp = jnp.maximum(ky**2 * jnp.sum(weights * jnp.maximum(gds2, 1.0e-8)), 1.0e-8)
     heat_weight = 0.08 + 0.35 * ripple + 0.08 * metric + 0.22 * drift
-    index = _SOLVER_OBJECTIVE_INDEX
-    return (
-        _solver_objective_row(gamma)
-        .at[index["kperp_eff2"]]
-        .set(kperp)
-        .at[index["linear_heat_flux_weight"]]
-        .set(heat_weight)
-        .at[index["linear_particle_flux_weight"]]
-        .set(0.25 * heat_weight)
-        .at[index["mixing_length_heat_flux_proxy"]]
-        .set(gamma * heat_weight / jnp.maximum(kperp, 1.0e-12))
-    )
+    flux = gamma * heat_weight / jnp.maximum(kperp, 1.0e-12)
+    weights = (heat_weight, 0.25 * heat_weight, flux)
+    return jnp.stack([gamma, jnp.zeros_like(gamma), kperp, *weights])
 
 
 def _tube_linear_params(geom: Any) -> Any:
@@ -896,6 +890,11 @@ def _tube_linear_params(geom: Any) -> Any:
     if gradpar is None:
         return None
     return replace(_default_gradient_linear_params(), kpar_scale=gradpar)
+
+
+def _route(config: VMEXTransportObjectiveConfig) -> dict[str, Any]:
+    route = {"eigensolver": "finite-time", "horizon": config.propagator_horizon}
+    return route if config.transport_weights == "propagator" else {}
 
 
 def _softplus_beta(config: VMEXTransportObjectiveConfig) -> float:
@@ -953,14 +952,14 @@ def _transport_row_from_geometry(
         "ly": float(grid_options["ly"]),
         "params_linear": _tube_linear_params(geom),
     }
-    if config.kind == "growth" or config.transport_weights != "eigenvector":
+    if config.kind == "growth" or config.transport_weights == "geometric_heuristic":
         gamma = solver_growth_rate_from_geometry(geom, **options)
         if config.kind == "growth":
             return _solver_objective_row(gamma)
         return _geometric_heuristic_row(
             geom, gamma, selected_ky_index=selected_ky_index, ly=options["ly"]
         )
-    row = solver_objective_vector_from_geometry(geom, **options)
+    row = solver_objective_vector_from_geometry(geom, **options, **_route(config))
     return _with_eigenvector_flux(row, config)
 
 
@@ -999,7 +998,7 @@ def _transport_feature_table_from_state(
     ]
     if not geometries:
         raise RuntimeError("VMEX transport objective produced no sample rows")
-    if config.kind == "growth" or config.transport_weights != "eigenvector":
+    if config.kind == "growth" or config.transport_weights == "geometric_heuristic":
         rows = [
             _transport_row_from_geometry(
                 geom, selected_ky_index=k, config=config, grid_options=grid_options
@@ -1017,6 +1016,7 @@ def _transport_feature_table_from_state(
             nx=int(config.nx),
             ny=int(grid_options["ny"]),
             ly=float(grid_options["ly"]),
+            **_route(config),
         )
         table = _with_eigenvector_flux(table, config)
     shape = (len(samples.surfaces), len(samples.alphas), len(selected), -1)

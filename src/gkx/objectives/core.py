@@ -57,7 +57,7 @@ SolverScalarObjective = Literal[
     "quasilinear_flux",
     "mixing_length_heat_flux_proxy",
 ]
-LinearEigensolver = Literal["dense", "adaptive-propagator"]
+LinearEigensolver = Literal["dense", "adaptive-propagator", "finite-time"]
 _SOLVER_OBJECTIVE_INDEX = {
     name: index for index, name in enumerate(SOLVER_OBJECTIVE_NAMES)
 }
@@ -368,6 +368,26 @@ def _dominant_linear_branch(context: _SolverGeometryContext) -> _DominantLinearB
     state_arr = jnp.reshape(eigenvector, context.state_shape)
     _rhs, phi = _linear_rhs_phi(state_arr, context)
     return _DominantLinearBranch(eigenvalue=eigenvalue, state=state_arr, phi=phi)
+
+
+def _finite_time_branch(
+    context: _SolverGeometryContext, horizon: float
+) -> _DominantLinearBranch:
+    """``G = exp(T A) v0`` in place of an eigenvector; no eigenpair is selected.
+
+    The growth is :func:`finite_time_growth_rate` of ``v0`` and the frequency
+    the Rayleigh quotient of ``G``; as ``T`` grows ``G`` turns into the dominant
+    eigenvector, so the flux weights computed from it tend to the eigenvector's.
+    """
+
+    matrix = _solver_operator_matrix(context)
+    growth, image = _propagated_block(matrix, horizon, 1)
+    vector = image[:, 0]
+    rayleigh = jnp.vdot(vector, matrix @ vector) / jnp.vdot(vector, vector)
+    state = jnp.reshape(vector, context.state_shape)
+    _rhs, phi = _linear_rhs_phi(state, context)
+    eigenvalue = growth + 1j * jnp.imag(rayleigh)
+    return _DominantLinearBranch(eigenvalue=eigenvalue, state=state, phi=phi)
 
 
 def _matrix_free_dominant_linear_branch(
@@ -787,6 +807,7 @@ def solver_objective_vector_from_geometry(
     terms: LinearTerms | None = None,
     eigensolver: LinearEigensolver = "dense",
     adaptive_config: AdaptiveLinearEigensolverConfig | None = None,
+    horizon: float = 8.0,
 ) -> jnp.ndarray:
     """Evaluate dominant linear/quasilinear observables from geometry.
 
@@ -803,7 +824,9 @@ def solver_objective_vector_from_geometry(
     selected one ky to preserve linked stellarator boundary conditions;
     otherwise a periodic single-ky grid is built from the scalar grid options.
     One-dimensional species parameters add the leading multi-species state
-    axis automatically.
+    axis automatically. ``eigensolver="finite-time"`` selects no eigenpair: it
+    evaluates the same observables on the state propagated over ``horizon``
+    (:func:`_finite_time_branch`).
     """
 
     context = _solver_geometry_context(
@@ -821,6 +844,8 @@ def solver_objective_vector_from_geometry(
     )
     if eigensolver == "dense":
         branch = _dominant_linear_branch(context)
+    elif eigensolver == "finite-time":
+        branch = _finite_time_branch(context, horizon)
     elif eigensolver == "adaptive-propagator":
         branch = _matrix_free_dominant_linear_branch(
             context,
@@ -828,7 +853,8 @@ def solver_objective_vector_from_geometry(
         )
     else:
         raise ValueError(
-            f"eigensolver must be 'dense' or 'adaptive-propagator', got {eigensolver!r}"
+            "eigensolver must be 'dense', 'adaptive-propagator' or 'finite-time', "
+            f"got {eigensolver!r}"
         )
     weights = _linear_transport_weights(context.geometry, context, branch)
     gamma = jnp.real(branch.eigenvalue)
@@ -883,6 +909,8 @@ def solver_objective_table_from_geometries(
     ly: float = 12.0,
     params_linear: LinearParams | None = None,
     terms: LinearTerms | None = None,
+    eigensolver: Literal["dense", "finite-time"] = "dense",
+    horizon: float = 8.0,
 ) -> jnp.ndarray:
     """Objective vectors of many tubes and ``k_y`` in one compiled call.
 
@@ -892,7 +920,8 @@ def solver_objective_table_from_geometries(
     equals the Python loop over :func:`solver_objective_vector_from_geometry`
     to round-off. ``params_linear=None`` takes the default drive with the
     Hermite-closure scale from each tube's ``gradpar_value``; a supplied
-    ``params_linear`` is used as given. Dense eigen-solver only.
+    ``params_linear`` is used as given. ``eigensolver`` is ``"dense"`` or
+    ``"finite-time"`` (with ``horizon``).
     """
 
     def vector(geom: Any, ky_index: jnp.ndarray) -> jnp.ndarray:
@@ -912,6 +941,8 @@ def solver_objective_table_from_geometries(
             ly=ly,
             params_linear=params,
             terms=terms,
+            eigensolver=eigensolver,
+            horizon=horizon,
         )
 
     over_ky = jax.vmap(vector, in_axes=(None, 0))
@@ -995,6 +1026,14 @@ def finite_time_growth_rate(
     stay inside the float64 exponent range (about 700).
     """
 
+    return _propagated_block(matrix, horizon, start_columns)[0]
+
+
+def _propagated_block(
+    matrix: jnp.ndarray, horizon: float, start_columns: int
+) -> tuple[jnp.ndarray, jnp.ndarray]:
+    """Finite-time growth rate and ``exp(T A) V`` divided by its largest entry."""
+
     a = jnp.asarray(matrix)
     if a.ndim != 2 or a.shape[0] != a.shape[1]:
         raise ValueError("matrix must be square")
@@ -1008,8 +1047,9 @@ def finite_time_growth_rate(
     shifted = a - mu * jnp.eye(a.shape[0], dtype=dtype)
     image = jax.scipy.linalg.expm(float(horizon) * shifted) @ start
     scale = jax.lax.stop_gradient(jnp.max(jnp.abs(image)))
-    ratio = jnp.sum(jnp.abs(image / scale) ** 2) / jnp.sum(jnp.abs(start) ** 2)
-    return mu + (jnp.log(scale) + 0.5 * jnp.log(ratio)) / float(horizon)
+    image = image / scale
+    ratio = jnp.sum(jnp.abs(image) ** 2) / jnp.sum(jnp.abs(start) ** 2)
+    return mu + (jnp.log(scale) + 0.5 * jnp.log(ratio)) / float(horizon), image
 
 
 def solver_finite_time_growth_from_geometry(
