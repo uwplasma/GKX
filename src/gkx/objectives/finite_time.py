@@ -1,0 +1,139 @@
+"""Finite-time propagator growth and the propagated state; no eigenpair is selected."""
+
+from __future__ import annotations
+
+from typing import Any, Literal
+
+import jax
+import jax.numpy as jnp
+import numpy as np
+
+
+FiniteTimeEstimator = Literal["two-window", "single-window"]
+
+
+def finite_time_growth_rate(
+    matrix: jnp.ndarray,
+    horizon: float,
+    *,
+    start_columns: int = 1,
+    estimator: FiniteTimeEstimator = "two-window",
+) -> jnp.ndarray:
+    """Growth rate of the linear propagator over a fixed horizon; no mode is picked.
+
+    ``"single-window"``: ``log(||exp(T A) V||_F / ||V||_F) / T`` for a fixed
+    start block ``V`` of ``start_columns`` columns with unit-modulus
+    golden-ratio phases (the start of the adaptive propagator route).
+    ``"two-window"`` (default): ``(log||G(2T)|| - log||G(T)||) / T`` with
+    ``G(t) = exp(t A) V``, which cancels the ``log(start weight) / T`` offset of
+    the single window and leaves ``O(exp(-2 gap T))`` and, at a Jordan block of
+    size ``k``, ``(k - 1) log 2 / T``. No eigenvalue is selected, so either value
+    is smooth where two branches swap dominance or merge, where the dominant
+    ``Re(lambda)`` has a kink or a square-root branch point.
+
+    One dense Pade ``expm`` of ``T (A - mu I)``, ``mu = Re(tr A) / n`` (no
+    gradient; added back exactly), is applied twice, the second time to the
+    unit-norm first image, so ``exp(2 T A)`` is never formed; images are scaled
+    by their largest entry before squaring. Only ``T`` times the spread of
+    ``Re(lambda)`` above ``mu`` must stay inside the float64 exponent range.
+    """
+
+    return _propagated_block(matrix, horizon, start_columns, estimator)[0]
+
+
+def _propagated_block(
+    matrix: jnp.ndarray, horizon: Any, start_columns: int, estimator: str
+) -> tuple[jnp.ndarray, jnp.ndarray]:
+    """Finite-time growth rate and the last image divided by its largest entry."""
+
+    a = jnp.asarray(matrix)
+    if a.ndim != 2 or a.shape[0] != a.shape[1]:
+        raise ValueError("matrix must be square")
+    concrete = not isinstance(horizon, jax.core.Tracer)
+    if concrete and not np.all(np.asarray(horizon) > 0.0) or int(start_columns) < 1:
+        raise ValueError("horizon and start_columns must be positive")
+    if estimator not in ("two-window", "single-window"):
+        raise ValueError("estimator must be 'two-window' or 'single-window'")
+    dtype = jnp.result_type(a.dtype, jnp.complex64)
+    phases = np.outer(np.arange(1, a.shape[0] + 1), np.arange(1, start_columns + 1))
+    start = jnp.asarray(np.exp(1j * 0.6180339887498948 * phases), dtype)
+    a, t = a.astype(dtype), jnp.asarray(horizon, jnp.real(jnp.zeros((), dtype)).dtype)
+    mu = jax.lax.stop_gradient(jnp.real(jnp.trace(a)) / a.shape[0])
+    propagator = jax.scipy.linalg.expm(t * (a - mu * jnp.eye(a.shape[0], dtype=dtype)))
+    tiny = jnp.finfo(t.dtype).tiny
+
+    def scaled(image):
+        scale = jnp.maximum(jax.lax.stop_gradient(jnp.max(jnp.abs(image))), tiny)
+        return image / scale, scale
+
+    image, scale = scaled(propagator @ start)
+    if estimator == "two-window":
+        start = image / jnp.linalg.norm(image)  # differentiable unit norm
+        image, scale = scaled(propagator @ start)
+    ratio = jnp.sum(jnp.abs(image) ** 2) / jnp.sum(jnp.abs(start) ** 2)
+    return mu + (jnp.log(scale) + 0.5 * jnp.log(ratio)) / t, image
+
+
+def finite_time_pair(
+    matrix: jnp.ndarray, horizon: Any
+) -> tuple[jnp.ndarray, jnp.ndarray]:
+    """``(gamma_2 + i omega, G(2 T))`` for one start column, in place of an eigenpair.
+
+    ``gamma_2`` is the two-window :func:`finite_time_growth_rate`, ``G(2 T)``
+    the second image (scaled by its largest entry) and ``omega`` the imaginary
+    part of its Rayleigh quotient. ``horizon`` is plain data and is not
+    differentiated.
+    """
+
+    growth, image = _propagated_block(matrix, horizon, 1, "two-window")
+    vector = image[:, 0]
+    rayleigh = jnp.vdot(vector, matrix @ vector) / jnp.vdot(vector, vector)
+    return growth + 1j * jnp.imag(rayleigh), vector
+
+
+def finite_time_horizon(
+    matrix: Any,
+    *,
+    candidates: tuple[float, ...] = (16.0, 32.0, 64.0, 128.0),
+    rtol: float = 0.02,
+    marginal_growth: float = 5.0e-3,
+    marginal_horizon: float = 32.0,
+) -> tuple[float, bool]:
+    """Two-window horizon for one sample, chosen once, outside any derivative.
+
+    ``T`` doubles through ``candidates`` (``P <- P @ P``) until ``gamma_2``
+    changes by less than ``rtol * max(|gamma_2|, marginal_growth)``. Returns
+    ``(T, capped)``. A sample still unconverged once ``gamma_2`` is below
+    ``marginal_growth`` at ``marginal_horizon`` stops there: near-marginal
+    samples are capped and NOT converged, because a mode a gap ``d`` above a
+    neutral bath needs ``T`` of several ``1 / d``, and in between the
+    derivative carries a beating term of size ``T exp(-d T)``. A sample that
+    never converges returns the last candidate, also flagged. Pass the result
+    as the ``horizon`` of the table (one per tube and ``ky``); changing it
+    between optimizer steps makes the objective jump.
+    """
+
+    if any(b != 2.0 * a for a, b in zip(candidates, candidates[1:])):
+        raise ValueError("candidates must double: P(2 T) is formed as P(T) @ P(T)")
+    a = np.asarray(matrix, dtype=complex)
+    mu = float(np.real(np.trace(a))) / a.shape[0]
+    shift = a - mu * np.eye(a.shape[0])
+    start = np.exp(1j * 0.6180339887498948 * np.arange(1, a.shape[0] + 1))
+    propagator = np.asarray(jax.scipy.linalg.expm(candidates[0] * shift))
+    log_scale, previous = 0.0, None
+    for index, horizon in enumerate(candidates):
+        if index:  # P(2 T) = P(T)^2, rescaled to stay in range
+            propagator = propagator @ propagator
+            log_scale *= 2.0
+        peak = float(np.max(np.abs(propagator)))
+        propagator, log_scale = propagator / peak, log_scale + np.log(peak)
+        first = propagator @ start
+        second = propagator @ (first / np.linalg.norm(first))
+        growth = mu + (np.log(np.linalg.norm(second)) + log_scale) / horizon
+        if previous is not None:
+            if abs(growth - previous) <= rtol * max(abs(growth), marginal_growth):
+                return float(horizon), False
+            if growth < marginal_growth and horizon >= marginal_horizon:
+                return float(marginal_horizon), True
+        previous = growth
+    return float(candidates[-1]), True

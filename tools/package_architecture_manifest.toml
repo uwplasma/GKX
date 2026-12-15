@@ -61,7 +61,8 @@ recursive = true
 # 132 -> 133: gkx/doctor.py, the environment report behind gkx doctor.
 # 132 -> 133: geometry/gvec_state.py, GVEC state files read without GVEC.
 # 134 -> 133: the gkx/api package (188-name root table) becomes the module gkx/api.py.
-baseline = 133
+# 133 -> 134: objectives/finite_time.py, propagator growth and horizons (keeps core.py under 1200 lines).
+baseline = 134
 target = 45
 
 [[topology_policy.counts]]
@@ -451,7 +452,8 @@ recursive = true
 # 74664 -> 74715: finite-time propagator growth rate (no eigenvalue selection), shifted and scaled against overflow.
 # 74715 -> 74755: propagated-state transport weights (no eigenpair selected).
 # 74755 -> 74784: two-window finite-time estimator.
-baseline = 74784
+# 74784 -> 74862: two-window propagated state, per-sample horizons and their chooser, W sigmoid in quasilinear_flux.
+baseline = 74862
 target = 45000
 
 [[line_budget_policy.counts]]
@@ -609,7 +611,8 @@ recursive = true
 # 71811 -> 71991: finite-time growth: horizon limit, branch swap, exceptional points, T gamma = +-400, gyrokinetic gradient.
 # 71991 -> 72053: propagated-state weights: limit, default-drive gradient, batched equals loop.
 # 72053 -> 72092: two windows: Jordan bias, high-frequency crossing.
-baseline = 72092
+# 72092 -> 72192: propagated-state smoothness, horizon chooser, per-sample horizons, negative W_Q.
+baseline = 72192
 target = 35000
 
 [[line_budget_policy.counts]]

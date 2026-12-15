@@ -1743,7 +1743,7 @@ def test_static_grid_options_rejects_invalid_ky_values(
         ({"growth_softplus_beta": 0.0}, "growth_softplus_beta must be positive"),
         (
             {"kind": "growth", "growth_softplus_beta": 10.0},
-            "applies to eigenvector fluxes",
+            "is not for growth or geometric",
         ),
         ({"surface_chunk_size": -1}, "surface_chunk_size must be non-negative"),
         ({"transport_weights": "bad"}, "unknown transport_weights"),
@@ -1932,7 +1932,7 @@ def test_growth_softplus_beta_sets_every_smooth_positive_part(
         return np.logaddexp(0.0, beta * x) / beta
 
     if kind == "quasilinear_flux":
-        expected = weight * plus(gamma) / kperp
+        expected = weight / (1.0 + np.exp(-beta * weight)) * plus(gamma) / kperp
     else:
         energy = 2.0 * plus(gamma) / (1.0 + 2.2 * kperp + 0.15 * plus(gamma))
         expected = 0.85 * weight / (1.0 + np.exp(-beta * weight)) * energy
@@ -2130,15 +2130,114 @@ def test_propagated_state_weights_tend_to_the_eigenvector_weights() -> None:
     options = dict(n_laguerre=2, n_hermite=3, ny=8, ly=12.0, params_linear=params)
     exact = np.asarray(solver_objective_vector_from_geometry(geom, **options))
     errors = []
-    for horizon in (32.0, 64.0, 128.0):
+    for horizon in (16.0, 32.0, 64.0):
         row = solver_objective_vector_from_geometry(
             geom, eigensolver="finite-time", horizon=horizon, **options
         )
-        errors.append(np.abs(np.asarray(row)[1:4] - exact[1:4]) / np.abs(exact[1:4]))
-        # the growth rate comes from the start vector's norm: low by O(1/T)
-        assert 0.0 < float(row[0]) < exact[0]
-    errors = np.max(np.asarray(errors), axis=1)  # omega, kperp_eff2, W_Q
-    assert np.all(np.diff(errors) < 0.0) and errors[-1] < 1.0e-5
+        # two windows: gamma may land on either side of the eigenvalue
+        errors.append(np.abs(np.asarray(row)[:4] - exact[:4]) / np.abs(exact[:4]))
+    errors = np.max(np.asarray(errors), axis=1)  # gamma, omega, kperp_eff2, W_Q
+    assert np.all(np.diff(errors) < 0.0) and errors[-1] < 1.0e-4
+
+
+def _pair_observables(matrix_of, horizon):
+    """gamma_2, omega and a state ratio |v_0|^2 / |v|^2, as the flux weights use it."""
+
+    def observables(p):
+        eigenvalue, vector = finite_time_pair(matrix_of(p), horizon)
+        ratio = jnp.abs(vector[0]) ** 2 / jnp.sum(jnp.abs(vector) ** 2)
+        return jnp.stack([jnp.real(eigenvalue), jnp.imag(eigenvalue), ratio])
+
+    return observables
+
+
+@pytest.mark.parametrize(
+    ("case", "horizon"),
+    [
+        ("jordan2", 5.0),
+        ("jordan4", 5.0),
+        ("crossing", 32.0),
+        ("shift+40", 10.0),
+        ("shift-40", 10.0),
+    ],
+)
+def test_propagated_state_observables_are_smooth(case: str, horizon: float) -> None:
+    """Exceptional points, a high-frequency crossing and 2 T gamma = +-800."""
+
+    if not bool(jax.config.read("jax_enable_x64")):
+        pytest.skip("float64 finite-difference gate")
+    matrix_of = {
+        "jordan2": lambda e: _jordan(e, 2),
+        "jordan4": lambda e: _jordan(e, 4),
+        "crossing": lambda p: jnp.asarray(
+            [[p + 0.01 + 0.5j, 2.0], [0.0, -p - 0.01 - 0.5j]]
+        ),
+        "shift+40": lambda p: _two_branch(p) + 40.0 * jnp.eye(2),
+        "shift-40": lambda p: _two_branch(p) - 40.0 * jnp.eye(2),
+    }[case]
+    observables = _pair_observables(matrix_of, horizon)
+    assert np.all(np.isfinite(np.asarray(observables(0.0))))
+    jacobian = np.asarray(jax.jacrev(observables)(0.0))
+    errors = []
+    for h in (1.0e-3, 1.0e-5):
+        fd = (np.asarray(observables(h)) - np.asarray(observables(-h))) / (2.0 * h)
+        errors.append(np.max(np.abs(jacobian - fd)) / np.max(np.abs(fd)))
+    assert errors[1] < 1.0e-5 and errors[0] / errors[1] > 1.0e3
+
+
+def test_finite_time_horizon_converges_or_caps_near_marginal_samples() -> None:
+    gapped = finite_time_horizon(_two_branch(0.3))
+    assert gapped == (32.0, False)  # one doubling already agrees to 2 %
+    # a mode 0.002 above an undamped one at frequency 4.8 (gap 1/500)
+    marginal = jnp.asarray([[0.002 + 0.03j, 1.0], [0.0, 4.8j]])
+    assert finite_time_horizon(marginal) == (32.0, True)
+    with pytest.raises(ValueError, match="double"):
+        finite_time_horizon(marginal, candidates=(16.0, 48.0))
+
+
+def test_quasilinear_flux_of_a_negative_heat_weight_is_negligible(monkeypatch) -> None:
+    """A transient with W_Q < 0 must not lower the objective (it did: W gamma / kperp^2)."""
+
+    monkeypatch.setattr(
+        transport_tables, "flux_tube_geometry_from_vmec_boozer_state", lambda *a, **k: 0
+    )
+    _patch_batched_table(
+        monkeypatch,
+        _row_values(gamma=0.2, kperp_eff2=0.5, linear_heat_flux_weight=-0.5),
+    )
+    samples = StellaratorITGSampleSet(surfaces=(0.5,), alphas=(0.0,), ky_values=(0.2,))
+    cfg = VMEXTransportObjectiveConfig(kind="quasilinear_flux", sample_set=samples)
+    value = float(vmex_transport_objective_from_state("s", "t", "i", object(), cfg))
+    # sigmoid(-9) = 1.2e-4 of the signed flux -W softplus(gamma) / kperp^2 = -0.2
+    assert -4.0e-5 < value <= 0.0
+
+
+def test_propagator_table_takes_one_horizon_per_sample(monkeypatch) -> None:
+    monkeypatch.setattr(
+        transport_tables, "flux_tube_geometry_from_vmec_boozer_state", _tube_from_state
+    )
+    grid = transport_tables._static_grid_options_from_ky_values(
+        _TUBE_SAMPLES.ky_values, min_ny=4
+    )
+
+    def table(horizon):
+        cfg = VMEXTransportObjectiveConfig(
+            sample_set=_TUBE_SAMPLES,
+            transport_weights="propagator",
+            propagator_horizon=horizon,
+        )
+        return np.array(
+            transport_tables._transport_feature_table_from_state(
+                _TUBE_STATE, None, None, None, cfg, grid
+            )
+        )
+
+    horizons = np.full((2, 2, 3), 8.0)
+    horizons[1, 0, 2] = 16.0
+    mixed = table(tuple(tuple(map(tuple, a)) for a in horizons.tolist()))
+    np.testing.assert_allclose(mixed[1, 0, 2], table(16.0)[1, 0, 2], rtol=1e-12)
+    mixed[1, 0, 2] = table(8.0)[1, 0, 2]
+    np.testing.assert_allclose(mixed, table(8.0), rtol=1e-12, atol=1e-15)
 
 
 @pytest.mark.parametrize("ky_weights", [None, (0.0, 0.0, 1.0)], ids=["gaps", "neutral"])
@@ -2331,6 +2430,7 @@ def test_objective_frequency_has_the_sign_of_the_runtime_frequency() -> None:
 
 # ---- finite-time propagator growth ----
 
+from gkx.objectives.finite_time import finite_time_horizon, finite_time_pair
 from gkx.objectives.core import (
     _default_gradient_linear_params,
     finite_time_growth_rate,

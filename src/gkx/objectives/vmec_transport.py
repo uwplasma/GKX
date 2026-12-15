@@ -632,7 +632,7 @@ class VMEXTransportObjectiveConfig:
     # state propagated over propagator_horizon (no eigenpair selected), or the
     # earlier fixed formula of metric and drift moments (kept for comparison)
     transport_weights: VMEXTransportWeights = "eigenvector"
-    propagator_horizon: float = 8.0
+    propagator_horizon: float | tuple[Any, ...] = 8.0
 
     def __post_init__(self) -> None:
         if self.kind not in (
@@ -661,10 +661,10 @@ class VMEXTransportObjectiveConfig:
             ):
                 raise ValueError("growth_softplus_beta must be positive and finite")
             if self.kind == "growth" or self.transport_weights == "geometric_heuristic":
-                raise ValueError("growth_softplus_beta applies to eigenvector fluxes")
+                raise ValueError("growth_softplus_beta is not for growth or geometric")
         if self.transport_weights not in get_args(VMEXTransportWeights):
             raise ValueError(f"unknown transport_weights {self.transport_weights!r}")
-        if not float(self.propagator_horizon) > 0.0:
+        if not np.all(np.asarray(self.propagator_horizon, dtype=float) > 0.0):
             raise ValueError("propagator_horizon must be positive")
         if self.transport_weights != "eigenvector" and self.kind not in (
             "quasilinear_flux",
@@ -906,25 +906,24 @@ def _with_eigenvector_flux(
 ) -> jnp.ndarray:
     """Set the flux column of eigenvector rows (last axis) for the configured kind.
 
-    ``quasilinear_flux`` takes the smooth positive part of gamma with
-    :func:`_softplus_beta`, so a stable mode adds at most
-    ``log 2 W_Q / (beta kperp_eff2)``. ``eigenvector_quasilinear_flux`` keeps
-    the signed gamma unless ``growth_softplus_beta`` is given.
+    ``quasilinear_flux`` takes the smooth positive part of gamma and weights
+    ``W_Q`` by ``sigmoid(beta W_Q)``, both with :func:`_softplus_beta`, so a
+    stable mode or a transient with ``W_Q < 0`` adds almost nothing.
+    ``eigenvector_quasilinear_flux`` keeps the signed gamma and ``W_Q`` unless
+    ``growth_softplus_beta`` is given (then the signed ``W_Q``).
     """
 
-    if (
-        config.kind == "eigenvector_quasilinear_flux"
-        and not config.growth_softplus_beta
-    ):
-        return rows
     index = _SOLVER_OBJECTIVE_INDEX
-    gamma = _smooth_positive(rows[..., index["gamma"]], beta=_softplus_beta(config))
+    signed = config.kind == "eigenvector_quasilinear_flux"
+    if signed and not config.growth_softplus_beta:
+        return rows
+    beta, weight = _softplus_beta(config), rows[..., index["linear_heat_flux_weight"]]
+    if not signed:
+        weight = weight * jax.nn.sigmoid(beta * weight)
+    gamma = _smooth_positive(rows[..., index["gamma"]], beta=beta)
     kperp = jnp.maximum(rows[..., index["kperp_eff2"]], 1.0e-12)
     flux = saturated_flux_from_linear_weight(
-        rows[..., index["linear_heat_flux_weight"]],
-        gamma,
-        kperp,
-        include_stable_modes=True,
+        weight, gamma, kperp, include_stable_modes=True
     )
     return rows.at[..., index["mixing_length_heat_flux_proxy"]].set(flux)
 

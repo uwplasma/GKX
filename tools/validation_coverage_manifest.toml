@@ -620,6 +620,18 @@ fast_tests = [
 artifact_paths = ["docs/_static/solver_objective_gradient_gate.png"]
 
 [[modules]]
+module = "gkx.objectives.finite_time"
+path = "src/gkx/objectives/finite_time.py"
+owner_lane = "production solver-objective geometry-gradient validation"
+status = "active"
+coverage_priority = "high"
+coverage_target_percent = 95.0
+fast_tests = [
+  "tests/unit/objectives/test_autodiff_solver_objectives.py",
+]
+artifact_paths = []
+
+[[modules]]
 module = "gkx.objectives.vmec_transport"
 path = "src/gkx/objectives/vmec_transport.py"
 owner_lane = "VMEX transport objective configuration, sample tables, reductions, and callback"
