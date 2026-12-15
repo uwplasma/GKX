@@ -1880,10 +1880,33 @@ def test_nonlinear_window_proxy_is_smooth_where_the_heat_weight_changes_sign() -
         return transport_tables._solver_table_to_nonlinear_window_proxy(row, cfg)
 
     slopes = [float(jax.grad(proxy)(w)) for w in (-1.0e-4, 0.0, 1.0e-4)]
-    # max(W, 0) jumped from 0 to the full slope here; the smooth part moves by O(beta h)
+    # max(W, 0) jumped from 0 to the full slope here; W sigmoid(beta W) moves by O(beta h)
     assert slopes[0] > 0.0 and abs(slopes[2] - slopes[0]) < 0.01 * slopes[1]
     fd = (float(proxy(1.0e-6)) - float(proxy(-1.0e-6))) / 2.0e-6
     assert fd == pytest.approx(slopes[1], rel=1e-8)
+
+
+def test_a_neutral_sample_adds_nothing_to_the_nonlinear_window_objective(
+    monkeypatch,
+) -> None:
+    """Every mode neutral: gamma is degenerate (no derivative) and W_Q is 0.
+
+    softplus(W) gave log 2 / beta there, times an energy whose gamma derivative
+    is undefined; the gradient then disagreed with central differences.
+    """
+
+    monkeypatch.setattr(
+        transport_tables, "flux_tube_geometry_from_vmec_boozer_state", _tube_from_state
+    )
+    samples = StellaratorITGSampleSet(
+        surfaces=(0.4,), alphas=(0.0,), ky_values=(0.3, 0.6, 0.9), ky_weights=(0, 0, 1)
+    )
+    cfg = VMEXTransportObjectiveConfig(sample_set=samples)
+    state = jnp.asarray([1.4, 0.8, 0.18])
+    value, grad = jax.value_and_grad(
+        lambda x: vmex_transport_objective_from_state(x, None, None, None, cfg)
+    )(state)
+    assert abs(float(value)) < 1.0e-15 and float(jnp.max(jnp.abs(grad))) < 1.0e-12
 
 
 @pytest.mark.parametrize("kind", ["quasilinear_flux", "nonlinear_window_heat_flux"])
@@ -1911,7 +1934,7 @@ def test_growth_softplus_beta_sets_every_smooth_positive_part(
         expected = weight * plus(gamma) / kperp
     else:
         energy = 2.0 * plus(gamma) / (1.0 + 2.2 * kperp + 0.15 * plus(gamma))
-        expected = 0.85 * plus(weight) * energy
+        expected = 0.85 * weight / (1.0 + np.exp(-beta * weight)) * energy
     assert got == pytest.approx(expected, rel=1e-12)
 
 

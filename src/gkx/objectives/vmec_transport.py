@@ -732,10 +732,11 @@ def _solver_table_to_nonlinear_window_proxy(
     saturation = 1.0 + 2.2 * kperp_eff2 + 0.15 * gamma_plus
     floor = float(config.nonlinear_saturation_floor)
     mean_energy = 2.0 * gamma_plus / jnp.maximum(saturation, floor)
-    # the geometric weight is at least 0.08; an eigenvector weight changes sign
+    # geometric weights are >= 0.08. Eigenvector weights change sign: W sigmoid(beta W)
+    # is smooth and 0 at W = 0, where neutral modes (degenerate gamma) sit
     weight = table[..., idx["linear_heat_flux_weight"]]
     if config.transport_weights == "eigenvector":
-        weight = _smooth_positive(weight, beta=beta)
+        weight = weight * jax.nn.sigmoid(beta * weight)
     return float(config.nonlinear_csat) * weight * mean_energy
 
 
