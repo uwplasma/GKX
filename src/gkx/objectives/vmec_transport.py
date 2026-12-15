@@ -19,7 +19,11 @@ from gkx.geometry.vmec_boozer_core import (
     flux_tube_geometry_from_vmec_boozer_state,
 )
 from gkx.diagnostics.quasilinear_transport import saturated_flux_from_linear_weight
-from gkx.objectives.finite_time import efolding_growth
+from gkx.objectives.finite_time import (
+    HORIZON_CANDIDATES,
+    efolding_growth,
+    finite_time_horizons,
+)
 from gkx.objectives.tube_reductions import (
     cvar,
     effective_tubes,
@@ -33,6 +37,7 @@ from gkx.objectives.core import (
     SOLVER_OBJECTIVE_NAMES,
     _default_gradient_linear_params,
     solver_growth_rate_from_geometry,
+    solver_linear_operator_matrix_from_geometry,
     solver_objective_table_from_geometries,
     solver_objective_vector_from_geometry,
     stack_flux_tube_geometries,
@@ -866,21 +871,15 @@ def _transport_row_from_geometry(
     return _with_eigenvector_flux(row, config)
 
 
-def _transport_feature_table_from_state(
+def _sample_geometries(
     state: Any,
     static: Any,
     indata: Any,
     wout_reference: Any,
     config: VMEXTransportObjectiveConfig,
-    grid_options: dict[str, Any],
-) -> jnp.ndarray:
-    """Rows ``(surface, alpha, ky, objective)``; eigenvector rows vmap over tubes and ky.
+) -> list[Any]:
+    """One Boozer flux tube per (surface, alpha), built in a Python loop."""
 
-    Each tube is its own Boozer transform, built in a Python loop.
-    """
-
-    samples = config.sample_set
-    selected = cast(tuple[int, ...], grid_options["selected_ky_indices"])
     geometries = [
         flux_tube_geometry_from_vmec_boozer_state(
             state,
@@ -896,11 +895,30 @@ def _transport_feature_table_from_state(
             reference_b=config.reference_b,
             validate_finite=bool(config.validate_finite),
         )
-        for torflux in samples.surfaces
-        for alpha in samples.alphas
+        for torflux in config.sample_set.surfaces
+        for alpha in config.sample_set.alphas
     ]
     if not geometries:
         raise RuntimeError("VMEX transport objective produced no sample rows")
+    return geometries
+
+
+def _transport_feature_table_from_state(
+    state: Any,
+    static: Any,
+    indata: Any,
+    wout_reference: Any,
+    config: VMEXTransportObjectiveConfig,
+    grid_options: dict[str, Any],
+) -> jnp.ndarray:
+    """Rows ``(surface, alpha, ky, objective)``; eigenvector rows vmap over tubes and ky.
+
+    Each tube is its own Boozer transform, built in a Python loop.
+    """
+
+    samples = config.sample_set
+    selected = cast(tuple[int, ...], grid_options["selected_ky_indices"])
+    geometries = _sample_geometries(state, static, indata, wout_reference, config)
     if config.kind == "growth" or config.transport_weights == "geometric_heuristic":
         rows = [
             _transport_row_from_geometry(
@@ -1055,6 +1073,76 @@ def vmex_transport_objective_from_state(
     return _apply_objective_transform(value, cfg)
 
 
+def vmex_transport_horizons(
+    state: Any,
+    static: Any,
+    indata: Any,
+    wout_reference: Any,
+    config: VMEXTransportObjectiveConfig | None = None,
+    **chooser_options: Any,
+) -> dict[str, Any]:
+    """Per-sample propagator horizons at one concrete VMEX state, outside any derivative.
+
+    For every (surface, alpha, ky) sample: the dense operator spectrum, and at
+    each candidate horizon the relative error of the propagated state's
+    ``quasilinear_flux`` against the dominant eigenpair's (floored at 1 % of the
+    largest sample), passed to
+    :func:`gkx.objectives.finite_time.finite_time_horizons`. Returns its
+    ``horizon``, ``status`` and ``efolds`` with shape ``(surface, alpha, ky)`` and
+    ``propagator_horizon`` as nested tuples. To freeze the horizons for an outer
+    iteration, evaluate the objective with ``replace(config,
+    propagator_horizon=out["propagator_horizon"])`` until the next refresh.
+    """
+
+    cfg = config or VMEXTransportObjectiveConfig()
+    grid = _static_grid_options_from_ky_values(cfg.sample_set.ky_values, min_ny=cfg.ny)
+    geometries = _sample_geometries(state, static, indata, wout_reference, cfg)
+    ky = grid["selected_ky_indices"]
+    options = {"n_laguerre": cfg.n_laguerre, "n_hermite": cfg.n_hermite, "nx": cfg.nx}
+    options.update(ny=grid["ny"], ly=grid["ly"])
+    stacked, flux_cfg = (
+        stack_flux_tube_geometries(geometries),
+        replace(cfg, kind="quasilinear_flux", transport_weights="eigenvector"),
+    )
+
+    def flux(**route: Any) -> np.ndarray:
+        rows = solver_objective_table_from_geometries(
+            stacked, jnp.asarray(ky), **options, **route
+        )
+        rows = _with_eigenvector_flux(rows, flux_cfg)
+        return np.asarray(
+            rows[..., _SOLVER_OBJECTIVE_INDEX["mixing_length_heat_flux_proxy"]]
+        )
+
+    exact = flux()
+    scale = np.maximum(np.abs(exact), 0.01 * np.max(np.abs(exact)) + 1.0e-300)
+    candidates = chooser_options.get("candidates", HORIZON_CANDIDATES)
+    errors = [
+        np.abs(flux(eigensolver="finite-time", horizon=t) - exact) / scale
+        for t in candidates
+    ]
+    matrices = [
+        [
+            solver_linear_operator_matrix_from_geometry(
+                geom,
+                selected_ky_index=k,
+                params_linear=_tube_linear_params(geom),
+                **options,
+            )
+            for k in ky
+        ]
+        for geom in geometries
+    ]
+    out = finite_time_horizons(
+        np.asarray(matrices), flux_errors=np.stack(errors, -1), **chooser_options
+    )
+    shape = (len(cfg.sample_set.surfaces), len(cfg.sample_set.alphas), len(ky))
+    out = {key: value.reshape(shape) for key, value in out.items()}
+    horizon = out["horizon"].tolist()
+    out["propagator_horizon"] = tuple(tuple(map(tuple, plane)) for plane in horizon)
+    return out
+
+
 @dataclass(frozen=True)
 class VMEXGKXTransportObjective:
     """Evaluate a configured transport metric from a solved VMEX state."""
@@ -1086,6 +1174,7 @@ __all__ = [
     "VMEXTransportObjectiveConfig",
     "VMEXTransportObjectiveKind",
     "VMEXTransportObjectiveTransform",
+    "vmex_transport_horizons",
     "vmex_transport_objective_from_state",
     "PortfolioReduction",
     "StellaratorObjectivePortfolioContract",

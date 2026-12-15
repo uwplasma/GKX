@@ -457,7 +457,8 @@ recursive = true
 # 74902 -> 74967: e-folding weight, chooser to T = 512, horizon diagnostics.
 # 74967 -> 74987: chooser keeps doubling while gamma_2 rises; scaled first candidate.
 # 74987 -> 74993: convergence needs N_e >= min_efolds.
-baseline = 74993
+# 74993 -> 75054: chooser from the dense spectrum (marginal / converged / mixed_modes / unconverged); vmex_transport_horizons.
+baseline = 75054
 target = 45000
 
 [[line_budget_policy.counts]]
@@ -619,7 +620,8 @@ recursive = true
 # 72209 -> 72241: e-folding weight properties, horizon diagnostics.
 # 72241 -> 72284: buried emerging mode, wide damping spread.
 # 72284 -> 72297: gapped modes wait for four e-folds.
-baseline = 72297
+# 72297 -> 72342: spectrum chooser statuses, hidden active modes (damped transients), exponent range, frozen horizons and their gradient.
+baseline = 72342
 target = 35000
 
 [[line_budget_policy.counts]]

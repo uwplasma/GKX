@@ -10,6 +10,7 @@ import numpy as np
 
 
 FiniteTimeEstimator = Literal["two-window", "single-window"]
+HORIZON_CANDIDATES = (16.0, 32.0, 64.0, 128.0, 256.0, 512.0)
 
 
 def finite_time_growth_rate(
@@ -114,101 +115,72 @@ def efolding_growth(
 def finite_time_horizon(
     matrix: Any,
     *,
-    candidates: tuple[float, ...] = (16.0, 32.0, 64.0, 128.0, 256.0, 512.0),
+    flux_errors: Any = None,
+    candidates: tuple[float, ...] = HORIZON_CANDIDATES,
     rtol: float = 0.02,
     marginal_growth: float = 5.0e-3,
-    marginal_horizon: float = 64.0,
     min_efolds: float = 4.0,
-) -> tuple[float, bool, float]:
-    """Two-window horizon for one sample, chosen once, outside any derivative.
+) -> tuple[float, str, float]:
+    """Horizon of one sample from its dense spectrum, chosen once, outside any derivative.
 
-    ``T`` doubles through ``candidates`` (``P <- P @ P``). With
-    ``tol = rtol * max(|gamma_2|, marginal_growth)`` between successive
-    candidates:
+    With ``gamma_1 > gamma_2 >= ...`` the real parts of the eigenvalues and ``gap
+    = gamma_1 - gamma_2``, the status is
 
-    - converged: ``gamma_2 >= marginal_growth``, it changed by ``<= tol``, and
-      ``N_e = gamma_2 T >= min_efolds``. The default 4 is ``N_0 + log(49) / a``
-      for the e-folding weight's defaults (``N_0 = 2``, ``a = 2``), where
-      :func:`efolding_growth` keeps 0.98 of the growth rate; a gapped mode with
-      fewer e-folds keeps doubling instead of being weighted down;
-    - still rising: it grew by more than ``tol``; keep doubling (a mode emerging
-      from a start vector that projects mostly on damped and neutral modes has a
-      small but rising ``gamma_2`` at short ``T``);
-    - capped: ``gamma_2 < marginal_growth``, not rising, and ``T >=
-      marginal_horizon``. Near-marginal samples are capped and NOT converged: a
-      mode a gap ``d`` above a neutral bath needs ``T`` of several ``1 / d``, and
-      in between the derivative carries a beating term of size ``T exp(-d T)``.
+    - ``"marginal"``: ``gamma_1 < marginal_growth``. The sample keeps the largest
+      candidate, where the e-folding weight gives it a small smooth contribution;
+    - ``"converged"``: the smallest candidate with ``N_e = gamma_1 T >=
+      min_efolds`` (4: :func:`efolding_growth` keeps 0.98 of the growth rate) and
+      either ``gap T >= 3`` (``G(2 T)`` holds ``e^-6`` of the next mode) or
+      ``flux_errors[i] <= rtol``, the relative flux error of the propagated state
+      at candidate ``i`` (optional);
+    - ``"mixed_modes"``: not converged and ``gap T < 2`` at the largest candidate.
+      The propagated state stays a mixture of two nearly degenerate modes, a
+      smooth stand-in for the eigenpair that swaps between them;
+    - ``"unconverged"``: none of these (too few e-folds, or ``2 <= gap T < 3``
+      with the flux still off); the largest candidate.
 
-    A sample that never converges returns the last candidate, also flagged.
-    Returns ``(T, capped, N_e)`` with ``N_e = gamma_2 T``. Pass the horizons as
-    the table's ``horizon`` (one per tube and ``ky``); changing them between
-    optimizer steps makes the objective jump.
+    Candidates with ``T (gamma_1 - mu) > 600``, ``mu = Re(tr A) / n``, are
+    skipped (the traced propagator would overflow); if none is left, ``T =
+    600 / (gamma_1 - mu)``. Returns ``(T, status, gamma_1 T)``. Pass the
+    horizons as ``propagator_horizon`` and keep them fixed while an optimizer
+    searches: re-choosing them moves the objective in steps.
     """
 
-    if any(b != 2.0 * a for a, b in zip(candidates, candidates[1:])):
-        raise ValueError("candidates must double: P(2 T) is formed as P(T) @ P(T)")
-    a = np.asarray(matrix, dtype=complex)
-    mu = float(np.real(np.trace(a))) / a.shape[0]
-    shift = a - mu * np.eye(a.shape[0])
-    start = np.exp(1j * 0.6180339887498948 * np.arange(1, a.shape[0] + 1))
-    tiny = np.finfo(float).tiny
-
-    def rescaled(matrix: np.ndarray, log_scale: float) -> tuple[np.ndarray, float]:
-        peak = max(float(np.max(np.abs(matrix))), tiny)
-        return matrix / peak, log_scale + np.log(peak)
-
-    # exp(T0 shift) by scaling and squaring, rescaled after every squaring, so a
-    # wide spread of Re(lambda) about mu (T0 spread > 709) stays finite
-    squarings = max(
-        0, int(np.ceil(np.log2(max(candidates[0] * np.abs(shift).sum(0).max(), 1.0))))
-    )
-    propagator, log_scale = rescaled(
-        np.asarray(jax.scipy.linalg.expm(candidates[0] / 2**squarings * shift)), 0.0
-    )
-    for _ in range(squarings):
-        propagator, log_scale = rescaled(propagator @ propagator, 2.0 * log_scale)
-    previous = None
-    for index, horizon in enumerate(candidates):
-        if index:  # P(2 T) = P(T)^2, rescaled to stay in range
-            propagator, log_scale = rescaled(propagator @ propagator, 2.0 * log_scale)
-        first = propagator @ start
-        second = propagator @ (first / max(np.linalg.norm(first), tiny))
-        norm = max(np.linalg.norm(second), tiny)
-        growth = mu + (np.log(norm) + log_scale) / horizon
-        if previous is not None:
-            tol = rtol * max(abs(growth), marginal_growth)
-            settled = abs(growth - previous) <= tol and growth * horizon >= min_efolds
-            if growth >= marginal_growth and settled:
-                return float(horizon), False, growth * horizon
-            rising = growth - previous > tol
-            if growth < marginal_growth and not rising and horizon >= marginal_horizon:
-                return float(horizon), True, growth * horizon
-        previous = growth
-    return float(candidates[-1]), True, growth * candidates[-1]
+    real = np.sort(np.linalg.eigvals(np.asarray(matrix, dtype=complex)).real)[::-1]
+    growth, gap = real[0], real[0] - real[1] if real.size > 1 else np.inf
+    limit = 600.0 / max(growth - float(np.mean(real)), np.finfo(float).tiny)
+    errors = np.full(len(candidates), np.inf) if flux_errors is None else flux_errors
+    allowed = [(t, e) for t, e in zip(candidates, errors) if t <= limit]
+    if growth >= marginal_growth:
+        for horizon, error in allowed:
+            if growth * horizon >= min_efolds and (gap * horizon >= 3 or error <= rtol):
+                return float(horizon), "converged", growth * horizon
+    horizon = float(allowed[-1][0]) if allowed else limit
+    if growth < marginal_growth:
+        status = "marginal"
+    else:
+        status = "mixed_modes" if gap * horizon < 2 else "unconverged"
+    return horizon, status, growth * horizon
 
 
 def finite_time_horizons(
-    matrices: Any, *, efold_threshold: float = 2.0, **options: Any
-) -> dict[str, Any]:
-    """:func:`finite_time_horizon` of every ``(..., n, n)`` matrix, with a summary.
+    matrices: Any, *, flux_errors: Any = None, **options: Any
+) -> dict[str, np.ndarray]:
+    """:func:`finite_time_horizon` of every ``(..., n, n)`` matrix.
 
-    Returns the horizons, the capped flags and ``N_e`` with the batch shape (pass
-    ``tuple(map(tuple, ...))``-style nested data as ``propagator_horizon``), and
-    ``fraction_below``: the share of samples with ``N_e < efold_threshold``,
-    which the e-folding weight mostly switches off.
+    ``flux_errors`` has the batch shape plus one trailing axis over the
+    candidates. Returns ``horizon``, ``status`` and ``efolds`` with the batch
+    shape.
     """
 
     stack = np.asarray(matrices)
+    batch = stack.shape[:-2]
+    errors = [None] * int(np.prod(batch))
+    if flux_errors is not None:
+        errors = list(np.asarray(flux_errors).reshape(len(errors), -1))
     rows = [
-        finite_time_horizon(m, **options) for m in stack.reshape(-1, *stack.shape[-2:])
+        finite_time_horizon(m, flux_errors=e, **options)
+        for m, e in zip(stack.reshape(-1, *stack.shape[-2:]), errors)
     ]
-    horizon, capped, efolds = (
-        np.asarray(v).reshape(stack.shape[:-2]) for v in zip(*rows)
-    )
-    below = float(np.mean(efolds < efold_threshold))
-    return {
-        "horizon": horizon,
-        "capped": capped,
-        "efolds": efolds,
-        "fraction_below": below,
-    }
+    horizon, status, efolds = (np.asarray(v).reshape(batch) for v in zip(*rows))
+    return {"horizon": horizon, "status": status, "efolds": efolds}

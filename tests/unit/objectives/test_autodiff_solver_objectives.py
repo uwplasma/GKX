@@ -2202,20 +2202,23 @@ def test_propagated_state_observables_are_smooth(case: str, horizon: float) -> N
     assert errors[1] < 1.0e-5 and errors[0] / errors[1] > 1.0e3
 
 
-def test_finite_time_horizon_converges_or_caps_near_marginal_samples() -> None:
-    horizon, capped, efolds = finite_time_horizon(_two_branch(0.3))
-    # one doubling already agrees to 2 %; N_e = 0.3 * 32
-    assert (horizon, capped) == (32.0, False) and efolds == pytest.approx(9.6)
-    # a mode 0.002 above an undamped one at frequency 4.8 (gap 1/500)
+def test_finite_time_horizon_classifies_each_sample_from_its_spectrum() -> None:
+    # gap 0.6: e^-6 of the second mode in G(2 T) already at T = 16, N_e = 4.8
+    assert finite_time_horizon(_two_branch(0.3)) == (16.0, "converged", 4.8)
+    # a mode 0.002 above an undamped one: marginal, kept at the largest candidate
     marginal = jnp.asarray([[0.002 + 0.03j, 1.0], [0.0, 4.8j]])
-    # gamma_2 = -2e-4, -4.2e-3, 4.0e-3, 8.9e-4: rising to T = 64, capped at 128
-    assert finite_time_horizon(marginal)[:2] == (128.0, True)
-    summary = finite_time_horizons(jnp.stack([_two_branch(0.3), marginal]))
-    assert summary["horizon"].tolist() == [32.0, 128.0]
-    assert summary["capped"].tolist() == [False, True]
-    assert summary["fraction_below"] == 0.5
-    with pytest.raises(ValueError, match="double"):
-        finite_time_horizon(marginal, candidates=(16.0, 48.0))
+    assert finite_time_horizon(marginal)[:2] == (512.0, "marginal")
+    # an unstable pair 5e-4 apart: gap T = 0.26 at T = 512, unless the flux agrees
+    pair = np.diag([0.02, 0.0195 + 0.3j, -0.5])
+    assert finite_time_horizon(pair)[:2] == (512.0, "mixed_modes")
+    agreed = finite_time_horizon(pair, flux_errors=[0.01] * 6)
+    assert agreed[:2] == (256.0, "converged")  # the first T with N_e >= 4
+    summary = finite_time_horizons(
+        np.stack([np.diag([0.3, -0.3, 0.0]), np.diag([1e-3, 0, 0]), pair]),
+        flux_errors=[[1.0] * 6, [0.0] * 6, [1.0] * 6],
+    )
+    assert summary["horizon"].tolist() == [16.0, 512.0, 512.0]
+    assert summary["status"].tolist() == ["converged", "marginal", "mixed_modes"]
 
 
 def _buried_mode(growth: float, n: int = 144) -> np.ndarray:
@@ -2230,47 +2233,89 @@ def _buried_mode(growth: float, n: int = 144) -> np.ndarray:
     return basis @ np.diag(eigenvalues) @ np.linalg.inv(basis)
 
 
-def test_finite_time_horizon_keeps_doubling_while_a_buried_mode_emerges() -> None:
-    """gamma_2 = -0.0057, -0.0018, 0.0080, 0.0189, 0.0200, 0.0200 at T = 16 ... 512.
+def _damped_transient(growth: float, weight: float, damping: float) -> np.ndarray:
+    """A non-normal damped pair makes gamma_2 fall before a mode growing at ``growth``
+    (start weight ``weight``) emerges: 0.0053, -0.0031, -0.0070, 0.0016, 0.0122,
+    0.0130 (and 0.0145, 0.0057, -0.0011, -0.0030, 0.0062, 0.0080) at T = 16 ... 512."""
 
-    The cap used to stop at T = 32 (gamma_2 below 5e-3), dropping a mode growing
-    at 0.02; a sample is now capped only once gamma_2 has stopped rising.
-    """
+    def unitary_with_first(v: np.ndarray) -> np.ndarray:
+        rng = np.random.default_rng(1)
+        q, _ = np.linalg.qr(np.column_stack([v, rng.standard_normal((4, 3))]))
+        return q * (np.vdot(q[:, 0], v) / abs(np.vdot(q[:, 0], v)))
 
-    horizon, capped, efolds = finite_time_horizon(_buried_mode(0.02))
-    assert (horizon, capped) == (512.0, False) and efolds == pytest.approx(
-        10.24, rel=1e-3
-    )
-    assert finite_time_horizon(_buried_mode(0.0005))[1]  # near-marginal: flagged
+    start = np.exp(1j * 0.6180339887498948 * np.arange(1, 5)) / 2.0
+    weights = np.asarray([weight, 1.0, 1.0, 1.0]) / np.sqrt(3.0 + weight**2)
+    basis = unitary_with_first(start) @ unitary_with_first(weights).conj().T
+    modes = np.diag([growth + 0.04j, -damping, -damping - 0.002, 0.1j])
+    modes[1, 2] = 0.1
+    return basis @ modes @ basis.conj().T
 
 
 @pytest.mark.parametrize(
-    "matrix",
+    ("matrix", "growth", "expected"),
     [
-        np.diag([-1.0, -100.0]),
-        np.diag([-1.0, -1000.0]),
-        np.asarray([[-1.0, 1.0e4], [0.0, -100.0]]),
+        (_damped_transient(0.013, 0.05, 0.02), 0.013, 512.0),
+        (_damped_transient(0.008, 0.2, 0.01), 0.008, 512.0),
+        (_buried_mode(0.02), 0.02, 256.0),
+        (np.diag([0.02, -0.5]), 0.02, 256.0),
+        (np.diag([0.05, -0.5]), 0.05, 128.0),
     ],
-    ids=["spread-99", "spread-999", "non-normal"],
+    ids=["transient-0.013", "transient-0.008", "buried", "gapped-0.02", "gapped-0.05"],
 )
-def test_finite_time_horizon_survives_a_wide_damping_spread(matrix) -> None:
-    """16 (max Re - mu) = 792 overflowed exp() to inf, then inf / inf = nan."""
-
-    horizon, capped, efolds = finite_time_horizon(matrix)
-    assert capped and efolds == pytest.approx(-horizon, rel=1e-6)  # gamma_2 = -1
-
-
-@pytest.mark.parametrize(("growth", "expected"), [(0.02, 256.0), (0.05, 128.0)])
-def test_finite_time_horizon_waits_for_enough_efolds(
-    growth: float, expected: float
+def test_an_active_mode_hidden_at_short_horizons_is_not_marginal(
+    matrix, growth: float, expected: float
 ) -> None:
-    """A gapped mode converged at T = 32 with N_e 0.64 (1.6): the e-folding weight then
-    kept 7 % (31 %) of its growth rate. Convergence now also needs N_e >= 4."""
+    """gamma_2(T) from one start vector capped these at T = 32 to 128 (a falling or
+    rising transient, or too few e-folds), dropping modes growing at 0.008 to 0.05."""
 
-    horizon, capped, efolds = finite_time_horizon(np.diag([growth, -0.5]))
-    assert (horizon, capped) == (expected, False) and efolds >= 4.0
-    kept = float(efolding_growth(efolds / horizon, horizon))
-    assert kept == pytest.approx(growth, rel=3e-3)
+    horizon, status, efolds = finite_time_horizon(matrix)
+    assert (horizon, status) == (expected, "converged") and efolds >= 4.0
+    gamma_2 = float(jnp.real(finite_time_pair(jnp.asarray(matrix), horizon)[0]))
+    kept = float(efolding_growth(gamma_2, horizon))
+    assert kept == pytest.approx(growth, rel=3e-2)
+
+
+def test_finite_time_horizon_stays_inside_the_traced_exponent_range() -> None:
+    """16 (max Re - mu) = 792 overflowed the propagator; T now keeps it at 600."""
+
+    horizon, status, efolds = finite_time_horizon(np.diag([-1.0, -100.0]))
+    assert status == "marginal" and horizon * 49.5 == pytest.approx(600.0)
+    growth = finite_time_growth_rate(jnp.diag(jnp.asarray([-1.0, -100.0])), horizon)
+    assert float(growth) == pytest.approx(-1.0, rel=1e-6)
+
+
+def test_frozen_horizons_give_the_chooser_objective_and_its_gradient(
+    monkeypatch,
+) -> None:
+    """Horizons chosen at a state, frozen, are those re-chosen at the FD points,
+    and the objective with them matches central differences."""
+
+    if not bool(jax.config.read("jax_enable_x64")):
+        pytest.skip("float64 finite-difference gate")
+    monkeypatch.setattr(
+        transport_tables, "flux_tube_geometry_from_vmec_boozer_state", _tube_from_state
+    )
+    samples = replace(_TUBE_SAMPLES, surfaces=(0.4,))
+    cfg = VMEXTransportObjectiveConfig(
+        kind="quasilinear_flux", sample_set=samples, transport_weights="propagator"
+    )
+    state, h = jnp.asarray([1.4, 0.8, 0.18]), 1.0e-5
+    chosen = transport_tables.vmex_transport_horizons(state, None, None, None, cfg)
+    assert chosen["status"].ravel().tolist() == [
+        *("converged", "converged", "marginal", "converged", "converged", "converged")
+    ]
+    frozen = replace(cfg, propagator_horizon=chosen["propagator_horizon"])
+    moved = transport_tables.vmex_transport_horizons(state + h, None, None, None, cfg)
+    assert moved["propagator_horizon"] == chosen["propagator_horizon"]
+    objective = jax.jit(
+        lambda x: vmex_transport_objective_from_state(x, None, None, None, frozen)
+    )
+    grad = np.asarray(jax.grad(objective)(state))
+    fd = [
+        (objective(state + h * e) - objective(state - h * e)) / (2 * h)
+        for e in jnp.eye(3)
+    ]
+    np.testing.assert_allclose(grad, np.asarray(fd), rtol=1e-4)  # O(h^2) 2e-5
 
 
 def test_efolding_weight_keeps_resolved_growth_and_drops_neutral_samples() -> None:

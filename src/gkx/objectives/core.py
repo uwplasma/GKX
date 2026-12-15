@@ -919,7 +919,7 @@ def solver_objective_table_from_geometries(
     ``params_linear`` is used as given. ``eigensolver`` is ``"dense"`` or
     ``"finite-time"``, with ``horizon`` one number or one per (tube, ky) (any
     shape that reshapes to it, e.g. ``(surface, alpha, ky)``; see
-    :func:`gkx.objectives.finite_time.finite_time_horizon`).
+    :func:`gkx.objectives.vmec_transport.vmex_transport_horizons`).
     """
 
     def vector(geom: Any, ky_index: jnp.ndarray, horizon: Any) -> jnp.ndarray:
