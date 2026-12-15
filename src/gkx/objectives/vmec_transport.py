@@ -18,9 +18,11 @@ from gkx.geometry.backend_discovery import geometry_precision
 from gkx.geometry.vmec_boozer_core import (
     flux_tube_geometry_from_vmec_boozer_state,
 )
+from gkx.diagnostics.quasilinear_transport import saturated_flux_from_linear_weight
 from gkx.objectives.core import (
     SOLVER_OBJECTIVE_NAMES,
     solver_growth_rate_from_geometry,
+    solver_objective_vector_from_geometry,
 )
 
 
@@ -480,6 +482,7 @@ VMEXTransportObjectiveKind = Literal[
     "growth",
     "quasilinear_flux",
     "nonlinear_window_heat_flux",
+    "eigenvector_quasilinear_flux",
 ]
 VMEXTransportObjectiveTransform = Literal["raw", "scaled", "log1p"]
 
@@ -620,12 +623,14 @@ class VMEXTransportObjectiveConfig:
     objective_scale: float = 1.0
     surface_chunk_size: int = 0
     validate_finite: bool = True
+    growth_softplus_beta: float | None = None
 
     def __post_init__(self) -> None:
         if self.kind not in (
             "growth",
             "quasilinear_flux",
             "nonlinear_window_heat_flux",
+            "eigenvector_quasilinear_flux",
         ):
             raise ValueError(f"unknown VMEX transport objective kind {self.kind!r}")
         if int(self.ntheta) < 4:
@@ -640,6 +645,16 @@ class VMEXTransportObjectiveConfig:
             raise ValueError("nx must be positive and ny must be at least 3")
         if float(self.nonlinear_csat) <= 0.0:
             raise ValueError("nonlinear_csat must be positive")
+        if self.growth_softplus_beta is not None:
+            if (
+                not np.isfinite(self.growth_softplus_beta)
+                or self.growth_softplus_beta <= 0.0
+            ):
+                raise ValueError("growth_softplus_beta must be positive and finite")
+            if self.kind != "eigenvector_quasilinear_flux":
+                raise ValueError(
+                    "growth_softplus_beta requires kind='eigenvector_quasilinear_flux'"
+                )
         if self.objective_transform not in ("raw", "scaled", "log1p"):
             raise ValueError(
                 f"unknown VMEX transport objective transform {self.objective_transform!r}"
@@ -896,6 +911,50 @@ def _transport_weighted_solver_row(
     )
 
 
+def _transport_row_from_geometry(
+    geom: Any,
+    *,
+    selected_ky_index: int,
+    config: VMEXTransportObjectiveConfig,
+    grid_options: dict[str, Any],
+) -> jnp.ndarray:
+    """Objective row of one (tube, k_y): growth only, or the eigenvector observables.
+
+    The eigenvector quasilinear row is ``solver_objective_vector_from_geometry``: heat-flux
+    weight and ``k_perp`` from the eigenvector, flux ``gamma W_Q / kperp_eff2``;
+    with ``growth_softplus_beta`` gamma is replaced by its softplus.
+    """
+
+    options: dict[str, Any] = {
+        "selected_ky_index": int(selected_ky_index),
+        "n_laguerre": int(config.n_laguerre),
+        "n_hermite": int(config.n_hermite),
+        "nx": int(config.nx),
+        "ny": int(grid_options["ny"]),
+        "ly": float(grid_options["ly"]),
+    }
+    if config.kind != "eigenvector_quasilinear_flux":
+        gamma = solver_growth_rate_from_geometry(geom, **options)
+        if config.kind == "growth":
+            return _solver_objective_row(gamma)
+        return _transport_weighted_solver_row(
+            geom,
+            gamma,
+            selected_ky_index=selected_ky_index,
+            ly=float(grid_options["ly"]),
+        )
+    row = solver_objective_vector_from_geometry(geom, **options)
+    if config.growth_softplus_beta is None:
+        return row
+    flux = saturated_flux_from_linear_weight(
+        row[_SOLVER_OBJECTIVE_INDEX["linear_heat_flux_weight"]],
+        row[_SOLVER_OBJECTIVE_INDEX["gamma"]],
+        row[_SOLVER_OBJECTIVE_INDEX["kperp_eff2"]],
+        growth_softplus_beta=float(config.growth_softplus_beta),
+    )
+    return row.at[_SOLVER_OBJECTIVE_INDEX["mixing_length_heat_flux_proxy"]].set(flux)
+
+
 def _transport_feature_table_from_state(
     state: Any,
     static: Any,
@@ -926,24 +985,12 @@ def _transport_feature_table_from_state(
                 validate_finite=bool(config.validate_finite),
             )
             for selected_ky_index in selected_indices:
-                gamma = solver_growth_rate_from_geometry(
-                    geom,
-                    selected_ky_index=int(selected_ky_index),
-                    n_laguerre=int(config.n_laguerre),
-                    n_hermite=int(config.n_hermite),
-                    nx=int(config.nx),
-                    ny=int(grid_options["ny"]),
-                    ly=float(grid_options["ly"]),
-                )
-                if config.kind == "growth":
-                    rows.append(_solver_objective_row(gamma))
-                    continue
                 rows.append(
-                    _transport_weighted_solver_row(
+                    _transport_row_from_geometry(
                         geom,
-                        gamma,
                         selected_ky_index=int(selected_ky_index),
-                        ly=float(grid_options["ly"]),
+                        config=config,
+                        grid_options=grid_options,
                     )
                 )
     if not rows:
@@ -1002,15 +1049,13 @@ def _transport_objective_raw_value_from_state(
     )
     if cfg.kind == "nonlinear_window_heat_flux":
         objective_table = _solver_table_to_nonlinear_window_proxy(table, cfg)[..., None]
-        weights = (1.0,) if cfg.objective_weights is None else cfg.objective_weights
     elif cfg.kind == "growth":
-        objective_table = table[..., SOLVER_OBJECTIVE_NAMES.index("gamma")][..., None]
-        weights = (1.0,) if cfg.objective_weights is None else cfg.objective_weights
+        objective_table = table[..., _SOLVER_OBJECTIVE_INDEX["gamma"]][..., None]
     else:
         objective_table = table[
-            ..., SOLVER_OBJECTIVE_NAMES.index("mixing_length_heat_flux_proxy")
+            ..., _SOLVER_OBJECTIVE_INDEX["mixing_length_heat_flux_proxy"]
         ][..., None]
-        weights = (1.0,) if cfg.objective_weights is None else cfg.objective_weights
+    weights = (1.0,) if cfg.objective_weights is None else cfg.objective_weights
     value = aggregate_objective_portfolio(
         objective_table,
         surface_weights=samples.surface_weights,
