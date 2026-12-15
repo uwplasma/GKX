@@ -246,7 +246,8 @@ reason = "The explicit and IMEX diagnostic drivers, the state integrators and th
 path = "solvers/linear/integrators.py"
 # 1114 -> 1280: linear imex-ars3/imex-ark3: chain factor, its tangent rule, dense GPU inverse, run plumbing.
 # 1280 -> 1296: a factor of another dt or method is refused; dense budget from free memory; the factor rides in the scan carry.
-baseline_lines = 1296
+# 1296 -> 1298: the species-sharded route damps the end layer at the run-wide rate.
+baseline_lines = 1298
 target_lines = 1200
 reason = "The linear time integrators share one scan, sampler and RHS binding; the chain step is one more advance of the same scan."
 
@@ -449,7 +450,8 @@ recursive = true
 # Retain both geometry-weighted transport objectives during the migration.
 # 74647 -> 74650: growth-rate fits floor only zero amplitudes.
 # 74650 -> 74659: explicit_time refuses a sharded linear request (velocity, state, explicit shard_map) instead of running serial.
-baseline = 74659
+# 74659 -> 74663: run-wide end-damping rate on the species-sharded linear route and nonlinear mesh.
+baseline = 74663
 target = 45000
 
 [[line_budget_policy.counts]]
@@ -605,7 +607,9 @@ recursive = true
 # Cover the omitted objective kind and both legacy transport formulas.
 # A growth-rate fit over 100 e-folds is exact; edge samples fit as before.
 # explicit_time refuses velocity, state and explicit shard_map requests and accepts serial and auto.
-baseline = 71687
+# Species-sharded linear and nonlinear-mesh end damping match the serial route.
+# Parallel test fixtures follow the x64 setting; end damping checked across species orders and a 3-step mesh.
+baseline = 71746
 target = 35000
 
 [[line_budget_policy.counts]]
