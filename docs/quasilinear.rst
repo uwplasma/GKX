@@ -272,7 +272,13 @@ optimisation stage with :func:`gkx.objectives.finite_time.finite_time_horizon`,
 outside any derivative. Near-marginal samples (a mode a small gap above
 undamped ones) are capped at a moderate :math:`T` and are not converged: their
 derivative carries a :math:`T e^{-\Delta\gamma T}` beating term until
-:math:`T` is several :math:`1/\Delta\gamma`.
+:math:`T` is several :math:`1/\Delta\gamma`. The flux then counts gamma by its
+e-folds over the window, :math:`N_e = \gamma T`:
+:math:`\log(1+e^{aN_e})/(aT)\,\sigma(a(N_e-N_0))`, half weight at
+:math:`N_e = N_0` (``propagator_efold_threshold``, default 2: an
+:math:`e^2` amplification), width :math:`1/a` (``propagator_efold_sharpness``,
+default 2). A resolved mode keeps its growth rate and slope 1; a neutral or
+capped sample adds almost nothing.
 ``transport_weights="geometric_heuristic"`` restores the earlier fixed formula
 of field-line metric and drift moments, with the signed growth rate, and the
 objective values it gave. Use nonlinear flux measurements to calibrate the

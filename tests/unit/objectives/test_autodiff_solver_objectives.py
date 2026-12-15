@@ -2203,13 +2203,40 @@ def test_propagated_state_observables_are_smooth(case: str, horizon: float) -> N
 
 
 def test_finite_time_horizon_converges_or_caps_near_marginal_samples() -> None:
-    gapped = finite_time_horizon(_two_branch(0.3))
-    assert gapped == (32.0, False)  # one doubling already agrees to 2 %
+    horizon, capped, efolds = finite_time_horizon(_two_branch(0.3))
+    # one doubling already agrees to 2 %; N_e = 0.3 * 32
+    assert (horizon, capped) == (32.0, False) and efolds == pytest.approx(9.6)
     # a mode 0.002 above an undamped one at frequency 4.8 (gap 1/500)
     marginal = jnp.asarray([[0.002 + 0.03j, 1.0], [0.0, 4.8j]])
-    assert finite_time_horizon(marginal) == (32.0, True)
+    assert finite_time_horizon(marginal)[:2] == (32.0, True)
+    summary = finite_time_horizons(jnp.stack([_two_branch(0.3), marginal]))
+    assert summary["horizon"].tolist() == [32.0, 32.0]
+    assert summary["capped"].tolist() == [False, True]
+    assert summary["fraction_below"] == 0.5
     with pytest.raises(ValueError, match="double"):
         finite_time_horizon(marginal, candidates=(16.0, 48.0))
+
+
+def test_efolding_weight_keeps_resolved_growth_and_drops_neutral_samples() -> None:
+    horizon = 128.0
+
+    def weight(gamma):
+        return efolding_growth(gamma, horizon)
+
+    slope = jax.grad(weight)
+    # resolved (N_e = 51): the growth rate itself, slope 1
+    assert float(weight(0.4)) == pytest.approx(0.4, rel=1e-12)
+    assert float(slope(0.4)) == pytest.approx(1.0, rel=1e-9)
+    # neutral (N_e = 0): below 0.02 log 2 / (2 T), slope about 0.02
+    assert 0.0 < float(weight(0.0)) < 0.02 * np.log(2.0) / (2.0 * horizon)
+    assert float(slope(0.0)) == pytest.approx(0.0212, abs=1e-4)
+    # half weight at N_e = 2 (e^2 over the window), smooth through it
+    gamma = 2.0 / horizon
+    assert float(weight(gamma)) == pytest.approx(
+        0.5 * np.logaddexp(0.0, 4.0) / (2.0 * horizon), rel=1e-12
+    )
+    fd = (float(weight(gamma + 1e-7)) - float(weight(gamma - 1e-7))) / 2e-7
+    assert fd == pytest.approx(float(slope(gamma)), rel=1e-7)
 
 
 def test_quasilinear_flux_of_a_negative_heat_weight_is_negligible(monkeypatch) -> None:
@@ -2447,7 +2474,12 @@ def test_objective_frequency_has_the_sign_of_the_runtime_frequency() -> None:
 
 # ---- finite-time propagator growth ----
 
-from gkx.objectives.finite_time import finite_time_horizon, finite_time_pair
+from gkx.objectives.finite_time import (
+    efolding_growth,
+    finite_time_horizon,
+    finite_time_horizons,
+    finite_time_pair,
+)
 from gkx.objectives.core import (
     _default_gradient_linear_params,
     finite_time_growth_rate,

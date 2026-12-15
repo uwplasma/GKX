@@ -91,26 +91,47 @@ def finite_time_pair(
     return growth + 1j * jnp.imag(rayleigh), vector
 
 
+def efolding_growth(
+    gamma: Any, horizon: Any, *, threshold: float = 2.0, sharpness: float = 2.0
+) -> jnp.ndarray:
+    """Growth counted by its e-folds over the window: ``N_e = gamma T``.
+
+    ``log(1 + exp(a N_e)) / (a T) * sigmoid(a (N_e - N_0))`` with ``a =
+    sharpness`` and ``N_0 = threshold``: half weight for a mode amplified
+    ``e^N_0`` (``e^2``, about 7x, by default) over the window ``T``, full weight
+    and slope 1 well above it, and a value below ``0.02 log 2 / (a T)`` with
+    slope about 0.02 for a neutral sample (``N_e = 0``). Smooth everywhere;
+    ``horizon`` is plain data, not differentiated.
+    """
+
+    gamma = jnp.asarray(gamma)
+    horizon = jnp.asarray(horizon, dtype=gamma.dtype)
+    efolds = gamma * horizon
+    gate = jax.nn.sigmoid(sharpness * (efolds - threshold))
+    return jax.nn.softplus(sharpness * efolds) / (sharpness * horizon) * gate
+
+
 def finite_time_horizon(
     matrix: Any,
     *,
-    candidates: tuple[float, ...] = (16.0, 32.0, 64.0, 128.0),
+    candidates: tuple[float, ...] = (16.0, 32.0, 64.0, 128.0, 256.0, 512.0),
     rtol: float = 0.02,
     marginal_growth: float = 5.0e-3,
     marginal_horizon: float = 32.0,
-) -> tuple[float, bool]:
+) -> tuple[float, bool, float]:
     """Two-window horizon for one sample, chosen once, outside any derivative.
 
     ``T`` doubles through ``candidates`` (``P <- P @ P``) until ``gamma_2``
     changes by less than ``rtol * max(|gamma_2|, marginal_growth)``. Returns
-    ``(T, capped)``. A sample still unconverged once ``gamma_2`` is below
-    ``marginal_growth`` at ``marginal_horizon`` stops there: near-marginal
-    samples are capped and NOT converged, because a mode a gap ``d`` above a
-    neutral bath needs ``T`` of several ``1 / d``, and in between the
-    derivative carries a beating term of size ``T exp(-d T)``. A sample that
-    never converges returns the last candidate, also flagged. Pass the result
-    as the ``horizon`` of the table (one per tube and ``ky``); changing it
-    between optimizer steps makes the objective jump.
+    ``(T, capped, N_e)`` with ``N_e = gamma_2 T`` the e-folds over the window. A
+    sample still unconverged once ``gamma_2`` is below ``marginal_growth`` at
+    ``marginal_horizon`` stops there: near-marginal samples are capped and NOT
+    converged, because a mode a gap ``d`` above a neutral bath needs ``T`` of
+    several ``1 / d``, and in between the derivative carries a beating term of
+    size ``T exp(-d T)``. A sample that never converges returns the last
+    candidate, also flagged. Pass the result as the ``horizon`` of the table
+    (one per tube and ``ky``); changing it between optimizer steps makes the
+    objective jump.
     """
 
     if any(b != 2.0 * a for a, b in zip(candidates, candidates[1:])):
@@ -120,20 +141,48 @@ def finite_time_horizon(
     shift = a - mu * np.eye(a.shape[0])
     start = np.exp(1j * 0.6180339887498948 * np.arange(1, a.shape[0] + 1))
     propagator = np.asarray(jax.scipy.linalg.expm(candidates[0] * shift))
-    log_scale, previous = 0.0, None
+    log_scale, previous, tiny = 0.0, None, np.finfo(float).tiny
     for index, horizon in enumerate(candidates):
         if index:  # P(2 T) = P(T)^2, rescaled to stay in range
             propagator = propagator @ propagator
             log_scale *= 2.0
-        peak = float(np.max(np.abs(propagator)))
+        peak = max(float(np.max(np.abs(propagator))), tiny)
         propagator, log_scale = propagator / peak, log_scale + np.log(peak)
         first = propagator @ start
-        second = propagator @ (first / np.linalg.norm(first))
-        growth = mu + (np.log(np.linalg.norm(second)) + log_scale) / horizon
+        second = propagator @ (first / max(np.linalg.norm(first), tiny))
+        norm = max(np.linalg.norm(second), tiny)
+        growth = mu + (np.log(norm) + log_scale) / horizon
         if previous is not None:
             if abs(growth - previous) <= rtol * max(abs(growth), marginal_growth):
-                return float(horizon), False
+                return float(horizon), False, growth * horizon
             if growth < marginal_growth and horizon >= marginal_horizon:
-                return float(marginal_horizon), True
+                return float(horizon), True, growth * horizon
         previous = growth
-    return float(candidates[-1]), True
+    return float(candidates[-1]), True, growth * candidates[-1]
+
+
+def finite_time_horizons(
+    matrices: Any, *, efold_threshold: float = 2.0, **options: Any
+) -> dict[str, Any]:
+    """:func:`finite_time_horizon` of every ``(..., n, n)`` matrix, with a summary.
+
+    Returns the horizons, the capped flags and ``N_e`` with the batch shape (pass
+    ``tuple(map(tuple, ...))``-style nested data as ``propagator_horizon``), and
+    ``fraction_below``: the share of samples with ``N_e < efold_threshold``,
+    which the e-folding weight mostly switches off.
+    """
+
+    stack = np.asarray(matrices)
+    rows = [
+        finite_time_horizon(m, **options) for m in stack.reshape(-1, *stack.shape[-2:])
+    ]
+    horizon, capped, efolds = (
+        np.asarray(v).reshape(stack.shape[:-2]) for v in zip(*rows)
+    )
+    below = float(np.mean(efolds < efold_threshold))
+    return {
+        "horizon": horizon,
+        "capped": capped,
+        "efolds": efolds,
+        "fraction_below": below,
+    }

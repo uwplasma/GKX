@@ -19,6 +19,7 @@ from gkx.geometry.vmec_boozer_core import (
     flux_tube_geometry_from_vmec_boozer_state,
 )
 from gkx.diagnostics.quasilinear_transport import saturated_flux_from_linear_weight
+from gkx.objectives.finite_time import efolding_growth
 from gkx.objectives.tube_reductions import (
     cvar,
     effective_tubes,
@@ -509,6 +510,10 @@ class VMEXTransportObjectiveConfig:
     # earlier fixed formula of metric and drift moments (kept for comparison)
     transport_weights: VMEXTransportWeights = "eigenvector"
     propagator_horizon: float | tuple[Any, ...] = 8.0
+    # propagator gamma is weighted by its e-folds N_e = gamma T over the window:
+    # half weight at N_e = threshold (e^2 amplification), width 1 / sharpness
+    propagator_efold_threshold: float = 2.0
+    propagator_efold_sharpness: float = 2.0
 
     def __post_init__(self) -> None:
         if self.kind not in (
@@ -609,10 +614,8 @@ def _solver_table_to_nonlinear_window_proxy(
     idx, beta = _SOLVER_OBJECTIVE_INDEX, _softplus_beta(config)
     gamma, weight = table[..., idx["gamma"]], table[..., idx["linear_heat_flux_weight"]]
     if config.transport_weights != "geometric_heuristic":
-        gamma_plus, weight = (
-            _smooth_positive(gamma, beta=beta),
-            _smooth_positive(weight, beta=beta),
-        )
+        gamma_plus = _gamma_plus(gamma, config)
+        weight = _smooth_positive(weight, beta=beta)
     else:  # the geometric option keeps its softplus (beta 18) and its weight >= 0.08
         gamma_plus = jax.nn.softplus(18.0 * gamma) / 18.0
     kperp_eff2 = jnp.maximum(table[..., idx["kperp_eff2"]], 0.0)
@@ -776,6 +779,22 @@ def _route(config: VMEXTransportObjectiveConfig) -> dict[str, Any]:
     return route if config.transport_weights == "propagator" else {}
 
 
+def _gamma_plus(
+    gamma: jnp.ndarray, config: VMEXTransportObjectiveConfig
+) -> jnp.ndarray:
+    """Smooth positive gamma; the propagator route weights it by its e-folds."""
+
+    if config.transport_weights != "propagator":
+        return _smooth_positive(gamma, beta=_softplus_beta(config))
+    horizon = np.asarray(config.propagator_horizon, dtype=float)
+    return efolding_growth(
+        gamma,
+        horizon.reshape(jnp.shape(gamma)) if horizon.ndim else horizon,
+        threshold=float(config.propagator_efold_threshold),
+        sharpness=float(config.propagator_efold_sharpness),
+    )
+
+
 def _softplus_beta(config: VMEXTransportObjectiveConfig) -> float:
     beta = config.growth_softplus_beta
     return 4.0 / _REFERENCE_GROWTH if beta is None else beta
@@ -806,10 +825,7 @@ def _with_eigenvector_flux(
         )
     else:
         beta = _softplus_beta(config)
-        weight, gamma = (
-            _smooth_positive(weight, beta=beta),
-            _smooth_positive(gamma, beta=beta),
-        )
+        weight, gamma = _smooth_positive(weight, beta=beta), _gamma_plus(gamma, config)
         flux = saturated_flux_from_linear_weight(
             weight, gamma, kperp, include_stable_modes=True
         )
