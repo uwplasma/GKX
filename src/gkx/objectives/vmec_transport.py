@@ -18,7 +18,10 @@ from gkx.geometry.backend_discovery import geometry_precision
 from gkx.geometry.vmec_boozer_core import (
     flux_tube_geometry_from_vmec_boozer_state,
 )
-from gkx.diagnostics.quasilinear_transport import saturated_flux_from_linear_weight
+from gkx.diagnostics.quasilinear_transport import (
+    _smooth_positive,
+    saturated_flux_from_linear_weight,
+)
 from gkx.objectives.core import (
     SOLVER_OBJECTIVE_NAMES,
     solver_growth_rate_from_geometry,
@@ -487,12 +490,9 @@ VMEXTransportObjectiveKind = Literal[
 VMEXTransportObjectiveTransform = Literal["raw", "scaled", "log1p"]
 
 
-def _smooth_positive(x: jnp.ndarray | float, *, beta: float = 18.0) -> jnp.ndarray:
-    """Smooth positive part used to keep objectives differentiable near marginality."""
-
-    arr = jnp.asarray(x)
-    beta_arr = jnp.asarray(beta, dtype=arr.dtype)
-    return jax.nn.softplus(beta_arr * arr) / beta_arr
+# Growth rates are in v_t / a. Below this a mode counts as marginal: the smooth
+# positive part x sigmoid(beta x) uses beta = 4 / rate (0.98 x at x = rate).
+_REFERENCE_GROWTH = 0.01
 
 
 @dataclass(frozen=True)
@@ -715,7 +715,7 @@ def _solver_table_to_nonlinear_window_proxy(
     gamma = jnp.asarray(table[..., idx["gamma"]])
     kperp_eff2 = jnp.asarray(table[..., idx["kperp_eff2"]])
     heat_weight = jnp.asarray(table[..., idx["linear_heat_flux_weight"]])
-    gamma_plus = _smooth_positive(gamma, beta=18.0)
+    gamma_plus = _smooth_positive(gamma, beta=4.0 / _REFERENCE_GROWTH)
     saturation = 1.0 + 2.2 * jnp.maximum(kperp_eff2, 0.0) + 0.15 * gamma_plus
     mean_energy = (
         2.0
@@ -922,7 +922,7 @@ def _transport_row_from_geometry(
 
     The eigenvector quasilinear row is ``solver_objective_vector_from_geometry``: heat-flux
     weight and ``k_perp`` from the eigenvector, flux ``gamma W_Q / kperp_eff2``;
-    with ``growth_softplus_beta`` gamma is replaced by its softplus.
+    with ``growth_softplus_beta`` gamma is replaced by its smooth positive part.
     """
 
     options: dict[str, Any] = {

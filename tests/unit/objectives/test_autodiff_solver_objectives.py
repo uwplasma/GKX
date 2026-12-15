@@ -1849,12 +1849,11 @@ def test_softplus_quasilinear_flux_matches_hand_value_and_stable_bound(
         grid_options={"ny": 4, "ly": 10.0},
     )
     flux = float(row[SOLVER_OBJECTIVE_NAMES.index("mixing_length_heat_flux_proxy")])
-    assert flux == pytest.approx(
-        weight * np.log1p(np.exp(beta * gamma)) / beta / kperp, rel=1e-5
+    plus = gamma / (1.0 + np.exp(-beta * gamma))  # x sigmoid(beta x), 0 at 0
+    assert flux == pytest.approx(weight * plus / kperp, rel=1e-12, abs=1e-300)
+    assert (
+        (flux > 0.0) if gamma > 0.0 else (-0.28 * weight / (beta * kperp) < flux <= 0)
     )
-    assert flux > 0.0
-    if gamma <= 0.0:
-        assert flux <= np.log(2.0) * weight / (beta * kperp) * (1 + 1e-6)
 
 
 def test_vmex_transport_preserves_existing_configurations(monkeypatch) -> None:
@@ -1873,7 +1872,7 @@ def test_vmex_transport_preserves_existing_configurations(monkeypatch) -> None:
     samples = StellaratorITGSampleSet(surfaces=(0.5,), alphas=(0.0,), ky_values=(ky,))
     weight = 0.08 + 0.08 * np.sqrt(2.0)
     kperp = ky**2
-    drive = np.logaddexp(0.0, 18.0 * gamma) / 18.0
+    drive = gamma / (1.0 + np.exp(-400.0 * gamma))
     saturation = 1.0 + 2.2 * kperp + 0.15 * drive
 
     for options, expected in (
