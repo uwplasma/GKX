@@ -700,7 +700,8 @@ def _hypercollision_kz_source(
     :func:`hermite_closure_profile` on the last moment.
 
     With ``ny_full``, the z-Nyquist wave of the real rows (``ky = 0``) is damped on
-    every moment at the top moment's rate: its parallel derivative is zero, so
+    every moment but those :func:`nyquist_sink_spared` leaves alone (the current),
+    at the top moment's rate: its parallel derivative is zero, so
     streaming never carries it to the damped moments, and turbulence otherwise piles
     free energy into it (docs/operators.rst, Hypercollisions). Like the band, this
     gives way to the closure's sink in proportion to ``closure``.
@@ -719,7 +720,24 @@ def _hypercollision_kz_source(
     if ny_full is None:
         return rate * G
     nyquist = (G - _real_fft_nyquist_derivative(G, ny_full)).at[..., 1:, :, :].set(0.0)
+    spared = nyquist_sink_spared(hermite_window, G.shape[-4])
+    top = jnp.where(spared[:, None, None, None], 0.0, top)
     return rate * G - top * nyquist  # ky = 0 only: Ny/2 is a reported ky > 0 row
+
+
+def nyquist_sink_spared(
+    hermite_window: HermiteWindow | None, local_count: int
+) -> jnp.ndarray:
+    """Return which rows of a Hermite slab the real-row z-Nyquist sink leaves alone.
+
+    The current, global ``m = 1`` on every Laguerre moment: a sink there drives the
+    ``k_y = 0`` electron omega_H wave unstable at a rate proportional to the sink
+    (docs/operators.rst, Hypercollisions). Every consumer of the sink (explicit and
+    Hermite-sharded right-hand sides, the implicit line inverse) takes the mask from
+    here, on the global Hermite index.
+    """
+
+    return hermite_index_of(hermite_window, local_count) == 1
 
 
 def warn_unsunk_nyquist(params: Any, terms: TermConfig, nz: int) -> None:

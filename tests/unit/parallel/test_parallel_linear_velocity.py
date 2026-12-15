@@ -922,6 +922,122 @@ def test_mixed_species_hermite_linked_operator_matches_serial_trajectory() -> No
     )
 
 
+def _real_row_nyquist_problem():
+    """Real k_y = 0 z-Nyquist wave on every moment, |k_z| hypercollisions only,
+    Nm = 6 on two Hermite shards: the upper shard starts at m = 3, so its local
+    m = 1 is global m = 4."""
+
+    _state, cache, params, _grid, _geom = _small_kinetic_electron_problem()
+    assert cache.ny_full is not None
+    wave = jnp.asarray((-1.0) ** np.arange(cache.kz.size), dtype=jnp.complex128)
+    rng = np.random.default_rng(716)
+    amplitude = jnp.asarray(rng.standard_normal((2, 2, 6, 1, 1, 1)) + 1.0)
+    state = jnp.zeros(
+        (2, 2, 6, cache.ky.size, cache.kx.size, cache.kz.size), jnp.complex128
+    )
+    state = state.at[:, :, :, :1].set(amplitude * wave)
+    params = replace(
+        params,
+        nu_hyper=0.0,
+        nu_hyper_l=0.0,
+        nu_hyper_lm=0.0,
+        nu_hyper_m=0.05,
+        hypercollisions_kz=1.0,
+    )
+    terms = replace(
+        _electrostatic_slice_terms(),
+        streaming=0.0,
+        mirror=0.0,
+        curvature=0.0,
+        gradb=0.0,
+        diamagnetic=0.0,
+        hypercollisions=1.0,
+    )
+    return state, cache, params, terms
+
+
+def test_hermite_sharded_nyquist_sink_spares_the_global_current() -> None:
+    """The sink leaves global m = 1 alone on every shard: a shard with m_start > 0
+    sinks its local m = 1 like the serial operator does."""
+
+    from gkx.operators.linear.rhs import linear_rhs_cached
+
+    devices = jax.devices()
+    if len(devices) < 4:
+        pytest.skip("requires four logical CPU devices or accelerators")
+    state, cache, params, terms = _real_row_nyquist_problem()
+    serial, _ = linear_rhs_cached(
+        state,
+        cache,
+        params,
+        terms=terms,
+        use_jit=False,
+        use_custom_vjp=False,
+        force_electrostatic_fields=True,
+    )
+    sharded, _ = (
+        linear_parallel_streaming.linear_rhs_electrostatic_species_hermite_sharded(
+            state, cache, params, terms=terms, devices=devices[:4]
+        )
+    )
+    rate = np.asarray(serial[:, :, :, 0] / state[:, :, :, 0])
+    assert np.all(np.abs(rate[:, :, 1]) < 1e-12)  # the current: spared
+    assert np.all(rate[:, :, 4].real < -1e-3)  # local m = 1 of the upper shard: sunk
+    np.testing.assert_allclose(
+        np.asarray(sharded), np.asarray(serial), rtol=1e-6, atol=1e-9
+    )
+
+
+def test_hermite_sharded_rhs_gradient_matches_serial_finite_differences() -> None:
+    """d/d nu_hyper_m of <G, RHS(G)> through the Hermite-sharded operator, with the
+    current spared from the Nyquist sink, against central differences of the serial
+    operator."""
+
+    from gkx.operators.linear.rhs import linear_rhs_cached
+
+    devices = jax.devices()
+    if len(devices) < 4:
+        pytest.skip("requires four logical CPU devices or accelerators")
+    if not jax.config.jax_enable_x64:
+        pytest.skip("finite differences need float64")
+    state, cache, params, terms = _real_row_nyquist_problem()
+    terms = replace(terms, streaming=1.0, mirror=1.0, diamagnetic=1.0)
+
+    def power(rhs):
+        return jnp.sum(jnp.real(jnp.conj(state) * rhs))
+
+    def sharded(nu):
+        rhs, _ = (
+            linear_parallel_streaming.linear_rhs_electrostatic_species_hermite_sharded(
+                state,
+                cache,
+                replace(params, nu_hyper_m=nu),
+                terms=terms,
+                devices=devices[:4],
+            )
+        )
+        return power(rhs)
+
+    def serial(nu):
+        rhs, _ = linear_rhs_cached(
+            state,
+            cache,
+            replace(params, nu_hyper_m=nu),
+            terms=terms,
+            use_jit=False,
+            use_custom_vjp=False,
+            force_electrostatic_fields=True,
+        )
+        return power(rhs)
+
+    nu, step = 0.05, 1.0e-4
+    grad = float(jax.grad(sharded)(jnp.asarray(nu)))
+    fd = (float(serial(nu + step)) - float(serial(nu - step))) / (2.0 * step)
+    assert fd < 0.0  # the sink removes free energy
+    np.testing.assert_allclose(grad, fd, rtol=1e-6)
+    np.testing.assert_allclose(float(jax.grad(serial)(jnp.asarray(nu))), fd, rtol=1e-6)
+
+
 def test_electrostatic_phi_reference_matches_production_field_solve() -> None:
     from gkx.operators.linear.params import LinearTerms
     from gkx.operators.linear.rhs import linear_rhs_cached

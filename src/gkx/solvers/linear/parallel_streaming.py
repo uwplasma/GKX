@@ -9,7 +9,7 @@ import jax
 import jax.numpy as jnp
 import numpy as np
 
-from gkx.operators.linear.cache_model import LinearCache
+from gkx.operators.linear.cache_model import HermiteWindow, LinearCache
 from gkx.operators.linear.params import (
     LinearParams,
     LinearTerms,
@@ -418,6 +418,7 @@ def _species_hermite_rhs(arr, *operands, mesh, specs):
             kpar_scale=jnp.asarray(params.kpar_scale, dtype=real_dtype),
             mask_kz=m_slice(cache.mask_kz)[None, ...],
             m_pow=m_slice(cache.m_pow)[None, ...],
+            hermite_window=HermiteWindow(index=global_m, total=nm),
             ny_full=getattr(cache, "ny_full", None),
         )
         if cache.use_twist_shift:

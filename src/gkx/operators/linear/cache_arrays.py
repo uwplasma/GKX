@@ -10,7 +10,10 @@ import numpy as np
 from dataclasses import replace
 
 from gkx.core_velocity import J_l_all, mu_grid_lb_rate, mu_grid_nodes
-from gkx.operators.linear.dissipation import hermite_closure_profile
+from gkx.operators.linear.dissipation import (
+    hermite_closure_profile,
+    nyquist_sink_spared,
+)
 from gkx.operators.linear.params import LinearParams, _as_species_array, _is_tracer
 from gkx.operators.linear.streaming import shift_axis
 
@@ -271,7 +274,8 @@ def hypercollision_kz_coefficient(
     """Coefficient of the Fourier multiplier ``abs(kz)``, not a spatial diagonal.
 
     ``nyquist`` gives the rate of the real rows' z-Nyquist wave: the top moment's
-    on every moment (``_hypercollision_kz_source``).
+    on every moment but the rows :func:`nyquist_sink_spared` leaves alone
+    (``_hypercollision_kz_source``).
     """
     vth = jnp.asarray(params.vth, dtype=real_dtype)
     vth_s = vth if vth.ndim == 0 else vth[:, None, None, None, None, None]
@@ -282,11 +286,13 @@ def hypercollision_kz_coefficient(
         * vth_s
         * jnp.abs(jnp.asarray(params.kpar_scale, dtype=real_dtype))
     )
-    rate = jnp.asarray(params.hypercollisions_kz, dtype=real_dtype) * jnp.where(
-        cache.mask_kz | nyquist,
-        nu_hyp_m * (1.0 if nyquist else cache.m_pow.astype(real_dtype)),
-        0.0,
+    weight = jnp.asarray(params.hypercollisions_kz, dtype=real_dtype)
+    rate = weight * jnp.where(
+        cache.mask_kz, nu_hyp_m * cache.m_pow.astype(real_dtype), 0.0
     )
+    if nyquist:  # the spared rows keep their own rate
+        spared = nyquist_sink_spared(None, int(cache.m.shape[1]))
+        rate = jnp.where(spared[:, None, None, None], rate, weight * nu_hyp_m)
     if vth.ndim == 0:
         return rate
     closure = jnp.asarray(params.closure, dtype=real_dtype)

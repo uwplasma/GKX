@@ -447,7 +447,9 @@ recursive = true
 # 73803 -> 73935: free-energy budget at diagnostic rows.
 # 74366 -> 74519: per-device nonlinear placement budgets and CLI reporting.
 # Retain both geometry-weighted transport objectives during the migration.
-baseline = 74647
+# 74647 -> 74651: the real-row Nyquist sink spares the Hermite current (electron omega_H stability).
+# 74651 -> 74672: one global-index mask for that exemption, shared by the sharded RHS and the implicit line inverse.
+baseline = 74672
 target = 45000
 
 [[line_budget_policy.counts]]
@@ -601,7 +603,9 @@ recursive = true
 # Quasilinear objective tests cover the shared flux rule and the VMEC transport API.
 # The solver objective regression checks flux below and above the wavenumber floor.
 # Cover the omitted objective kind and both legacy transport formulas.
-baseline = 71619
+# 71619 -> 71679: the k_y = 0 electron omega_H row stays stable with the Nyquist sink.
+# 71679 -> 71795: Hermite-sharded Nyquist sink and its gradient match the serial operator.
+baseline = 71795
 target = 35000
 
 [[line_budget_policy.counts]]

@@ -873,13 +873,33 @@ The real ``k_y = 0`` row carries one more piece of the :math:`|k_z|` branch. Its
 sampled z-Nyquist wave :math:`(-1)^j` has zero parallel derivative (the row is real,
 so the derivative of that wave is zero), streaming never carries it to the moments
 :math:`m > 2` the branch damps, and nothing else removes it at :math:`m \le 2`
-without collisions. There the branch acts on every moment at the top moment's rate,
+without collisions. There the branch acts on every moment but the current
+(global :math:`m = 1`, every Laguerre :math:`l`) at the top moment's rate,
 :math:`-w_{hyper}\nu_{k_z}|k_N|\,P_N G` with :math:`P_N` the projection on that
 wave, so it adds no rate the explicit step does not already resolve (acting on
 :math:`h` would multiply the rate by the field response, as for the end layer). It
 removes :math:`w_{hyper}\nu_{k_z}|k_N|\,\mathrm{Re}\langle P_N h, P_N G\rangle` of
 free energy, positive whenever the wave dominates the row
 (``test_real_row_z_nyquist_wave_decays_at_the_top_hypercollision_rate``).
+On :math:`m = 1` the sink is not dissipative: with kinetic electrons and no
+:math:`A_\parallel` it turns the electron :math:`\omega_H` wave of the row's smallest
+:math:`k_x` unstable at a rate proportional to the sink, 0.96 :math:`v_{ti}/a` on the
+Miller Cyclone deck at ``Nz = 24``, ``(Nl, Nm) = (4, 8)``, at :math:`\omega \approx
+5200\,v_{ti}/a`. Turbulence seeds it, and after :math:`t \sim 140` the row's electron
+current near the ends of the line holds most of the free energy, the heat
+flux bursts and the step collapses
+(``test_the_real_row_nyquist_sink_leaves_the_electron_omega_h_wave_stable``). With
+:math:`A_\parallel` at :math:`\beta = 10^{-4}` the wave becomes a shear Alfven wave
+and the row is stable with the sink on all moments (``Nz = 24``, ``(4, 8)``). On the s-alpha geometry the :math:`|k_z|` branch on
+:math:`m \ge 3` still drives the same wave at low ``Nm`` (0.36 at ``Nm = 4``, 0.10 at
+``Nm = 8``, no sink), so electrostatic kinetic-electron runs should still check the row.
+Sparing only :math:`l = 0` gives the same largest growth rate wherever the row is
+unstable on that deck (to five digits, :math:`k_x \rho_i \le 0.14`, ``Nl`` up to 4),
+because there :math:`J_{l \ge 1} \approx 0` cuts the higher Laguerre currents off
+from :math:`\phi`; at larger :math:`k_\perp` they couple through :math:`J_l` and the
+mirror force like the :math:`l = 0` current, so the exemption keeps every :math:`l`.
+The explicit and Hermite-sharded right-hand sides and the implicit line inverse take
+it from one mask on the global Hermite index (``nyquist_sink_spared``).
 Without it turbulence piles free energy into the wave until the zonal flow it carries
 quenches the flux: half the zonal free energy on the ETG deck of Nevins et al.
 (2006, Phys. Plasmas 13, 122306) by ``t ~ 1000 L_T/v_te``, and a third of it on
