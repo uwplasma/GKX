@@ -238,7 +238,8 @@ path = "solvers/nonlinear/diagnostics.py"
 # 2961 -> 2967: stiff_linear_split takes the fast-species mask for traced params (after merging main).
 # 2962 -> 2968: stiff_linear_split takes the fast-species mask for traced params (after merging main, #625).
 # 2968 -> 3012: free-energy budget at diagnostic rows.
-baseline_lines = 3020
+# 3020 -> 3021: the collision-rate probe reuses its executable across runs.
+baseline_lines = 3021
 target_lines = 1200
 reason = "The explicit and IMEX diagnostic drivers, the state integrators and the cached RHS share one set of kernels and options; the split modules only forwarded names to each other."
 
@@ -246,7 +247,8 @@ reason = "The explicit and IMEX diagnostic drivers, the state integrators and th
 path = "solvers/linear/integrators.py"
 # 1114 -> 1280: linear imex-ars3/imex-ark3: chain factor, its tangent rule, dense GPU inverse, run plumbing.
 # 1280 -> 1296: a factor of another dt or method is refused; dense budget from free memory; the factor rides in the scan carry.
-baseline_lines = 1296
+# 1296 -> 1298: the species-sharded route damps the end layer at the run-wide rate.
+baseline_lines = 1298
 target_lines = 1200
 reason = "The linear time integrators share one scan, sampler and RHS binding; the chain step is one more advance of the same scan."
 
@@ -447,8 +449,14 @@ recursive = true
 # 73803 -> 73935: free-energy budget at diagnostic rows.
 # 74366 -> 74519: per-device nonlinear placement budgets and CLI reporting.
 # Retain both geometry-weighted transport objectives during the migration.
-# 74647 -> 74658: one smooth positive part of the growth rate, x sigmoid(beta x), without an offset at zero.
-baseline = 74658
+# 74647 -> 74650: growth-rate fits floor only zero amplitudes.
+# 74650 -> 74659: explicit_time refuses a sharded linear request (velocity, state, explicit shard_map) instead of running serial.
+# 74659 -> 74663: run-wide end-damping rate on the species-sharded linear route and nonlinear mesh.
+# 74663 -> 74667: the collision-rate probe reuses its executable across runs.
+# 74667 -> 74687: no persistent compilation cache in a multi-task step by default; one on/off reader for GKX_DISTRIBUTED.
+# 74687 -> 74775: the banded eigenpair reports whether it is identified as the dense rightmost; a damped unverified Krylov value warns.
+# 74775 -> 74786: one smooth positive part of the growth rate, x sigmoid(beta x), without an offset at zero.
+baseline = 74786
 target = 45000
 
 [[line_budget_policy.counts]]
@@ -602,8 +610,15 @@ recursive = true
 # Quasilinear objective tests cover the shared flux rule and the VMEC transport API.
 # The solver objective regression checks flux below and above the wavenumber floor.
 # Cover the omitted objective kind and both legacy transport formulas.
-# 71619 -> 71633: the smooth drive is zero at marginality and its slope matches central differences.
-baseline = 71633
+# A growth-rate fit over 100 e-folds is exact; edge samples fit as before.
+# explicit_time refuses velocity, state and explicit shard_map requests and accepts serial and auto.
+# Species-sharded linear and nonlinear-mesh end damping match the serial route.
+# Parallel test fixtures follow the x64 setting; end damping checked across species orders and a 3-step mesh.
+# A repeated collisional run compiles nothing new.
+# A multi-task step runs without the persistent compilation cache; launcher and switch precedence.
+# A damped spectrum past a truncated estimate; dense identification and its adversarial inputs; status of explicit shifts and adaptive; the damped warning; the kinetic-electron dense pin.
+# 71975 -> 71989: the smooth drive is zero at marginality and its slope matches central differences.
+baseline = 71989
 target = 35000
 
 [[line_budget_policy.counts]]
