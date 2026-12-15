@@ -373,15 +373,16 @@ def _dominant_linear_branch(context: _SolverGeometryContext) -> _DominantLinearB
 def _finite_time_branch(
     context: _SolverGeometryContext, horizon: float
 ) -> _DominantLinearBranch:
-    """``G = exp(T A) v0`` in place of an eigenvector; no eigenpair is selected.
+    """``G(2 T) = P P v0``, ``P = exp(T A)``, in place of an eigenvector.
 
-    The growth is :func:`finite_time_growth_rate` of ``v0`` and the frequency
-    the Rayleigh quotient of ``G``; as ``T`` grows ``G`` turns into the dominant
-    eigenvector, so the flux weights computed from it tend to the eigenvector's.
+    No eigenpair is selected. The growth is the two-window
+    :func:`finite_time_growth_rate` and the frequency the Rayleigh quotient of
+    ``G(2 T)``; as ``T`` grows ``G`` turns into the dominant eigenvector, so the
+    flux weights computed from it tend to the eigenvector's.
     """
 
     matrix = _solver_operator_matrix(context)
-    growth, image = _propagated_block(matrix, horizon, 1)
+    growth, image = _propagated_block(matrix, horizon, 1, "two-window")
     vector = image[:, 0]
     rayleigh = jnp.vdot(vector, matrix @ vector) / jnp.vdot(vector, vector)
     state = jnp.reshape(vector, context.state_shape)
@@ -1007,53 +1008,78 @@ def solver_growth_rate_from_geometry(
     return jnp.real(_sparse_direct_eigenvalue(context, complex(shift), candidates))
 
 
+FiniteTimeEstimator = Literal["two-window", "single-window"]
+
+
 def finite_time_growth_rate(
-    matrix: jnp.ndarray, horizon: float, *, start_columns: int = 1
+    matrix: jnp.ndarray,
+    horizon: float,
+    *,
+    start_columns: int = 1,
+    estimator: FiniteTimeEstimator = "two-window",
 ) -> jnp.ndarray:
     """Growth rate of the linear propagator over a fixed horizon; no mode is picked.
 
-    ``log(||exp(T A) V||_F / ||V||_F) / T`` for a fixed start block ``V`` of
-    ``start_columns`` columns with unit-modulus golden-ratio phases (the start of
-    the adaptive propagator route). No eigenvalue is selected, so the value is
-    smooth where two branches swap dominance or merge, where the dominant
-    ``Re(lambda)`` has a kink or a square-root branch point. It tends to the
-    largest ``Re(lambda)`` as ``O(1/T)``: the offset is the log of the start's
-    weight on the dominant mode (and the non-normal transient) divided by ``T``.
-    ``exp(T A)`` is the dense Pade ``expm``, differentiable in both modes. It is
-    applied to ``A - mu I`` with ``mu = Re(tr A) / n`` (no gradient; the shift is
-    added back exactly), and the norm is taken after scaling by the largest
-    entry, so only ``T`` times the spread of ``Re(lambda)`` about ``mu`` must
-    stay inside the float64 exponent range (about 700).
+    ``"single-window"``: ``log(||exp(T A) V||_F / ||V||_F) / T`` for a fixed
+    start block ``V`` of ``start_columns`` columns with unit-modulus
+    golden-ratio phases (the start of the adaptive propagator route).
+    ``"two-window"`` (default): ``(log||G(2T)|| - log||G(T)||) / T`` with
+    ``G(t) = exp(t A) V``, which cancels the ``log(start weight) / T`` offset of
+    the single window and leaves ``O(exp(-2 gap T))`` and, at a Jordan block of
+    size ``k``, ``(k - 1) log 2 / T``. No eigenvalue is selected, so either value
+    is smooth where two branches swap dominance or merge, where the dominant
+    ``Re(lambda)`` has a kink or a square-root branch point.
+
+    One dense Pade ``expm`` of ``T (A - mu I)``, ``mu = Re(tr A) / n`` (no
+    gradient; added back exactly), is applied twice, the second time to the
+    unit-norm first image, so ``exp(2 T A)`` is never formed; images are scaled
+    by their largest entry before squaring. Only ``T`` times the spread of
+    ``Re(lambda)`` above ``mu`` must stay inside the float64 exponent range.
     """
 
-    return _propagated_block(matrix, horizon, start_columns)[0]
+    return _propagated_block(matrix, horizon, start_columns, estimator)[0]
 
 
 def _propagated_block(
-    matrix: jnp.ndarray, horizon: float, start_columns: int
+    matrix: jnp.ndarray, horizon: Any, start_columns: int, estimator: str
 ) -> tuple[jnp.ndarray, jnp.ndarray]:
-    """Finite-time growth rate and ``exp(T A) V`` divided by its largest entry."""
+    """Finite-time growth rate and the last image divided by its largest entry."""
 
     a = jnp.asarray(matrix)
     if a.ndim != 2 or a.shape[0] != a.shape[1]:
         raise ValueError("matrix must be square")
-    if not float(horizon) > 0.0 or int(start_columns) < 1:
+    concrete = not isinstance(horizon, jax.core.Tracer)
+    if concrete and not np.all(np.asarray(horizon) > 0.0) or int(start_columns) < 1:
         raise ValueError("horizon and start_columns must be positive")
+    if estimator not in ("two-window", "single-window"):
+        raise ValueError("estimator must be 'two-window' or 'single-window'")
     dtype = jnp.result_type(a.dtype, jnp.complex64)
     phases = np.outer(np.arange(1, a.shape[0] + 1), np.arange(1, start_columns + 1))
     start = jnp.asarray(np.exp(1j * 0.6180339887498948 * phases), dtype)
-    a = a.astype(dtype)
+    a, t = a.astype(dtype), jnp.asarray(horizon, jnp.real(jnp.zeros((), dtype)).dtype)
     mu = jax.lax.stop_gradient(jnp.real(jnp.trace(a)) / a.shape[0])
-    shifted = a - mu * jnp.eye(a.shape[0], dtype=dtype)
-    image = jax.scipy.linalg.expm(float(horizon) * shifted) @ start
-    scale = jax.lax.stop_gradient(jnp.max(jnp.abs(image)))
-    image = image / scale
+    propagator = jax.scipy.linalg.expm(t * (a - mu * jnp.eye(a.shape[0], dtype=dtype)))
+    tiny = jnp.finfo(t.dtype).tiny
+
+    def scaled(image):
+        scale = jnp.maximum(jax.lax.stop_gradient(jnp.max(jnp.abs(image))), tiny)
+        return image / scale, scale
+
+    image, scale = scaled(propagator @ start)
+    if estimator == "two-window":
+        start = image / jnp.linalg.norm(image)  # differentiable unit norm
+        image, scale = scaled(propagator @ start)
     ratio = jnp.sum(jnp.abs(image) ** 2) / jnp.sum(jnp.abs(start) ** 2)
-    return mu + (jnp.log(scale) + 0.5 * jnp.log(ratio)) / float(horizon), image
+    return mu + (jnp.log(scale) + 0.5 * jnp.log(ratio)) / t, image
 
 
 def solver_finite_time_growth_from_geometry(
-    geom: Any, *, horizon: float, start_columns: int = 1, **operator_options: Any
+    geom: Any,
+    *,
+    horizon: float,
+    start_columns: int = 1,
+    estimator: FiniteTimeEstimator = "two-window",
+    **operator_options: Any,
 ) -> jnp.ndarray:
     """:func:`finite_time_growth_rate` of the operator of :func:`solver_growth_rate_from_geometry`.
 
@@ -1062,7 +1088,9 @@ def solver_finite_time_growth_from_geometry(
     """
 
     matrix = solver_linear_operator_matrix_from_geometry(geom, **operator_options)
-    return finite_time_growth_rate(matrix, horizon, start_columns=start_columns)
+    return finite_time_growth_rate(
+        matrix, horizon, start_columns=start_columns, estimator=estimator
+    )
 
 
 def _sparse_direct_eigenvalue(
@@ -1138,6 +1166,7 @@ __all__ = [
     "AdaptiveLinearEigensolverConfig",
     "LinearEigensolver",
     "SOLVER_OBJECTIVE_NAMES",
+    "FiniteTimeEstimator",
     "SolverScalarObjective",
     "finite_time_growth_rate",
     "_default_gradient_linear_params",

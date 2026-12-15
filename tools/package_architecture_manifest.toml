@@ -450,7 +450,8 @@ recursive = true
 # 74647 -> 74664: eigenvector transport weights by default, batched over tubes and ky; geometric formula kept as an option.
 # 74664 -> 74715: finite-time propagator growth rate (no eigenvalue selection), shifted and scaled against overflow.
 # 74715 -> 74755: propagated-state transport weights (no eigenpair selected).
-baseline = 74755
+# 74755 -> 74784: two-window finite-time estimator.
+baseline = 74784
 target = 45000
 
 [[line_budget_policy.counts]]
@@ -607,7 +608,8 @@ recursive = true
 # 71619 -> 71811: batched transport table equals the tube loop; its gradient against central differences. Smooth heat weight, neutral sample and one softplus beta.
 # 71811 -> 71991: finite-time growth: horizon limit, branch swap, exceptional points, T gamma = +-400, gyrokinetic gradient.
 # 71991 -> 72053: propagated-state weights: limit, default-drive gradient, batched equals loop.
-baseline = 72053
+# 72053 -> 72092: two windows: Jordan bias, high-frequency crossing.
+baseline = 72092
 target = 35000
 
 [[line_budget_policy.counts]]
