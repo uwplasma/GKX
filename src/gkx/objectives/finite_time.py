@@ -118,6 +118,7 @@ def finite_time_horizon(
     rtol: float = 0.02,
     marginal_growth: float = 5.0e-3,
     marginal_horizon: float = 64.0,
+    min_efolds: float = 4.0,
 ) -> tuple[float, bool, float]:
     """Two-window horizon for one sample, chosen once, outside any derivative.
 
@@ -125,7 +126,11 @@ def finite_time_horizon(
     ``tol = rtol * max(|gamma_2|, marginal_growth)`` between successive
     candidates:
 
-    - converged: ``gamma_2 >= marginal_growth`` and it changed by ``<= tol``;
+    - converged: ``gamma_2 >= marginal_growth``, it changed by ``<= tol``, and
+      ``N_e = gamma_2 T >= min_efolds``. The default 4 is ``N_0 + log(49) / a``
+      for the e-folding weight's defaults (``N_0 = 2``, ``a = 2``), where
+      :func:`efolding_growth` keeps 0.98 of the growth rate; a gapped mode with
+      fewer e-folds keeps doubling instead of being weighted down;
     - still rising: it grew by more than ``tol``; keep doubling (a mode emerging
       from a start vector that projects mostly on damped and neutral modes has a
       small but rising ``gamma_2`` at short ``T``);
@@ -172,7 +177,8 @@ def finite_time_horizon(
         growth = mu + (np.log(norm) + log_scale) / horizon
         if previous is not None:
             tol = rtol * max(abs(growth), marginal_growth)
-            if growth >= marginal_growth and abs(growth - previous) <= tol:
+            settled = abs(growth - previous) <= tol and growth * horizon >= min_efolds
+            if growth >= marginal_growth and settled:
                 return float(horizon), False, growth * horizon
             rising = growth - previous > tol
             if growth < marginal_growth and not rising and horizon >= marginal_horizon:

@@ -2260,6 +2260,19 @@ def test_finite_time_horizon_survives_a_wide_damping_spread(matrix) -> None:
     assert capped and efolds == pytest.approx(-horizon, rel=1e-6)  # gamma_2 = -1
 
 
+@pytest.mark.parametrize(("growth", "expected"), [(0.02, 256.0), (0.05, 128.0)])
+def test_finite_time_horizon_waits_for_enough_efolds(
+    growth: float, expected: float
+) -> None:
+    """A gapped mode converged at T = 32 with N_e 0.64 (1.6): the e-folding weight then
+    kept 7 % (31 %) of its growth rate. Convergence now also needs N_e >= 4."""
+
+    horizon, capped, efolds = finite_time_horizon(np.diag([growth, -0.5]))
+    assert (horizon, capped) == (expected, False) and efolds >= 4.0
+    kept = float(efolding_growth(efolds / horizon, horizon))
+    assert kept == pytest.approx(growth, rel=3e-3)
+
+
 def test_efolding_weight_keeps_resolved_growth_and_drops_neutral_samples() -> None:
     horizon = 128.0
 

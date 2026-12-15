@@ -456,7 +456,8 @@ recursive = true
 # 74784 -> 74902: two-window propagated state, per-sample horizons and their chooser, W sigmoid in quasilinear_flux.
 # 74902 -> 74967: e-folding weight, chooser to T = 512, horizon diagnostics.
 # 74967 -> 74987: chooser keeps doubling while gamma_2 rises; scaled first candidate.
-baseline = 74987
+# 74987 -> 74993: convergence needs N_e >= min_efolds.
+baseline = 74993
 target = 45000
 
 [[line_budget_policy.counts]]
@@ -617,7 +618,8 @@ recursive = true
 # 72092 -> 72209: propagated-state smoothness, horizon chooser, per-sample horizons, negative W_Q.
 # 72209 -> 72241: e-folding weight properties, horizon diagnostics.
 # 72241 -> 72284: buried emerging mode, wide damping spread.
-baseline = 72284
+# 72284 -> 72297: gapped modes wait for four e-folds.
+baseline = 72297
 target = 35000
 
 [[line_budget_policy.counts]]
