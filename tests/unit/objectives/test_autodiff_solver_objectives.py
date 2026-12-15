@@ -2275,13 +2275,84 @@ def test_an_active_mode_hidden_at_short_horizons_is_not_marginal(
     assert kept == pytest.approx(growth, rel=3e-2)
 
 
-def test_finite_time_horizon_stays_inside_the_traced_exponent_range() -> None:
-    """16 (max Re - mu) = 792 overflowed the propagator; T now keeps it at 600."""
+@pytest.mark.filterwarnings("error::RuntimeWarning")
+@pytest.mark.parametrize(
+    ("matrix", "expected"),
+    [
+        (np.diag([-1.0, -100.0]), (600.0 / 49.5, "marginal")),
+        (np.asarray([[-0.5, 1.0e4], [0.0, 0.01]]), (32.0, "unconverged")),
+        (np.diag([100.0, -1000.0]), (600.0 / 550.0, "converged")),
+        (np.asarray([[0.3]]), (16.0, "converged")),
+        (np.diag([0.02, 0.02 + 1j]), (512.0, "mixed_modes")),
+    ],
+    ids=["damped-spread", "non-normal", "fast-growth", "1x1", "equal-real-parts"],
+)
+def test_finite_time_horizon_stays_inside_the_traced_exponent_range(
+    matrix, expected
+) -> None:
+    """T (max Re - mu) <= 600 and T ||A - mu||_1 <= 5.37 2^16 (expm gave NaN beyond
+    16 squarings: the non-normal case was 512, converged); a fast mode above a
+    strongly damped one is tested at the largest T inside both limits (it was
+    unconverged), and spectra with gamma_1 = mu no longer overflow 600 / 0."""
 
-    horizon, status, efolds = finite_time_horizon(np.diag([-1.0, -100.0]))
-    assert status == "marginal" and horizon * 49.5 == pytest.approx(600.0)
-    growth = finite_time_growth_rate(jnp.diag(jnp.asarray([-1.0, -100.0])), horizon)
-    assert float(growth) == pytest.approx(-1.0, rel=1e-6)
+    horizon, status, _ = finite_time_horizon(matrix)
+    assert horizon == pytest.approx(expected[0]) and status == expected[1]
+    growth = complex(finite_time_pair(jnp.asarray(matrix, complex), horizon)[0])
+    assert growth.real == pytest.approx(np.max(np.linalg.eigvals(matrix).real), 1e-6)
+
+
+@pytest.mark.parametrize("kind", ["nonlinear_window_heat_flux", "quasilinear_flux"])
+def test_horizon_flux_test_and_surface_chunks_follow_the_configured_objective(
+    monkeypatch, kind: str
+) -> None:
+    """The flux test used quasilinear_flux for every kind; per-sample horizons
+    were not sliced with the surface chunks (ValueError)."""
+
+    monkeypatch.setattr(
+        transport_tables, "flux_tube_geometry_from_vmec_boozer_state", _tube_from_state
+    )
+    cfg = VMEXTransportObjectiveConfig(
+        kind=kind, sample_set=_TUBE_SAMPLES, transport_weights="propagator"
+    )
+    state, seen = jnp.asarray([1.4, 0.8, 0.18]), {}
+    choose = transport_tables.finite_time_horizons
+    monkeypatch.setattr(
+        transport_tables,
+        "finite_time_horizons",
+        lambda m, flux_errors, **o: (
+            seen.update(e=flux_errors) or choose(m, flux_errors=flux_errors, **o)
+        ),
+    )
+    out = transport_tables.vmex_transport_horizons(
+        state, None, None, None, cfg, candidates=(16.0,)
+    )
+    grid = transport_tables._static_grid_options_from_ky_values(
+        _TUBE_SAMPLES.ky_values, min_ny=cfg.ny
+    )
+    eig = replace(cfg, transport_weights="eigenvector")
+    tables = (
+        transport_tables._transport_feature_table_from_state(
+            state, None, None, None, c, grid
+        )
+        for c in (eig, replace(cfg, propagator_horizon=16.0))
+    )  # both rows with the eigenvector route's flux, as the chooser compares them
+    exact, prop = (
+        np.asarray(
+            transport_tables._objective_column(
+                transport_tables._with_eigenvector_flux(t, eig), eig
+            )
+        )
+        for t in tables
+    )
+    scale = np.maximum(np.abs(exact), 0.01 * np.max(np.abs(exact)))
+    errors = np.abs(prop - exact).ravel() / scale.ravel()
+    np.testing.assert_allclose(seen["e"][..., 0].ravel(), errors)
+    frozen = replace(cfg, propagator_horizon=out["propagator_horizon"])
+    whole = vmex_transport_objective_from_state(state, None, None, None, frozen)
+    chunked = vmex_transport_objective_from_state(
+        state, None, None, None, replace(frozen, surface_chunk_size=1)
+    )
+    assert float(chunked) == pytest.approx(float(whole), rel=1e-12)
 
 
 def test_frozen_horizons_give_the_chooser_objective_and_its_gradient(

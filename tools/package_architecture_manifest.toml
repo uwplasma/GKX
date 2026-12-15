@@ -458,7 +458,8 @@ recursive = true
 # 74967 -> 74987: chooser keeps doubling while gamma_2 rises; scaled first candidate.
 # 74987 -> 74993: convergence needs N_e >= min_efolds.
 # 74993 -> 75054: chooser from the dense spectrum (marginal / converged / mixed_modes / unconverged); vmex_transport_horizons.
-baseline = 75054
+# 75054 -> 75073: horizons inside expm's norm range, short horizon for fast modes; flux test of the configured kind; horizons sliced with surface chunks.
+baseline = 75073
 target = 45000
 
 [[line_budget_policy.counts]]
@@ -621,7 +622,8 @@ recursive = true
 # 72241 -> 72284: buried emerging mode, wide damping spread.
 # 72284 -> 72297: gapped modes wait for four e-folds.
 # 72297 -> 72342: spectrum chooser statuses, hidden active modes (damped transients), exponent range, frozen horizons and their gradient.
-baseline = 72342
+# 72342 -> 72413: expm norm range, fast growth, gamma_1 = mu spectra; flux test of the configured kind and surface chunks with per-sample horizons.
+baseline = 72413
 target = 35000
 
 [[line_budget_policy.counts]]

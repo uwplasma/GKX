@@ -960,6 +960,19 @@ def _apply_objective_transform(
     return jnp.sign(scaled) * jnp.log1p(jnp.abs(scaled))
 
 
+def _nested_tuple(value: Any) -> Any:
+    return tuple(map(_nested_tuple, value)) if isinstance(value, list) else value
+
+
+def _objective_column(table: jnp.ndarray, cfg: VMEXTransportObjectiveConfig) -> Any:
+    """Per-sample value of the configured kind from rows ``(..., objective)``."""
+
+    if cfg.kind == "nonlinear_window_heat_flux":
+        return _solver_table_to_nonlinear_window_proxy(table, cfg)
+    name = "gamma" if cfg.kind == "growth" else "mixing_length_heat_flux_proxy"
+    return table[..., _SOLVER_OBJECTIVE_INDEX[name]]
+
+
 def _transport_objective_raw_value_from_state(
     state: Any,
     static: Any,
@@ -985,14 +998,7 @@ def _transport_objective_raw_value_from_state(
         cfg,
         grid_options,
     )
-    if cfg.kind == "nonlinear_window_heat_flux":
-        objective_table = _solver_table_to_nonlinear_window_proxy(table, cfg)[..., None]
-    elif cfg.kind == "growth":
-        objective_table = table[..., _SOLVER_OBJECTIVE_INDEX["gamma"]][..., None]
-    else:
-        objective_table = table[
-            ..., _SOLVER_OBJECTIVE_INDEX["mixing_length_heat_flux_proxy"]
-        ][..., None]
+    objective_table = _objective_column(table, cfg)[..., None]
     weights = (1.0,) if cfg.objective_weights is None else cfg.objective_weights
     value = aggregate_objective_portfolio(
         objective_table,
@@ -1014,14 +1020,21 @@ def _chunked_transport_objective_raw_value_from_state(
 ) -> jnp.ndarray:
     """Evaluate a weighted-mean raw objective one surface chunk at a time."""
 
-    raw_value = None
+    raw_value, start = None, 0
+    horizon = np.asarray(cfg.propagator_horizon, dtype=float)
+    if horizon.ndim:  # one per sample: slice it with the surfaces
+        horizon = horizon.reshape(len(cfg.sample_set.surfaces), -1)
     for chunk_sample_set, chunk_weight in _surface_chunk_sample_sets(
         cfg.sample_set,
         chunk_size=int(cfg.surface_chunk_size),
     ):
+        stop = start + len(chunk_sample_set.surfaces)
+        chunk_horizon = horizon[start:stop].tolist() if horizon.ndim else float(horizon)
+        start = stop
         chunk_cfg = replace(
             cfg,
             sample_set=chunk_sample_set,
+            propagator_horizon=_nested_tuple(chunk_horizon),
             surface_chunk_size=0,
             objective_transform="raw",
             objective_scale=1.0,
@@ -1083,12 +1096,11 @@ def vmex_transport_horizons(
 ) -> dict[str, Any]:
     """Per-sample propagator horizons at one concrete VMEX state, outside any derivative.
 
-    For every (surface, alpha, ky) sample: the dense operator spectrum, and at
-    each candidate horizon the relative error of the propagated state's
-    ``quasilinear_flux`` against the dominant eigenpair's (floored at 1 % of the
-    largest sample), passed to
-    :func:`gkx.objectives.finite_time.finite_time_horizons`. Returns its
-    ``horizon``, ``status`` and ``efolds`` with shape ``(surface, alpha, ky)`` and
+    Per (surface, alpha, ky) sample: the dense operator spectrum and, at each
+    candidate horizon, the relative error of the propagated state's value of
+    ``config.kind`` against the eigenpair's (floored at 1 % of the largest), for
+    :func:`gkx.objectives.finite_time.finite_time_horizons`. Returns ``horizon``,
+    ``status``, ``efolds`` (shape ``(surface, alpha, ky)``) and
     ``propagator_horizon`` as nested tuples. To freeze the horizons for an outer
     iteration, evaluate the objective with ``replace(config,
     propagator_horizon=out["propagator_horizon"])`` until the next refresh.
@@ -1100,18 +1112,15 @@ def vmex_transport_horizons(
     ky = grid["selected_ky_indices"]
     options = {"n_laguerre": cfg.n_laguerre, "n_hermite": cfg.n_hermite, "nx": cfg.nx}
     options.update(ny=grid["ny"], ly=grid["ly"])
-    stacked, flux_cfg = (
-        stack_flux_tube_geometries(geometries),
-        replace(cfg, kind="quasilinear_flux", transport_weights="eigenvector"),
-    )
+    stacked = stack_flux_tube_geometries(geometries)
+    flux_cfg = replace(cfg, transport_weights="eigenvector")
 
     def flux(**route: Any) -> np.ndarray:
         rows = solver_objective_table_from_geometries(
             stacked, jnp.asarray(ky), **options, **route
         )
-        rows = _with_eigenvector_flux(rows, flux_cfg)
         return np.asarray(
-            rows[..., _SOLVER_OBJECTIVE_INDEX["mixing_length_heat_flux_proxy"]]
+            _objective_column(_with_eigenvector_flux(rows, flux_cfg), flux_cfg)
         )
 
     exact = flux()
@@ -1138,8 +1147,7 @@ def vmex_transport_horizons(
     )
     shape = (len(cfg.sample_set.surfaces), len(cfg.sample_set.alphas), len(ky))
     out = {key: value.reshape(shape) for key, value in out.items()}
-    horizon = out["horizon"].tolist()
-    out["propagator_horizon"] = tuple(tuple(map(tuple, plane)) for plane in horizon)
+    out["propagator_horizon"] = _nested_tuple(out["horizon"].tolist())
     return out
 
 

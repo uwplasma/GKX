@@ -11,6 +11,7 @@ import numpy as np
 
 FiniteTimeEstimator = Literal["two-window", "single-window"]
 HORIZON_CANDIDATES = (16.0, 32.0, 64.0, 128.0, 256.0, 512.0)
+_EXPM_NORM = 5.371920351148152 * 2.0**16  # expm's Pade-13 norm bound, 16 squarings
 
 
 def finite_time_growth_rate(
@@ -139,23 +140,33 @@ def finite_time_horizon(
     - ``"unconverged"``: none of these (too few e-folds, or ``2 <= gap T < 3``
       with the flux still off); the largest candidate.
 
-    Candidates with ``T (gamma_1 - mu) > 600``, ``mu = Re(tr A) / n``, are
-    skipped (the traced propagator would overflow); if none is left, ``T =
-    600 / (gamma_1 - mu)``. Returns ``(T, status, gamma_1 T)``. Pass the
-    horizons as ``propagator_horizon`` and keep them fixed while an optimizer
-    searches: re-choosing them moves the objective in steps.
+    Candidates with ``T (gamma_1 - mu) > 600`` (``mu = Re(tr A) / n``; the
+    traced propagator would overflow) or ``T ||A - mu I||_1 > 5.37 * 2**16``
+    (more squarings than ``jax.scipy.linalg.expm`` allows: it returns NaN) are
+    skipped. If none is left, the sample is tested at the largest ``T`` inside
+    both limits instead: a mode growing fast above a strongly damped one
+    converges there in a fraction of the shortest candidate. Returns ``(T,
+    status, gamma_1 T)``. Pass the horizons as ``propagator_horizon`` and keep
+    them fixed while an optimizer searches: re-choosing them moves the
+    objective in steps.
     """
 
-    real = np.sort(np.linalg.eigvals(np.asarray(matrix, dtype=complex)).real)[::-1]
+    a = np.asarray(matrix, dtype=complex)
+    real = np.sort(np.linalg.eigvals(a).real)[::-1]
     growth, gap = real[0], real[0] - real[1] if real.size > 1 else np.inf
-    limit = 600.0 / max(growth - float(np.mean(real)), np.finfo(float).tiny)
+    mu = float(np.real(np.trace(a))) / a.shape[0]
+    spread, norm = growth - mu, float(np.abs(a - mu * np.eye(a.shape[0])).sum(0).max())
     errors = np.full(len(candidates), np.inf) if flux_errors is None else flux_errors
-    allowed = [(t, e) for t, e in zip(candidates, errors) if t <= limit]
+    allowed = [
+        (t, e)
+        for t, e in zip(candidates, errors)
+        if t * spread <= 600.0 and t * norm <= _EXPM_NORM
+    ] or [(min(600.0 / spread if spread > 0 else np.inf, _EXPM_NORM / norm), np.inf)]
     if growth >= marginal_growth:
         for horizon, error in allowed:
             if growth * horizon >= min_efolds and (gap * horizon >= 3 or error <= rtol):
                 return float(horizon), "converged", growth * horizon
-    horizon = float(allowed[-1][0]) if allowed else limit
+    horizon = float(allowed[-1][0])
     if growth < marginal_growth:
         status = "marginal"
     else:

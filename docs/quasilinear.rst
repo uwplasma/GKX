@@ -287,6 +287,9 @@ e-folds over the window, :math:`N_e = \gamma T`:
 default 2). A resolved mode keeps its growth rate and slope 1; a neutral
 sample adds almost nothing, and a marginal one at :math:`T = 512` keeps a
 smooth contribution that switches on near :math:`\gamma = N_0/T \approx 0.004`.
+If every sample's growth rate falls below about :math:`0.004`, the objective
+is made only of these marginal contributions, which do not resolve the
+marginal mode.
 ``transport_weights="geometric_heuristic"`` restores the earlier fixed formula
 of field-line metric and drift moments, with the signed growth rate, and the
 objective values it gave. Use nonlinear flux measurements to calibrate the
