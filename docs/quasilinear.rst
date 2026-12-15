@@ -262,34 +262,30 @@ zero at :math:`x=0`, :math:`x` once :math:`\beta x \gg 1`, never below
 at :math:`0.04\,v_t/a`.
 The rows of every tube and ``ky`` come from one vmapped call of
 :func:`gkx.objectives.core.solver_objective_table_from_geometries`.
-``transport_weights="propagator"`` selects no eigenpair. With
-:math:`P = e^{T(A-\mu)}` it propagates a fixed start vector twice; gamma is
-the two-window growth :math:`(\log\|G(2T)\| - \log\|G(T)\|)/T` and omega,
-``kperp_eff2`` and the flux weights are evaluated on :math:`G(2T)`, which tends
-to the dominant eigenvector as :math:`T` grows. ``propagator_horizon`` is one
-:math:`T` or one per ``(surface, alpha, ky)`` sample.
-:func:`gkx.objectives.vmec_transport.vmex_transport_horizons` chooses them at a
-concrete VMEX state, outside any derivative, from each sample's dense spectrum
-(:func:`gkx.objectives.finite_time.finite_time_horizon`): ``marginal`` when the
-largest growth rate is below ``5e-3`` (kept at the largest candidate,
-:math:`T = 512`); otherwise ``converged`` at the smallest :math:`T` with
-:math:`\gamma_1 T \ge 4` and either :math:`\Delta\gamma\,T \ge 3` or the
-propagated state's flux within 2 % of the eigenpair's; ``mixed_modes`` when a
-nearly degenerate pair is still unresolved at the largest :math:`T`
-(:math:`\Delta\gamma\,T < 2`; the mixture is a smooth stand-in for the
-eigenpair that swaps between the two); ``unconverged`` otherwise. Keep the
-horizons fixed within an outer optimizer iteration: re-choosing them moves the
-objective in steps. The flux counts gamma by its
+``transport_weights="propagator"`` selects no eigenpair and no start vector.
+With :math:`M(t) = e^{tA}` it propagates every basis vector: gamma is
+:math:`(\log\|M(2T)\|_F - \log\|M(T)\|_F)/T`, and omega, ``kperp_eff2``
+and the flux weights are ratios of traces over the columns :math:`X` of
+:math:`M(2T)`, e.g. :math:`W_Q = \mathrm{tr}(X^H H_Q X)/\mathrm{tr}(X^H H_\phi
+X)`. These are unchanged by a unitary change of basis and smooth where modes
+swap, are degenerate or meet at an exceptional point. Each mode enters with
+weight :math:`e^{4\gamma_k T}`, so the leading mode's values are recovered
+once :math:`4\,\Delta\gamma\,T` exceeds :math:`\log n` plus the accepted
+error (``n`` modes; the growth rate needs :math:`2\,\Delta\gamma\,T`), and a
+nearly degenerate cluster gives a smooth growth-weighted mixture. The default
+``propagator_horizon`` :math:`T = 512` gives :math:`\gamma_{\rm ref} T \approx 5`
+e-folds per window; much shorter horizons are swamped by the many
+weakly damped modes. One :math:`T` serves every sample (one per ``(surface,
+alpha, ky)`` sample is also accepted); :math:`e^{TA/2^{16}}` is squared with
+rescaling, so no horizon overflows. The flux counts gamma by its
 e-folds over the window, :math:`N_e = \gamma T`:
 :math:`\log(1+e^{aN_e})/(aT)\,\sigma(a(N_e-N_0))`, half weight at
 :math:`N_e = N_0` (``propagator_efold_threshold``, default 2: an
 :math:`e^2` amplification), width :math:`1/a` (``propagator_efold_sharpness``,
 default 2). A resolved mode keeps its growth rate and slope 1; a neutral
 sample adds almost nothing, and a marginal one at :math:`T = 512` keeps a
-smooth contribution that switches on near :math:`\gamma = N_0/T \approx 0.004`.
-If every sample's growth rate falls below about :math:`0.004`, the objective
-is made only of these marginal contributions, which do not resolve the
-marginal mode.
+smooth contribution that switches on near :math:`\gamma = N_0/T \approx 0.004`;
+its weights tend smoothly to the average over the weakly damped modes.
 ``transport_weights="geometric_heuristic"`` restores the earlier fixed formula
 of field-line metric and drift moments, with the signed growth rate, and the
 objective values it gave. Use nonlinear flux measurements to calibrate the

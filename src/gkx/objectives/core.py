@@ -25,7 +25,6 @@ from gkx.core_grid import build_spectral_grid, select_ky_grid
 from gkx.objectives.autodiff_validation import explicit_complex_operator_matrix
 from gkx.objectives.eigen import dominant_eigenpair
 from gkx.objectives.finite_time import (
-    FiniteTimeEstimator,
     finite_time_growth_rate,
     finite_time_pair,
 )
@@ -378,11 +377,11 @@ def _dominant_linear_branch(context: _SolverGeometryContext) -> _DominantLinearB
 def _finite_time_branch(
     context: _SolverGeometryContext, horizon: Any
 ) -> _DominantLinearBranch:
-    """:func:`finite_time_pair` of the solver operator in place of an eigenpair."""
+    """:func:`finite_time_pair` of the solver operator: every propagated column."""
 
-    eigenvalue, vector = finite_time_pair(_solver_operator_matrix(context), horizon)
-    state = jnp.reshape(vector, context.state_shape)
-    _rhs, phi = _linear_rhs_phi(state, context)
+    eigenvalue, block = finite_time_pair(_solver_operator_matrix(context), horizon)
+    state = jnp.reshape(block.T, (-1, *context.state_shape))
+    phi = jax.vmap(lambda column: _linear_rhs_phi(column, context)[1])(state)
     return _DominantLinearBranch(eigenvalue=eigenvalue, state=state, phi=phi)
 
 
@@ -682,44 +681,36 @@ def _linear_transport_weights(
     context: _SolverGeometryContext,
     branch: _DominantLinearBranch,
 ) -> _LinearTransportWeights:
-    zero_field = jnp.zeros_like(branch.phi)
+    """Flux weights and ``kperp_eff2`` as ratios of sums over the branch's columns.
+
+    One column for an eigenvector; for the propagated block of
+    :func:`_finite_time_branch` the sums are traces, ``tr(X^H H X) / tr(X^H N
+    X)``, with ``N`` the ``phi`` norm.
+    """
+
     vol_fac, flux_fac = fieldline_quadrature_weights(geom, context.grid)
-    norm2 = phi_norm2(branch.phi, context.cache, context.linear_params, vol_fac)
-    kperp_eff = effective_kperp2(branch.phi, context.cache, vol_fac)
-    heat_weight = jnp.real(
-        jnp.sum(
-            heat_flux_species(
-                branch.state,
-                branch.phi,
-                zero_field,
-                zero_field,
-                context.cache,
-                context.grid,
-                context.linear_params,
-                flux_fac,
-            )
+    state, phi = branch.state, branch.phi
+    if state.ndim == len(context.state_shape):
+        state, phi = state[None], phi[None]
+
+    def sums(state: jnp.ndarray, phi: jnp.ndarray) -> jnp.ndarray:
+        cache, params, zero = context.cache, context.linear_params, jnp.zeros_like(phi)
+        args = (state, phi, zero, zero, cache, context.grid, params, flux_fac)
+        norm2 = phi_norm2(phi, cache, params, vol_fac)
+        return jnp.stack(
+            [
+                norm2,
+                effective_kperp2(phi, cache, vol_fac) * norm2,
+                jnp.real(jnp.sum(heat_flux_species(*args))),
+                jnp.real(jnp.sum(particle_flux_species(*args))),
+            ]
         )
-        / norm2
-    )
-    particle_weight = jnp.real(
-        jnp.sum(
-            particle_flux_species(
-                branch.state,
-                branch.phi,
-                zero_field,
-                zero_field,
-                context.cache,
-                context.grid,
-                context.linear_params,
-                flux_fac,
-            )
-        )
-        / norm2
-    )
+
+    norm2, kperp, heat, particle = jnp.sum(jax.vmap(sums)(state, phi), axis=0)
     return _LinearTransportWeights(
-        kperp_eff2=kperp_eff,
-        heat_flux_weight=heat_weight,
-        particle_flux_weight=particle_weight,
+        kperp_eff2=kperp / norm2,
+        heat_flux_weight=heat / norm2,
+        particle_flux_weight=particle / norm2,
     )
 
 
@@ -821,8 +812,8 @@ def solver_objective_vector_from_geometry(
     otherwise a periodic single-ky grid is built from the scalar grid options.
     One-dimensional species parameters add the leading multi-species state
     axis automatically. ``eigensolver="finite-time"`` selects no eigenpair: it
-    evaluates the same observables on the state propagated over ``horizon``
-    (:func:`_finite_time_branch`).
+    evaluates the same observables as traces over every state propagated over
+    ``horizon`` (:func:`_finite_time_branch`).
     """
 
     context = _solver_geometry_context(
@@ -918,8 +909,7 @@ def solver_objective_table_from_geometries(
     Hermite-closure scale from each tube's ``gradpar_value``; a supplied
     ``params_linear`` is used as given. ``eigensolver`` is ``"dense"`` or
     ``"finite-time"``, with ``horizon`` one number or one per (tube, ky) (any
-    shape that reshapes to it, e.g. ``(surface, alpha, ky)``; see
-    :func:`gkx.objectives.vmec_transport.vmex_transport_horizons`).
+    shape that reshapes to it, e.g. ``(surface, alpha, ky)``).
     """
 
     def vector(geom: Any, ky_index: jnp.ndarray, horizon: Any) -> jnp.ndarray:
@@ -1017,8 +1007,6 @@ def solver_finite_time_growth_from_geometry(
     geom: Any,
     *,
     horizon: float,
-    start_columns: int = 1,
-    estimator: FiniteTimeEstimator = "two-window",
     **operator_options: Any,
 ) -> jnp.ndarray:
     """:func:`finite_time_growth_rate` of the operator of :func:`solver_growth_rate_from_geometry`.
@@ -1028,9 +1016,7 @@ def solver_finite_time_growth_from_geometry(
     """
 
     matrix = solver_linear_operator_matrix_from_geometry(geom, **operator_options)
-    return finite_time_growth_rate(
-        matrix, horizon, start_columns=start_columns, estimator=estimator
-    )
+    return finite_time_growth_rate(matrix, horizon)
 
 
 def _sparse_direct_eigenvalue(
@@ -1106,7 +1092,6 @@ __all__ = [
     "AdaptiveLinearEigensolverConfig",
     "LinearEigensolver",
     "SOLVER_OBJECTIVE_NAMES",
-    "FiniteTimeEstimator",
     "SolverScalarObjective",
     "finite_time_growth_rate",
     "_default_gradient_linear_params",
