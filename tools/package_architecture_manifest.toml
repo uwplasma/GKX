@@ -447,7 +447,8 @@ recursive = true
 # 73803 -> 73935: free-energy budget at diagnostic rows.
 # 74366 -> 74519: per-device nonlinear placement budgets and CLI reporting.
 # Retain both geometry-weighted transport objectives during the migration.
-baseline = 74647
+# 74647 -> 74664: eigenvector transport weights by default, batched over tubes and ky; geometric formula kept as an option.
+baseline = 74664
 target = 45000
 
 [[line_budget_policy.counts]]
@@ -601,7 +602,8 @@ recursive = true
 # Quasilinear objective tests cover the shared flux rule and the VMEC transport API.
 # The solver objective regression checks flux below and above the wavenumber floor.
 # Cover the omitted objective kind and both legacy transport formulas.
-baseline = 71619
+# 71619 -> 71739: batched transport table equals the tube loop; its gradient against central differences.
+baseline = 71739
 target = 35000
 
 [[line_budget_policy.counts]]

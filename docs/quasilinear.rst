@@ -251,14 +251,16 @@ Its optional ``growth_softplus_beta`` smooths the drive through marginality as
 :math:`\log(1+e^{\beta x})/\beta`, which is at most :math:`\log 2/\beta`
 for a stable mode.
 
-Existing configurations retain their objective values. The default
-``nonlinear_window_heat_flux`` is a linear growth-rate and geometry proxy
-with the original ``nonlinear_csat`` and ``nonlinear_saturation_floor``
-options. Explicit ``quasilinear_flux`` uses geometry weights.
-To evaluate the eigenvector proxy on an existing optimization, specify
-``eigenvector_quasilinear_flux``, remove the legacy saturation options and
-rebaseline the objective and gradients with the same samples. Use nonlinear
-flux measurements to calibrate the proxy before interpreting its absolute scale.
+``quasilinear_flux`` and the default ``nonlinear_window_heat_flux`` also take
+the eigenvector's heat-flux weight and ``kperp_eff2``. ``quasilinear_flux`` uses
+the smooth positive part of the growth rate (``beta = 18``), so a stable mode
+adds at most :math:`\log 2\,\widehat{Q}/(18\,k_{\perp,{\rm eff}}^2)`.
+The rows of every tube and ``ky`` come from one vmapped call of
+:func:`gkx.objectives.core.solver_objective_table_from_geometries`.
+``transport_weights="geometric_heuristic"`` restores the earlier fixed formula
+of field-line metric and drift moments, with the signed growth rate, and the
+objective values it gave. Use nonlinear flux measurements to calibrate the
+proxy before interpreting its absolute scale.
 
 ``gkx.diagnostics.quasilinear_transport.quasilinear_feature_objective`` exposes
 the same rules on feature vectors ``[gamma, kperp_eff2, flux_weight]``; the unit

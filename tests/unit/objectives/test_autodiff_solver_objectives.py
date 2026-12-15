@@ -1599,17 +1599,10 @@ def test_vmex_transport_objective_transform_scales_large_residuals(
     def fake_geom(*_args, **_kwargs):
         return _fake_geometry()
 
-    def fake_vector(_geom, **_kwargs):
-        row = np.zeros(len(SOLVER_OBJECTIVE_NAMES))
-        row[SOLVER_OBJECTIVE_NAMES.index("mixing_length_heat_flux_proxy")] = 20.0
-        return jnp.asarray(row)
-
     monkeypatch.setattr(
         transport_tables, "flux_tube_geometry_from_vmec_boozer_state", fake_geom
     )
-    monkeypatch.setattr(
-        transport_tables, "solver_objective_vector_from_geometry", fake_vector
-    )
+    _patch_batched_table(monkeypatch, _row_values(mixing_length_heat_flux_proxy=20.0))
     samples = StellaratorITGSampleSet(surfaces=(0.5,), alphas=(0.0,), ky_values=(0.2,))
     raw_cfg = VMEXTransportObjectiveConfig(
         kind="eigenvector_quasilinear_flux",
@@ -1750,6 +1743,11 @@ def test_static_grid_options_rejects_invalid_ky_values(
         ({"growth_softplus_beta": 0.0}, "growth_softplus_beta must be positive"),
         ({"growth_softplus_beta": 10.0}, "growth_softplus_beta requires kind="),
         ({"surface_chunk_size": -1}, "surface_chunk_size must be non-negative"),
+        ({"transport_weights": "bad"}, "unknown transport_weights"),
+        (
+            {"kind": "growth", "transport_weights": "geometric_heuristic"},
+            "applies to quasilinear_flux",
+        ),
         (
             {
                 "sample_set": StellaratorITGSampleSet(reduction="max"),
@@ -1784,6 +1782,22 @@ def test_transport_feature_table_rejects_empty_sample_rows() -> None:
         )
 
 
+def _patch_batched_table(monkeypatch, row: jnp.ndarray) -> dict[str, object]:
+    """Replace the batched solver table by ``row`` in every (tube, ky) slot."""
+
+    seen: dict[str, object] = {}
+
+    def fake_table(geometries, ky_indices, **kwargs):
+        seen.update(tubes=len(geometries), ky=[int(k) for k in ky_indices], **kwargs)
+        return jnp.broadcast_to(row, (len(geometries), len(ky_indices), row.size))
+
+    monkeypatch.setattr(transport_tables, "stack_flux_tube_geometries", list)
+    monkeypatch.setattr(
+        transport_tables, "solver_objective_table_from_geometries", fake_table
+    )
+    return seen
+
+
 def _row_values(**values: float) -> jnp.ndarray:
     row = np.zeros(len(SOLVER_OBJECTIVE_NAMES))
     for name, value in values.items():
@@ -1796,19 +1810,14 @@ def test_quasilinear_row_is_gamma_weight_over_kperp_from_the_eigenvector(
 ) -> None:
     """Hand-computed: 0.2 * 3.0 / 0.5 = 1.2, with weight and kperp from the solver."""
 
-    seen: dict[str, object] = {}
-
-    def fake_vector(_geom, **kwargs):
-        seen.update(kwargs)
-        return _row_values(
+    seen = _patch_batched_table(
+        monkeypatch,
+        _row_values(
             gamma=0.2,
             kperp_eff2=0.5,
             linear_heat_flux_weight=3.0,
             mixing_length_heat_flux_proxy=1.2,
-        )
-
-    monkeypatch.setattr(
-        transport_tables, "solver_objective_vector_from_geometry", fake_vector
+        ),
     )
     samples = StellaratorITGSampleSet(surfaces=(0.5,), alphas=(0.0,), ky_values=(0.2,))
     monkeypatch.setattr(
@@ -1824,7 +1833,7 @@ def test_quasilinear_row_is_gamma_weight_over_kperp_from_the_eigenvector(
         ),
     )
     assert float(value) == pytest.approx(1.2)
-    assert seen["selected_ky_index"] == 1
+    assert seen["ky"] == [1] and seen["tubes"] == 1
 
 
 @pytest.mark.parametrize("gamma", [0.3, 0.0, -0.5])
@@ -1857,7 +1866,7 @@ def test_softplus_quasilinear_flux_matches_hand_value_and_stable_bound(
         assert flux <= np.log(2.0) * weight / (beta * kperp) * (1 + 1e-6)
 
 
-def test_vmex_transport_preserves_existing_configurations(monkeypatch) -> None:
+def test_geometric_heuristic_weights_keep_their_values(monkeypatch) -> None:
     gamma, ky = 0.2, 0.3
     geom = SimpleNamespace(theta=jnp.linspace(-jnp.pi, jnp.pi, 8, endpoint=False))
     monkeypatch.setattr(
@@ -1888,7 +1897,9 @@ def test_vmex_transport_preserves_existing_configurations(monkeypatch) -> None:
         ),
         ({"kind": "quasilinear_flux"}, gamma * weight / kperp),
     ):
-        cfg = VMEXTransportObjectiveConfig(sample_set=samples, **options)
+        cfg = VMEXTransportObjectiveConfig(
+            sample_set=samples, transport_weights="geometric_heuristic", **options
+        )
         got = vmex_transport_objective_from_state(
             "state", "static", "indata", object(), cfg
         )
@@ -1924,6 +1935,115 @@ def test_quasilinear_flux_gradient_through_the_row_matches_central_differences()
         [(flux(base + h * e) - flux(base - h * e)) / (2 * h) for e in jnp.eye(2)]
     )
     np.testing.assert_allclose(grad, fd, rtol=1e-6, atol=1e-9)
+
+
+def _tube_from_state(state, _static, _indata, _wout, *, torflux, alpha, **_kwargs):
+    """Analytic tube whose q, shear and epsilon follow ``state`` and the label."""
+
+    q, shat, eps = state[0] * (1.0 + torflux), state[1] * 2.0 * torflux, state[2]
+    theta = jnp.linspace(-jnp.pi, jnp.pi, 12, endpoint=False)
+    base = jnp.cos(theta + alpha) + shat * theta * jnp.sin(theta + alpha)
+    return flux_tube_geometry_from_mapping(
+        {
+            "theta": theta,
+            "gradpar": jnp.ones_like(theta) / q,
+            "bmag": 1.0 / (1.0 + eps * jnp.cos(theta)),
+            "bgrad": eps * jnp.sin(theta) / (q * (1.0 + eps * jnp.cos(theta))),
+            "gds2": 1.0 + (shat * theta) ** 2,
+            "gds21": -(shat**2) * theta,
+            "gds22": shat**2 * jnp.ones_like(theta),
+            "cvdrift": base,
+            "gbdrift": base,
+            "cvdrift0": -shat * jnp.sin(theta),
+            "gbdrift0": -shat * jnp.sin(theta),
+            "q": q,
+            "s_hat": shat,
+            "epsilon": eps,
+            "nfp": 1,
+        },
+        source_model="test",
+        validate_finite=False,
+    )
+
+
+# every (tube, ky) is unstable, with branch gaps of at least 0.006
+_TUBE_STATE = jnp.asarray([2.0, 0.3, 0.3])
+_TUBE_SAMPLES = StellaratorITGSampleSet(
+    surfaces=(0.4, 0.6), alphas=(0.0, 0.5), ky_values=(0.3, 0.6, 0.9)
+)
+
+
+def test_default_transport_table_is_batched_and_equals_the_tube_loop(
+    monkeypatch,
+) -> None:
+    monkeypatch.setattr(
+        transport_tables, "flux_tube_geometry_from_vmec_boozer_state", _tube_from_state
+    )
+    cfg = VMEXTransportObjectiveConfig(
+        kind="quasilinear_flux", sample_set=_TUBE_SAMPLES
+    )
+    grid = transport_tables._static_grid_options_from_ky_values(
+        _TUBE_SAMPLES.ky_values, min_ny=cfg.ny
+    )
+    table = transport_tables._transport_feature_table_from_state(
+        _TUBE_STATE, None, None, None, cfg, grid
+    )
+    loop = [
+        [
+            [
+                transport_tables._transport_row_from_geometry(
+                    _tube_from_state(_TUBE_STATE, 0, 0, 0, torflux=s, alpha=a),
+                    selected_ky_index=k,
+                    config=cfg,
+                    grid_options=grid,
+                )
+                for k in grid["selected_ky_indices"]
+            ]
+            for a in _TUBE_SAMPLES.alphas
+        ]
+        for s in _TUBE_SAMPLES.surfaces
+    ]
+    assert table.shape == (2, 2, 3, len(SOLVER_OBJECTIVE_NAMES))
+    assert float(jnp.max(jnp.abs(table - jnp.asarray(loop)))) < 1.0e-11
+    # the eigenvector weights, not the fixed geometric formula
+    heuristic = transport_tables._geometric_heuristic_row(
+        _tube_from_state(_TUBE_STATE, 0, 0, 0, torflux=0.4, alpha=0.0),
+        table[0, 0, 0, 0],
+        selected_ky_index=1,
+        ly=grid["ly"],
+    )
+    assert not np.allclose(table[0, 0, 0, 2:], heuristic[2:], rtol=1e-3)
+
+
+@pytest.mark.parametrize("kind", ["nonlinear_window_heat_flux", "quasilinear_flux"])
+def test_default_transport_objective_gradient_matches_central_differences(
+    monkeypatch, kind: str
+) -> None:
+    if not bool(jax.config.read("jax_enable_x64")):
+        pytest.skip("float64 finite-difference gate")
+    monkeypatch.setattr(
+        transport_tables, "flux_tube_geometry_from_vmec_boozer_state", _tube_from_state
+    )
+    cfg = VMEXTransportObjectiveConfig(kind=kind, sample_set=_TUBE_SAMPLES)
+    objective = jax.jit(
+        lambda x: vmex_transport_objective_from_state(x, None, None, None, cfg)
+    )
+    grad = np.asarray(jax.grad(objective)(_TUBE_STATE))
+    errors = []
+    for h in (1.0e-4, 1.0e-6):
+        fd = np.asarray(
+            [
+                (
+                    float(objective(_TUBE_STATE + h * e))
+                    - float(objective(_TUBE_STATE - h * e))
+                )
+                / (2.0 * h)
+                for e in jnp.eye(3)
+            ]
+        )
+        errors.append(np.max(np.abs(grad - fd)) / np.max(np.abs(fd)))
+    # the central-difference error falls as h^2, to 1e-9
+    assert errors[0] < 1.0e-4 and errors[1] < 1.0e-8 and errors[0] / errors[1] > 1.0e3
 
 
 # ---- from test_vmex_qa_transport_optimization.py ----
