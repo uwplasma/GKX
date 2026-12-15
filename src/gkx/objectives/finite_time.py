@@ -117,21 +117,27 @@ def finite_time_horizon(
     candidates: tuple[float, ...] = (16.0, 32.0, 64.0, 128.0, 256.0, 512.0),
     rtol: float = 0.02,
     marginal_growth: float = 5.0e-3,
-    marginal_horizon: float = 32.0,
+    marginal_horizon: float = 64.0,
 ) -> tuple[float, bool, float]:
     """Two-window horizon for one sample, chosen once, outside any derivative.
 
-    ``T`` doubles through ``candidates`` (``P <- P @ P``) until ``gamma_2``
-    changes by less than ``rtol * max(|gamma_2|, marginal_growth)``. Returns
-    ``(T, capped, N_e)`` with ``N_e = gamma_2 T`` the e-folds over the window. A
-    sample still unconverged once ``gamma_2`` is below ``marginal_growth`` at
-    ``marginal_horizon`` stops there: near-marginal samples are capped and NOT
-    converged, because a mode a gap ``d`` above a neutral bath needs ``T`` of
-    several ``1 / d``, and in between the derivative carries a beating term of
-    size ``T exp(-d T)``. A sample that never converges returns the last
-    candidate, also flagged. Pass the result as the ``horizon`` of the table
-    (one per tube and ``ky``); changing it between optimizer steps makes the
-    objective jump.
+    ``T`` doubles through ``candidates`` (``P <- P @ P``). With
+    ``tol = rtol * max(|gamma_2|, marginal_growth)`` between successive
+    candidates:
+
+    - converged: ``gamma_2 >= marginal_growth`` and it changed by ``<= tol``;
+    - still rising: it grew by more than ``tol``; keep doubling (a mode emerging
+      from a start vector that projects mostly on damped and neutral modes has a
+      small but rising ``gamma_2`` at short ``T``);
+    - capped: ``gamma_2 < marginal_growth``, not rising, and ``T >=
+      marginal_horizon``. Near-marginal samples are capped and NOT converged: a
+      mode a gap ``d`` above a neutral bath needs ``T`` of several ``1 / d``, and
+      in between the derivative carries a beating term of size ``T exp(-d T)``.
+
+    A sample that never converges returns the last candidate, also flagged.
+    Returns ``(T, capped, N_e)`` with ``N_e = gamma_2 T``. Pass the horizons as
+    the table's ``horizon`` (one per tube and ``ky``); changing them between
+    optimizer steps makes the objective jump.
     """
 
     if any(b != 2.0 * a for a, b in zip(candidates, candidates[1:])):
@@ -140,22 +146,36 @@ def finite_time_horizon(
     mu = float(np.real(np.trace(a))) / a.shape[0]
     shift = a - mu * np.eye(a.shape[0])
     start = np.exp(1j * 0.6180339887498948 * np.arange(1, a.shape[0] + 1))
-    propagator = np.asarray(jax.scipy.linalg.expm(candidates[0] * shift))
-    log_scale, previous, tiny = 0.0, None, np.finfo(float).tiny
+    tiny = np.finfo(float).tiny
+
+    def rescaled(matrix: np.ndarray, log_scale: float) -> tuple[np.ndarray, float]:
+        peak = max(float(np.max(np.abs(matrix))), tiny)
+        return matrix / peak, log_scale + np.log(peak)
+
+    # exp(T0 shift) by scaling and squaring, rescaled after every squaring, so a
+    # wide spread of Re(lambda) about mu (T0 spread > 709) stays finite
+    squarings = max(
+        0, int(np.ceil(np.log2(max(candidates[0] * np.abs(shift).sum(0).max(), 1.0))))
+    )
+    propagator, log_scale = rescaled(
+        np.asarray(jax.scipy.linalg.expm(candidates[0] / 2**squarings * shift)), 0.0
+    )
+    for _ in range(squarings):
+        propagator, log_scale = rescaled(propagator @ propagator, 2.0 * log_scale)
+    previous = None
     for index, horizon in enumerate(candidates):
         if index:  # P(2 T) = P(T)^2, rescaled to stay in range
-            propagator = propagator @ propagator
-            log_scale *= 2.0
-        peak = max(float(np.max(np.abs(propagator))), tiny)
-        propagator, log_scale = propagator / peak, log_scale + np.log(peak)
+            propagator, log_scale = rescaled(propagator @ propagator, 2.0 * log_scale)
         first = propagator @ start
         second = propagator @ (first / max(np.linalg.norm(first), tiny))
         norm = max(np.linalg.norm(second), tiny)
         growth = mu + (np.log(norm) + log_scale) / horizon
         if previous is not None:
-            if abs(growth - previous) <= rtol * max(abs(growth), marginal_growth):
+            tol = rtol * max(abs(growth), marginal_growth)
+            if growth >= marginal_growth and abs(growth - previous) <= tol:
                 return float(horizon), False, growth * horizon
-            if growth < marginal_growth and horizon >= marginal_horizon:
+            rising = growth - previous > tol
+            if growth < marginal_growth and not rising and horizon >= marginal_horizon:
                 return float(horizon), True, growth * horizon
         previous = growth
     return float(candidates[-1]), True, growth * candidates[-1]

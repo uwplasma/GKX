@@ -2208,13 +2208,56 @@ def test_finite_time_horizon_converges_or_caps_near_marginal_samples() -> None:
     assert (horizon, capped) == (32.0, False) and efolds == pytest.approx(9.6)
     # a mode 0.002 above an undamped one at frequency 4.8 (gap 1/500)
     marginal = jnp.asarray([[0.002 + 0.03j, 1.0], [0.0, 4.8j]])
-    assert finite_time_horizon(marginal)[:2] == (32.0, True)
+    # gamma_2 = -2e-4, -4.2e-3, 4.0e-3, 8.9e-4: rising to T = 64, capped at 128
+    assert finite_time_horizon(marginal)[:2] == (128.0, True)
     summary = finite_time_horizons(jnp.stack([_two_branch(0.3), marginal]))
-    assert summary["horizon"].tolist() == [32.0, 32.0]
+    assert summary["horizon"].tolist() == [32.0, 128.0]
     assert summary["capped"].tolist() == [False, True]
     assert summary["fraction_below"] == 0.5
     with pytest.raises(ValueError, match="double"):
         finite_time_horizon(marginal, candidates=(16.0, 48.0))
+
+
+def _buried_mode(growth: float, n: int = 144) -> np.ndarray:
+    """One mode at ``growth`` among n - 1 neutral and weakly damped ones; the start
+    vector projects on all of them, so ``gamma_2`` rises slowly from below 0."""
+
+    omega = np.linspace(-5.0, 5.0, n - 1)
+    eigenvalues = np.concatenate([[growth + 0.1j], 1j * omega - 0.001 * omega**2])
+    basis = np.eye(n) + 0.3 * np.random.default_rng(0).standard_normal(
+        (n, n)
+    ) / np.sqrt(n)
+    return basis @ np.diag(eigenvalues) @ np.linalg.inv(basis)
+
+
+def test_finite_time_horizon_keeps_doubling_while_a_buried_mode_emerges() -> None:
+    """gamma_2 = -0.0057, -0.0018, 0.0080, 0.0189, 0.0200, 0.0200 at T = 16 ... 512.
+
+    The cap used to stop at T = 32 (gamma_2 below 5e-3), dropping a mode growing
+    at 0.02; a sample is now capped only once gamma_2 has stopped rising.
+    """
+
+    horizon, capped, efolds = finite_time_horizon(_buried_mode(0.02))
+    assert (horizon, capped) == (512.0, False) and efolds == pytest.approx(
+        10.24, rel=1e-3
+    )
+    assert finite_time_horizon(_buried_mode(0.0005))[1]  # near-marginal: flagged
+
+
+@pytest.mark.parametrize(
+    "matrix",
+    [
+        np.diag([-1.0, -100.0]),
+        np.diag([-1.0, -1000.0]),
+        np.asarray([[-1.0, 1.0e4], [0.0, -100.0]]),
+    ],
+    ids=["spread-99", "spread-999", "non-normal"],
+)
+def test_finite_time_horizon_survives_a_wide_damping_spread(matrix) -> None:
+    """16 (max Re - mu) = 792 overflowed exp() to inf, then inf / inf = nan."""
+
+    horizon, capped, efolds = finite_time_horizon(matrix)
+    assert capped and efolds == pytest.approx(-horizon, rel=1e-6)  # gamma_2 = -1
 
 
 def test_efolding_weight_keeps_resolved_growth_and_drops_neutral_samples() -> None:
