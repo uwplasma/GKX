@@ -622,6 +622,8 @@ def _integrate_species_sharded_explicit(
         _as_species_array(getattr(params, name), ns, name).astype(real_dtype)
         for name in species_names
     )
+    rate = params.end_damping_rate(cache.dz * cache.damp_profile.shape[-1], real_dtype)
+    params = replace(params, damp_ends_rate=rate)  # fastest species, as in serial
     term_config = linear_terms_to_term_config(terms)
     electrostatic_fields = force_electrostatic_fields or _is_electrostatic_field_terms(
         terms
