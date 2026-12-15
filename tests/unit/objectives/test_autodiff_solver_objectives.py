@@ -2073,3 +2073,126 @@ def test_objective_frequency_has_the_sign_of_the_runtime_frequency() -> None:
     assert runtime.omega > 0.0
     assert gamma == pytest.approx(runtime.gamma, rel=rel)
     assert omega == pytest.approx(runtime.omega, rel=rel)
+
+
+# ---- finite-time propagator growth ----
+
+from gkx.objectives.core import (
+    _default_gradient_linear_params,
+    finite_time_growth_rate,
+    solver_finite_time_growth_from_geometry,
+)
+
+
+def _two_branch(p: jnp.ndarray) -> jnp.ndarray:
+    """Non-normal pair ``p + i`` and ``-p - i``: the dominant branch swaps at p = 0."""
+
+    return jnp.asarray([[p + 1j, 2.0], [0.0, -p - 1j]])
+
+
+def test_finite_time_growth_tends_to_the_dominant_growth_rate() -> None:
+    errors = np.asarray(
+        [
+            float(finite_time_growth_rate(_two_branch(0.3), horizon)) - 0.3
+            for horizon in (5.0, 20.0, 80.0, 320.0)
+        ]
+    )
+    assert np.all(np.diff(np.abs(errors)) < 0.0) and abs(errors[-1]) < 1.0e-3
+    # O(1/T): each fourfold horizon cuts the offset fourfold
+    np.testing.assert_allclose(errors[1:] / errors[:-1], 0.25, rtol=0.07)
+    with pytest.raises(ValueError, match="horizon and start_columns"):
+        finite_time_growth_rate(_two_branch(0.3), 0.0)
+    with pytest.raises(ValueError, match="square"):
+        finite_time_growth_rate(jnp.ones((2, 3)), 1.0)
+
+
+@pytest.mark.parametrize("start_columns", [1, 2])
+def test_finite_time_growth_is_smooth_where_the_dominant_branch_swaps(
+    start_columns: int,
+) -> None:
+    """At p = 0 the eigenvalue route has slopes -1 and +1; the propagator has one slope."""
+
+    if not bool(jax.config.read("jax_enable_x64")):
+        pytest.skip("float64 finite-difference gate")
+
+    def growth(p):
+        return finite_time_growth_rate(
+            _two_branch(p), 10.0, start_columns=start_columns
+        )
+
+    grad = float(jax.grad(growth)(0.0))
+    errors = []
+    for h in (1.0e-3, 1.0e-5):
+        fd = (float(growth(h)) - float(growth(-h))) / (2.0 * h)
+        errors.append(abs(grad - fd) / abs(fd))
+    assert errors[0] < 1.0e-3 and errors[1] < 1.0e-7
+    assert errors[0] / errors[1] > 1.0e3  # the O(h^2) truncation, not a kink
+    eigen = jax.grad(lambda p: dominant_real_eigenvalue(_two_branch(p)))(0.0)
+    eigen_fd = float(dominant_real_eigenvalue(_two_branch(1.0e-5))) - float(
+        dominant_real_eigenvalue(_two_branch(-1.0e-5))
+    )
+    assert abs(float(eigen)) == pytest.approx(1.0) and abs(eigen_fd) < 1.0e-12
+
+
+def test_finite_time_growth_of_the_gyrokinetic_operator_matches_central_differences() -> (
+    None
+):
+    if not bool(jax.config.read("jax_enable_x64")):
+        pytest.skip("float64 finite-difference gate")
+    params = replace(_default_gradient_linear_params(), tprim=8.0, kpar_scale=0.6)
+    options = dict(
+        n_laguerre=2,
+        n_hermite=3,
+        ny=8,
+        ly=12.0,
+        selected_ky_index=1,
+        params_linear=params,
+    )
+
+    def tube(x):
+        q, shat, eps = x[0], x[1], x[2]
+        theta = jnp.linspace(-jnp.pi, jnp.pi, 16, endpoint=False)
+        base = jnp.cos(theta) + shat * theta * jnp.sin(theta)
+        return flux_tube_geometry_from_mapping(
+            {
+                "theta": theta,
+                "gradpar": jnp.ones_like(theta) / q,
+                "bmag": 1.0 / (1.0 + eps * jnp.cos(theta)),
+                "bgrad": eps * jnp.sin(theta) / (q * (1.0 + eps * jnp.cos(theta))),
+                "gds2": 1.0 + (shat * theta) ** 2,
+                "gds21": -(shat**2) * theta,
+                "gds22": shat**2 * jnp.ones_like(theta),
+                "cvdrift": base,
+                "gbdrift": base,
+                "cvdrift0": -shat * jnp.sin(theta),
+                "gbdrift0": -shat * jnp.sin(theta),
+                "q": q,
+                "s_hat": shat,
+                "epsilon": eps,
+                "nfp": 1,
+            },
+            source_model="test",
+            validate_finite=False,
+        )
+
+    x0 = jnp.asarray([1.4, 0.8, 0.18])
+    gamma = float(solver_growth_rate_from_geometry(tube(x0), **options))
+    late = [
+        float(solver_finite_time_growth_from_geometry(tube(x0), horizon=t, **options))
+        for t in (32.0, 128.0)
+    ]
+    assert gamma > 0.3 and abs(late[1] - gamma) < 0.5 * abs(late[0] - gamma)
+    growth = jax.jit(
+        lambda x: solver_finite_time_growth_from_geometry(
+            tube(x), horizon=8.0, **options
+        )
+    )
+    grad = np.asarray(jax.grad(growth)(x0))
+    h = 1.0e-5
+    fd = np.asarray(
+        [
+            (float(growth(x0 + h * e)) - float(growth(x0 - h * e))) / (2 * h)
+            for e in jnp.eye(3)
+        ]
+    )
+    assert np.max(np.abs(grad - fd)) / np.max(np.abs(fd)) < 1.0e-7
