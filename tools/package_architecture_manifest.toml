@@ -446,9 +446,10 @@ recursive = true
 # 73763 -> 73798: itemsize-aware auto placement, once-per-process serial route lines, flushed compile line for cached steps.
 # 73803 -> 73935: free-energy budget at diagnostic rows.
 # 74366 -> 74519: per-device nonlinear placement budgets and CLI reporting.
-# 74575 -> 74579: the real-row Nyquist sink spares the Hermite current (electron omega_H stability).
-# 74579 -> 74600: one global-index mask for that exemption, shared by the sharded RHS and the implicit line inverse.
-baseline = 74600
+# Retain both geometry-weighted transport objectives during the migration.
+# 74647 -> 74651: the real-row Nyquist sink spares the Hermite current (electron omega_H stability).
+# 74651 -> 74672: one global-index mask for that exemption, shared by the sharded RHS and the implicit line inverse.
+baseline = 74672
 target = 45000
 
 [[line_budget_policy.counts]]
@@ -599,10 +600,12 @@ recursive = true
 # 69833 -> 70112: nonlinear placement, CLI overrides, and budget fallback tests.
 # The split collision hook regression checks full RHS parity and conserved moments.
 # The implicit step probe regression covers reuse across trials and rate fits.
-# Grouped electromagnetic parity, default stepper order, and final-state refusal.
-# 71435 -> 71495: the k_y = 0 electron omega_H row stays stable with the Nyquist sink.
-# 71495 -> 71611: Hermite-sharded Nyquist sink and its gradient match the serial operator.
-baseline = 71611
+# Quasilinear objective tests cover the shared flux rule and the VMEC transport API.
+# The solver objective regression checks flux below and above the wavenumber floor.
+# Cover the omitted objective kind and both legacy transport formulas.
+# 71619 -> 71679: the k_y = 0 electron omega_H row stays stable with the Nyquist sink.
+# 71679 -> 71795: Hermite-sharded Nyquist sink and its gradient match the serial operator.
+baseline = 71795
 target = 35000
 
 [[line_budget_policy.counts]]
