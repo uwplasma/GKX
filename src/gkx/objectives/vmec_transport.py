@@ -475,12 +475,23 @@ def _pin_current_optional_backend_paths() -> None:
 
 @dataclass(frozen=True)
 class VMEXTransportObjectiveConfig:
-    """Configuration for VMEX to GKX objective evaluation."""
+    """Configuration for VMEX to GKX objective evaluation.
+
+    Each tube spans ``npol`` poloidal turns of ``ntheta`` points with periodic
+    ends. One turn lets a mode extended along the field line reconnect to
+    itself: on the Cyclone base case it overestimates the growth rate by 11 %
+    at ``k_y = 0.3`` and by 107 % at 0.1. Use ``npol >= 3`` on sheared
+    surfaces (five turns at ``k_y = 0.1``). The operator size grows as ``npol``
+    and dense memory as ``npol**2``; ``surface_chunk_size`` bounds the batch.
+    ``n_laguerre = 2, n_hermite = 3`` is a screening resolution; see
+    ``docs/quasilinear.rst`` for the measured dependence on both settings.
+    """
 
     kind: VMEXTransportObjectiveKind = "nonlinear_window_heat_flux"
     sample_set: StellaratorITGSampleSet = field(default_factory=StellaratorITGSampleSet)
     objective_weights: tuple[float, ...] | None = None
     ntheta: int = 24
+    npol: int = 1
     mboz: int = 21
     nboz: int = 21
     n_laguerre: int = 2
@@ -517,6 +528,12 @@ class VMEXTransportObjectiveConfig:
             raise ValueError(f"unknown VMEX transport objective kind {self.kind!r}")
         if int(self.ntheta) < 4:
             raise ValueError("ntheta must be >= 4")
+        if (
+            isinstance(self.npol, bool)
+            or not isinstance(self.npol, (int, np.integer))
+            or self.npol < 1
+        ):
+            raise ValueError(f"npol must be a positive integer, got {self.npol!r}")
         if int(self.mboz) < 21 or int(self.nboz) < 21:
             raise ValueError(
                 "mboz and nboz must be at least 21 for paper-facing QA optimization"
@@ -575,6 +592,7 @@ class VMEXTransportObjectiveConfig:
             "n_hermite": int(self.n_hermite),
             "nx": int(self.nx),
             "ny": int(self.ny),
+            "npol": int(self.npol),
             "reference_length": self.reference_length,
             "reference_b": self.reference_b,
             "validate_finite": bool(self.validate_finite),
@@ -846,6 +864,7 @@ def _transport_row_from_geometry(
         "nx": int(config.nx),
         "ny": int(grid_options["ny"]),
         "ly": float(grid_options["ly"]),
+        "npol": int(config.npol),
         "params_linear": _tube_linear_params(geom),
     }
     if config.kind == "growth" or config.transport_weights == "geometric_heuristic":
@@ -883,6 +902,7 @@ def _transport_feature_table_from_state(
             torflux=float(torflux),
             alpha=float(alpha),
             ntheta=int(config.ntheta),
+            npol=int(config.npol),
             mboz=int(config.mboz),
             nboz=int(config.nboz),
             reference_length=config.reference_length,
@@ -912,6 +932,7 @@ def _transport_feature_table_from_state(
             nx=int(config.nx),
             ny=int(grid_options["ny"]),
             ly=float(grid_options["ly"]),
+            npol=int(config.npol),
             **_route(config),
         )
         table = _with_eigenvector_flux(table, config)

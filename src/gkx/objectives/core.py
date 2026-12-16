@@ -259,6 +259,7 @@ def _solver_geometry_context(
     params_linear: LinearParams | None,
     terms: LinearTerms | None,
     spectral_grid: Any | None = None,
+    npol: int = 1,
 ) -> _SolverGeometryContext:
     geometry = geom
     raw_ntheta = int(jnp.asarray(geometry.theta).shape[0])
@@ -268,6 +269,10 @@ def _solver_geometry_context(
     n_hermite_int = int(n_hermite)
     if n_laguerre_int < 1 or n_hermite_int < 1:
         raise ValueError("n_laguerre and n_hermite must be positive")
+    if isinstance(npol, bool) or not isinstance(npol, (int, np.integer)) or npol < 1:
+        raise ValueError(f"npol must be a positive integer, got {npol!r}")
+    if spectral_grid is not None and npol != 1:
+        raise ValueError("npol sets the built grid; spectral_grid carries its own z")
 
     if spectral_grid is None:
         cfg = CycloneBaseCase(
@@ -277,6 +282,8 @@ def _solver_geometry_context(
                 Nz=raw_ntheta,
                 Lx=float(lx),
                 Ly=float(ly),
+                z_min=-np.pi * int(npol),
+                z_max=np.pi * int(npol),
             )
         )
         full_grid = build_spectral_grid(cfg.grid)
@@ -760,6 +767,7 @@ def solver_linear_operator_matrix_from_geometry(
     ny: int = 4,
     lx: float = 6.0,
     ly: float = 12.0,
+    npol: int = 1,
     params_linear: LinearParams | None = None,
     terms: LinearTerms | None = None,
 ) -> jnp.ndarray:
@@ -781,6 +789,7 @@ def solver_linear_operator_matrix_from_geometry(
         ny=ny,
         lx=lx,
         ly=ly,
+        npol=npol,
         params_linear=params_linear,
         terms=terms,
     )
@@ -798,6 +807,7 @@ def solver_objective_vector_from_geometry(
     ny: int = 4,
     lx: float = 6.0,
     ly: float = 12.0,
+    npol: int = 1,
     params_linear: LinearParams | None = None,
     terms: LinearTerms | None = None,
     eigensolver: LinearEigensolver = "dense",
@@ -821,7 +831,9 @@ def solver_objective_vector_from_geometry(
     One-dimensional species parameters add the leading multi-species state
     axis automatically. ``eigensolver="finite-time"`` selects no eigenpair: it
     evaluates the same observables as traces over every state propagated over
-    ``horizon`` (:func:`_finite_time_branch`).
+    ``horizon`` (:func:`_finite_time_branch`). ``npol`` is the number of
+    poloidal turns the geometry's theta samples span: the built grid covers
+    ``[-pi npol, pi npol)`` with periodic ends.
     """
 
     context = _solver_geometry_context(
@@ -834,6 +846,7 @@ def solver_objective_vector_from_geometry(
         ny=ny,
         lx=lx,
         ly=ly,
+        npol=npol,
         params_linear=params_linear,
         terms=terms,
     )
@@ -902,6 +915,7 @@ def solver_objective_table_from_geometries(
     ny: int = 4,
     lx: float = 6.0,
     ly: float = 12.0,
+    npol: int = 1,
     params_linear: LinearParams | None = None,
     terms: LinearTerms | None = None,
     eigensolver: Literal["dense", "finite-time"] = "dense",
@@ -935,6 +949,7 @@ def solver_objective_table_from_geometries(
             ny=ny,
             lx=lx,
             ly=ly,
+            npol=npol,
             params_linear=params,
             terms=terms,
             eigensolver=eigensolver,
@@ -965,6 +980,7 @@ def solver_growth_rate_from_geometry(
     ny: int = 4,
     lx: float = 6.0,
     ly: float = 12.0,
+    npol: int = 1,
     params_linear: LinearParams | None = None,
     terms: LinearTerms | None = None,
     eigensolver: Literal["dense", "sparse-direct"] = "dense",
@@ -997,6 +1013,7 @@ def solver_growth_rate_from_geometry(
         ny=ny,
         lx=lx,
         ly=ly,
+        npol=npol,
         params_linear=params_linear,
         terms=terms,
     )

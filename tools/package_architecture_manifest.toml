@@ -470,7 +470,8 @@ recursive = true
 # 75196 -> 75257: chooser from the dense spectrum (marginal / converged / mixed_modes / unconverged); vmex_transport_horizons.
 # 75257 -> 75276: horizons inside expm's norm range, short horizon for fast modes; flux test of the configured kind; horizons sliced with surface chunks.
 # 75230 -> 75043: trace propagator (every start column, rescaled squarings): horizon chooser, statuses and start-vector options removed; finite horizons only.
-baseline = 75043
+# 75043 -> 75090: npol, the poloidal turns of a tube, in the VMEX/Boozer tube builder, the objective grid and VMEXTransportObjectiveConfig.
+baseline = 75090
 target = 45000
 
 [[line_budget_policy.counts]]
@@ -643,7 +644,8 @@ recursive = true
 # 72856 -> 72901: spectrum chooser statuses, hidden active modes (damped transients), exponent range, frozen horizons and their gradient.
 # 72901 -> 72972: expm norm range, fast growth, gamma_1 = mu spectra; flux test of the configured kind and surface chunks with per-sample horizons.
 # 72955 -> 72975: trace weights at degeneracies, basis invariance, neutral samples, long horizons and the range limits; chooser tests removed.
-baseline = 72975
+# 72975 -> 73109: npol: one turn builds the same grid; three turns give the Cyclone deck's growth rate; gradients on three turns against central differences; refusals.
+baseline = 73109
 target = 35000
 
 [[line_budget_policy.counts]]

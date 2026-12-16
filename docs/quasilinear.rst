@@ -297,6 +297,78 @@ of field-line metric and drift moments, with the signed growth rate (the
 nonlinear-window proxy takes its smooth positive part). Use nonlinear flux
 measurements to calibrate the proxy before interpreting its absolute scale.
 
+Tube length and velocity resolution of the VMEX objective
+^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+Each tube of ``VMEXTransportObjectiveConfig`` spans ``npol`` poloidal turns
+(default 1, ``ntheta`` points per turn) with periodic ends and ``nx = 1``. On
+one periodic turn a mode extended along the field line reconnects to itself.
+On the Cyclone base case (``s_hat = 0.8``; the geometry of
+``benchmarks/cases/cyclone_miller_linear.toml`` through the objective's
+operator) the one-turn growth rate differs from that of the deck's three-turn
+linked tube with end damping by:
+
+.. list-table::
+   :header-rows: 1
+
+   * - :math:`k_y\rho_i`
+     - 0.1
+     - 0.2
+     - 0.3
+     - 0.4
+     - 0.5
+     - 0.6
+   * - one turn, :math:`(N_l, N_m) = (8, 16)`
+     - +84 %
+     - +30 %
+     - +12 %
+     - +4 %
+     - -1 %
+     - -4 %
+   * - three turns, (8, 16)
+     - +13 %
+     - +0.2 %
+     - +0.3 %
+     - +0.4 %
+     - +0.7 %
+     - +0.8 %
+   * - five turns, (8, 16)
+     - +0.5 %
+     - +0.1 %
+     - +0.3 %
+     - +0.4 %
+     - +0.7 %
+     - +0.8 %
+
+At :math:`(N_l, N_m) = (12, 48)` one turn is +107 % at :math:`k_y = 0.1`,
++11 % at 0.3 and -7 % at 0.6 against the GX benchmark values; three turns
+give :math:`\gamma = 0.12545` at 0.3 (GX 0.12546) and five turns are within
+1.6 % at 0.1. Use ``npol >= 3`` on sheared surfaces and ``npol = 5`` when
+:math:`k_y \lesssim 0.1` carries weight.
+
+On the Landreman-Paul QA seed (``s_hat`` about 0.01; 84 samples at
+:math:`a/L_T = 2.49`, :math:`(N_l, N_m) = (4, 10)`) the default heat-flux
+objective changes by -3.5 % with three turns and -2.4 % with five, and no
+:math:`k_y` share by more than 0.011. Above :math:`a/L_T \approx 4` the growth
+rate of one tested sample (``s = 0.3``, :math:`k_y = 0.4`) depends on the
+number of turns up to at least seven, so high-drive results there are not
+converged in the tube length. Linked ends with end damping do not replace the
+longer tube: on this seed they damp the extended low-shear mode, every sample
+is stable at :math:`a/L_T = 2.49`, and the tested sample is stable at every
+:math:`a/L_T` from 1 to 8 on one to five turns.
+
+``n_laguerre = 2, n_hermite = 3`` (the default) is a screening resolution. On
+the same seed the ratio of the objective at two optimised boundaries to its
+seed value is 0.886 and 0.763 at :math:`2\times3`, against 0.839 and 0.683 at
+:math:`4\times10`; :math:`4\times10` agrees with :math:`6\times12` and
+:math:`8\times16` to 2-3 % in this ratio on subsets of the samples. At
+:math:`2\times3`, :math:`k_y = 0.05` carries 12 % of the objective against
+3 % at :math:`4\times10`, and the boundary gradient has cosine 0.23 with the
+:math:`4\times6` gradient. Check optimisation results at :math:`4\times10`.
+
+The operator size is :math:`N_l N_m\,\mathrm{ntheta}\,\mathrm{npol}`; dense
+memory grows as its square. ``surface_chunk_size`` bounds the batch of tubes.
+
 ``gkx.diagnostics.quasilinear_transport.quasilinear_feature_objective`` exposes
 the same rules on feature vectors ``[gamma, kperp_eff2, flux_weight]``; the unit
 tests check its Jacobians against central finite differences.
