@@ -781,14 +781,31 @@ def _small_periodic_field_problem():
     cache = build_linear_cache(grid, geom, params, Nl=2, Nm=6)
     z = jnp.linspace(0.0, 2.0 * jnp.pi, grid.z.size, endpoint=False)
     state = jnp.zeros(
-        (2, 6, grid.ky.size, grid.kx.size, grid.z.size), dtype=jnp.complex64
+        (2, 6, grid.ky.size, grid.kx.size, grid.z.size), dtype=_complex_dtype()
     )
     state = state.at[0, 0, min(1, grid.ky.size - 1), 0, :].set(0.2 * jnp.exp(1j * z))
     state = state.at[1, 0, min(2, grid.ky.size - 1), 0, :].set(0.1 * jnp.exp(2j * z))
     return state, cache, params
 
 
-def _small_kinetic_electron_problem(*, linked: bool = False):
+# Ion, electron and a slow third species; fixtures pick species by index.
+_SPECIES = dict(
+    charge_sign=(1.0, -1.0, 1.0), density=(1.0, 1.0, 1.0),
+    mass=(1.0, 1.0 / 1836.0, 4.0), temp=(1.0, 1.0, 1.0), vth=(1.0, 42.0, 0.5),
+    rho=(1.0, 0.023, 2.0), fprim=(2.2, 2.2, 2.2), tprim=(6.9, 0.0, 3.0),
+    tprim_e=(0.0, 6.9, 0.0), tz=(1.0, -1.0, 1.0),
+)  # fmt: skip
+
+
+def _species_params(order):
+    return {key: jnp.asarray([v[i] for i in order]) for key, v in _SPECIES.items()}
+
+
+def _complex_dtype():
+    return jnp.complex128 if jax.config.x64_enabled else jnp.complex64
+
+
+def _small_kinetic_electron_problem(*, linked: bool = False, order=(0, 1)):
     from gkx.config import CycloneBaseCase, GridConfig
     from gkx.geometry import SAlphaGeometry
     from gkx.core_grid import build_spectral_grid
@@ -811,29 +828,15 @@ def _small_kinetic_electron_problem(*, linked: bool = False):
     cfg = CycloneBaseCase(grid=grid_config)
     grid = build_spectral_grid(cfg.grid)
     geom = SAlphaGeometry.from_config(cfg.geometry)
-    params = LinearParams(
-        charge_sign=jnp.asarray([1.0, -1.0]),
-        density=jnp.asarray([1.0, 1.0]),
-        mass=jnp.asarray([1.0, 1.0 / 1836.0]),
-        temp=jnp.asarray([1.0, 1.0]),
-        vth=jnp.asarray([1.0, 42.0]),
-        rho=jnp.asarray([1.0, 0.023]),
-        fprim=jnp.asarray([2.2, 2.2]),
-        tprim=jnp.asarray([6.9, 0.0]),
-        tprim_e=jnp.asarray([0.0, 6.9]),
-        tz=jnp.asarray([1.0, -1.0]),
-        tau_e=0.0,
-        beta=0.0,
-        fapar=0.0,
-    )
+    params = LinearParams(**_species_params(order), tau_e=0.0, beta=0.0, fapar=0.0)
     cache = build_linear_cache(grid, geom, params, Nl=2, Nm=6)
     z = jnp.linspace(0.0, 2.0 * jnp.pi, grid.z.size, endpoint=False)
-    state = jnp.zeros(
-        (2, 2, 6, grid.ky.size, grid.kx.size, grid.z.size), dtype=jnp.complex64
-    )
+    shape = (len(order), 2, 6, grid.ky.size, grid.kx.size, grid.z.size)
+    state = jnp.zeros(shape, dtype=_complex_dtype())
     ky = min(1, grid.ky.size - 1)
-    state = state.at[0, 0, 0, ky, 0, :].set(0.2 * jnp.exp(1j * z))
-    state = state.at[1, 0, 0, ky, 0, :].set(0.07j * jnp.exp(2j * z))
+    for k, sp in enumerate(order):
+        amplitude = (0.2, 0.07j, 0.05)[sp]
+        state = state.at[k, 0, 0, ky, 0, :].set(amplitude * jnp.exp(1j * (sp + 1) * z))
     return state, cache, params, grid, geom
 
 
@@ -2322,7 +2325,7 @@ def test_periodic_streaming_reference_matches_production_streaming_term() -> Non
     ns, nl, nm, ny, nx, nz = 1, 2, 4, 2, 1, 8
     z = jnp.linspace(0.0, 2.0 * jnp.pi, nz, endpoint=False)
     kz = jnp.fft.fftfreq(nz, d=float(z[1] - z[0])) * 2.0 * jnp.pi
-    state = jnp.zeros((ns, nl, nm, ny, nx, nz), dtype=jnp.complex64)
+    state = jnp.zeros((ns, nl, nm, ny, nx, nz), dtype=_complex_dtype())
     state = state.at[0, 0, 1, 0, 0, :].set(jnp.exp(1j * z))
     sqrt_p, sqrt_m = hermite_ladder_coeffs(nm - 1)
     sqrt_p = sqrt_p[:nm].reshape((1, 1, nm, 1, 1, 1))
@@ -2347,7 +2350,7 @@ def test_periodic_streaming_shard_map_noops_to_reference_for_single_chunk() -> N
     nz = 8
     z = jnp.linspace(0.0, 2.0 * jnp.pi, nz, endpoint=False)
     kz = jnp.fft.fftfreq(nz, d=float(z[1] - z[0])) * 2.0 * jnp.pi
-    state = jnp.zeros((1, 2, 5, 2, 1, nz), dtype=jnp.complex64)
+    state = jnp.zeros((1, 2, 5, 2, 1, nz), dtype=_complex_dtype())
     state = state.at[0, 0, 2, 0, 0, :].set(jnp.exp(2j * z))
     plan = build_velocity_sharding_plan(state.shape, num_devices=1, axes=("hermite",))
 
@@ -2372,7 +2375,7 @@ def test_periodic_streaming_shard_map_matches_reference_when_logical_devices_ava
     nz = 8
     z = jnp.linspace(0.0, 2.0 * jnp.pi, nz, endpoint=False)
     kz = jnp.fft.fftfreq(nz, d=float(z[1] - z[0])) * 2.0 * jnp.pi
-    state = jnp.zeros((1, 2, 6, 2, 1, nz), dtype=jnp.complex64)
+    state = jnp.zeros((1, 2, 6, 2, 1, nz), dtype=_complex_dtype())
     state = state.at[0, 0, 2, 0, 0, :].set(jnp.exp(2j * z))
     plan = build_velocity_sharding_plan(state.shape, num_devices=2, axes=("hermite",))
 
@@ -2405,7 +2408,7 @@ def test_linear_rhs_parallel_cached_streaming_only_matches_serial_call_graph() -
     cache = build_linear_cache(grid, geom, params, Nl=2, Nm=4)
     z = jnp.linspace(0.0, 2.0 * jnp.pi, grid.z.size, endpoint=False)
     state = jnp.zeros(
-        (2, 4, grid.ky.size, grid.kx.size, grid.z.size), dtype=jnp.complex64
+        (2, 4, grid.ky.size, grid.kx.size, grid.z.size), dtype=_complex_dtype()
     )
     state = state.at[0, 2, min(1, grid.ky.size - 1), 0, :].set(jnp.exp(1j * z))
     terms = _streaming_only_terms()
@@ -2738,7 +2741,14 @@ def test_mixed_species_hermite_route_refuses_reflectionless_closure() -> None:
 
 
 def _species_hermite_problem(
-    ns: int = 2, nl: int = 2, nm: int = 8, n: int = 4, *, beta=0.0, ky_layout="half"
+    ns: int = 2,
+    nl: int = 2,
+    nm: int = 8,
+    n: int = 4,
+    *,
+    beta=0.0,
+    ky_layout="half",
+    order=None,
 ):
     """Build a small species-Hermite nonlinear problem."""
 
@@ -2761,24 +2771,16 @@ def _species_hermite_problem(
         beta=beta,
         fapar=float(beta != 0.0),
         tau_e=0.0,
-        charge_sign=jnp.asarray([1.0, -1.0][:ns]),
-        density=jnp.asarray([1.0, 1.0][:ns]),
-        mass=jnp.asarray([1.0, 1.0 / 1836.0][:ns]),
-        temp=jnp.asarray([1.0, 1.0][:ns]),
-        vth=jnp.asarray([1.0, 42.0][:ns]),
-        rho=jnp.asarray([1.0, 0.023][:ns]),
-        tprim=jnp.asarray([6.9, 0.0][:ns]),
-        tprim_e=jnp.asarray([0.0, 6.9][:ns]),
-        fprim=jnp.asarray([2.2, 2.2][:ns]),
-        tz=jnp.asarray([1.0, -1.0][:ns]),
+        **_species_params(tuple(range(ns)) if order is None else order),
     )
+    ns = len(params.vth)
     cache = build_linear_cache(grid, geom, params, Nl=nl, Nm=nm)
     rng = np.random.default_rng(0)
     shape = (ns, nl, nm, grid.ky.size, grid.kx.size, grid.z.size)
     state = 1e-3 * (rng.standard_normal(shape) + 1j * rng.standard_normal(shape))
     vol_fac, flux_fac = fieldline_quadrature_weights(geom, grid)
     return (
-        jnp.asarray(state, dtype=jnp.complex64),
+        jnp.asarray(state, dtype=_complex_dtype()),
         cache,
         params,
         grid,
@@ -2938,8 +2940,9 @@ def test_species_hermite_keeps_the_bracket_in_its_own_kernel():
 
 @pytest.mark.parametrize("num_devices", [2, 4])
 @pytest.mark.parametrize("record_traces", [False, True])
+@pytest.mark.parametrize("end_layer", [False, True])
 def test_species_hermite_trajectory_and_fused_traces_match_serial(
-    num_devices, record_traces
+    num_devices, record_traces, end_layer
 ):
     """Traces come out of the scan carry and still equal the serial trajectory."""
 
@@ -2959,18 +2962,22 @@ def test_species_hermite_trajectory_and_fused_traces_match_serial(
 
     if len(jax.devices()) < num_devices:
         pytest.skip("needs the requested device count")
+    if end_layer and record_traces:
+        pytest.skip("the traces are checked without the end layer")
     state, cache, params, grid, vol_fac, flux_fac = _species_hermite_problem()
+    if end_layer:  # the periodic box has no end layer; damp every point instead
+        cache = replace(cache, damp_profile=jnp.ones_like(cache.damp_profile))
     terms = TermConfig(nonlinear=1.0, apar=0.0, bpar=0.0)
     steps, dt = 3, 1.0e-3
     project = _make_hermitian_projector(
         np.asarray(cache.ky), int(np.asarray(cache.kx).size)
     )
-    dt_val = jnp.asarray(dt, dtype=jnp.float32)
+    dt_val = jnp.asarray(dt, dtype=jnp.real(state).dtype)
 
     def serial_step(carry, _unused):
-        value = jnp.asarray(project(carry), dtype=jnp.complex64)
+        value = jnp.asarray(project(carry), dtype=state.dtype)
         k1, fields = nonlinear_rhs_cached(value, cache, params, terms)
-        mid = jnp.asarray(project(value + 0.5 * dt_val * k1), dtype=jnp.complex64)
+        mid = jnp.asarray(project(value + 0.5 * dt_val * k1), dtype=state.dtype)
         k2, _f = nonlinear_rhs_cached(mid, cache, params, terms)
         head = value[:, :, :4, ...]
         zero = jnp.zeros_like(fields.phi)
@@ -2988,7 +2995,7 @@ def test_species_hermite_trajectory_and_fused_traces_match_serial(
                 )
             ),
         )
-        return jnp.asarray(project(value + dt_val * k2), dtype=jnp.complex64), scalars
+        return jnp.asarray(project(value + dt_val * k2), dtype=state.dtype), scalars
 
     serial_final, serial_traces = jax.lax.scan(
         jax.jit(serial_step), state, xs=None, length=steps
@@ -3096,3 +3103,55 @@ def test_magnetic_flutter_uses_cross_shard_hermite_neighbors(ns, nm, ky_layout):
         assert float(scale) > 0.0
         error = jnp.linalg.norm(observed - reference) / scale
         assert float(error) < (1e-9 if jax.config.x64_enabled else 5e-5)
+
+
+@pytest.mark.parametrize("order", [(0, 1), (1, 0), (2, 0, 1)])
+def test_species_pmap_end_damping_uses_the_fastest_species_rate(order) -> None:
+    from gkx.solvers.linear.integrators import integrate_linear
+
+    if len(jax.devices()) < len(order):
+        pytest.skip("requires one logical CPU device or accelerator per species")
+    state, cache, params, grid, geom = _small_kinetic_electron_problem(
+        linked=True, order=order
+    )
+    terms = replace(_electrostatic_slice_terms(), end_damping=1.0)
+    run = dict(dt=1e-3, steps=3, method="rk2", cache=cache, terms=terms)
+    undamped, _ = integrate_linear(
+        state, grid, geom, params, **{**run, "terms": _electrostatic_slice_terms()}
+    )
+    serial, serial_phi = integrate_linear(state, grid, geom, params, **run)
+    parallel = SimpleNamespace(
+        strategy="velocity", backend="auto", axis="species", num_devices=len(order)
+    )
+    sharded, sharded_phi = integrate_linear(
+        state, grid, geom, params, parallel=parallel, **run
+    )
+    # The ion layer is damped at the electron rate on every route.
+    ion = order.index(0)
+    assert float(jnp.max(jnp.abs(serial[ion] - undamped[ion]))) > 1e-8
+    np.testing.assert_allclose(sharded, serial, rtol=1e-6, atol=1e-9)
+    np.testing.assert_allclose(sharded_phi, serial_phi, rtol=1e-6, atol=1e-9)
+
+
+@pytest.mark.parametrize("order", [(0, 1), (1, 0), (2, 0, 1)])
+def test_species_hermite_mesh_end_damping_uses_the_fastest_species_rate(order):
+    from gkx.parallel.integrators import _prepare_species_hermite_rhs
+    from gkx.solvers.nonlinear.diagnostics import nonlinear_rhs_cached
+    from gkx.terms.config import TermConfig
+
+    if len(jax.devices()) < len(order):
+        pytest.skip("requires one logical CPU device or accelerator per species")
+    state, cache, params, *_ = _species_hermite_problem(order=order)
+    cache = replace(cache, damp_profile=jnp.ones_like(cache.damp_profile))
+    off = dict.fromkeys(("streaming", "mirror", "curvature", "gradb", "diamagnetic"))
+    terms = TermConfig(
+        **dict.fromkeys(off, 0.0), collisions=0.0, hypercollisions=0.0,
+        end_damping=1.0, nonlinear=0.0, apar=0.0, bpar=0.0,
+    )  # fmt: skip
+    devices = jax.devices()[: len(order)]
+    rhs, _ = _prepare_species_hermite_rhs(
+        state, cache, params, terms=terms, plan=None, devices=devices
+    )
+    serial = nonlinear_rhs_cached(state, cache, params, terms)[0]
+    assert float(jnp.max(jnp.abs(serial[order.index(0)]))) > 0.0
+    np.testing.assert_allclose(jax.jit(lambda v: rhs(v)[0])(state), serial, rtol=1e-5)

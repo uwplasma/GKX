@@ -9,7 +9,6 @@ import os
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, Literal, cast
-import jax
 import jax.numpy as jnp
 import numpy as np
 from dataclasses import asdict
@@ -18,7 +17,10 @@ from gkx.geometry.backend_discovery import geometry_precision
 from gkx.geometry.vmec_boozer_core import (
     flux_tube_geometry_from_vmec_boozer_state,
 )
-from gkx.diagnostics.quasilinear_transport import saturated_flux_from_linear_weight
+from gkx.diagnostics.quasilinear_transport import (
+    _smooth_positive,
+    saturated_flux_from_linear_weight,
+)
 from gkx.objectives.tube_reductions import (
     cvar,
     effective_tubes,
@@ -364,17 +366,6 @@ VMEXTransportWeights = Literal["eigenvector", "geometric_heuristic"]
 _REFERENCE_GROWTH = 0.01
 
 
-def _smooth_positive(x: jnp.ndarray | float, *, beta: float) -> jnp.ndarray:
-    """``x sigmoid(beta x)``: 0 at 0, ``x`` once ``beta x >> 1``, never below ``-0.28 / beta``.
-
-    Unlike ``softplus_beta(x)`` it has no ``log 2 / beta`` offset at ``x = 0``,
-    which made a marginal mode count as one growing at ``0.04 v_t / a``.
-    """
-
-    arr = jnp.asarray(x)
-    return arr * jax.nn.sigmoid(jnp.asarray(beta, dtype=arr.dtype) * arr)
-
-
 @dataclass(frozen=True)
 class StellaratorITGSampleSet:
     """Reduced multi-surface/multi-alpha/multi-``k_y`` ITG portfolio contract."""
@@ -609,8 +600,8 @@ def _solver_table_to_nonlinear_window_proxy(
             _smooth_positive(gamma, beta=beta),
             _smooth_positive(weight, beta=beta),
         )
-    else:  # the geometric option keeps its softplus (beta 18) and its weight >= 0.08
-        gamma_plus = jax.nn.softplus(18.0 * gamma) / 18.0
+    else:  # the geometric option keeps its weight >= 0.08
+        gamma_plus = _smooth_positive(gamma, beta=beta)
     kperp_eff2 = jnp.maximum(table[..., idx["kperp_eff2"]], 0.0)
     saturation = 1.0 + 2.2 * kperp_eff2 + 0.15 * gamma_plus
     floor = float(config.nonlinear_saturation_floor)
@@ -788,8 +779,8 @@ def _with_eigenvector_flux(
 
     ``quasilinear_flux``: :func:`_smooth_positive` of gamma and of ``W_Q``, so a
     stable mode or a ``W_Q < 0`` transient adds almost nothing.
-    ``eigenvector_quasilinear_flux`` keeps the signed gamma, or main's
-    ``softplus_beta(gamma)`` when ``growth_softplus_beta`` is given.
+    ``eigenvector_quasilinear_flux`` keeps the signed gamma, or its smooth
+    positive part when ``growth_softplus_beta`` is given.
     """
 
     index, beta = _SOLVER_OBJECTIVE_INDEX, config.growth_softplus_beta
