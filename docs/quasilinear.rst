@@ -263,6 +263,34 @@ zero at :math:`x=0`, :math:`x` once :math:`\beta x \gg 1`, never below
 at :math:`0.04\,v_t/a`.
 The rows of every tube and ``ky`` come from one vmapped call of
 :func:`gkx.objectives.core.solver_objective_table_from_geometries`.
+``transport_weights="propagator"`` selects no eigenpair. With
+:math:`P = e^{T(A-\mu)}` it propagates a fixed start vector twice; gamma is
+the two-window growth :math:`(\log\|G(2T)\| - \log\|G(T)\|)/T` and omega,
+``kperp_eff2`` and the flux weights are evaluated on :math:`G(2T)`, which tends
+to the dominant eigenvector as :math:`T` grows. ``propagator_horizon`` is one
+:math:`T` or one per ``(surface, alpha, ky)`` sample.
+:func:`gkx.objectives.vmec_transport.vmex_transport_horizons` chooses them at a
+concrete VMEX state, outside any derivative, from each sample's dense spectrum
+(:func:`gkx.objectives.finite_time.finite_time_horizon`): ``marginal`` when the
+largest growth rate is below ``5e-3`` (kept at the largest candidate,
+:math:`T = 512`); otherwise ``converged`` at the smallest :math:`T` with
+:math:`\gamma_1 T \ge 4` and either :math:`\Delta\gamma\,T \ge 3` or the
+propagated state's flux within 2 % of the eigenpair's; ``mixed_modes`` when a
+nearly degenerate pair is still unresolved at the largest :math:`T`
+(:math:`\Delta\gamma\,T < 2`; the mixture is a smooth stand-in for the
+eigenpair that swaps between the two); ``unconverged`` otherwise. Keep the
+horizons fixed within an outer optimizer iteration: re-choosing them moves the
+objective in steps. The flux counts gamma by its
+e-folds over the window, :math:`N_e = \gamma T`:
+:math:`\log(1+e^{aN_e})/(aT)\,\sigma(a(N_e-N_0))`, half weight at
+:math:`N_e = N_0` (``propagator_efold_threshold``, default 2: an
+:math:`e^2` amplification), width :math:`1/a` (``propagator_efold_sharpness``,
+default 2). A resolved mode keeps its growth rate and slope 1; a neutral
+sample adds almost nothing, and a marginal one at :math:`T = 512` keeps a
+smooth contribution that switches on near :math:`\gamma = N_0/T \approx 0.004`.
+If every sample's growth rate falls below about :math:`0.004`, the objective
+is made only of these marginal contributions, which do not resolve the
+marginal mode.
 ``transport_weights="geometric_heuristic"`` restores the earlier fixed formula
 of field-line metric and drift moments, with the signed growth rate (the
 nonlinear-window proxy takes its smooth positive part). Use nonlinear flux

@@ -62,7 +62,8 @@ recursive = true
 # 132 -> 133: geometry/gvec_state.py, GVEC state files read without GVEC.
 # 134 -> 133: the gkx/api package (188-name root table) becomes the module gkx/api.py.
 # 133 -> 134: objectives/tube_reductions.py, the multi-tube reductions out of vmec_transport.py.
-baseline = 134
+# 134 -> 135: objectives/finite_time.py, propagator growth and horizons (keeps core.py under 1200 lines).
+baseline = 135
 target = 45
 
 [[topology_policy.counts]]
@@ -461,7 +462,14 @@ recursive = true
 # 74786 -> 74813: analytic geometry parameters and gradpar stay traced under jax.grad.
 # 74813 -> 74901: finite-time propagator growth rate (no eigenvalue selection), shifted and scaled, two-window estimator.
 # 74901 -> 74956: eigenvector transport weights by default, batched over tubes and ky; geometric formula kept as an option. Smooth positive part without offset.
-baseline = 74947
+# 74947 -> 74987: propagated-state transport weights (no eigenpair selected).
+# 74987 -> 75105: two-window propagated state, per-sample horizons and their chooser, W sigmoid in quasilinear_flux.
+# 75105 -> 75170: e-folding weight, chooser to T = 512, horizon diagnostics.
+# 75170 -> 75190: chooser keeps doubling while gamma_2 rises; scaled first candidate.
+# 75190 -> 75196: convergence needs N_e >= min_efolds.
+# 75196 -> 75257: chooser from the dense spectrum (marginal / converged / mixed_modes / unconverged); vmex_transport_horizons.
+# 75257 -> 75276: horizons inside expm's norm range, short horizon for fast modes; flux test of the configured kind; horizons sliced with surface chunks.
+baseline = 75230
 target = 45000
 
 [[line_budget_policy.counts]]
@@ -626,7 +634,14 @@ recursive = true
 # 71989 -> 72162: growth-rate gradients over s-alpha, slab and mirror parameters checked against central differences.
 # 72162 -> 72380: finite-time growth: horizon limit, branch swap, exceptional points, T gamma = +-400, gyrokinetic gradient. Two windows: Jordan bias, high-frequency crossing.
 # 72380 -> 72589: batched transport table equals the tube loop; its gradient against central differences. Smooth heat weight, neutral sample and one softplus beta.
-baseline = 72589
+# 72589 -> 72651: propagated-state weights: limit, default-drive gradient, batched equals loop.
+# 72651 -> 72768: propagated-state smoothness, horizon chooser, per-sample horizons, negative W_Q.
+# 72768 -> 72800: e-folding weight properties, horizon diagnostics.
+# 72800 -> 72843: buried emerging mode, wide damping spread.
+# 72843 -> 72856: gapped modes wait for four e-folds.
+# 72856 -> 72901: spectrum chooser statuses, hidden active modes (damped transients), exponent range, frozen horizons and their gradient.
+# 72901 -> 72972: expm norm range, fast growth, gamma_1 = mu spectra; flux test of the configured kind and surface chunks with per-sample horizons.
+baseline = 72955
 target = 35000
 
 [[line_budget_policy.counts]]

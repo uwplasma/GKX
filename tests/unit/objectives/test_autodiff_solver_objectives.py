@@ -1884,10 +1884,11 @@ def test_static_grid_options_rejects_invalid_ky_values(
         ({"growth_softplus_beta": 0.0}, "growth_softplus_beta must be positive"),
         (
             {"kind": "growth", "growth_softplus_beta": 10.0},
-            "applies to eigenvector fluxes",
+            "is not for growth or geometric",
         ),
         ({"surface_chunk_size": -1}, "surface_chunk_size must be non-negative"),
         ({"transport_weights": "bad"}, "unknown transport_weights"),
+        ({"propagator_horizon": 0.0}, "propagator_horizon must be positive"),
         (
             {"kind": "growth", "transport_weights": "geometric_heuristic"},
             "applies to quasilinear_flux",
@@ -2202,14 +2203,15 @@ _TUBE_SAMPLES = StellaratorITGSampleSet(
 )
 
 
+@pytest.mark.parametrize("weights", ["eigenvector", "propagator"])
 def test_default_transport_table_is_batched_and_equals_the_tube_loop(
-    monkeypatch,
+    monkeypatch, weights: str
 ) -> None:
     monkeypatch.setattr(
         transport_tables, "flux_tube_geometry_from_vmec_boozer_state", _tube_from_state
     )
     cfg = VMEXTransportObjectiveConfig(
-        kind="quasilinear_flux", sample_set=_TUBE_SAMPLES
+        kind="quasilinear_flux", sample_set=_TUBE_SAMPLES, transport_weights=weights
     )
     grid = transport_tables._static_grid_options_from_ky_values(
         _TUBE_SAMPLES.ky_values, min_ny=cfg.ny
@@ -2273,6 +2275,364 @@ def test_default_transport_objective_gradient_matches_central_differences(
         errors.append(np.max(np.abs(grad - fd)) / np.max(np.abs(fd)))
     # the central-difference error falls as h^2, to 1e-9
     assert errors[0] < 1.0e-4 and errors[1] < 1.0e-8 and errors[0] / errors[1] > 1.0e3
+
+
+def test_propagated_state_weights_tend_to_the_eigenvector_weights() -> None:
+    """Strong drive (a/L_T = 8), a clear dominant mode: G(T) turns into its eigenvector."""
+
+    geom = _tube_from_state(
+        jnp.asarray([1.4, 0.8, 0.18]), 0, 0, 0, torflux=0.0, alpha=0.0
+    )
+    params = replace(_default_gradient_linear_params(), tprim=8.0, kpar_scale=0.7)
+    options = dict(n_laguerre=2, n_hermite=3, ny=8, ly=12.0, params_linear=params)
+    exact = np.asarray(solver_objective_vector_from_geometry(geom, **options))
+    errors = []
+    for horizon in (16.0, 32.0, 64.0):
+        row = solver_objective_vector_from_geometry(
+            geom, eigensolver="finite-time", horizon=horizon, **options
+        )
+        # two windows: gamma may land on either side of the eigenvalue
+        errors.append(np.abs(np.asarray(row)[:4] - exact[:4]) / np.abs(exact[:4]))
+    errors = np.max(np.asarray(errors), axis=1)  # gamma, omega, kperp_eff2, W_Q
+    assert np.all(np.diff(errors) < 0.0) and errors[-1] < 1.0e-4
+
+
+def _pair_observables(matrix_of, horizon):
+    """gamma_2, omega and a state ratio |v_0|^2 / |v|^2, as the flux weights use it."""
+
+    def observables(p):
+        eigenvalue, vector = finite_time_pair(matrix_of(p), horizon)
+        ratio = jnp.abs(vector[0]) ** 2 / jnp.sum(jnp.abs(vector) ** 2)
+        return jnp.stack([jnp.real(eigenvalue), jnp.imag(eigenvalue), ratio])
+
+    return observables
+
+
+@pytest.mark.parametrize(
+    ("case", "horizon"),
+    [
+        ("jordan2", 5.0),
+        ("jordan4", 5.0),
+        ("crossing", 32.0),
+        ("shift+40", 10.0),
+        ("shift-40", 10.0),
+    ],
+)
+def test_propagated_state_observables_are_smooth(case: str, horizon: float) -> None:
+    """Exceptional points, a high-frequency crossing and 2 T gamma = +-800."""
+
+    if not bool(jax.config.read("jax_enable_x64")):
+        pytest.skip("float64 finite-difference gate")
+    matrix_of = {
+        "jordan2": lambda e: _jordan(e, 2),
+        "jordan4": lambda e: _jordan(e, 4),
+        "crossing": lambda p: jnp.asarray(
+            [[p + 0.01 + 0.5j, 2.0], [0.0, -p - 0.01 - 0.5j]]
+        ),
+        "shift+40": lambda p: _two_branch(p) + 40.0 * jnp.eye(2),
+        "shift-40": lambda p: _two_branch(p) - 40.0 * jnp.eye(2),
+    }[case]
+    observables = _pair_observables(matrix_of, horizon)
+    assert np.all(np.isfinite(np.asarray(observables(0.0))))
+    jacobian = np.asarray(jax.jacrev(observables)(0.0))
+    errors = []
+    for h in (1.0e-3, 1.0e-5):
+        fd = (np.asarray(observables(h)) - np.asarray(observables(-h))) / (2.0 * h)
+        errors.append(np.max(np.abs(jacobian - fd)) / np.max(np.abs(fd)))
+    assert errors[1] < 1.0e-5 and errors[0] / errors[1] > 1.0e3
+
+
+def test_finite_time_horizon_classifies_each_sample_from_its_spectrum() -> None:
+    # gap 0.6: e^-6 of the second mode in G(2 T) already at T = 16, N_e = 4.8
+    assert finite_time_horizon(_two_branch(0.3)) == (16.0, "converged", 4.8)
+    # a mode 0.002 above an undamped one: marginal, kept at the largest candidate
+    marginal = jnp.asarray([[0.002 + 0.03j, 1.0], [0.0, 4.8j]])
+    assert finite_time_horizon(marginal)[:2] == (512.0, "marginal")
+    # an unstable pair 5e-4 apart: gap T = 0.26 at T = 512, unless the flux agrees
+    pair = np.diag([0.02, 0.0195 + 0.3j, -0.5])
+    assert finite_time_horizon(pair)[:2] == (512.0, "mixed_modes")
+    agreed = finite_time_horizon(pair, flux_errors=[0.01] * 6)
+    assert agreed[:2] == (256.0, "converged")  # the first T with N_e >= 4
+    summary = finite_time_horizons(
+        np.stack([np.diag([0.3, -0.3, 0.0]), np.diag([1e-3, 0, 0]), pair]),
+        flux_errors=[[1.0] * 6, [0.0] * 6, [1.0] * 6],
+    )
+    assert summary["horizon"].tolist() == [16.0, 512.0, 512.0]
+    assert summary["status"].tolist() == ["converged", "marginal", "mixed_modes"]
+
+
+def _buried_mode(growth: float, n: int = 144) -> np.ndarray:
+    """One mode at ``growth`` among n - 1 neutral and weakly damped ones; the start
+    vector projects on all of them, so ``gamma_2`` rises slowly from below 0."""
+
+    omega = np.linspace(-5.0, 5.0, n - 1)
+    eigenvalues = np.concatenate([[growth + 0.1j], 1j * omega - 0.001 * omega**2])
+    basis = np.eye(n) + 0.3 * np.random.default_rng(0).standard_normal(
+        (n, n)
+    ) / np.sqrt(n)
+    return basis @ np.diag(eigenvalues) @ np.linalg.inv(basis)
+
+
+def _damped_transient(growth: float, weight: float, damping: float) -> np.ndarray:
+    """A non-normal damped pair makes gamma_2 fall before a mode growing at ``growth``
+    (start weight ``weight``) emerges: 0.0053, -0.0031, -0.0070, 0.0016, 0.0122,
+    0.0130 (and 0.0145, 0.0057, -0.0011, -0.0030, 0.0062, 0.0080) at T = 16 ... 512."""
+
+    def unitary_with_first(v: np.ndarray) -> np.ndarray:
+        rng = np.random.default_rng(1)
+        q, _ = np.linalg.qr(np.column_stack([v, rng.standard_normal((4, 3))]))
+        return q * (np.vdot(q[:, 0], v) / abs(np.vdot(q[:, 0], v)))
+
+    start = np.exp(1j * 0.6180339887498948 * np.arange(1, 5)) / 2.0
+    weights = np.asarray([weight, 1.0, 1.0, 1.0]) / np.sqrt(3.0 + weight**2)
+    basis = unitary_with_first(start) @ unitary_with_first(weights).conj().T
+    modes = np.diag([growth + 0.04j, -damping, -damping - 0.002, 0.1j])
+    modes[1, 2] = 0.1
+    return basis @ modes @ basis.conj().T
+
+
+@pytest.mark.parametrize(
+    ("matrix", "growth", "expected"),
+    [
+        (_damped_transient(0.013, 0.05, 0.02), 0.013, 512.0),
+        (_damped_transient(0.008, 0.2, 0.01), 0.008, 512.0),
+        (_buried_mode(0.02), 0.02, 256.0),
+        (np.diag([0.02, -0.5]), 0.02, 256.0),
+        (np.diag([0.05, -0.5]), 0.05, 128.0),
+    ],
+    ids=["transient-0.013", "transient-0.008", "buried", "gapped-0.02", "gapped-0.05"],
+)
+def test_an_active_mode_hidden_at_short_horizons_is_not_marginal(
+    matrix, growth: float, expected: float
+) -> None:
+    """gamma_2(T) from one start vector capped these at T = 32 to 128 (a falling or
+    rising transient, or too few e-folds), dropping modes growing at 0.008 to 0.05."""
+
+    horizon, status, efolds = finite_time_horizon(matrix)
+    assert (horizon, status) == (expected, "converged") and efolds >= 4.0
+    gamma_2 = float(jnp.real(finite_time_pair(jnp.asarray(matrix), horizon)[0]))
+    kept = float(efolding_growth(gamma_2, horizon))
+    assert kept == pytest.approx(growth, rel=3e-2)
+
+
+@pytest.mark.filterwarnings("error::RuntimeWarning")
+@pytest.mark.parametrize(
+    ("matrix", "expected"),
+    [
+        (np.diag([-1.0, -100.0]), (600.0 / 49.5, "marginal")),
+        (np.asarray([[-0.5, 1.0e4], [0.0, 0.01]]), (32.0, "unconverged")),
+        (np.diag([100.0, -1000.0]), (600.0 / 550.0, "converged")),
+        (np.asarray([[0.3]]), (16.0, "converged")),
+        (np.diag([0.02, 0.02 + 1j]), (512.0, "mixed_modes")),
+    ],
+    ids=["damped-spread", "non-normal", "fast-growth", "1x1", "equal-real-parts"],
+)
+def test_finite_time_horizon_stays_inside_the_traced_exponent_range(
+    matrix, expected
+) -> None:
+    """T (max Re - mu) <= 600 and T ||A - mu||_1 <= 5.37 2^16 (expm gave NaN beyond
+    16 squarings: the non-normal case was 512, converged); a fast mode above a
+    strongly damped one is tested at the largest T inside both limits (it was
+    unconverged), and spectra with gamma_1 = mu no longer overflow 600 / 0."""
+
+    horizon, status, _ = finite_time_horizon(matrix)
+    assert horizon == pytest.approx(expected[0]) and status == expected[1]
+    growth = complex(finite_time_pair(jnp.asarray(matrix, complex), horizon)[0])
+    assert growth.real == pytest.approx(np.max(np.linalg.eigvals(matrix).real), 1e-6)
+
+
+@pytest.mark.parametrize("kind", ["nonlinear_window_heat_flux", "quasilinear_flux"])
+def test_horizon_flux_test_and_surface_chunks_follow_the_configured_objective(
+    monkeypatch, kind: str
+) -> None:
+    """The flux test used quasilinear_flux for every kind; per-sample horizons
+    were not sliced with the surface chunks (ValueError)."""
+
+    monkeypatch.setattr(
+        transport_tables, "flux_tube_geometry_from_vmec_boozer_state", _tube_from_state
+    )
+    cfg = VMEXTransportObjectiveConfig(
+        kind=kind, sample_set=_TUBE_SAMPLES, transport_weights="propagator"
+    )
+    state, seen = jnp.asarray([1.4, 0.8, 0.18]), {}
+    choose = transport_tables.finite_time_horizons
+    monkeypatch.setattr(
+        transport_tables,
+        "finite_time_horizons",
+        lambda m, flux_errors, **o: (
+            seen.update(e=flux_errors) or choose(m, flux_errors=flux_errors, **o)
+        ),
+    )
+    out = transport_tables.vmex_transport_horizons(
+        state, None, None, None, cfg, candidates=(16.0,)
+    )
+    grid = transport_tables._static_grid_options_from_ky_values(
+        _TUBE_SAMPLES.ky_values, min_ny=cfg.ny
+    )
+    eig = replace(cfg, transport_weights="eigenvector")
+    tables = (
+        transport_tables._transport_feature_table_from_state(
+            state, None, None, None, c, grid
+        )
+        for c in (eig, replace(cfg, propagator_horizon=16.0))
+    )  # both rows with the eigenvector route's flux, as the chooser compares them
+    exact, prop = (
+        np.asarray(
+            transport_tables._objective_column(
+                transport_tables._with_eigenvector_flux(t, eig), eig
+            )
+        )
+        for t in tables
+    )
+    scale = np.maximum(np.abs(exact), 0.01 * np.max(np.abs(exact)))
+    errors = np.abs(prop - exact).ravel() / scale.ravel()
+    np.testing.assert_allclose(seen["e"][..., 0].ravel(), errors)
+    frozen = replace(cfg, propagator_horizon=out["propagator_horizon"])
+    whole = vmex_transport_objective_from_state(state, None, None, None, frozen)
+    chunked = vmex_transport_objective_from_state(
+        state, None, None, None, replace(frozen, surface_chunk_size=1)
+    )
+    assert float(chunked) == pytest.approx(float(whole), rel=1e-12)
+
+
+def test_frozen_horizons_give_the_chooser_objective_and_its_gradient(
+    monkeypatch,
+) -> None:
+    """Horizons chosen at a state, frozen, are those re-chosen at the FD points,
+    and the objective with them matches central differences."""
+
+    if not bool(jax.config.read("jax_enable_x64")):
+        pytest.skip("float64 finite-difference gate")
+    monkeypatch.setattr(
+        transport_tables, "flux_tube_geometry_from_vmec_boozer_state", _tube_from_state
+    )
+    samples = replace(_TUBE_SAMPLES, surfaces=(0.4,))
+    cfg = VMEXTransportObjectiveConfig(
+        kind="quasilinear_flux", sample_set=samples, transport_weights="propagator"
+    )
+    state, h = jnp.asarray([1.4, 0.8, 0.18]), 1.0e-5
+    chosen = transport_tables.vmex_transport_horizons(state, None, None, None, cfg)
+    assert chosen["status"].ravel().tolist() == [
+        *("converged", "converged", "marginal", "converged", "converged", "converged")
+    ]
+    frozen = replace(cfg, propagator_horizon=chosen["propagator_horizon"])
+    moved = transport_tables.vmex_transport_horizons(state + h, None, None, None, cfg)
+    assert moved["propagator_horizon"] == chosen["propagator_horizon"]
+    objective = jax.jit(
+        lambda x: vmex_transport_objective_from_state(x, None, None, None, frozen)
+    )
+    grad = np.asarray(jax.grad(objective)(state))
+    fd = [
+        (objective(state + h * e) - objective(state - h * e)) / (2 * h)
+        for e in jnp.eye(3)
+    ]
+    np.testing.assert_allclose(grad, np.asarray(fd), rtol=1e-4)  # O(h^2) 2e-5
+
+
+def test_efolding_weight_keeps_resolved_growth_and_drops_neutral_samples() -> None:
+    horizon = 128.0
+
+    def weight(gamma):
+        return efolding_growth(gamma, horizon)
+
+    slope = jax.grad(weight)
+    # resolved (N_e = 51): the growth rate itself, slope 1
+    assert float(weight(0.4)) == pytest.approx(0.4, rel=1e-12)
+    assert float(slope(0.4)) == pytest.approx(1.0, rel=1e-9)
+    # neutral (N_e = 0): below 0.02 log 2 / (2 T), slope about 0.02
+    assert 0.0 < float(weight(0.0)) < 0.02 * np.log(2.0) / (2.0 * horizon)
+    assert float(slope(0.0)) == pytest.approx(0.0212, abs=1e-4)
+    # half weight at N_e = 2 (e^2 over the window), smooth through it
+    gamma = 2.0 / horizon
+    assert float(weight(gamma)) == pytest.approx(
+        0.5 * np.logaddexp(0.0, 4.0) / (2.0 * horizon), rel=1e-12
+    )
+    fd = (float(weight(gamma + 1e-7)) - float(weight(gamma - 1e-7))) / 2e-7
+    assert fd == pytest.approx(float(slope(gamma)), rel=1e-7)
+
+
+def test_quasilinear_flux_of_a_negative_heat_weight_is_negligible(monkeypatch) -> None:
+    """A transient with W_Q < 0 must not lower the objective (it did: W gamma / kperp^2)."""
+
+    monkeypatch.setattr(
+        transport_tables, "flux_tube_geometry_from_vmec_boozer_state", lambda *a, **k: 0
+    )
+    _patch_batched_table(
+        monkeypatch,
+        _row_values(gamma=0.2, kperp_eff2=0.5, linear_heat_flux_weight=-0.5),
+    )
+    samples = StellaratorITGSampleSet(surfaces=(0.5,), alphas=(0.0,), ky_values=(0.2,))
+    cfg = VMEXTransportObjectiveConfig(kind="quasilinear_flux", sample_set=samples)
+    value = float(vmex_transport_objective_from_state("s", "t", "i", object(), cfg))
+    # W sigmoid(beta W) of W = -0.5 is below 1e-80 here; the signed flux was -0.2
+    assert -4.0e-5 < value <= 0.0
+
+
+def test_propagator_table_takes_one_horizon_per_sample(monkeypatch) -> None:
+    monkeypatch.setattr(
+        transport_tables, "flux_tube_geometry_from_vmec_boozer_state", _tube_from_state
+    )
+    grid = transport_tables._static_grid_options_from_ky_values(
+        _TUBE_SAMPLES.ky_values, min_ny=4
+    )
+
+    def table(horizon):
+        cfg = VMEXTransportObjectiveConfig(
+            sample_set=_TUBE_SAMPLES,
+            transport_weights="propagator",
+            propagator_horizon=horizon,
+        )
+        return np.array(
+            transport_tables._transport_feature_table_from_state(
+                _TUBE_STATE, None, None, None, cfg, grid
+            )
+        )
+
+    horizons = np.full((2, 2, 3), 8.0)
+    horizons[1, 0, 2] = 16.0
+    mixed = table(tuple(tuple(map(tuple, a)) for a in horizons.tolist()))
+    np.testing.assert_allclose(mixed[1, 0, 2], table(16.0)[1, 0, 2], rtol=1e-12)
+    mixed[1, 0, 2] = table(8.0)[1, 0, 2]
+    np.testing.assert_allclose(mixed, table(8.0), rtol=1e-12, atol=1e-15)
+
+
+@pytest.mark.parametrize("ky_weights", [None, (0.0, 0.0, 1.0)], ids=["gaps", "neutral"])
+def test_propagator_weights_gradient_at_the_default_drive(
+    monkeypatch, ky_weights
+) -> None:
+    """a/L_T = 2.49: branch gaps of 0.002 to 0.01, and a sample whose modes are all neutral.
+
+    The eigenvector weights gave 0.69 relative error at h = 1e-3 on the same tubes.
+    """
+
+    if not bool(jax.config.read("jax_enable_x64")):
+        pytest.skip("float64 finite-difference gate")
+    monkeypatch.setattr(
+        transport_tables, "flux_tube_geometry_from_vmec_boozer_state", _tube_from_state
+    )
+    samples = replace(_TUBE_SAMPLES, ky_weights=ky_weights)
+    if ky_weights is not None:
+        samples = replace(samples, surfaces=(0.4,), alphas=(0.0,))
+    cfg = VMEXTransportObjectiveConfig(
+        sample_set=samples, transport_weights="propagator"
+    )
+    objective = jax.jit(
+        lambda x: vmex_transport_objective_from_state(x, None, None, None, cfg)
+    )
+    state = jnp.asarray([1.4, 0.8, 0.18])
+    grad = np.asarray(jax.grad(objective)(state))
+    errors = []
+    for h in (1.0e-3, 1.0e-5):
+        fd = np.asarray(
+            [
+                (float(objective(state + h * e)) - float(objective(state - h * e)))
+                / (2.0 * h)
+                for e in jnp.eye(3)
+            ]
+        )
+        errors.append(np.max(np.abs(grad - fd)) / np.max(np.abs(fd)))
+    # falls as h^2 (no kink); the neutral sample is strongly curved: 0.24 at h = 1e-3
+    assert errors[1] < 1.0e-4 and errors[0] / errors[1] > 1.0e3
 
 
 # ---- from test_vmex_qa_transport_optimization.py ----
@@ -2426,6 +2786,12 @@ def test_objective_frequency_has_the_sign_of_the_runtime_frequency() -> None:
 
 # ---- finite-time propagator growth ----
 
+from gkx.objectives.finite_time import (
+    efolding_growth,
+    finite_time_horizon,
+    finite_time_horizons,
+    finite_time_pair,
+)
 from gkx.objectives.core import (
     finite_time_growth_rate,
     solver_finite_time_growth_from_geometry,

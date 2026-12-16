@@ -24,6 +24,11 @@ from gkx.diagnostics.quasilinear_transport import (
 from gkx.core_grid import build_spectral_grid, select_ky_grid
 from gkx.objectives.autodiff_validation import explicit_complex_operator_matrix
 from gkx.objectives.eigen import dominant_eigenpair
+from gkx.objectives.finite_time import (
+    FiniteTimeEstimator,
+    finite_time_growth_rate,
+    finite_time_pair,
+)
 from gkx.operators.linear.cache_builder import build_linear_cache
 from gkx.operators.linear.params import (
     LinearParams,
@@ -58,7 +63,7 @@ SolverScalarObjective = Literal[
     "quasilinear_flux",
     "mixing_length_heat_flux_proxy",
 ]
-LinearEigensolver = Literal["dense", "adaptive-propagator"]
+LinearEigensolver = Literal["dense", "adaptive-propagator", "finite-time"]
 _SOLVER_OBJECTIVE_INDEX = {
     name: index for index, name in enumerate(SOLVER_OBJECTIVE_NAMES)
 }
@@ -374,6 +379,17 @@ def _dominant_linear_branch(context: _SolverGeometryContext) -> _DominantLinearB
     state_arr = jnp.reshape(eigenvector, context.state_shape)
     _rhs, phi = _linear_rhs_phi(state_arr, context)
     return _DominantLinearBranch(eigenvalue=eigenvalue, state=state_arr, phi=phi)
+
+
+def _finite_time_branch(
+    context: _SolverGeometryContext, horizon: Any
+) -> _DominantLinearBranch:
+    """:func:`finite_time_pair` of the solver operator in place of an eigenpair."""
+
+    eigenvalue, vector = finite_time_pair(_solver_operator_matrix(context), horizon)
+    state = jnp.reshape(vector, context.state_shape)
+    _rhs, phi = _linear_rhs_phi(state, context)
+    return _DominantLinearBranch(eigenvalue=eigenvalue, state=state, phi=phi)
 
 
 def _matrix_free_dominant_linear_branch(
@@ -793,6 +809,7 @@ def solver_objective_vector_from_geometry(
     terms: LinearTerms | None = None,
     eigensolver: LinearEigensolver = "dense",
     adaptive_config: AdaptiveLinearEigensolverConfig | None = None,
+    horizon: float = 8.0,
 ) -> jnp.ndarray:
     """Evaluate dominant linear/quasilinear observables from geometry.
 
@@ -809,7 +826,9 @@ def solver_objective_vector_from_geometry(
     selected one ky to preserve linked stellarator boundary conditions;
     otherwise a periodic single-ky grid is built from the scalar grid options.
     One-dimensional species parameters add the leading multi-species state
-    axis automatically.
+    axis automatically. ``eigensolver="finite-time"`` selects no eigenpair: it
+    evaluates the same observables on the state propagated over ``horizon``
+    (:func:`_finite_time_branch`).
     """
 
     context = _solver_geometry_context(
@@ -827,6 +846,8 @@ def solver_objective_vector_from_geometry(
     )
     if eigensolver == "dense":
         branch = _dominant_linear_branch(context)
+    elif eigensolver == "finite-time":
+        branch = _finite_time_branch(context, horizon)
     elif eigensolver == "adaptive-propagator":
         branch = _matrix_free_dominant_linear_branch(
             context,
@@ -834,7 +855,8 @@ def solver_objective_vector_from_geometry(
         )
     else:
         raise ValueError(
-            f"eigensolver must be 'dense' or 'adaptive-propagator', got {eigensolver!r}"
+            "eigensolver must be 'dense', 'adaptive-propagator' or 'finite-time', "
+            f"got {eigensolver!r}"
         )
     weights = _linear_transport_weights(context.geometry, context, branch)
     gamma = jnp.real(branch.eigenvalue)
@@ -889,6 +911,8 @@ def solver_objective_table_from_geometries(
     ly: float = 12.0,
     params_linear: LinearParams | None = None,
     terms: LinearTerms | None = None,
+    eigensolver: Literal["dense", "finite-time"] = "dense",
+    horizon: Any = 8.0,
 ) -> jnp.ndarray:
     """Objective vectors of many tubes and ``k_y`` in one compiled call.
 
@@ -898,10 +922,13 @@ def solver_objective_table_from_geometries(
     equals the Python loop over :func:`solver_objective_vector_from_geometry`
     to round-off. ``params_linear=None`` takes the default drive with the
     Hermite-closure scale from each tube's ``gradpar_value``; a supplied
-    ``params_linear`` is used as given. Dense eigen-solver only.
+    ``params_linear`` is used as given. ``eigensolver`` is ``"dense"`` or
+    ``"finite-time"``, with ``horizon`` one number or one per (tube, ky) (any
+    shape that reshapes to it, e.g. ``(surface, alpha, ky)``; see
+    :func:`gkx.objectives.vmec_transport.vmex_transport_horizons`).
     """
 
-    def vector(geom: Any, ky_index: jnp.ndarray) -> jnp.ndarray:
+    def vector(geom: Any, ky_index: jnp.ndarray, horizon: Any) -> jnp.ndarray:
         params = params_linear
         if params is None:
             params = dataclasses.replace(
@@ -918,11 +945,21 @@ def solver_objective_table_from_geometries(
             ly=ly,
             params_linear=params,
             terms=terms,
+            eigensolver=eigensolver,
+            horizon=horizon,
         )
 
-    over_ky = jax.vmap(vector, in_axes=(None, 0))
+    ky = jnp.atleast_1d(jnp.asarray(ky_indices))
+    shape = (int(jnp.shape(geometries.theta)[0]), int(ky.size))
+    horizons = np.asarray(horizon, dtype=float)  # one per (tube, ky), or one for all
+    horizons = np.broadcast_to(
+        horizons.reshape(-1, shape[1]) if horizons.ndim else horizons, shape
+    )
+    over_ky = jax.vmap(vector, in_axes=(None, 0, 0))
     axes = jax.tree.map(lambda leaf: 0 if hasattr(leaf, "shape") else None, geometries)
-    return jax.vmap(over_ky, in_axes=(axes, None))(geometries, jnp.asarray(ky_indices))
+    return jax.vmap(over_ky, in_axes=(axes, None, 0))(
+        geometries, ky, jnp.asarray(horizons)
+    )
 
 
 def solver_growth_rate_from_geometry(
@@ -980,71 +1017,6 @@ def solver_growth_rate_from_geometry(
     if shift is None:
         raise ValueError("eigensolver='sparse-direct' requires a shift")
     return jnp.real(_sparse_direct_eigenvalue(context, complex(shift), candidates))
-
-
-FiniteTimeEstimator = Literal["two-window", "single-window"]
-
-
-def finite_time_growth_rate(
-    matrix: jnp.ndarray,
-    horizon: float,
-    *,
-    start_columns: int = 1,
-    estimator: FiniteTimeEstimator = "two-window",
-) -> jnp.ndarray:
-    """Growth rate of the linear propagator over a fixed horizon; no mode is picked.
-
-    ``"single-window"``: ``log(||exp(T A) V||_F / ||V||_F) / T`` for a fixed
-    start block ``V`` of ``start_columns`` columns with unit-modulus
-    golden-ratio phases (the start of the adaptive propagator route).
-    ``"two-window"`` (default): ``(log||G(2T)|| - log||G(T)||) / T`` with
-    ``G(t) = exp(t A) V``, which cancels the ``log(start weight) / T`` offset of
-    the single window and leaves ``O(exp(-2 gap T))`` and, at a Jordan block of
-    size ``k``, ``(k - 1) log 2 / T``. No eigenvalue is selected, so either value
-    is smooth where two branches swap dominance or merge, where the dominant
-    ``Re(lambda)`` has a kink or a square-root branch point.
-
-    One dense Pade ``expm`` of ``T (A - mu I)``, ``mu = Re(tr A) / n`` (no
-    gradient; added back exactly), is applied twice, the second time to the
-    unit-norm first image, so ``exp(2 T A)`` is never formed; images are scaled
-    by their largest entry before squaring. Only ``T`` times the spread of
-    ``Re(lambda)`` above ``mu`` must stay inside the float64 exponent range.
-    """
-
-    return _propagated_block(matrix, horizon, start_columns, estimator)[0]
-
-
-def _propagated_block(
-    matrix: jnp.ndarray, horizon: Any, start_columns: int, estimator: str
-) -> tuple[jnp.ndarray, jnp.ndarray]:
-    """Finite-time growth rate and the last image divided by its largest entry."""
-
-    a = jnp.asarray(matrix)
-    if a.ndim != 2 or a.shape[0] != a.shape[1]:
-        raise ValueError("matrix must be square")
-    concrete = not isinstance(horizon, jax.core.Tracer)
-    if concrete and not np.all(np.asarray(horizon) > 0.0) or int(start_columns) < 1:
-        raise ValueError("horizon and start_columns must be positive")
-    if estimator not in ("two-window", "single-window"):
-        raise ValueError("estimator must be 'two-window' or 'single-window'")
-    dtype = jnp.result_type(a.dtype, jnp.complex64)
-    phases = np.outer(np.arange(1, a.shape[0] + 1), np.arange(1, start_columns + 1))
-    start = jnp.asarray(np.exp(1j * 0.6180339887498948 * phases), dtype)
-    a, t = a.astype(dtype), jnp.asarray(horizon, jnp.real(jnp.zeros((), dtype)).dtype)
-    mu = jax.lax.stop_gradient(jnp.real(jnp.trace(a)) / a.shape[0])
-    propagator = jax.scipy.linalg.expm(t * (a - mu * jnp.eye(a.shape[0], dtype=dtype)))
-    tiny = jnp.finfo(t.dtype).tiny
-
-    def scaled(image):
-        scale = jnp.maximum(jax.lax.stop_gradient(jnp.max(jnp.abs(image))), tiny)
-        return image / scale, scale
-
-    image, scale = scaled(propagator @ start)
-    if estimator == "two-window":
-        start = image / jnp.linalg.norm(image)  # differentiable unit norm
-        image, scale = scaled(propagator @ start)
-    ratio = jnp.sum(jnp.abs(image) ** 2) / jnp.sum(jnp.abs(start) ** 2)
-    return mu + (jnp.log(scale) + 0.5 * jnp.log(ratio)) / t, image
 
 
 def solver_finite_time_growth_from_geometry(
