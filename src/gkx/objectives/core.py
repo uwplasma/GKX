@@ -81,6 +81,8 @@ def _default_gradient_linear_params(geometry: Any | None = None) -> LinearParams
     amplitudes are nonzero: without velocity-space dissipation the truncated
     Hermite spectrum sits on the imaginary axis at zero drive and the objective
     cannot report a stable design (``test_collision_physics`` pins the numbers).
+    ``hypercollisions_kz`` acts on ``m > 2`` only: at ``n_hermite <= 3`` it is
+    zero and the operator has no velocity-space dissipation.
 
     Hyperdiffusion must not be used for this. This path runs one selected ``k_y``
     with ``nx = 1``, so ``kperp^2_max`` *is* ``kperp^2`` in

@@ -473,7 +473,8 @@ recursive = true
 # 75043 -> 75085: npol, the poloidal turns of a tube, in the VMEX/Boozer tube builder, the objective grid and VMEXTransportObjectiveConfig.
 # 75085 -> 75194: trace propagator in the free-energy norm: the metric of free_energy_budget, its Cholesky similarity and propagator_metric.
 # 75194 -> 75196: the trace phi norm is floored after the sum over columns.
-baseline = 75196
+# 75196 -> 75199: trace invariance stated in the norm used; hypercollisions_kz is zero at n_hermite <= 3.
+baseline = 75199
 target = 45000
 
 [[line_budget_policy.counts]]

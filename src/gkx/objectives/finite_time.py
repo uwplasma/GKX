@@ -26,11 +26,12 @@ def finite_time_growth_rate(matrix: jnp.ndarray, horizon: Any) -> jnp.ndarray:
 
     With ``M(t) = exp(t A)``, ``(log ||M(2T)||_F - log ||M(T)||_F) / T``: the
     Frobenius norm takes every start direction with weight one, so the value
-    is unchanged by a unitary change of basis and smooth where branches swap
-    dominance, are degenerate or merge at an exceptional point. A mode ``Delta``
-    below the top leaves ``O(exp(-2 Delta T))`` per mode (``n`` modes need
-    ``Delta T`` above about ``log(n) / 2``); a Jordan block of size ``k``
-    leaves ``(k - 1) log 2 / T``.
+    is unchanged by a change of basis unitary in the Euclidean norm of the
+    stored coordinates (:func:`finite_time_pair` takes another norm) and
+    smooth where branches swap dominance, are degenerate or merge at an
+    exceptional point. A mode ``Delta`` below the top leaves
+    ``O(exp(-2 Delta T))`` per mode (``n`` modes need ``Delta T`` above about
+    ``log(n) / 2``); a Jordan block of size ``k`` leaves ``(k - 1) log 2 / T``.
 
     ``exp(T (A - mu) / 2^16)``, ``mu = Re(tr A) / n`` (no gradient; added back
     exactly), is squared 16 times, each product divided by its largest entry
