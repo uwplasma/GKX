@@ -268,8 +268,9 @@ With :math:`M(t) = e^{tA}` it propagates every basis vector: gamma is
 :math:`(\log\|M(2T)\|_F - \log\|M(T)\|_F)/T`, and omega, ``kperp_eff2``
 and the flux weights are ratios of traces over the columns :math:`X` of
 :math:`M(2T)`, e.g. :math:`W_Q = \mathrm{tr}(X^H H_Q X)/\mathrm{tr}(X^H H_\phi
-X)`. These are unchanged by a unitary change of basis and smooth where modes
-swap, are degenerate or meet at an exceptional point. Each mode enters with
+X)`. These are unchanged by a change of basis that is unitary in the norm the
+propagator is measured in (below), and smooth where modes swap, are
+degenerate or meet at an exceptional point. Each mode enters with
 weight :math:`e^{4\gamma_k T}`, so the leading mode's values are recovered
 once :math:`4\,\Delta\gamma\,T` exceeds :math:`\log n` plus the accepted
 error (``n`` modes; the growth rate needs :math:`2\,\Delta\gamma\,T`), and a
@@ -292,6 +293,36 @@ default 2). A resolved mode keeps its growth rate and slope 1; a neutral
 sample adds almost nothing, and a marginal one at :math:`T = 512` keeps a
 smooth contribution that switches on near :math:`\gamma = N_0/T \approx 0.004`;
 its weights tend smoothly to the average over the weakly damped modes.
+``propagator_metric`` sets the norm. ``"euclidean"`` (the default) weights
+every stored Hermite-Laguerre moment equally. ``"free_energy"`` uses the
+discrete free energy :math:`W = \tfrac12 g^H P g` of
+``gkx.operators.nonlinear.rhs.free_energy_budget``: :math:`P` is the diagonal
+:math:`n_sT_s` times the Hermitian-mode and field-line volume weights, plus the
+polarization and adiabatic-electron field energy of the quasineutrality solve
+on the :math:`m = 0` moments, with the zonal :math:`\langle\phi\rangle`
+correction at :math:`k_y = 0` (electrostatic only). With :math:`P = R^HR` the
+trace route runs on :math:`B = RAR^{-1}` and maps the block back with
+:math:`R^{-1}`, so every start direction carries the same free energy; a
+change of variables that preserves :math:`W` leaves the result unchanged. The
+two norms agree once the leading mode dominates both windows and differ while
+it does not. On the Cyclone s-alpha tube, collisionless and undriven at
+:math:`k_y = 0.3` and 0.7 (:math:`2\times3`, 16 points), :math:`\|PA +
+A^HP\|/\|PA\| = 3\times10^{-16}`: the free-energy growth is below
+:math:`3\times10^{-12}` at every :math:`T` from 1 to 512, the Euclidean one
+reaches :math:`1.5\times10^{-3}` at :math:`T = 1`. With the Cyclone drive at
+:math:`k_y = 0.52` the two differ by 10 % in gamma and 6 % in :math:`W_Q` at
+:math:`T = 8` and agree to :math:`10^{-9}` at :math:`T = 512`. On the 84
+Landreman-Paul QA samples the default objective changes by -8.0 % at
+:math:`T = 64`, -0.36 % at 128 and +0.08 % at 512 at :math:`2\times3`
+(boundary-gradient cosine 0.99997 at 512), and by -5.5 % at 64 and
+:math:`-1.4\times10^{-6}` at 512 at :math:`4\times6` (cosine
+:math:`1 - 3\times10^{-11}`). At :math:`k_y = 0` the metric weights the
+flux-surface-averaged potential by :math:`1/b`: its condition number is 119 at
+:math:`k_x\rho = 0.1`, against 2.2 at :math:`k_y = 0.52`. Use it for short
+horizons, near-marginal or undriven tubes and :math:`k_y = 0`. Its cost is one
+field solve per :math:`(k_x, z)` point, a Cholesky factor and three triangular
+solves per sample: about 7 % more time for one value at :math:`4\times6`, and
+10 % more peak memory for the 84-sample boundary gradient at :math:`2\times3`.
 ``transport_weights="geometric_heuristic"`` restores the earlier fixed formula
 of field-line metric and drift moments, with the signed growth rate (the
 nonlinear-window proxy takes its smooth positive part). Use nonlinear flux
@@ -365,6 +396,13 @@ seed value is 0.886 and 0.763 at :math:`2\times3`, against 0.839 and 0.683 at
 :math:`2\times3`, :math:`k_y = 0.05` carries 12 % of the objective against
 3 % at :math:`4\times10`, and the boundary gradient has cosine 0.23 with the
 :math:`4\times6` gradient. Check optimisation results at :math:`4\times10`.
+At ``n_hermite = 3`` the default closure, ``hypercollisions_kz``, acts on no
+moment: it is masked to :math:`m > 2` (``mask_kz`` in
+``gkx/operators/linear/cache_arrays.py``), so the default operator equals the
+one with hypercollisions off, entry for entry, and has no velocity-space
+dissipation. It acts from ``n_hermite = 4``: on the Cyclone tube at
+:math:`k_y = 0.3` (16 points) it moves the leading growth rate from 0.129 to
+0.145 at :math:`2\times4` and from 0.125 to 0.128 at :math:`4\times6`.
 
 The operator size is :math:`N_l N_m\,\mathrm{ntheta}\,\mathrm{npol}`; dense
 memory grows as its square. ``surface_chunk_size`` bounds the batch of tubes.

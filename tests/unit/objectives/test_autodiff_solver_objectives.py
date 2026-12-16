@@ -707,7 +707,10 @@ from gkx.geometry import (
     flux_tube_geometry_from_mapping,
     sample_flux_tube_geometry,
 )
-from gkx.objectives.core import _default_gradient_linear_params
+from gkx.objectives.core import (
+    _default_gradient_linear_params,
+    _default_gradient_linear_terms,
+)
 from gkx.objectives import (
     AdaptiveLinearEigensolverConfig,
     SOLVER_OBJECTIVE_NAMES,
@@ -1992,6 +1995,7 @@ def test_static_grid_options_rejects_invalid_ky_values(
             },
             "surface_chunk_size currently supports only mean or weighted_mean reductions",
         ),
+        ({"propagator_metric": "energy"}, "unknown propagator_metric"),
     ),
 )
 def test_vmex_transport_config_rejects_invalid_edges(
@@ -2027,6 +2031,38 @@ def test_three_turn_vmex_transport_objective_gradient_matches_central_difference
     )
     cfg = VMEXTransportObjectiveConfig(
         sample_set=samples, npol=3, ntheta=16, validate_finite=False
+    )
+
+    def objective(x):
+        scaled = replace(state, Z_sin=state.Z_sin * (1.0 + x))
+        return vmex_transport_objective_from_state(scaled, runtime, inp, wout, cfg)
+
+    grad = float(jax.grad(objective)(0.0))
+    h = 1.0e-5
+    fd = (float(objective(h)) - float(objective(-h))) / (2.0 * h)
+    assert abs(fd - grad) <= 1.0e-5 * abs(grad), (grad, fd)
+
+
+@pytest.mark.integration
+@pytest.mark.slow
+def test_free_energy_propagator_objective_gradient_matches_central_difference():
+    """The trace route in the free-energy norm through the solved LP-QA state,
+    the Boozer transform, A(x) and P(x), against a central difference."""
+
+    pytest.importorskip("vmex")
+    pytest.importorskip("booz_xform_jax")
+    from gkx.geometry.vmec_boozer_core import load_solved_vmex_case
+
+    inp, state, runtime, wout = load_solved_vmex_case("LandremanPaul2021_QA_lowres")
+    cfg = VMEXTransportObjectiveConfig(
+        sample_set=StellaratorITGSampleSet(
+            surfaces=(0.5,), alphas=(0.0,), ky_values=(0.2, 0.4)
+        ),
+        ntheta=16,
+        validate_finite=False,
+        transport_weights="propagator",
+        propagator_horizon=128.0,
+        propagator_metric="free_energy",
     )
 
     def objective(x):
@@ -3158,3 +3194,183 @@ def test_two_window_growth_at_a_high_frequency_crossing() -> None:
     assert abs(float(crossing(0.0)) - 0.01) < 2.0e-3
     errors = _central_errors(crossing, 0.0, (1.0e-3, 1.0e-5))
     assert errors[0] < 5.0e-3 and errors[1] < 1.0e-6 and errors[0] / errors[1] > 1.0e3
+
+
+# ---- free-energy metric of the trace propagator ----
+
+from gkx.objectives.finite_time import free_energy_metric
+
+
+def _cyclone_context(nz: int = 16, **options: Any) -> Any:
+    from gkx.objectives.core import _solver_geometry_context
+
+    lx = options.pop("lx", 6.0)
+    grid = GridConfig(Nx=options.get("nx", 1), Ny=4, Nz=nz, Lx=lx, Ly=12.0)
+    geom = sample_flux_tube_geometry(
+        SAlphaGeometry.from_config(CycloneBaseCase().geometry),
+        build_spectral_grid(grid).z,
+    )
+    kw: dict[str, Any] = dict(selected_ky_index=1, nx=1, ny=4, lx=lx, ly=12.0)
+    kw.update(n_laguerre=2, n_hermite=3, params_linear=None, terms=None)
+    return _solver_geometry_context(geom, **{**kw, **options})
+
+
+def _metric(context: Any) -> jnp.ndarray:
+    vol = fieldline_quadrature_weights(context.geometry, context.grid)[0]
+    return free_energy_metric(
+        context.cache, context.linear_params, vol, context.state_shape
+    )
+
+
+@pytest.mark.parametrize(
+    "options",
+    [{}, {"selected_ky_index": 0, "nx": 4, "lx": 20.0 * np.pi}],
+    ids=["ky>0", "zonal"],
+)
+def test_free_energy_metric_is_the_free_energy_budget(options) -> None:
+    """g^H P g / 2 is free_energy_budget's W; the zonal case (kx_min 0.1) carries
+    the adiabatic-electron <phi> correction, and P's 1/b eigenvalue with it."""
+
+    from gkx.operators.linear.params import linear_terms_to_term_config
+    from gkx.operators.nonlinear.rhs import free_energy_budget
+
+    context = _cyclone_context(**options)
+    p = np.asarray(_metric(context))
+    vol = fieldline_quadrature_weights(context.geometry, context.grid)[0]
+    terms = linear_terms_to_term_config(context.linear_terms)
+    rng = np.random.default_rng(8)
+    for _ in range(3):
+        g = rng.normal(size=p.shape[0]) + 1j * rng.normal(size=p.shape[0])
+        state = jnp.reshape(jnp.asarray(g), context.state_shape)
+        args = (context.cache, context.linear_params, terms, vol)
+        budget = float(free_energy_budget(state, state, 0.0, *args)[0])
+        assert 0.5 * np.real(g.conj() @ p @ g) == pytest.approx(budget, rel=1e-13)
+    eigenvalues = np.linalg.eigvalsh(p)
+    assert eigenvalues[0] > 0.05 and (eigenvalues[-1] / eigenvalues[0] > 100) == (
+        "nx" in options
+    )
+
+
+def test_zero_drive_operator_conserves_the_free_energy() -> None:
+    """Collisionless, undriven: P A + A^H P = 0, so the weighted growth is zero
+    at every horizon while the Euclidean norm reports transient growth."""
+
+    from gkx.objectives.core import _solver_operator_matrix
+
+    params = replace(_default_gradient_linear_params(), fprim=0.0, tprim=0.0)
+    off = dict(collisions=0.0, hypercollisions=0.0, end_damping=0.0, apar=0.0)
+    terms = LinearTerms(bpar=0.0, **off)
+    context = _cyclone_context(params_linear=params, terms=terms, ly=2 * np.pi / 0.7)
+    a, p = _solver_operator_matrix(context), _metric(context)
+    residual = jnp.linalg.norm(p @ a + a.conj().T @ p) / jnp.linalg.norm(p @ a)
+    assert float(residual) < 1e-14
+    weighted = float(jnp.real(finite_time_pair(a, 1.0, p)[0]))
+    euclidean = float(jnp.real(finite_time_pair(a, 1.0)[0]))
+    assert abs(weighted) < 1e-10 and euclidean > 1e-3
+
+
+def test_free_energy_and_euclidean_traces_agree_at_long_horizons_only() -> None:
+    """Cyclone drive, ky 0.52 (gamma 0.067): equal at T = 512, apart at T = 8."""
+
+    geom = sample_flux_tube_geometry(
+        SAlphaGeometry.from_config(CycloneBaseCase().geometry), _analytic_theta()
+    )
+
+    def rows(horizon):
+        return [
+            np.asarray(
+                solver_objective_vector_from_geometry(
+                    geom,
+                    eigensolver="finite-time",
+                    horizon=horizon,
+                    propagator_metric=metric,
+                    **_ANALYTIC_GRID,
+                )  # fmt: skip
+            )
+            for metric in ("euclidean", "free_energy")
+        ]
+
+    euclidean, weighted = rows(512.0)
+    np.testing.assert_allclose(weighted[[0, 2, 3]], euclidean[[0, 2, 3]], rtol=1e-8)
+    euclidean, weighted = rows(8.0)
+    assert weighted[0] < 0.95 * euclidean[0] and weighted[3] < 0.97 * euclidean[3]
+    with pytest.raises(ValueError, match="metric must be"):
+        solver_objective_vector_from_geometry(
+            geom, eigensolver="finite-time", propagator_metric="energy"
+        )
+    with pytest.raises(ValueError, match="metric must be"):
+        solver_objective_vector_from_geometry(geom, propagator_metric="energy")
+    grid = select_ky_grid(
+        build_spectral_grid(GridConfig(Nx=1, Ny=4, Nz=8, Lx=6.0, Ly=12.0)), 1
+    )
+    masked = replace(grid, dealias_mask=jnp.zeros_like(grid.dealias_mask))
+    with pytest.raises(ValueError, match="dealias_mask"):
+        solver_objective_vector_from_geometry(
+            geom,
+            spectral_grid=masked,
+            eigensolver="finite-time",
+            propagator_metric="free_energy",
+        )
+    with pytest.raises(ValueError, match="electrostatic"):
+        solver_objective_vector_from_geometry(
+            geom,
+            eigensolver="finite-time",
+            propagator_metric="free_energy",
+            params_linear=replace(_default_gradient_linear_params(), beta=0.01),
+            terms=replace(_default_gradient_linear_terms(), apar=1.0),
+            **_ANALYTIC_GRID,
+        )
+
+
+def test_free_energy_trace_weight_gradient_reaches_the_metric() -> None:
+    """jax.grad of W_Q at T = 64 in (q, s_hat, eps), through A(x) and P(x)."""
+
+    theta = _analytic_theta()
+
+    def weight(x):
+        geom = sample_flux_tube_geometry(
+            SAlphaGeometry(q=x[0], s_hat=x[1], epsilon=x[2], R0=2.77778), theta
+        )
+        return solver_objective_vector_from_geometry(
+            geom, eigensolver="finite-time", horizon=64.0,
+            propagator_metric="free_energy", **_ANALYTIC_GRID,
+        )[3]  # fmt: skip
+
+    grad, errors = _central_difference_convergence(
+        weight, jnp.asarray([1.4, 0.8, 0.18])
+    )
+    assert np.all(np.isfinite(grad)) and np.all(grad != 0.0)
+    _assert_second_order_agreement(errors)
+
+
+def test_trace_weights_do_not_change_when_field_dark_columns_are_rotated() -> None:
+    """95 of 96 columns carry no phi and the block's total |phi|^2 is 1e-28: a
+    unitary mix of the columns must leave the traces, and so the weights, alone."""
+
+    from gkx.objectives.core import (
+        _DominantLinearBranch,
+        _linear_rhs_phi,
+        _linear_transport_weights,
+    )
+
+    context = _cyclone_context()
+    n, shape = int(np.prod(context.state_shape)), context.state_shape
+    rng = np.random.default_rng(7)
+    x = rng.normal(size=(n, n)) + 1j * rng.normal(size=(n, n))
+    m0 = np.broadcast_to((np.arange(3) == 0)[None, :, None, None, None], shape)
+    x[m0.reshape(-1), 1:] = 0.0  # columns 1.. have no m = 0 moment, so no phi
+
+    def weights(block):
+        state = jnp.reshape(block.T, (-1, *shape))
+        phi = jax.vmap(lambda g: _linear_rhs_phi(g, context)[1])(state)
+        w = _linear_transport_weights(
+            context.geometry, context, _DominantLinearBranch(0j, state, phi)
+        )
+        return np.asarray([w.kperp_eff2, w.heat_flux_weight, w.particle_flux_weight])
+
+    vol = fieldline_quadrature_weights(context.geometry, context.grid)[0]
+    phi0 = _linear_rhs_phi(jnp.reshape(x[:, 0], shape), context)[1]
+    norm = float(jnp.sum(jnp.abs(phi0) ** 2 * 2.0 * vol))  # fac 2 on ky > 0
+    x = jnp.asarray(x * np.sqrt(1.0e-28 / norm))
+    dft = jnp.asarray(np.fft.fft(np.eye(n)) / np.sqrt(n))
+    np.testing.assert_allclose(weights(x @ dft), weights(x), rtol=1e-10, atol=1e-14)

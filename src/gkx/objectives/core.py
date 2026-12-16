@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import dataclasses
 from dataclasses import dataclass
-from typing import Any, Literal
+from typing import Any, Literal, get_args
 
 import jax
 import jax.numpy as jnp
@@ -17,9 +17,8 @@ from gkx.diagnostics import (
     particle_flux_species,
 )
 from gkx.diagnostics.quasilinear_transport import (
-    effective_kperp2,
-    phi_norm2,
     saturated_flux_from_linear_weight,
+    spectral_phi_weights,
 )
 from gkx.core_grid import build_spectral_grid, select_ky_grid
 from gkx.objectives.autodiff_validation import explicit_complex_operator_matrix
@@ -27,6 +26,7 @@ from gkx.objectives.eigen import dominant_eigenpair
 from gkx.objectives.finite_time import (
     finite_time_growth_rate,
     finite_time_pair,
+    free_energy_metric,
 )
 from gkx.operators.linear.cache_builder import build_linear_cache
 from gkx.operators.linear.params import (
@@ -63,6 +63,7 @@ SolverScalarObjective = Literal[
     "mixing_length_heat_flux_proxy",
 ]
 LinearEigensolver = Literal["dense", "adaptive-propagator", "finite-time"]
+PropagatorMetric = Literal["euclidean", "free_energy"]
 _SOLVER_OBJECTIVE_INDEX = {
     name: index for index, name in enumerate(SOLVER_OBJECTIVE_NAMES)
 }
@@ -80,6 +81,8 @@ def _default_gradient_linear_params(geometry: Any | None = None) -> LinearParams
     amplitudes are nonzero: without velocity-space dissipation the truncated
     Hermite spectrum sits on the imaginary axis at zero drive and the objective
     cannot report a stable design (``test_collision_physics`` pins the numbers).
+    ``hypercollisions_kz`` acts on ``m > 2`` only: at ``n_hermite <= 3`` it is
+    zero and the operator has no velocity-space dissipation.
 
     Hyperdiffusion must not be used for this. This path runs one selected ``k_y``
     with ``nx = 1``, so ``kperp^2_max`` *is* ``kperp^2`` in
@@ -388,11 +391,36 @@ def _dominant_linear_branch(context: _SolverGeometryContext) -> _DominantLinearB
 
 
 def _finite_time_branch(
-    context: _SolverGeometryContext, horizon: Any
+    context: _SolverGeometryContext,
+    horizon: Any,
+    metric: PropagatorMetric = "euclidean",
 ) -> _DominantLinearBranch:
-    """:func:`finite_time_pair` of the solver operator: every propagated column."""
+    """:func:`finite_time_pair` of the solver operator: every propagated column.
 
-    eigenvalue, block = finite_time_pair(_solver_operator_matrix(context), horizon)
+    ``metric="free_energy"`` measures the propagator in the free-energy norm
+    (:func:`free_energy_metric`, electrostatic only).
+    """
+
+    p = None
+    if metric == "free_energy":
+        terms, beta = context.linear_terms, context.linear_params.beta
+        if (float(terms.apar) or float(terms.bpar)) and (
+            _is_tracer(beta) or np.any(beta)
+        ):
+            raise ValueError("the free-energy metric is electrostatic (beta = 0)")
+        mask = context.grid.dealias_mask  # all True on the grids built here
+        if not _is_tracer(mask) and not np.all(np.asarray(mask)):
+            raise ValueError(
+                "the free-energy metric needs every mode of the grid kept: "
+                "dealias_mask has False entries, where the metric is singular"
+            )
+        vol_fac = fieldline_quadrature_weights(context.geometry, context.grid)[0]
+        p = free_energy_metric(
+            context.cache, context.linear_params, vol_fac, context.state_shape
+        )
+    elif metric != "euclidean":
+        raise ValueError(f"metric must be 'euclidean' or 'free_energy', got {metric!r}")
+    eigenvalue, block = finite_time_pair(_solver_operator_matrix(context), horizon, p)
     state = jnp.reshape(block.T, (-1, *context.state_shape))
     phi = jax.vmap(lambda column: _linear_rhs_phi(column, context)[1])(state)
     return _DominantLinearBranch(eigenvalue=eigenvalue, state=state, phi=phi)
@@ -698,8 +726,10 @@ def _linear_transport_weights(
 
     One column for an eigenvector; for the propagated block of
     :func:`_finite_time_branch` the sums are traces, ``tr(X^H H X) / tr(X^H N
-    X)``, with ``N`` the ``phi`` norm. Each column's norm is floored at 1e-30
-    (:func:`phi_norm2`): a block whose every column has ``phi = 0`` gives zero
+    X)``, with ``N`` the ``phi_rms`` norm of
+    :func:`~gkx.diagnostics.quasilinear_transport.phi_norm2`. The norm is
+    floored at 1e-30 after the sum over columns, so the traces stay invariant
+    under a unitary mix of the columns; a block with ``phi = 0`` gives zero
     weights with derivatives up to 1e30.
     """
 
@@ -711,17 +741,18 @@ def _linear_transport_weights(
     def sums(state: jnp.ndarray, phi: jnp.ndarray) -> jnp.ndarray:
         cache, params, zero = context.cache, context.linear_params, jnp.zeros_like(phi)
         args = (state, phi, zero, zero, cache, context.grid, params, flux_fac)
-        norm2 = phi_norm2(phi, cache, params, vol_fac)
+        weights = spectral_phi_weights(phi, cache, vol_fac)
         return jnp.stack(
             [
-                norm2,
-                effective_kperp2(phi, cache, vol_fac) * norm2,
+                jnp.sum(weights),
+                jnp.sum(cache.kperp2 * weights),
                 jnp.real(jnp.sum(heat_flux_species(*args))),
                 jnp.real(jnp.sum(particle_flux_species(*args))),
             ]
         )
 
     norm2, kperp, heat, particle = jnp.sum(jax.vmap(sums)(state, phi), axis=0)
+    norm2 = jnp.maximum(norm2, 1.0e-30)
     return _LinearTransportWeights(
         kperp_eff2=kperp / norm2,
         heat_flux_weight=heat / norm2,
@@ -813,6 +844,7 @@ def solver_objective_vector_from_geometry(
     eigensolver: LinearEigensolver = "dense",
     adaptive_config: AdaptiveLinearEigensolverConfig | None = None,
     horizon: float = 8.0,
+    propagator_metric: PropagatorMetric = "euclidean",
 ) -> jnp.ndarray:
     """Evaluate dominant linear/quasilinear observables from geometry.
 
@@ -831,7 +863,8 @@ def solver_objective_vector_from_geometry(
     One-dimensional species parameters add the leading multi-species state
     axis automatically. ``eigensolver="finite-time"`` selects no eigenpair: it
     evaluates the same observables as traces over every state propagated over
-    ``horizon`` (:func:`_finite_time_branch`). ``npol`` is the number of
+    ``horizon`` (:func:`_finite_time_branch`) in the norm ``propagator_metric``
+    names (:func:`finite_time_pair`). ``npol`` is the number of
     poloidal turns the geometry's theta samples span: the built grid covers
     ``[-pi npol, pi npol)`` with periodic ends.
     """
@@ -850,10 +883,14 @@ def solver_objective_vector_from_geometry(
         params_linear=params_linear,
         terms=terms,
     )
+    if propagator_metric not in get_args(PropagatorMetric):
+        raise ValueError(
+            f"metric must be 'euclidean' or 'free_energy', got {propagator_metric!r}"
+        )
     if eigensolver == "dense":
         branch = _dominant_linear_branch(context)
     elif eigensolver == "finite-time":
-        branch = _finite_time_branch(context, horizon)
+        branch = _finite_time_branch(context, horizon, propagator_metric)
     elif eigensolver == "adaptive-propagator":
         branch = _matrix_free_dominant_linear_branch(
             context,
@@ -920,6 +957,7 @@ def solver_objective_table_from_geometries(
     terms: LinearTerms | None = None,
     eigensolver: Literal["dense", "finite-time"] = "dense",
     horizon: Any = 8.0,
+    propagator_metric: PropagatorMetric = "euclidean",
 ) -> jnp.ndarray:
     """Objective vectors of many tubes and ``k_y`` in one compiled call.
 
@@ -931,7 +969,8 @@ def solver_objective_table_from_geometries(
     Hermite-closure scale from each tube's ``gradpar_value``; a supplied
     ``params_linear`` is used as given. ``eigensolver`` is ``"dense"`` or
     ``"finite-time"``, with ``horizon`` one number or one per (tube, ky) (any
-    shape that reshapes to it, e.g. ``(surface, alpha, ky)``).
+    shape that reshapes to it, e.g. ``(surface, alpha, ky)``);
+    ``propagator_metric`` as in :func:`solver_objective_vector_from_geometry`.
     """
 
     def vector(geom: Any, ky_index: jnp.ndarray, horizon: Any) -> jnp.ndarray:
@@ -954,6 +993,7 @@ def solver_objective_table_from_geometries(
             terms=terms,
             eigensolver=eigensolver,
             horizon=horizon,
+            propagator_metric=propagator_metric,
         )
 
     ky = jnp.atleast_1d(jnp.asarray(ky_indices))
@@ -1116,6 +1156,7 @@ def _sparse_direct_eigenvalue(
 __all__ = [
     "AdaptiveLinearEigensolverConfig",
     "LinearEigensolver",
+    "PropagatorMetric",
     "SOLVER_OBJECTIVE_NAMES",
     "SolverScalarObjective",
     "finite_time_growth_rate",

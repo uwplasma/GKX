@@ -471,7 +471,10 @@ recursive = true
 # 75257 -> 75276: horizons inside expm's norm range, short horizon for fast modes; flux test of the configured kind; horizons sliced with surface chunks.
 # 75230 -> 75043: trace propagator (every start column, rescaled squarings): horizon chooser, statuses and start-vector options removed; finite horizons only.
 # 75043 -> 75090: npol, the poloidal turns of a tube, in the VMEX/Boozer tube builder, the objective grid and VMEXTransportObjectiveConfig.
-baseline = 75090
+# 75090 -> 75199: trace propagator in the free-energy norm: the metric of free_energy_budget, its Cholesky similarity and propagator_metric.
+# 75199 -> 75201: the trace phi norm is floored after the sum over columns.
+# 75201 -> 75215: trace invariance stated in the norm used; hypercollisions_kz is zero at n_hermite <= 3.
+baseline = 75215
 target = 45000
 
 [[line_budget_policy.counts]]
@@ -645,7 +648,9 @@ recursive = true
 # 72901 -> 72972: expm norm range, fast growth, gamma_1 = mu spectra; flux test of the configured kind and surface chunks with per-sample horizons.
 # 72955 -> 72975: trace weights at degeneracies, basis invariance, neutral samples, long horizons and the range limits; chooser tests removed.
 # 72975 -> 73109: npol: one turn builds the same grid; three turns give the Cyclone deck's growth rate; gradients on three turns against central differences; refusals.
-baseline = 73109
+# 73109 -> 73279: free-energy metric equals the budget (ky > 0, zonal); zero-drive conservation; agreement at long horizons only; gradient through A and P; VMEX gradient in the free-energy norm.
+# 73279 -> 73325: trace weights unchanged by a unitary mix of field-dark columns.
+baseline = 73325
 target = 35000
 
 [[line_budget_policy.counts]]
