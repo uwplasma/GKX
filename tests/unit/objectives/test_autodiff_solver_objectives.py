@@ -707,7 +707,10 @@ from gkx.geometry import (
     flux_tube_geometry_from_mapping,
     sample_flux_tube_geometry,
 )
-from gkx.objectives.core import _default_gradient_linear_params
+from gkx.objectives.core import (
+    _default_gradient_linear_params,
+    _default_gradient_linear_terms,
+)
 from gkx.objectives import (
     AdaptiveLinearEigensolverConfig,
     SOLVER_OBJECTIVE_NAMES,
@@ -3294,6 +3297,15 @@ def test_free_energy_and_euclidean_traces_agree_at_long_horizons_only() -> None:
     with pytest.raises(ValueError, match="metric must be"):
         solver_objective_vector_from_geometry(
             geom, eigensolver="finite-time", propagator_metric="energy"
+        )
+    with pytest.raises(ValueError, match="electrostatic"):
+        solver_objective_vector_from_geometry(
+            geom,
+            eigensolver="finite-time",
+            propagator_metric="free_energy",
+            params_linear=replace(_default_gradient_linear_params(), beta=0.01),
+            terms=replace(_default_gradient_linear_terms(), apar=1.0),
+            **_ANALYTIC_GRID,
         )
 
 

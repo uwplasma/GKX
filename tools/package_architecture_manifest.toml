@@ -648,9 +648,9 @@ recursive = true
 # 72901 -> 72972: expm norm range, fast growth, gamma_1 = mu spectra; flux test of the configured kind and surface chunks with per-sample horizons.
 # 72955 -> 72975: trace weights at degeneracies, basis invariance, neutral samples, long horizons and the range limits; chooser tests removed.
 # 72975 -> 73109: npol: one turn builds the same grid; three turns give the Cyclone deck's growth rate; gradients on three turns against central differences; refusals.
-# 73109 -> 73267: free-energy metric equals the budget (ky > 0, zonal); zero-drive conservation; agreement at long horizons only; gradient through A and P; VMEX gradient in the free-energy norm.
-# 73267 -> 73300: trace weights unchanged by a unitary mix of field-dark columns.
-baseline = 73300
+# 73109 -> 73279: free-energy metric equals the budget (ky > 0, zonal); zero-drive conservation; agreement at long horizons only; gradient through A and P; VMEX gradient in the free-energy norm.
+# 73279 -> 73312: trace weights unchanged by a unitary mix of field-dark columns.
+baseline = 73312
 target = 35000
 
 [[line_budget_policy.counts]]
