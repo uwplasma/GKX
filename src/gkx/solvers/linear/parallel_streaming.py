@@ -234,7 +234,7 @@ def _species_hermite_rhs(arr, *operands, mesh, specs):
             average_denominator == 0.0, jnp.inf, average_denominator
         )
         ky0 = (cache.ky == 0.0)[:, None]
-        finite_kx = (jnp.arange(average_numerator.shape[1]) > 0)[None, :]
+        finite_kx = (cache.kx != 0.0)[None, :]
         phi_average = jnp.where(
             ky0 & finite_kx,
             average_numerator / average_denominator_safe,
@@ -695,6 +695,7 @@ def linear_rhs_streaming_electrostatic_velocity_sharded(
         devices=device_list,
         jacobian=getattr(cache, "jacobian", None),
         ky=getattr(cache, "ky", None),
+        kx=getattr(cache, "kx", None),
     )
     return _streaming_electrostatic_from_phi_velocity_sharded(
         arr, cache, params, phi=phi, plan=plan, devices=device_list
