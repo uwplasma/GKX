@@ -456,7 +456,8 @@ recursive = true
 # 74667 -> 74687: no persistent compilation cache in a multi-task step by default; one on/off reader for GKX_DISTRIBUTED.
 # 74687 -> 74775: the banded eigenpair reports whether it is identified as the dense rightmost; a damped unverified Krylov value warns.
 # 74775 -> 74786: one smooth positive part of the growth rate, x sigmoid(beta x), without an offset at zero.
-baseline = 74786
+# 74786 -> 74813: analytic geometry parameters and gradpar stay traced under jax.grad.
+baseline = 74813
 target = 45000
 
 [[line_budget_policy.counts]]
@@ -618,7 +619,8 @@ recursive = true
 # A multi-task step runs without the persistent compilation cache; launcher and switch precedence.
 # A damped spectrum past a truncated estimate; dense identification and its adversarial inputs; status of explicit shifts and adaptive; the damped warning; the kinetic-electron dense pin.
 # 71975 -> 71989: the smooth drive is zero at marginality and its slope matches central differences.
-baseline = 71989
+# 71989 -> 72162: growth-rate gradients over s-alpha, slab and mirror parameters checked against central differences.
+baseline = 72162
 target = 35000
 
 [[line_budget_policy.counts]]
