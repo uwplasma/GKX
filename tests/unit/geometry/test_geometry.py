@@ -218,6 +218,38 @@ def test_analytic_metric_finite_shear_jit_gradient_matches_finite_difference(
     )
 
 
+def test_sampled_analytic_geometry_keeps_floats_and_passes_tracers() -> None:
+    """Concrete parameters stay host floats; traced ones reach the sampled data."""
+
+    theta = jnp.linspace(-jnp.pi, jnp.pi, 6, endpoint=False)
+    geom = sample_flux_tube_geometry(
+        SAlphaGeometry(q=1.4, s_hat=jnp.asarray(0.8), epsilon=0.18, R0=2.5), theta
+    )
+    for name in ("gradpar_value", "q", "s_hat", "epsilon", "R0", "B0", "alpha"):
+        assert type(getattr(geom, name)) is float, name
+    assert geom.gradpar() == abs(1.0 / (1.4 * 2.5))
+    assert type(linear_params_for_geometry(geom).kpar_scale) is float
+
+    def kpar_scale(q):
+        traced = sample_flux_tube_geometry(
+            SAlphaGeometry(q=q, s_hat=0.8, epsilon=0.18, R0=2.5), theta
+        )
+        assert isinstance(traced.q, jax.core.Tracer)
+        return linear_params_for_geometry(traced).kpar_scale
+
+    np.testing.assert_allclose(
+        jax.grad(kpar_scale)(1.4), -1.0 / (1.4**2 * 2.5), rtol=by_precision(1e-12, 1e-6)
+    )
+
+    def non_scalar(q):
+        return sample_flux_tube_geometry(
+            SAlphaGeometry(q=q, s_hat=0.8, epsilon=0.18), theta
+        ).gradpar_value
+
+    with pytest.raises(ValueError, match="gradpar must be scalar"):
+        jax.jit(non_scalar)(jnp.ones(2))
+
+
 def test_bmag_and_omega_d_shapes():
     """Magnetic field and drift frequency should have consistent shapes."""
     geom = SAlphaGeometry(q=1.4, s_hat=0.8, epsilon=0.1)

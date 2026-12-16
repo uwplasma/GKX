@@ -15,6 +15,8 @@ compilation. On a nonlinear run the first chunk took 7:03 without the cache and
 1:32 with it for kinetic electrons, and 18 s against 6 s for adiabatic electrons.
 Set ``GKX_JAX_CACHE=0`` to turn it off and ``GKX_JAX_CACHE_DIR`` to move it; a
 directory you set through ``JAX_COMPILATION_CACHE_DIR`` or ``jax.config`` is kept.
+A multi-task ``srun`` or ``mpirun`` step runs without it unless
+``GKX_JAX_CACHE=1`` (:doc:`parallelization`).
 
 Measuring execution
 -------------------
