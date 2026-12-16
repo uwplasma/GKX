@@ -32,6 +32,7 @@ from gkx.objectives.tube_reductions import (
     volume_weighted_mean,
 )
 from gkx.objectives.core import (
+    PropagatorMetric,
     SOLVER_OBJECTIVE_NAMES,
     _default_gradient_linear_params,
     solver_growth_rate_from_geometry,
@@ -517,6 +518,8 @@ class VMEXTransportObjectiveConfig:
     # half weight at N_e = threshold (e^2 amplification), width 1 / sharpness
     propagator_efold_threshold: float = 2.0
     propagator_efold_sharpness: float = 2.0
+    # norm of the propagator: stored coordinates, or the free energy (docs/quasilinear.rst)
+    propagator_metric: PropagatorMetric = "euclidean"
 
     def __post_init__(self) -> None:
         if self.kind not in (
@@ -550,6 +553,8 @@ class VMEXTransportObjectiveConfig:
                 raise ValueError("growth_softplus_beta is not for growth or geometric")
         if self.transport_weights not in get_args(VMEXTransportWeights):
             raise ValueError(f"unknown transport_weights {self.transport_weights!r}")
+        if self.propagator_metric not in get_args(PropagatorMetric):
+            raise ValueError(f"unknown propagator_metric {self.propagator_metric!r}")
         horizon = np.asarray(self.propagator_horizon, dtype=float)
         if not np.all(np.isfinite(horizon) & (horizon > 0.0)):
             raise ValueError("propagator_horizon must be positive and finite")
@@ -781,7 +786,11 @@ def _tube_linear_params(geom: Any) -> Any:
 
 
 def _route(config: VMEXTransportObjectiveConfig) -> dict[str, Any]:
-    route = {"eigensolver": "finite-time", "horizon": config.propagator_horizon}
+    route = {
+        "eigensolver": "finite-time",
+        "horizon": config.propagator_horizon,
+        "propagator_metric": config.propagator_metric,
+    }
     return route if config.transport_weights == "propagator" else {}
 
 

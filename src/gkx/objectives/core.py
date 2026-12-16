@@ -27,6 +27,7 @@ from gkx.objectives.eigen import dominant_eigenpair
 from gkx.objectives.finite_time import (
     finite_time_growth_rate,
     finite_time_pair,
+    free_energy_metric,
 )
 from gkx.operators.linear.cache_builder import build_linear_cache
 from gkx.operators.linear.params import (
@@ -63,6 +64,7 @@ SolverScalarObjective = Literal[
     "mixing_length_heat_flux_proxy",
 ]
 LinearEigensolver = Literal["dense", "adaptive-propagator", "finite-time"]
+PropagatorMetric = Literal["euclidean", "free_energy"]
 _SOLVER_OBJECTIVE_INDEX = {
     name: index for index, name in enumerate(SOLVER_OBJECTIVE_NAMES)
 }
@@ -388,11 +390,30 @@ def _dominant_linear_branch(context: _SolverGeometryContext) -> _DominantLinearB
 
 
 def _finite_time_branch(
-    context: _SolverGeometryContext, horizon: Any
+    context: _SolverGeometryContext,
+    horizon: Any,
+    metric: PropagatorMetric = "euclidean",
 ) -> _DominantLinearBranch:
-    """:func:`finite_time_pair` of the solver operator: every propagated column."""
+    """:func:`finite_time_pair` of the solver operator: every propagated column.
 
-    eigenvalue, block = finite_time_pair(_solver_operator_matrix(context), horizon)
+    ``metric="free_energy"`` measures the propagator in the free-energy norm
+    (:func:`free_energy_metric`, electrostatic only).
+    """
+
+    p = None
+    if metric == "free_energy":
+        terms, beta = context.linear_terms, context.linear_params.beta
+        if (float(terms.apar) or float(terms.bpar)) and (
+            _is_tracer(beta) or np.any(beta)
+        ):
+            raise ValueError("the free-energy metric is electrostatic (beta = 0)")
+        vol_fac = fieldline_quadrature_weights(context.geometry, context.grid)[0]
+        p = free_energy_metric(
+            context.cache, context.linear_params, vol_fac, context.state_shape
+        )
+    elif metric != "euclidean":
+        raise ValueError(f"metric must be 'euclidean' or 'free_energy', got {metric!r}")
+    eigenvalue, block = finite_time_pair(_solver_operator_matrix(context), horizon, p)
     state = jnp.reshape(block.T, (-1, *context.state_shape))
     phi = jax.vmap(lambda column: _linear_rhs_phi(column, context)[1])(state)
     return _DominantLinearBranch(eigenvalue=eigenvalue, state=state, phi=phi)
@@ -813,6 +834,7 @@ def solver_objective_vector_from_geometry(
     eigensolver: LinearEigensolver = "dense",
     adaptive_config: AdaptiveLinearEigensolverConfig | None = None,
     horizon: float = 8.0,
+    propagator_metric: PropagatorMetric = "euclidean",
 ) -> jnp.ndarray:
     """Evaluate dominant linear/quasilinear observables from geometry.
 
@@ -831,7 +853,8 @@ def solver_objective_vector_from_geometry(
     One-dimensional species parameters add the leading multi-species state
     axis automatically. ``eigensolver="finite-time"`` selects no eigenpair: it
     evaluates the same observables as traces over every state propagated over
-    ``horizon`` (:func:`_finite_time_branch`). ``npol`` is the number of
+    ``horizon`` (:func:`_finite_time_branch`) in the norm ``propagator_metric``
+    names (:func:`finite_time_pair`). ``npol`` is the number of
     poloidal turns the geometry's theta samples span: the built grid covers
     ``[-pi npol, pi npol)`` with periodic ends.
     """
@@ -853,7 +876,7 @@ def solver_objective_vector_from_geometry(
     if eigensolver == "dense":
         branch = _dominant_linear_branch(context)
     elif eigensolver == "finite-time":
-        branch = _finite_time_branch(context, horizon)
+        branch = _finite_time_branch(context, horizon, propagator_metric)
     elif eigensolver == "adaptive-propagator":
         branch = _matrix_free_dominant_linear_branch(
             context,
@@ -920,6 +943,7 @@ def solver_objective_table_from_geometries(
     terms: LinearTerms | None = None,
     eigensolver: Literal["dense", "finite-time"] = "dense",
     horizon: Any = 8.0,
+    propagator_metric: PropagatorMetric = "euclidean",
 ) -> jnp.ndarray:
     """Objective vectors of many tubes and ``k_y`` in one compiled call.
 
@@ -931,7 +955,8 @@ def solver_objective_table_from_geometries(
     Hermite-closure scale from each tube's ``gradpar_value``; a supplied
     ``params_linear`` is used as given. ``eigensolver`` is ``"dense"`` or
     ``"finite-time"``, with ``horizon`` one number or one per (tube, ky) (any
-    shape that reshapes to it, e.g. ``(surface, alpha, ky)``).
+    shape that reshapes to it, e.g. ``(surface, alpha, ky)``);
+    ``propagator_metric`` as in :func:`solver_objective_vector_from_geometry`.
     """
 
     def vector(geom: Any, ky_index: jnp.ndarray, horizon: Any) -> jnp.ndarray:
@@ -954,6 +979,7 @@ def solver_objective_table_from_geometries(
             terms=terms,
             eigensolver=eigensolver,
             horizon=horizon,
+            propagator_metric=propagator_metric,
         )
 
     ky = jnp.atleast_1d(jnp.asarray(ky_indices))
@@ -1116,6 +1142,7 @@ def _sparse_direct_eigenvalue(
 __all__ = [
     "AdaptiveLinearEigensolverConfig",
     "LinearEigensolver",
+    "PropagatorMetric",
     "SOLVER_OBJECTIVE_NAMES",
     "SolverScalarObjective",
     "finite_time_growth_rate",
