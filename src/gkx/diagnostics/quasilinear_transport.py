@@ -266,6 +266,17 @@ def saturation_amplitude2(
     return None
 
 
+def _smooth_positive(x: jnp.ndarray | float, *, beta: float) -> jnp.ndarray:
+    """``x sigmoid(beta x)``: 0 at 0, ``x`` once ``beta x >> 1``, never below ``-0.28 / beta``.
+
+    Unlike ``softplus_beta(x)`` it has no ``log 2 / beta`` offset at ``x = 0``,
+    which made a marginal mode count as one growing at ``0.04 v_t / a``.
+    """
+
+    arr = jnp.asarray(x)
+    return arr * jax.nn.sigmoid(jnp.asarray(beta, dtype=arr.dtype) * arr)
+
+
 def mixing_length_amplitude2_jax(
     gamma: jnp.ndarray | float,
     kperp_eff2_value: jnp.ndarray | float,
@@ -279,10 +290,11 @@ def mixing_length_amplitude2_jax(
     """The one mixing-length squared-amplitude rule, ``csat * drive / kperp_eff2``.
 
     ``drive`` is ``gamma - gamma_floor``, clamped at zero unless
-    ``include_stable_modes``. With ``growth_softplus_beta`` the drive is
-    ``softplus_beta(gamma - gamma_floor) = log(1 + exp(beta x)) / beta``: never
-    negative, smooth at marginality, and at most ``log(2) / beta`` for a stable
-    mode. Every caller (runtime payload, feature objective, solver objectives)
+    ``include_stable_modes``. With ``growth_softplus_beta`` (the sharpness
+    ``beta``) the drive is the smooth positive part :func:`_smooth_positive` of
+    ``x = gamma - gamma_floor``, ``x sigmoid(beta x)``: zero at marginality,
+    ``0.98 x`` at ``x = 4 / beta``, and between ``-0.28 / beta`` and 0 for a
+    stable mode. Every caller (runtime payload, feature objective, solver objectives)
     goes through this function.
     """
 
@@ -292,8 +304,7 @@ def mixing_length_amplitude2_jax(
     if growth_softplus_beta is not None:
         if float(growth_softplus_beta) <= 0.0:
             raise ValueError("growth_softplus_beta must be positive")
-        beta = jnp.asarray(growth_softplus_beta, dtype=gamma_arr.dtype)
-        drive = jax.nn.softplus(beta * drive) / beta
+        drive = _smooth_positive(drive, beta=growth_softplus_beta)
     elif not include_stable_modes:
         drive = jnp.maximum(drive, jnp.asarray(0.0, dtype=gamma_arr.dtype))
     denom = jnp.maximum(kperp_arr, jnp.asarray(eps, dtype=kperp_arr.dtype))
