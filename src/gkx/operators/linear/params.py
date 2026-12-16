@@ -289,7 +289,11 @@ def linear_params_for_geometry(geometry, **overrides) -> LinearParams:
     """
 
     if "kpar_scale" not in overrides:
-        overrides["kpar_scale"] = float(np.asarray(geometry.gradpar()))
+        gradpar = geometry.gradpar()
+        # A traced gradpar (jax.grad over geometry parameters) stays traced.
+        overrides["kpar_scale"] = (
+            gradpar if _is_tracer(gradpar) else float(np.asarray(gradpar))
+        )
     return LinearParams(**overrides)
 
 

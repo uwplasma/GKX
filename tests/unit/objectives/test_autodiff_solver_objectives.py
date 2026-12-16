@@ -701,7 +701,13 @@ def test_autodiff_finite_difference_report_rejects_bad_inputs() -> None:
 
 # ---- test_solver_objective_gradients.py ----
 
-from gkx.geometry import flux_tube_geometry_from_mapping
+from gkx.geometry import (
+    MirrorGeometry,
+    SlabGeometry,
+    flux_tube_geometry_from_mapping,
+    sample_flux_tube_geometry,
+)
+from gkx.objectives.core import _default_gradient_linear_params
 from gkx.objectives import (
     AdaptiveLinearEigensolverConfig,
     SOLVER_OBJECTIVE_NAMES,
@@ -1129,6 +1135,141 @@ def test_solver_growth_rate_from_geometry_has_finite_fd_checked_gradient() -> No
 
     assert np.all(np.isfinite(grad_ad))
     np.testing.assert_allclose(grad_ad, np.asarray(grad_fd), rtol=rtol, atol=atol)
+
+
+_ANALYTIC_GRID = dict(nx=1, ny=4, lx=6.0, ly=12.0, selected_ky_index=1)
+
+
+def _analytic_theta() -> jnp.ndarray:
+    grid = GridConfig(Nx=1, Ny=4, Nz=8, Lx=6.0, Ly=12.0)
+    return build_spectral_grid(grid).z
+
+
+def _central_difference_convergence(objective, x0) -> tuple[np.ndarray, list]:
+    """Reverse-mode gradient and its relative error against central differences.
+
+    Steps are ``rel * max(|x_i|, 1)`` for ``rel`` = 1e-3 and 1e-4; a second-order
+    difference should move about 100x closer to the gradient between them.
+    """
+
+    objective = jax.jit(objective)
+    grad = np.asarray(jax.jit(jax.grad(objective))(x0))
+    errors = []
+    for rel in (1.0e-3, 1.0e-4):
+        fd = []
+        for index in range(int(x0.size)):
+            step = rel * max(abs(float(x0[index])), 1.0)
+            shift = jnp.zeros_like(x0).at[index].set(step)
+            fd.append(float(objective(x0 + shift) - objective(x0 - shift)) / (2 * step))
+        errors.append(np.abs(grad - np.asarray(fd)) / np.abs(np.asarray(fd)))
+    return grad, errors
+
+
+def _assert_second_order_agreement(errors, tol: float = 1.0e-5) -> None:
+    coarse, fine = errors
+    assert np.all(fine < tol), (coarse, fine)
+    # Truncation error falls ~100x per 10x smaller step, until round-off.
+    assert np.all((coarse > 30.0 * fine) | (coarse < 1.0e-9)), (coarse, fine)
+
+
+def test_salpha_parameters_have_fd_checked_growth_rate_gradient() -> None:
+    """jax.grad reaches q, s_hat and epsilon through SAlphaGeometry.
+
+    ``params_linear`` is left at its default, so ``kpar_scale = 1/(q R0)`` is
+    traced too; that is the extra q dependence the fixed-params case lacks.
+    """
+
+    with jax.enable_x64(True):
+        theta = _analytic_theta()
+
+        def growth(x):
+            geom = sample_flux_tube_geometry(
+                SAlphaGeometry(q=x[0], s_hat=x[1], epsilon=x[2], R0=2.77778), theta
+            )
+            return solver_growth_rate_from_geometry(
+                geom, n_laguerre=2, n_hermite=3, **_ANALYTIC_GRID
+            )
+
+        grad, errors = _central_difference_convergence(
+            growth, jnp.asarray([1.4, 0.8, 0.18])
+        )
+    assert np.all(np.isfinite(grad)) and np.all(grad != 0.0)
+    _assert_second_order_agreement(errors)
+
+
+def test_traced_gradpar_mapping_default_params_gradient() -> None:
+    """``params_linear=None`` builds ``kpar_scale`` from a traced mapping gradpar."""
+
+    with jax.enable_x64(True):
+        theta = _analytic_theta()
+
+        def growth(x):
+            q = x[0]
+            salpha = SAlphaGeometry(q=q, s_hat=0.8, epsilon=0.18, R0=2.77778)
+            gds2, gds21, gds22 = salpha.metric_coeffs(theta)
+            cv, gb, cv0, gb0 = salpha.drift_coeffs(theta)
+            bmag = salpha.bmag(theta)
+            gradpar = jnp.ones_like(theta) / (q * 2.77778)
+            mapping = {
+                "theta": theta, "gradpar": gradpar, "bmag": bmag,
+                "bgrad": gradpar * 0.18 * jnp.sin(theta) * bmag,
+                "gds2": gds2, "gds21": gds21, "gds22": gds22,
+                "cvdrift": cv, "gbdrift": gb, "cvdrift0": cv0, "gbdrift0": gb0,
+                "jacobian": 1.0 / (gradpar * bmag), "grho": jnp.ones_like(theta),
+                "q": q, "s_hat": 0.8, "epsilon": 0.18, "R0": 2.77778, "nfp": 1,
+            }  # fmt: skip
+            geom = flux_tube_geometry_from_mapping(
+                mapping, source_model="s-alpha", validate_finite=False
+            )
+            return solver_growth_rate_from_geometry(
+                geom, n_laguerre=2, n_hermite=3, **_ANALYTIC_GRID
+            )
+
+        _, errors = _central_difference_convergence(growth, jnp.asarray([1.4]))
+    _assert_second_order_agreement(errors)
+
+
+def test_mirror_parameters_have_fd_checked_growth_rate_gradient() -> None:
+    """jax.grad reaches mirror_ratio, z0 and rhoc through MirrorGeometry."""
+
+    with jax.enable_x64(True):
+        theta = _analytic_theta()
+
+        def growth(x):
+            geom = sample_flux_tube_geometry(
+                MirrorGeometry(mirror_ratio=x[0], z0=x[1], rhoc=x[2]), theta
+            )
+            return solver_growth_rate_from_geometry(
+                geom, n_laguerre=2, n_hermite=3, **_ANALYTIC_GRID
+            )
+
+        grad, errors = _central_difference_convergence(
+            growth, jnp.asarray([4.0, 1.0, 0.5])
+        )
+    assert np.all(np.isfinite(grad)) and np.all(grad != 0.0)
+    _assert_second_order_agreement(errors)
+
+
+def test_slab_shear_has_fd_checked_growth_rate_gradient() -> None:
+    """jax.grad reaches SlabGeometry.s_hat (z0 is static pytree metadata)."""
+
+    with jax.enable_x64(True):
+        theta = _analytic_theta()
+        params = replace(_default_gradient_linear_params(), tprim=10.0, fprim=0.0)
+
+        def growth(x):
+            geom = sample_flux_tube_geometry(SlabGeometry(s_hat=x[0]), theta)
+            return solver_growth_rate_from_geometry(
+                geom,
+                params_linear=params,
+                n_laguerre=2,
+                n_hermite=6,
+                **_ANALYTIC_GRID,
+            )
+
+        grad, errors = _central_difference_convergence(growth, jnp.asarray([0.8]))
+    assert np.isfinite(grad[0]) and grad[0] != 0.0
+    _assert_second_order_agreement(errors)
 
 
 def test_summed_ky_growth_rate_forward_gradient_and_descent_step() -> None:
@@ -1862,12 +2003,11 @@ def test_softplus_quasilinear_flux_matches_hand_value_and_stable_bound(
         grid_options={"ny": 4, "ly": 10.0},
     )
     flux = float(row[SOLVER_OBJECTIVE_NAMES.index("mixing_length_heat_flux_proxy")])
-    assert flux == pytest.approx(
-        weight * np.log1p(np.exp(beta * gamma)) / beta / kperp, rel=1e-5
+    plus = gamma / (1.0 + np.exp(-beta * gamma))  # x sigmoid(beta x), 0 at 0
+    assert flux == pytest.approx(weight * plus / kperp, rel=1e-12, abs=1e-300)
+    assert (
+        (flux > 0.0) if gamma > 0.0 else (-0.28 * weight / (beta * kperp) < flux <= 0)
     )
-    assert flux > 0.0
-    if gamma <= 0.0:
-        assert flux <= np.log(2.0) * weight / (beta * kperp) * (1 + 1e-6)
 
 
 def test_nonlinear_window_proxy_is_smooth_where_the_heat_weight_changes_sign() -> None:
@@ -1972,7 +2112,7 @@ def test_geometric_heuristic_weights_keep_their_values(monkeypatch) -> None:
     samples = StellaratorITGSampleSet(surfaces=(0.5,), alphas=(0.0,), ky_values=(ky,))
     weight = 0.08 + 0.08 * np.sqrt(2.0)
     kperp = ky**2
-    drive = np.logaddexp(0.0, 18.0 * gamma) / 18.0
+    drive = gamma / (1.0 + np.exp(-400.0 * gamma))
     saturation = 1.0 + 2.2 * kperp + 0.15 * drive
 
     for options, expected in (
@@ -2653,7 +2793,6 @@ from gkx.objectives.finite_time import (
     finite_time_pair,
 )
 from gkx.objectives.core import (
-    _default_gradient_linear_params,
     finite_time_growth_rate,
     solver_finite_time_growth_from_geometry,
 )

@@ -143,7 +143,8 @@ api = 8
 [cohesion_policy]
 description = "Promote cohesion instead of capping file length. A per-file line cap does not reduce complexity, it relocates it: a module that outgrows the cap gets split and the offcut becomes a helper with exactly one consumer."
 min_imported_names_for_split = 6
-single_consumer_baseline = 2
+# 2 -> 3: objectives/tube_reductions.py has vmec_transport.py as its only consumer; folding its 152 lines in would put that module over the 1200-line limit.
+single_consumer_baseline = 3
 single_consumer_target = 0
 low_cohesion_baseline = 8
 low_cohesion_target = 0
@@ -240,7 +241,8 @@ path = "solvers/nonlinear/diagnostics.py"
 # 2961 -> 2967: stiff_linear_split takes the fast-species mask for traced params (after merging main).
 # 2962 -> 2968: stiff_linear_split takes the fast-species mask for traced params (after merging main, #625).
 # 2968 -> 3012: free-energy budget at diagnostic rows.
-baseline_lines = 3020
+# 3020 -> 3021: the collision-rate probe reuses its executable across runs.
+baseline_lines = 3021
 target_lines = 1200
 reason = "The explicit and IMEX diagnostic drivers, the state integrators and the cached RHS share one set of kernels and options; the split modules only forwarded names to each other."
 
@@ -248,7 +250,8 @@ reason = "The explicit and IMEX diagnostic drivers, the state integrators and th
 path = "solvers/linear/integrators.py"
 # 1114 -> 1280: linear imex-ars3/imex-ark3: chain factor, its tangent rule, dense GPU inverse, run plumbing.
 # 1280 -> 1296: a factor of another dt or method is refused; dense budget from free memory; the factor rides in the scan carry.
-baseline_lines = 1296
+# 1296 -> 1298: the species-sharded route damps the end layer at the run-wide rate.
+baseline_lines = 1298
 target_lines = 1200
 reason = "The linear time integrators share one scan, sampler and RHS binding; the chain step is one more advance of the same scan."
 
@@ -449,17 +452,24 @@ recursive = true
 # 73803 -> 73935: free-energy budget at diagnostic rows.
 # 74366 -> 74519: per-device nonlinear placement budgets and CLI reporting.
 # Retain both geometry-weighted transport objectives during the migration.
-# 74647 -> 74702: eigenvector transport weights by default, batched over tubes and ky; geometric formula kept as an option.
-# 74702 -> 74715: finite-time propagator growth rate (no eigenvalue selection), shifted and scaled against overflow.
-# 74715 -> 74755: propagated-state transport weights (no eigenpair selected).
-# 74755 -> 74784: two-window finite-time estimator.
-# 74784 -> 74902: two-window propagated state, per-sample horizons and their chooser, W sigmoid in quasilinear_flux.
-# 74902 -> 74967: e-folding weight, chooser to T = 512, horizon diagnostics.
-# 74967 -> 74987: chooser keeps doubling while gamma_2 rises; scaled first candidate.
-# 74987 -> 74993: convergence needs N_e >= min_efolds.
-# 74993 -> 75054: chooser from the dense spectrum (marginal / converged / mixed_modes / unconverged); vmex_transport_horizons.
-# 75054 -> 75073: horizons inside expm's norm range, short horizon for fast modes; flux test of the configured kind; horizons sliced with surface chunks.
-baseline = 75073
+# 74647 -> 74650: growth-rate fits floor only zero amplitudes.
+# 74650 -> 74659: explicit_time refuses a sharded linear request (velocity, state, explicit shard_map) instead of running serial.
+# 74659 -> 74663: run-wide end-damping rate on the species-sharded linear route and nonlinear mesh.
+# 74663 -> 74667: the collision-rate probe reuses its executable across runs.
+# 74667 -> 74687: no persistent compilation cache in a multi-task step by default; one on/off reader for GKX_DISTRIBUTED.
+# 74687 -> 74775: the banded eigenpair reports whether it is identified as the dense rightmost; a damped unverified Krylov value warns.
+# 74775 -> 74786: one smooth positive part of the growth rate, x sigmoid(beta x), without an offset at zero.
+# 74786 -> 74813: analytic geometry parameters and gradpar stay traced under jax.grad.
+# 74813 -> 74901: finite-time propagator growth rate (no eigenvalue selection), shifted and scaled, two-window estimator.
+# 74901 -> 74956: eigenvector transport weights by default, batched over tubes and ky; geometric formula kept as an option. Smooth positive part without offset.
+# 74947 -> 74987: propagated-state transport weights (no eigenpair selected).
+# 74987 -> 75105: two-window propagated state, per-sample horizons and their chooser, W sigmoid in quasilinear_flux.
+# 75105 -> 75170: e-folding weight, chooser to T = 512, horizon diagnostics.
+# 75170 -> 75190: chooser keeps doubling while gamma_2 rises; scaled first candidate.
+# 75190 -> 75196: convergence needs N_e >= min_efolds.
+# 75196 -> 75257: chooser from the dense spectrum (marginal / converged / mixed_modes / unconverged); vmex_transport_horizons.
+# 75257 -> 75276: horizons inside expm's norm range, short horizon for fast modes; flux test of the configured kind; horizons sliced with surface chunks.
+baseline = 75230
 target = 45000
 
 [[line_budget_policy.counts]]
@@ -613,17 +623,25 @@ recursive = true
 # Quasilinear objective tests cover the shared flux rule and the VMEC transport API.
 # The solver objective regression checks flux below and above the wavenumber floor.
 # Cover the omitted objective kind and both legacy transport formulas.
-# 71619 -> 71828: batched transport table equals the tube loop; its gradient against central differences. Smooth heat weight, neutral sample and one softplus beta.
-# 71828 -> 71991: finite-time growth: horizon limit, branch swap, exceptional points, T gamma = +-400, gyrokinetic gradient.
-# 71991 -> 72053: propagated-state weights: limit, default-drive gradient, batched equals loop.
-# 72053 -> 72092: two windows: Jordan bias, high-frequency crossing.
-# 72092 -> 72209: propagated-state smoothness, horizon chooser, per-sample horizons, negative W_Q.
-# 72209 -> 72241: e-folding weight properties, horizon diagnostics.
-# 72241 -> 72284: buried emerging mode, wide damping spread.
-# 72284 -> 72297: gapped modes wait for four e-folds.
-# 72297 -> 72342: spectrum chooser statuses, hidden active modes (damped transients), exponent range, frozen horizons and their gradient.
-# 72342 -> 72413: expm norm range, fast growth, gamma_1 = mu spectra; flux test of the configured kind and surface chunks with per-sample horizons.
-baseline = 72413
+# A growth-rate fit over 100 e-folds is exact; edge samples fit as before.
+# explicit_time refuses velocity, state and explicit shard_map requests and accepts serial and auto.
+# Species-sharded linear and nonlinear-mesh end damping match the serial route.
+# Parallel test fixtures follow the x64 setting; end damping checked across species orders and a 3-step mesh.
+# A repeated collisional run compiles nothing new.
+# A multi-task step runs without the persistent compilation cache; launcher and switch precedence.
+# A damped spectrum past a truncated estimate; dense identification and its adversarial inputs; status of explicit shifts and adaptive; the damped warning; the kinetic-electron dense pin.
+# 71975 -> 71989: the smooth drive is zero at marginality and its slope matches central differences.
+# 71989 -> 72162: growth-rate gradients over s-alpha, slab and mirror parameters checked against central differences.
+# 72162 -> 72380: finite-time growth: horizon limit, branch swap, exceptional points, T gamma = +-400, gyrokinetic gradient. Two windows: Jordan bias, high-frequency crossing.
+# 72380 -> 72589: batched transport table equals the tube loop; its gradient against central differences. Smooth heat weight, neutral sample and one softplus beta.
+# 72589 -> 72651: propagated-state weights: limit, default-drive gradient, batched equals loop.
+# 72651 -> 72768: propagated-state smoothness, horizon chooser, per-sample horizons, negative W_Q.
+# 72768 -> 72800: e-folding weight properties, horizon diagnostics.
+# 72800 -> 72843: buried emerging mode, wide damping spread.
+# 72843 -> 72856: gapped modes wait for four e-folds.
+# 72856 -> 72901: spectrum chooser statuses, hidden active modes (damped transients), exponent range, frozen horizons and their gradient.
+# 72901 -> 72972: expm norm range, fast growth, gamma_1 = mu spectra; flux test of the configured kind and surface chunks with per-sample horizons.
+baseline = 72955
 target = 35000
 
 [[line_budget_policy.counts]]

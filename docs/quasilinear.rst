@@ -247,9 +247,10 @@ amplitude from :func:`gkx.diagnostics.quasilinear_transport.mixing_length_amplit
 The solver objective vector uses the signed growth rate. To use its eigenvector
 heat-flux weight and effective perpendicular wavenumber in the VMEX objective,
 set ``VMEXTransportObjectiveConfig(kind="eigenvector_quasilinear_flux")``.
-Its optional ``growth_softplus_beta`` smooths the drive through marginality as
-:math:`\log(1+e^{\beta x})/\beta`, which is at most :math:`\log 2/\beta`
-for a stable mode.
+Its optional ``growth_softplus_beta``, the sharpness :math:`\beta`, smooths
+the drive through marginality as the smooth positive part
+:math:`x\,\sigma(\beta x)`: zero at :math:`x=0`, :math:`0.98x` at
+:math:`x=4/\beta`, and between :math:`-0.28/\beta` and zero for a stable mode.
 
 ``quasilinear_flux`` and the default ``nonlinear_window_heat_flux`` also take
 the eigenvector's heat-flux weight and ``kperp_eff2``. Both use the smooth
@@ -291,9 +292,9 @@ If every sample's growth rate falls below about :math:`0.004`, the objective
 is made only of these marginal contributions, which do not resolve the
 marginal mode.
 ``transport_weights="geometric_heuristic"`` restores the earlier fixed formula
-of field-line metric and drift moments, with the signed growth rate, and the
-objective values it gave. Use nonlinear flux measurements to calibrate the
-proxy before interpreting its absolute scale.
+of field-line metric and drift moments, with the signed growth rate (the
+nonlinear-window proxy takes its smooth positive part). Use nonlinear flux
+measurements to calibrate the proxy before interpreting its absolute scale.
 
 ``gkx.diagnostics.quasilinear_transport.quasilinear_feature_objective`` exposes
 the same rules on feature vectors ``[gamma, kperp_eff2, flux_weight]``; the unit
