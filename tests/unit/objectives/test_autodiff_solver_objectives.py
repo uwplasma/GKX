@@ -2218,7 +2218,6 @@ def test_objective_frequency_has_the_sign_of_the_runtime_frequency() -> None:
 # ---- finite-time propagator growth ----
 
 from gkx.objectives.core import (
-    _default_gradient_linear_params,
     finite_time_growth_rate,
     solver_finite_time_growth_from_geometry,
 )

@@ -621,8 +621,8 @@ recursive = true
 # A damped spectrum past a truncated estimate; dense identification and its adversarial inputs; status of explicit shifts and adaptive; the damped warning; the kinetic-electron dense pin.
 # 71975 -> 71989: the smooth drive is zero at marginality and its slope matches central differences.
 # 71989 -> 72162: growth-rate gradients over s-alpha, slab and mirror parameters checked against central differences.
-# 72162 -> 72381: finite-time growth: horizon limit, branch swap, exceptional points, T gamma = +-400, gyrokinetic gradient. Two windows: Jordan bias, high-frequency crossing.
-baseline = 72381
+# 72162 -> 72380: finite-time growth: horizon limit, branch swap, exceptional points, T gamma = +-400, gyrokinetic gradient. Two windows: Jordan bias, high-frequency crossing.
+baseline = 72380
 target = 35000
 
 [[line_budget_policy.counts]]
