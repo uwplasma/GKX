@@ -1197,6 +1197,95 @@ def test_salpha_parameters_have_fd_checked_growth_rate_gradient() -> None:
     _assert_second_order_agreement(errors)
 
 
+def test_three_turn_tube_has_fd_checked_growth_rate_gradient() -> None:
+    """jax.grad through an s-alpha tube of three poloidal turns (npol = 3)."""
+
+    with jax.enable_x64(True):
+        theta = build_spectral_grid(
+            GridConfig(
+                Nx=1, Ny=4, Nz=24, Lx=6.0, Ly=12.0, z_min=-3 * np.pi, z_max=3 * np.pi
+            )
+        ).z
+
+        def growth(x):
+            geom = sample_flux_tube_geometry(
+                SAlphaGeometry(q=x[0], s_hat=x[1], epsilon=x[2], R0=2.77778), theta
+            )
+            return solver_growth_rate_from_geometry(
+                geom, n_laguerre=2, n_hermite=3, npol=3, **_ANALYTIC_GRID
+            )
+
+        grad, errors = _central_difference_convergence(
+            growth, jnp.asarray([1.4, 0.8, 0.18])
+        )
+    assert np.all(np.isfinite(grad)) and np.all(grad != 0.0)
+    # s_hat theta reaches 3 pi: the s_hat difference is 6e-4 off at step 1e-4,
+    # down 93x from 1e-3, so the bound is looser and the second-order drop decides
+    _assert_second_order_agreement(errors, tol=1.0e-3)
+
+
+def test_one_turn_default_builds_the_same_grid_as_before() -> None:
+    geom = sample_flux_tube_geometry(
+        SAlphaGeometry.from_config(CycloneBaseCase().geometry), _analytic_theta()
+    )
+    one_turn = select_ky_grid(
+        build_spectral_grid(GridConfig(Nx=1, Ny=4, Nz=8, Lx=6.0, Ly=12.0)), 1
+    )
+    kw = dict(n_laguerre=2, n_hermite=3)
+    np.testing.assert_array_equal(
+        solver_objective_vector_from_geometry(geom, npol=1, **kw),
+        solver_objective_vector_from_geometry(geom, spectral_grid=one_turn, **kw),
+    )
+
+
+def _cyclone_deck_context(turns: int, n_laguerre: int, n_hermite: int) -> Any:
+    """The Cyclone benchmark deck (Miller, linked, end damping) on ``turns`` turns."""
+
+    from gkx.workflows.linear import _prepare_linear_runtime_context
+    from gkx.workflows.runtime.toml import load_runtime_from_toml
+
+    path = REPO_ROOT / "benchmarks/cases/cyclone_miller_linear.toml"
+    cfg, _ = load_runtime_from_toml(path)
+    grid = replace(cfg.grid, nperiod=(turns + 1) // 2, ntheta=16, Nz=16 * turns)
+    return _prepare_linear_runtime_context(
+        replace(cfg, grid=grid),
+        ky_target=0.3,
+        n_laguerre=n_laguerre,
+        n_hermite=n_hermite,
+        solver="krylov",
+        fit_signal="phi",
+        return_state=False,
+        initial_state=None,
+        status_callback=None,
+    )
+
+
+def test_three_periodic_turns_reproduce_the_cyclone_deck_growth_rate() -> None:
+    """On one periodic turn the extended Cyclone ITG mode at k_y = 0.3 reconnects to
+    itself; three periodic turns (npol = 3) give the growth rate of the deck's
+    three-turn linked tube with end damping. Same geometry and resolution (4 x 6,
+    16 points per turn, dense eigenvalue); measured +0.05 % at npol = 3 and +11.8 %
+    on one turn."""
+
+    kw = dict(n_laguerre=4, n_hermite=6)
+    deck = _cyclone_deck_context(3, **kw)
+    reference = solver_growth_rate_from_geometry(
+        deck.geom,
+        spectral_grid=deck.grid,
+        selected_ky_index=0,
+        params_linear=deck.params,
+        terms=deck.terms,
+        **kw,
+    )
+    tube = dict(selected_ky_index=3, nx=1, ny=24, lx=62.8, ly=62.8, **kw)
+    three = solver_growth_rate_from_geometry(deck.geom, npol=3, **tube)
+    one = solver_growth_rate_from_geometry(
+        _cyclone_deck_context(1, **kw).geom, npol=1, **tube
+    )
+    assert abs(float(three / reference) - 1.0) < 5.0e-3, (three, reference)
+    assert float(one / reference) - 1.0 > 0.08, (one, reference)
+
+
 def test_traced_gradpar_mapping_default_params_gradient() -> None:
     """``params_linear=None`` builds ``kpar_scale`` from a traced mapping gradpar."""
 
@@ -1879,6 +1968,8 @@ def test_static_grid_options_rejects_invalid_ky_values(
     (
         ({"kind": "invalid"}, "unknown VMEX transport objective kind"),
         ({"ntheta": 3}, "ntheta must be >= 4"),
+        ({"npol": 0}, "npol must be a positive integer"),
+        ({"npol": True}, "npol must be a positive integer"),
         ({"n_laguerre": 0}, "n_laguerre and n_hermite must be positive"),
         ({"ny": 2}, "nx must be positive and ny must be at least 3"),
         ({"growth_softplus_beta": 0.0}, "growth_softplus_beta must be positive"),
@@ -1909,6 +2000,43 @@ def test_vmex_transport_config_rejects_invalid_edges(
 ) -> None:
     with pytest.raises(ValueError, match=message):
         VMEXTransportObjectiveConfig(**kwargs)
+
+
+@pytest.mark.integration
+@pytest.mark.slow
+def test_three_turn_vmex_transport_objective_gradient_matches_central_difference():
+    """jax.grad of the eigenvector heat-flux objective on three-turn tubes, through
+    the solved LP-QA state, the Boozer transform and the batched table, against a
+    central difference in a scale of the state's Z_sin (measured 1e-7)."""
+
+    pytest.importorskip("vmex")
+    pytest.importorskip("booz_xform_jax")
+    from gkx.geometry.vmec_boozer_core import (
+        _resolve_boozer_core_request,
+        load_solved_vmex_case,
+    )
+
+    inp, state, runtime, wout = load_solved_vmex_case("LandremanPaul2021_QA_lowres")
+    with pytest.raises(ValueError, match="npol must be a positive integer"):
+        _resolve_boozer_core_request(
+            state, surface_index=None, torflux=0.5, ntheta=16, mboz=21, nboz=21,
+            surface_stencil_width=None, npol=0,
+        )  # fmt: skip
+    samples = StellaratorITGSampleSet(
+        surfaces=(0.5,), alphas=(0.0,), ky_values=(0.2, 0.4)
+    )
+    cfg = VMEXTransportObjectiveConfig(
+        sample_set=samples, npol=3, ntheta=16, validate_finite=False
+    )
+
+    def objective(x):
+        scaled = replace(state, Z_sin=state.Z_sin * (1.0 + x))
+        return vmex_transport_objective_from_state(scaled, runtime, inp, wout, cfg)
+
+    grad = float(jax.grad(objective)(0.0))
+    h = 1.0e-5
+    fd = (float(objective(h)) - float(objective(-h))) / (2.0 * h)
+    assert abs(fd - grad) <= 1.0e-5 * abs(grad), (grad, fd)
 
 
 def test_transport_feature_table_rejects_empty_sample_rows() -> None:
@@ -2781,6 +2909,8 @@ def test_solver_objective_selector_and_geometry_context_refuse_bad_inputs():
         (dict(selected_ky_index=99), "outside the ky grid"),
         (dict(eigensolver="arnoldi"), "dense"),
         (dict(eigensolver="sparse-direct"), "requires a shift"),
+        (dict(npol=0), "npol must be a positive integer"),
+        (dict(npol=2.5), "npol must be a positive integer"),
     ):
         with pytest.raises(ValueError, match=match):
             solver_growth_rate_from_geometry(geom, **kwargs)
@@ -2788,6 +2918,8 @@ def test_solver_objective_selector_and_geometry_context_refuse_bad_inputs():
     with pytest.raises(ValueError, match="exactly one ky"):
         solver_linear_operator_matrix_from_geometry(geom, spectral_grid=full)
     one_ky = select_ky_grid(full, 1)
+    with pytest.raises(ValueError, match="spectral_grid carries its own z"):
+        solver_growth_rate_from_geometry(geom, spectral_grid=one_ky, npol=3)
     with pytest.raises(ValueError, match="z size"):
         solver_linear_operator_matrix_from_geometry(
             sampled(6),
