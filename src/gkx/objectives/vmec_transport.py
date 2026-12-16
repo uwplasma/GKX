@@ -758,8 +758,8 @@ def _geometric_heuristic_row(
     kperp = jnp.maximum(ky**2 * jnp.sum(weights * jnp.maximum(gds2, 1.0e-8)), 1.0e-8)
     heat_weight = 0.08 + 0.35 * ripple + 0.08 * metric + 0.22 * drift
     flux = gamma * heat_weight / jnp.maximum(kperp, 1.0e-12)
-    weights = (heat_weight, 0.25 * heat_weight, flux)
-    return jnp.stack([gamma, jnp.zeros_like(gamma), kperp, *weights])
+    fluxes = (heat_weight, 0.25 * heat_weight, flux)
+    return jnp.stack([gamma, jnp.zeros_like(gamma), kperp, *fluxes])
 
 
 def _tube_linear_params(geom: Any) -> Any:
@@ -1101,8 +1101,8 @@ def vmex_transport_horizons(
     grid = _static_grid_options_from_ky_values(cfg.sample_set.ky_values, min_ny=cfg.ny)
     geometries = _sample_geometries(state, static, indata, wout_reference, cfg)
     ky = grid["selected_ky_indices"]
-    options = {"n_laguerre": cfg.n_laguerre, "n_hermite": cfg.n_hermite, "nx": cfg.nx}
-    options.update(ny=grid["ny"], ly=grid["ly"])
+    options: dict[str, Any] = {"n_laguerre": cfg.n_laguerre, "n_hermite": cfg.n_hermite}
+    options.update(nx=cfg.nx, ny=grid["ny"], ly=grid["ly"])
     stacked = stack_flux_tube_geometries(geometries)
     flux_cfg = replace(cfg, transport_weights="eigenvector")
 
