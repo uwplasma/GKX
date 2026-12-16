@@ -474,7 +474,8 @@ recursive = true
 # 75090 -> 75199: trace propagator in the free-energy norm: the metric of free_energy_budget, its Cholesky similarity and propagator_metric.
 # 75199 -> 75201: the trace phi norm is floored after the sum over columns.
 # 75201 -> 75215: trace invariance stated in the norm used; hypercollisions_kz is zero at n_hermite <= 3.
-baseline = 75215
+# 75215 -> 75247: MaskedHypercollisionWarning when a cache requests |k_z| hypercollisions at n_hermite <= 3.
+baseline = 75247
 target = 45000
 
 [[line_budget_policy.counts]]
@@ -650,7 +651,8 @@ recursive = true
 # 72975 -> 73109: npol: one turn builds the same grid; three turns give the Cyclone deck's growth rate; gradients on three turns against central differences; refusals.
 # 73109 -> 73279: free-energy metric equals the budget (ky > 0, zonal); zero-drive conservation; agreement at long horizons only; gradient through A and P; VMEX gradient in the free-energy norm.
 # 73279 -> 73325: trace weights unchanged by a unitary mix of field-dark columns.
-baseline = 73325
+# 73325 -> 73348: the masked |k_z| hypercollision warning fires at n_hermite = 3 only when requested and concrete.
+baseline = 73348
 target = 35000
 
 [[line_budget_policy.counts]]

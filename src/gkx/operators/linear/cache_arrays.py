@@ -3,12 +3,14 @@
 from __future__ import annotations
 
 from typing import TYPE_CHECKING, Any, Callable
+import warnings
 
 import jax.numpy as jnp
 import numpy as np
 
 from dataclasses import replace
 
+from gkx.case_paths import MaskedHypercollisionWarning
 from gkx.core_velocity import J_l_all, mu_grid_lb_rate, mu_grid_nodes
 from gkx.operators.linear.dissipation import hermite_closure_profile
 from gkx.operators.linear.params import LinearParams, _as_species_array, _is_tracer
@@ -44,6 +46,7 @@ def _build_low_rank_moment_cache_arrays(
         raise ValueError(
             "electron_ion requires ES Dougherty, Nl>=2, Nm>=3, uniform Laguerre"
         )
+    warn_masked_kz_hypercollisions(Nm, params)
     np_dtype: Any = _numpy_dtype_for_jax(real_dtype)
     ell: Any = np.arange(Nl, dtype=np_dtype).reshape(Nl, 1, 1, 1, 1)
     m: Any = np.arange(Nm, dtype=np_dtype).reshape(1, Nm, 1, 1, 1)
@@ -92,6 +95,28 @@ def _build_low_rank_moment_cache_arrays(
             (p_hyper_m + 0.5) / np.sqrt(m_norm_kz), dtype=real_dtype
         ),
     }
+
+
+def warn_masked_kz_hypercollisions(Nm: int, params: LinearParams) -> None:
+    """Warn when ``|k_z|`` hypercollisions are requested but ``mask_kz`` removes every moment.
+
+    ``mask_kz`` keeps ``m > 2``, so at ``Nm <= 3`` only the ``k_y = 0`` row's
+    z-Nyquist sink acts. Traced amplitudes are not checked.
+    """
+
+    values = (params.hypercollisions_kz, params.nu_hyper_m, params.closure)
+    if Nm > 3 or any(_is_tracer(v) for v in values):
+        return
+    kz, nu, closure = (np.asarray(v) for v in values)
+    if np.any(kz * nu != 0.0) and np.any(closure != 1.0):
+        warnings.warn(
+            f"n_hermite = {Nm}: the |k_z| hypercollisions act on Hermite moments "
+            "m > 2 only, so they damp no moment below n_hermite = 4; on k_y > 0 the "
+            "operator equals the one with them off (only the k_y = 0 row's z-Nyquist "
+            "sink remains)",
+            MaskedHypercollisionWarning,
+            stacklevel=4,
+        )
 
 
 def _build_end_damping_profile_array(

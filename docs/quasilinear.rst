@@ -402,7 +402,10 @@ moment: it is masked to :math:`m > 2` (``mask_kz`` in
 one with hypercollisions off, entry for entry, and has no velocity-space
 dissipation. It acts from ``n_hermite = 4``: on the Cyclone tube at
 :math:`k_y = 0.3` (16 points) it moves the leading growth rate from 0.129 to
-0.145 at :math:`2\times4` and from 0.125 to 0.128 at :math:`4\times6`.
+0.145 at :math:`2\times4` and from 0.125 to 0.128 at :math:`4\times6`. A linear
+cache built at ``n_hermite <= 3`` with this term requested raises one
+``gkx.case_paths.MaskedHypercollisionWarning`` (a ``RuntimeWarning``;
+``-W "ignore::gkx.case_paths.MaskedHypercollisionWarning"`` silences it).
 
 The operator size is :math:`N_l N_m\,\mathrm{ntheta}\,\mathrm{npol}`; dense
 memory grows as its square. ``surface_chunk_size`` bounds the batch of tubes.
