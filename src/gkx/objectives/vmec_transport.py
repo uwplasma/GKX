@@ -21,11 +21,7 @@ from gkx.diagnostics.quasilinear_transport import (
     _smooth_positive,
     saturated_flux_from_linear_weight,
 )
-from gkx.objectives.finite_time import (
-    HORIZON_CANDIDATES,
-    efolding_growth,
-    finite_time_horizons,
-)
+from gkx.objectives.finite_time import efolding_growth
 from gkx.objectives.tube_reductions import (
     cvar,
     effective_tubes,
@@ -39,7 +35,6 @@ from gkx.objectives.core import (
     SOLVER_OBJECTIVE_NAMES,
     _default_gradient_linear_params,
     solver_growth_rate_from_geometry,
-    solver_linear_operator_matrix_from_geometry,
     solver_objective_table_from_geometries,
     solver_objective_vector_from_geometry,
     stack_flux_tube_geometries,
@@ -502,10 +497,11 @@ class VMEXTransportObjectiveConfig:
     validate_finite: bool = True
     growth_softplus_beta: float | None = None
     # heat weight and kperp^2 of the flux kinds: the dominant eigenvector's, the
-    # state propagated over propagator_horizon (no eigenpair selected), or the
-    # earlier fixed formula of metric and drift moments (kept for comparison)
+    # traces over every state propagated over propagator_horizon (no eigenpair
+    # selected; T gamma_ref = 5 e-folds per window), or the earlier fixed formula
+    # of metric and drift moments (kept for comparison)
     transport_weights: VMEXTransportWeights = "eigenvector"
-    propagator_horizon: float | tuple[Any, ...] = 8.0
+    propagator_horizon: float | tuple[Any, ...] = 512.0
     # propagator gamma is weighted by its e-folds N_e = gamma T over the window:
     # half weight at N_e = threshold (e^2 amplification), width 1 / sharpness
     propagator_efold_threshold: float = 2.0
@@ -541,8 +537,9 @@ class VMEXTransportObjectiveConfig:
                 raise ValueError("growth_softplus_beta is not for growth or geometric")
         if self.transport_weights not in get_args(VMEXTransportWeights):
             raise ValueError(f"unknown transport_weights {self.transport_weights!r}")
-        if not np.all(np.asarray(self.propagator_horizon, dtype=float) > 0.0):
-            raise ValueError("propagator_horizon must be positive")
+        horizon = np.asarray(self.propagator_horizon, dtype=float)
+        if not np.all(np.isfinite(horizon) & (horizon > 0.0)):
+            raise ValueError("propagator_horizon must be positive and finite")
         if self.transport_weights != "eigenvector" and self.kind not in (
             "quasilinear_flux",
             "nonlinear_window_heat_flux",
@@ -862,38 +859,6 @@ def _transport_row_from_geometry(
     return _with_eigenvector_flux(row, config)
 
 
-def _sample_geometries(
-    state: Any,
-    static: Any,
-    indata: Any,
-    wout_reference: Any,
-    config: VMEXTransportObjectiveConfig,
-) -> list[Any]:
-    """One Boozer flux tube per (surface, alpha), built in a Python loop."""
-
-    geometries = [
-        flux_tube_geometry_from_vmec_boozer_state(
-            state,
-            static,
-            indata,
-            wout_reference,
-            torflux=float(torflux),
-            alpha=float(alpha),
-            ntheta=int(config.ntheta),
-            mboz=int(config.mboz),
-            nboz=int(config.nboz),
-            reference_length=config.reference_length,
-            reference_b=config.reference_b,
-            validate_finite=bool(config.validate_finite),
-        )
-        for torflux in config.sample_set.surfaces
-        for alpha in config.sample_set.alphas
-    ]
-    if not geometries:
-        raise RuntimeError("VMEX transport objective produced no sample rows")
-    return geometries
-
-
 def _transport_feature_table_from_state(
     state: Any,
     static: Any,
@@ -909,7 +874,26 @@ def _transport_feature_table_from_state(
 
     samples = config.sample_set
     selected = cast(tuple[int, ...], grid_options["selected_ky_indices"])
-    geometries = _sample_geometries(state, static, indata, wout_reference, config)
+    geometries = [
+        flux_tube_geometry_from_vmec_boozer_state(
+            state,
+            static,
+            indata,
+            wout_reference,
+            torflux=float(torflux),
+            alpha=float(alpha),
+            ntheta=int(config.ntheta),
+            mboz=int(config.mboz),
+            nboz=int(config.nboz),
+            reference_length=config.reference_length,
+            reference_b=config.reference_b,
+            validate_finite=bool(config.validate_finite),
+        )
+        for torflux in samples.surfaces
+        for alpha in samples.alphas
+    ]
+    if not geometries:
+        raise RuntimeError("VMEX transport objective produced no sample rows")
     if config.kind == "growth" or config.transport_weights == "geometric_heuristic":
         rows = [
             _transport_row_from_geometry(
@@ -1077,71 +1061,6 @@ def vmex_transport_objective_from_state(
     return _apply_objective_transform(value, cfg)
 
 
-def vmex_transport_horizons(
-    state: Any,
-    static: Any,
-    indata: Any,
-    wout_reference: Any,
-    config: VMEXTransportObjectiveConfig | None = None,
-    **chooser_options: Any,
-) -> dict[str, Any]:
-    """Per-sample propagator horizons at one concrete VMEX state, outside any derivative.
-
-    Per (surface, alpha, ky) sample: the dense operator spectrum and, at each
-    candidate horizon, the relative error of the propagated state's value of
-    ``config.kind`` against the eigenpair's (floored at 1 % of the largest), for
-    :func:`gkx.objectives.finite_time.finite_time_horizons`. Returns ``horizon``,
-    ``status``, ``efolds`` (shape ``(surface, alpha, ky)``) and
-    ``propagator_horizon`` as nested tuples. To freeze the horizons for an outer
-    iteration, evaluate the objective with ``replace(config,
-    propagator_horizon=out["propagator_horizon"])`` until the next refresh.
-    """
-
-    cfg = config or VMEXTransportObjectiveConfig()
-    grid = _static_grid_options_from_ky_values(cfg.sample_set.ky_values, min_ny=cfg.ny)
-    geometries = _sample_geometries(state, static, indata, wout_reference, cfg)
-    ky = grid["selected_ky_indices"]
-    options: dict[str, Any] = {"n_laguerre": cfg.n_laguerre, "n_hermite": cfg.n_hermite}
-    options.update(nx=cfg.nx, ny=grid["ny"], ly=grid["ly"])
-    stacked = stack_flux_tube_geometries(geometries)
-    flux_cfg = replace(cfg, transport_weights="eigenvector")
-
-    def flux(**route: Any) -> np.ndarray:
-        rows = solver_objective_table_from_geometries(
-            stacked, jnp.asarray(ky), **options, **route
-        )
-        return np.asarray(
-            _objective_column(_with_eigenvector_flux(rows, flux_cfg), flux_cfg)
-        )
-
-    exact = flux()
-    scale = np.maximum(np.abs(exact), 0.01 * np.max(np.abs(exact)) + 1.0e-300)
-    candidates = chooser_options.get("candidates", HORIZON_CANDIDATES)
-    errors = [
-        np.abs(flux(eigensolver="finite-time", horizon=t) - exact) / scale
-        for t in candidates
-    ]
-    matrices = [
-        [
-            solver_linear_operator_matrix_from_geometry(
-                geom,
-                selected_ky_index=k,
-                params_linear=_tube_linear_params(geom),
-                **options,
-            )
-            for k in ky
-        ]
-        for geom in geometries
-    ]
-    out = finite_time_horizons(
-        np.asarray(matrices), flux_errors=np.stack(errors, -1), **chooser_options
-    )
-    shape = (len(cfg.sample_set.surfaces), len(cfg.sample_set.alphas), len(ky))
-    out = {key: value.reshape(shape) for key, value in out.items()}
-    out["propagator_horizon"] = _nested_tuple(out["horizon"].tolist())
-    return out
-
-
 @dataclass(frozen=True)
 class VMEXGKXTransportObjective:
     """Evaluate a configured transport metric from a solved VMEX state."""
@@ -1173,7 +1092,6 @@ __all__ = [
     "VMEXTransportObjectiveConfig",
     "VMEXTransportObjectiveKind",
     "VMEXTransportObjectiveTransform",
-    "vmex_transport_horizons",
     "vmex_transport_objective_from_state",
     "PortfolioReduction",
     "StellaratorObjectivePortfolioContract",

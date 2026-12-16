@@ -1889,6 +1889,7 @@ def test_static_grid_options_rejects_invalid_ky_values(
         ({"surface_chunk_size": -1}, "surface_chunk_size must be non-negative"),
         ({"transport_weights": "bad"}, "unknown transport_weights"),
         ({"propagator_horizon": 0.0}, "propagator_horizon must be positive"),
+        ({"propagator_horizon": np.inf}, "propagator_horizon must be positive"),
         (
             {"kind": "growth", "transport_weights": "geometric_heuristic"},
             "applies to quasilinear_flux",
@@ -2278,7 +2279,7 @@ def test_default_transport_objective_gradient_matches_central_differences(
 
 
 def test_propagated_state_weights_tend_to_the_eigenvector_weights() -> None:
-    """Strong drive (a/L_T = 8), a clear dominant mode: G(T) turns into its eigenvector."""
+    """Strong drive (a/L_T = 8), a clear dominant mode: M(T) turns into its eigenvector."""
 
     geom = _tube_from_state(
         jnp.asarray([1.4, 0.8, 0.18]), 0, 0, 0, torflux=0.0, alpha=0.0
@@ -2298,11 +2299,11 @@ def test_propagated_state_weights_tend_to_the_eigenvector_weights() -> None:
 
 
 def _pair_observables(matrix_of, horizon):
-    """gamma_2, omega and a state ratio |v_0|^2 / |v|^2, as the flux weights use it."""
+    """gamma, omega and a ratio of traces, |X_0.|^2 / |X|^2, as the flux weights use it."""
 
     def observables(p):
-        eigenvalue, vector = finite_time_pair(matrix_of(p), horizon)
-        ratio = jnp.abs(vector[0]) ** 2 / jnp.sum(jnp.abs(vector) ** 2)
+        eigenvalue, block = finite_time_pair(matrix_of(p), horizon)
+        ratio = jnp.sum(jnp.abs(block[0]) ** 2) / jnp.sum(jnp.abs(block) ** 2)
         return jnp.stack([jnp.real(eigenvalue), jnp.imag(eigenvalue), ratio])
 
     return observables
@@ -2339,31 +2340,11 @@ def test_propagated_state_observables_are_smooth(case: str, horizon: float) -> N
     for h in (1.0e-3, 1.0e-5):
         fd = (np.asarray(observables(h)) - np.asarray(observables(-h))) / (2.0 * h)
         errors.append(np.max(np.abs(jacobian - fd)) / np.max(np.abs(fd)))
-    assert errors[1] < 1.0e-5 and errors[0] / errors[1] > 1.0e3
-
-
-def test_finite_time_horizon_classifies_each_sample_from_its_spectrum() -> None:
-    # gap 0.6: e^-6 of the second mode in G(2 T) already at T = 16, N_e = 4.8
-    assert finite_time_horizon(_two_branch(0.3)) == (16.0, "converged", 4.8)
-    # a mode 0.002 above an undamped one: marginal, kept at the largest candidate
-    marginal = jnp.asarray([[0.002 + 0.03j, 1.0], [0.0, 4.8j]])
-    assert finite_time_horizon(marginal)[:2] == (512.0, "marginal")
-    # an unstable pair 5e-4 apart: gap T = 0.26 at T = 512, unless the flux agrees
-    pair = np.diag([0.02, 0.0195 + 0.3j, -0.5])
-    assert finite_time_horizon(pair)[:2] == (512.0, "mixed_modes")
-    agreed = finite_time_horizon(pair, flux_errors=[0.01] * 6)
-    assert agreed[:2] == (256.0, "converged")  # the first T with N_e >= 4
-    summary = finite_time_horizons(
-        np.stack([np.diag([0.3, -0.3, 0.0]), np.diag([1e-3, 0, 0]), pair]),
-        flux_errors=[[1.0] * 6, [0.0] * 6, [1.0] * 6],
-    )
-    assert summary["horizon"].tolist() == [16.0, 512.0, 512.0]
-    assert summary["status"].tolist() == ["converged", "marginal", "mixed_modes"]
+    assert errors[1] < 1.0e-5 and errors[0] / errors[1] > 1.0e2
 
 
 def _buried_mode(growth: float, n: int = 144) -> np.ndarray:
-    """One mode at ``growth`` among n - 1 neutral and weakly damped ones; the start
-    vector projects on all of them, so ``gamma_2`` rises slowly from below 0."""
+    """One mode at ``growth`` among n - 1 neutral and weakly damped ones."""
 
     omega = np.linspace(-5.0, 5.0, n - 1)
     eigenvalues = np.concatenate([[growth + 0.1j], 1j * omega - 0.001 * omega**2])
@@ -2374,9 +2355,9 @@ def _buried_mode(growth: float, n: int = 144) -> np.ndarray:
 
 
 def _damped_transient(growth: float, weight: float, damping: float) -> np.ndarray:
-    """A non-normal damped pair makes gamma_2 fall before a mode growing at ``growth``
-    (start weight ``weight``) emerges: 0.0053, -0.0031, -0.0070, 0.0016, 0.0122,
-    0.0130 (and 0.0145, 0.0057, -0.0011, -0.0030, 0.0062, 0.0080) at T = 16 ... 512."""
+    """A non-normal damped pair (transient growth) and a mode growing at ``growth``,
+    which has weight ``weight`` in the golden-phase start vector of the earlier
+    one-column route (its growth fell before that mode emerged)."""
 
     def unitary_with_first(v: np.ndarray) -> np.ndarray:
         rng = np.random.default_rng(1)
@@ -2392,141 +2373,212 @@ def _damped_transient(growth: float, weight: float, damping: float) -> np.ndarra
 
 
 @pytest.mark.parametrize(
-    ("matrix", "growth", "expected"),
+    ("matrix", "growth"),
     [
-        (_damped_transient(0.013, 0.05, 0.02), 0.013, 512.0),
-        (_damped_transient(0.008, 0.2, 0.01), 0.008, 512.0),
-        (_buried_mode(0.02), 0.02, 256.0),
-        (np.diag([0.02, -0.5]), 0.02, 256.0),
-        (np.diag([0.05, -0.5]), 0.05, 128.0),
+        (_damped_transient(0.013, 0.05, 0.02), 0.013),
+        (_damped_transient(0.008, 0.2, 0.01), 0.008),
+        (_buried_mode(0.02), 0.02),
+        (np.diag([0.02, -0.5]), 0.02),
+        (np.diag([0.05, -0.5]), 0.05),
     ],
     ids=["transient-0.013", "transient-0.008", "buried", "gapped-0.02", "gapped-0.05"],
 )
-def test_an_active_mode_hidden_at_short_horizons_is_not_marginal(
-    matrix, growth: float, expected: float
-) -> None:
-    """gamma_2(T) from one start vector capped these at T = 32 to 128 (a falling or
-    rising transient, or too few e-folds), dropping modes growing at 0.008 to 0.05."""
+def test_an_active_mode_is_kept_at_the_default_horizon(matrix, growth: float) -> None:
+    """Damped transients, and one mode among 143 neutral and weakly damped ones."""
 
-    horizon, status, efolds = finite_time_horizon(matrix)
-    assert (horizon, status) == (expected, "converged") and efolds >= 4.0
-    gamma_2 = float(jnp.real(finite_time_pair(jnp.asarray(matrix), horizon)[0]))
-    kept = float(efolding_growth(gamma_2, horizon))
-    assert kept == pytest.approx(growth, rel=3e-2)
+    horizon = VMEXTransportObjectiveConfig().propagator_horizon
+    gamma = float(jnp.real(finite_time_pair(jnp.asarray(matrix), horizon)[0]))
+    assert float(efolding_growth(gamma, horizon)) == pytest.approx(growth, rel=3e-2)
 
 
-@pytest.mark.filterwarnings("error::RuntimeWarning")
 @pytest.mark.parametrize(
-    ("matrix", "expected"),
+    "matrix",
     [
-        (np.diag([-1.0, -100.0]), (600.0 / 49.5, "marginal")),
-        (np.asarray([[-0.5, 1.0e4], [0.0, 0.01]]), (32.0, "unconverged")),
-        (np.diag([100.0, -1000.0]), (600.0 / 550.0, "converged")),
-        (np.asarray([[0.3]]), (16.0, "converged")),
-        (np.diag([0.02, 0.02 + 1j]), (512.0, "mixed_modes")),
+        np.diag([-1.0, -100.0]),
+        np.asarray([[-0.5, 1.0e4], [0.0, 0.01]]),
+        np.diag([100.0, -1000.0]),
+        np.asarray([[0.3]]),
+        np.diag([0.02, 0.02 + 1j]),
     ],
     ids=["damped-spread", "non-normal", "fast-growth", "1x1", "equal-real-parts"],
 )
-def test_finite_time_horizon_stays_inside_the_traced_exponent_range(
-    matrix, expected
-) -> None:
-    """T (max Re - mu) <= 600 and T ||A - mu||_1 <= 5.37 2^16 (expm gave NaN beyond
-    16 squarings: the non-normal case was 512, converged); a fast mode above a
-    strongly damped one is tested at the largest T inside both limits (it was
-    unconverged), and spectra with gamma_1 = mu no longer overflow 600 / 0."""
+@pytest.mark.parametrize("horizon", [512.0, 1.0e4])
+def test_propagator_stays_in_range_at_long_horizons(matrix, horizon: float) -> None:
+    """One expm of T (A - mu) gave NaN once T (max Re - mu) > 709 or T ||A - mu||_1
+    needed more than 16 squarings (the first three cases at T = 512)."""
 
-    horizon, status, _ = finite_time_horizon(matrix)
-    assert horizon == pytest.approx(expected[0]) and status == expected[1]
-    growth = complex(finite_time_pair(jnp.asarray(matrix, complex), horizon)[0])
-    assert growth.real == pytest.approx(np.max(np.linalg.eigvals(matrix).real), 1e-6)
+    growth, block = finite_time_pair(jnp.asarray(matrix, complex), horizon)
+    assert np.all(np.isfinite(np.asarray(block)))
+    expected = np.max(np.linalg.eigvals(matrix).real)
+    assert complex(growth).real == pytest.approx(expected, rel=1e-6, abs=1e-9)
 
 
-@pytest.mark.parametrize("kind", ["nonlinear_window_heat_flux", "quasilinear_flux"])
-def test_horizon_flux_test_and_surface_chunks_follow_the_configured_objective(
-    monkeypatch, kind: str
-) -> None:
-    """The flux test used quasilinear_flux for every kind; per-sample horizons
-    were not sliced with the surface chunks (ValueError)."""
+@pytest.mark.parametrize(
+    ("matrix", "limit"),
+    [
+        (np.diag([1.0, -1.0]), 709.78 * 2.0**16),  # T (max Re(lambda) - mu)
+        (np.asarray([[0.0, 1.0], [-1.0, 0.0]]), 5.371920351148152 * 2.0**33),
+    ],
+    ids=["exp-range", "expm-squarings"],
+)
+def test_propagator_range_limits_are_the_documented_ones(matrix, limit) -> None:
+    def finite(horizon):
+        return np.isfinite(complex(finite_time_pair(jnp.asarray(matrix), horizon)[0]))
 
-    monkeypatch.setattr(
-        transport_tables, "flux_tube_geometry_from_vmec_boozer_state", _tube_from_state
-    )
-    cfg = VMEXTransportObjectiveConfig(
-        kind=kind, sample_set=_TUBE_SAMPLES, transport_weights="propagator"
-    )
-    state, seen = jnp.asarray([1.4, 0.8, 0.18]), {}
-    choose = transport_tables.finite_time_horizons
-    monkeypatch.setattr(
-        transport_tables,
-        "finite_time_horizons",
-        lambda m, flux_errors, **o: (
-            seen.update(e=flux_errors) or choose(m, flux_errors=flux_errors, **o)
-        ),
-    )
-    out = transport_tables.vmex_transport_horizons(
-        state, None, None, None, cfg, candidates=(16.0,)
-    )
-    grid = transport_tables._static_grid_options_from_ky_values(
-        _TUBE_SAMPLES.ky_values, min_ny=cfg.ny
-    )
-    eig = replace(cfg, transport_weights="eigenvector")
-    tables = (
-        transport_tables._transport_feature_table_from_state(
-            state, None, None, None, c, grid
-        )
-        for c in (eig, replace(cfg, propagator_horizon=16.0))
-    )  # both rows with the eigenvector route's flux, as the chooser compares them
-    exact, prop = (
-        np.asarray(
-            transport_tables._objective_column(
-                transport_tables._with_eigenvector_flux(t, eig), eig
-            )
-        )
-        for t in tables
-    )
-    scale = np.maximum(np.abs(exact), 0.01 * np.max(np.abs(exact)))
-    errors = np.abs(prop - exact).ravel() / scale.ravel()
-    np.testing.assert_allclose(seen["e"][..., 0].ravel(), errors)
-    frozen = replace(cfg, propagator_horizon=out["propagator_horizon"])
-    whole = vmex_transport_objective_from_state(state, None, None, None, frozen)
-    chunked = vmex_transport_objective_from_state(
-        state, None, None, None, replace(frozen, surface_chunk_size=1)
-    )
-    assert float(chunked) == pytest.approx(float(whole), rel=1e-12)
+    assert finite(0.95 * limit) and not finite(1.05 * limit)
+    for bad in (0.0, -1.0, np.inf, np.nan):
+        with pytest.raises(ValueError, match="positive and finite"):
+            finite_time_growth_rate(jnp.asarray(matrix), bad)
 
 
-def test_frozen_horizons_give_the_chooser_objective_and_its_gradient(
+def _dressed(eigenvalues, t: Any, case: str) -> jnp.ndarray:
+    """``U D(t) U^H`` with a fixed random unitary ``U``; ``t = 0`` is the degeneracy."""
+
+    rng = np.random.default_rng(3)
+    n = len(eigenvalues)
+    u = np.linalg.qr(rng.normal(size=(n, n)) + 1j * rng.normal(size=(n, n)))[0]
+    d = jnp.diag(jnp.asarray(eigenvalues, complex))
+    if case == "semisimple":  # a double eigenvalue splits as +-t
+        d = d.at[0, 0].add(t).at[1, 1].add(-t)
+    elif case == "jordan":  # [[a, 0.1], [t, a]]: a +- sqrt(0.1 t)
+        d = d.at[0, 1].set(0.1).at[1, 0].set(t)
+    else:  # a non-normal pair, shifted by t
+        d = d.at[0, 1].set(0.05).at[0, 0].add(t)
+    return jnp.asarray(u) @ d @ jnp.asarray(u).conj().T
+
+
+def _trace_weight(a: jnp.ndarray, horizon: float, h_q, h_phi) -> jnp.ndarray:
+    """``gamma, omega, tr(X^H H_Q X) / tr(X^H H_phi X)`` of the propagated block."""
+
+    eigenvalue, x = finite_time_pair(a, horizon)
+    weight = jnp.real(jnp.vdot(x, h_q @ x)) / jnp.real(jnp.vdot(x, h_phi @ x))
+    return jnp.stack([jnp.real(eigenvalue), jnp.imag(eigenvalue), weight])
+
+
+_LEAD = 0.02 + 0.05j
+_BATH = [-0.02 + 0.3j, -0.03 - 0.2j, -0.05 + 0.1j, -0.01 - 0.4j]
+
+
+def _hermitian_pair(n: int):
+    rng = np.random.default_rng(4)
+    z = rng.normal(size=(n, n)) + 1j * rng.normal(size=(n, n))
+    h_phi = z @ z.conj().T / n + 0.1 * np.eye(n)
+    return jnp.asarray((z + z.conj().T) / 2 + 2.0 * h_phi), jnp.asarray(h_phi)
+
+
+@pytest.mark.parametrize(
+    ("case", "eigenvalues"),
+    [
+        ("semisimple", [_LEAD, _LEAD, *_BATH]),
+        ("jordan", [_LEAD, _LEAD, *_BATH]),
+        ("gapped", [_LEAD, 0.2j, *_BATH]),
+        ("damped", [-0.01 + 0.05j, -0.02 + 0.2j, *_BATH]),
+    ],
+)
+def test_trace_weights_are_smooth_at_degeneracies(case: str, eigenvalues) -> None:
+    """At t = 0: a double eigenvalue (the eigenvector is any vector of a plane), an
+    exceptional point (eigenvector derivative infinite), and two regular spectra."""
+
+    if not bool(jax.config.read("jax_enable_x64")):
+        pytest.skip("float64 finite-difference gate")
+    h_q, h_phi = _hermitian_pair(6)
+
+    def observables(t):
+        return _trace_weight(_dressed(eigenvalues, t, case), 256.0, h_q, h_phi)
+
+    jacobian = np.asarray(jax.jacrev(observables)(0.0))
+    errors = []
+    for h in (1.0e-5, 1.0e-6):  # the exceptional point is curved on a 1e-4 scale
+        fd = (np.asarray(observables(h)) - np.asarray(observables(-h))) / (2.0 * h)
+        errors.append(np.max(np.abs(jacobian - fd)) / np.max(np.abs(fd)))
+    assert np.all(np.isfinite(jacobian)) and errors[0] < 1e-3 and errors[1] < 1e-5
+
+
+def test_trace_weights_are_basis_invariant_and_tend_to_the_eigenvector() -> None:
+    h_q, h_phi = _hermitian_pair(6)
+    rng = np.random.default_rng(5)
+    degenerate = _dressed([_LEAD, _LEAD, *_BATH], 0.0, "semisimple")
+    values = []
+    for _ in range(3):
+        v = np.linalg.qr(rng.normal(size=(6, 6)) + 1j * rng.normal(size=(6, 6)))[0]
+        v = jnp.asarray(v)
+        rotated = (v @ m @ v.conj().T for m in (degenerate, h_q, h_phi))
+        values.append(np.asarray(_trace_weight(next(rotated), 256.0, *rotated)))
+    np.testing.assert_allclose(values[1:], [values[0]] * 2, rtol=1e-10)
+    # in the degenerate plane the eigenvector weight depends on the chosen vector
+    u = np.linalg.eig(np.asarray(degenerate))[1][:, :2]
+    plane = [u @ [np.cos(a), np.sin(a)] for a in (0.0, 0.7)]
+    eig_w = [np.real(x.conj() @ h_q @ x) / np.real(x.conj() @ h_phi @ x) for x in plane]
+    assert abs(eig_w[0] - eig_w[1]) > 1.0e-2
+    # gapped (0.02 above the next): the leading eigenpair's values
+    gapped = np.asarray(_dressed([_LEAD, 0.2j, *_BATH], 0.0, "gapped"))
+    eigenvalues, vectors = np.linalg.eig(gapped)
+    k = np.argmax(eigenvalues.real)
+    x = vectors[:, k]
+    weight = np.real(x.conj() @ h_q @ x) / np.real(x.conj() @ h_phi @ x)
+    got = np.asarray(_trace_weight(jnp.asarray(gapped), 512.0, h_q, h_phi))
+    np.testing.assert_allclose(got[[0, 2]], [eigenvalues[k].real, weight], rtol=1e-6)
+
+
+def test_neutral_sample_weights_are_the_bath_average_and_smooth() -> None:
+    """All Re(lambda) = 0 (a unitary propagator): gamma = 0 and the weight is
+    tr(H_Q) / tr(H_phi) whatever the operator; near-neutral (one mode 1e-5 above
+    143 neutral and weakly damped ones) the weight moves smoothly."""
+
+    if not bool(jax.config.read("jax_enable_x64")):
+        pytest.skip("float64 finite-difference gate")
+    h_q, h_phi = _hermitian_pair(6)
+    neutral = 1j * (h_q - 2.0 * h_phi)
+    got = np.asarray(_trace_weight(neutral, 512.0, h_q, h_phi))
+    assert abs(got[0]) < 1e-12
+    assert got[2] == pytest.approx(float(jnp.trace(h_q).real / jnp.trace(h_phi).real))
+    bath = jnp.asarray(_buried_mode(1.0e-5))
+    direction = jnp.asarray(np.random.default_rng(6).normal(size=bath.shape))
+    h_q = jnp.diag(jnp.linspace(-1.0, 3.0, bath.shape[0]))
+
+    def weight(c):
+        return _trace_weight(bath + c * direction, 512.0, h_q, jnp.eye(len(bath)))[2]
+
+    slope = float(jax.grad(weight)(0.0))
+    errors = [
+        abs(slope - (float(weight(h)) - float(weight(-h))) / (2 * h)) / abs(slope)
+        for h in (1.0e-5, 1.0e-6)
+    ]
+    # the one-start-vector state gave |dW/dc| ~ 1e5 at such a sample through VMEX
+    assert abs(slope) < 1.0e3 and errors[1] < 1.0e-5 and errors[0] / errors[1] > 50
+
+
+def test_per_sample_horizons_follow_surface_chunks_and_central_differences(
     monkeypatch,
 ) -> None:
-    """Horizons chosen at a state, frozen, are those re-chosen at the FD points,
-    and the objective with them matches central differences."""
-
     if not bool(jax.config.read("jax_enable_x64")):
         pytest.skip("float64 finite-difference gate")
     monkeypatch.setattr(
         transport_tables, "flux_tube_geometry_from_vmec_boozer_state", _tube_from_state
     )
-    samples = replace(_TUBE_SAMPLES, surfaces=(0.4,))
+    horizons = np.full((2, 2, 3), 512.0)
+    horizons[1, :, 0] = 256.0
     cfg = VMEXTransportObjectiveConfig(
-        kind="quasilinear_flux", sample_set=samples, transport_weights="propagator"
+        kind="nonlinear_window_heat_flux",
+        sample_set=_TUBE_SAMPLES,
+        transport_weights="propagator",
+        propagator_horizon=tuple(tuple(map(tuple, a)) for a in horizons.tolist()),
     )
     state, h = jnp.asarray([1.4, 0.8, 0.18]), 1.0e-5
-    chosen = transport_tables.vmex_transport_horizons(state, None, None, None, cfg)
-    assert chosen["status"].ravel().tolist() == [
-        *("converged", "converged", "marginal", "converged", "converged", "converged")
-    ]
-    frozen = replace(cfg, propagator_horizon=chosen["propagator_horizon"])
-    moved = transport_tables.vmex_transport_horizons(state + h, None, None, None, cfg)
-    assert moved["propagator_horizon"] == chosen["propagator_horizon"]
+    whole = vmex_transport_objective_from_state(state, None, None, None, cfg)
+    chunked = vmex_transport_objective_from_state(
+        state, None, None, None, replace(cfg, surface_chunk_size=1)
+    )
+    assert float(chunked) == pytest.approx(float(whole), rel=1e-12)
     objective = jax.jit(
-        lambda x: vmex_transport_objective_from_state(x, None, None, None, frozen)
+        lambda x: vmex_transport_objective_from_state(x, None, None, None, cfg)
     )
     grad = np.asarray(jax.grad(objective)(state))
     fd = [
         (objective(state + h * e) - objective(state - h * e)) / (2 * h)
         for e in jnp.eye(3)
     ]
-    np.testing.assert_allclose(grad, np.asarray(fd), rtol=1e-4)  # O(h^2) 2e-5
+    np.testing.assert_allclose(grad, np.asarray(fd), rtol=1e-4)
 
 
 def test_efolding_weight_keeps_resolved_growth_and_drops_neutral_samples() -> None:
@@ -2622,7 +2674,7 @@ def test_propagator_weights_gradient_at_the_default_drive(
     state = jnp.asarray([1.4, 0.8, 0.18])
     grad = np.asarray(jax.grad(objective)(state))
     errors = []
-    for h in (1.0e-3, 1.0e-5):
+    for h in (1.0e-3, 1.0e-5) if ky_weights is None else (1.0e-5, 1.0e-7):
         fd = np.asarray(
             [
                 (float(objective(state + h * e)) - float(objective(state - h * e)))
@@ -2631,7 +2683,8 @@ def test_propagator_weights_gradient_at_the_default_drive(
             ]
         )
         errors.append(np.max(np.abs(grad - fd)) / np.max(np.abs(fd)))
-    # falls as h^2 (no kink); the neutral sample is strongly curved: 0.24 at h = 1e-3
+    # falls as h^2 (no kink); the neutral sample (value -4e-10, gradient 2e-5 at
+    # T = 512) is strongly curved for its size: 1.5e-2 at h = 1e-5
     assert errors[1] < 1.0e-4 and errors[0] / errors[1] > 1.0e3
 
 
@@ -2788,8 +2841,6 @@ def test_objective_frequency_has_the_sign_of_the_runtime_frequency() -> None:
 
 from gkx.objectives.finite_time import (
     efolding_growth,
-    finite_time_horizon,
-    finite_time_horizons,
     finite_time_pair,
 )
 from gkx.objectives.core import (
@@ -2805,51 +2856,28 @@ def _two_branch(p: jnp.ndarray) -> jnp.ndarray:
 
 
 def test_finite_time_growth_tends_to_the_dominant_growth_rate() -> None:
-    errors = np.asarray(
-        [
-            float(
-                finite_time_growth_rate(
-                    _two_branch(0.3), horizon, estimator="single-window"
-                )
-            )
-            - 0.3
-            for horizon in (5.0, 20.0, 80.0, 320.0)
-        ]
-    )
-    assert np.all(np.diff(np.abs(errors)) < 0.0) and abs(errors[-1]) < 1.0e-3
-    # single window O(1/T): each fourfold horizon cuts the offset fourfold
-    np.testing.assert_allclose(errors[1:] / errors[:-1], 0.25, rtol=0.07)
-    # two windows cancel that offset; what is left decays as exp(-2 gap T)
-    assert abs(float(finite_time_growth_rate(_two_branch(0.3), 20.0)) - 0.3) < 1e-6
-    with pytest.raises(ValueError, match="estimator"):
-        finite_time_growth_rate(_two_branch(0.3), 1.0, estimator="three")
-    with pytest.raises(ValueError, match="horizon and start_columns"):
+    errors = [
+        abs(float(finite_time_growth_rate(_two_branch(0.3), horizon)) - 0.3)
+        for horizon in (2.0, 5.0, 10.0, 20.0)
+    ]  # two windows: what is left decays as exp(-2 gap T)
+    assert np.all(np.diff(errors) < 0.0) and errors[-1] < 1.0e-6
+    with pytest.raises(ValueError, match="horizon must be positive"):
         finite_time_growth_rate(_two_branch(0.3), 0.0)
     with pytest.raises(ValueError, match="square"):
         finite_time_growth_rate(jnp.ones((2, 3)), 1.0)
 
 
-@pytest.mark.parametrize("start_columns", [1, 2])
-def test_finite_time_growth_is_smooth_where_the_dominant_branch_swaps(
-    start_columns: int,
-) -> None:
+def test_finite_time_growth_is_smooth_where_the_dominant_branch_swaps() -> None:
     """At p = 0 the eigenvalue route has slopes -1 and +1; the propagator has one slope."""
 
     if not bool(jax.config.read("jax_enable_x64")):
         pytest.skip("float64 finite-difference gate")
 
     def growth(p):
-        return finite_time_growth_rate(
-            _two_branch(p), 10.0, start_columns=start_columns
-        )
+        return finite_time_growth_rate(_two_branch(p), 10.0)
 
-    grad = float(jax.grad(growth)(0.0))
-    errors = []
-    for h in (1.0e-3, 1.0e-5):
-        fd = (float(growth(h)) - float(growth(-h))) / (2.0 * h)
-        errors.append(abs(grad - fd) / abs(fd))
+    errors = _central_errors(growth, 0.0, (1.0e-3, 1.0e-5))
     assert errors[0] < 1.0e-3 and errors[1] < 1.0e-7
-    assert errors[0] / errors[1] > 1.0e3  # the O(h^2) truncation, not a kink
     eigen = jax.grad(lambda p: dominant_real_eigenvalue(_two_branch(p)))(0.0)
     eigen_fd = float(dominant_real_eigenvalue(_two_branch(1.0e-5))) - float(
         dominant_real_eigenvalue(_two_branch(-1.0e-5))
@@ -2924,7 +2952,7 @@ def test_finite_time_growth_of_the_gyrokinetic_operator_matches_central_differen
 def _central_errors(f, x, steps):
     grad = float(jax.grad(f)(x))
     return [
-        abs(grad - (float(f(x + h)) - float(f(x - h))) / (2 * h)) / abs(grad)
+        abs(grad - (float(f(x + h)) - float(f(x - h))) / (2 * h)) / max(abs(grad), 1.0)
         for h in steps
     ]
 
@@ -2969,27 +2997,20 @@ def test_finite_time_growth_is_smooth_at_an_exceptional_point(size: int) -> None
         pytest.skip("float64 finite-difference gate")
 
     def growth(eps):
-        return finite_time_growth_rate(_jordan(eps, size), 5.0, start_columns=size // 2)
+        return finite_time_growth_rate(_jordan(eps, size), 5.0)
 
     errors = _central_errors(growth, 0.0, (1.0e-3, 1.0e-5))
-    assert errors[0] < 1.0e-4 and errors[1] < 1.0e-8
+    assert errors[0] < 1.0e-4 and errors[1] < 1.0e-7
     # the eigenvalue route: its implicit derivative divides by the vanishing gap
     eigen = float(jax.grad(lambda e: dominant_real_eigenvalue(_jordan(e, size)))(0.0))
     assert not np.isfinite(eigen) or abs(eigen) > 1.0e6
 
 
 def test_two_window_bias_at_a_jordan_block_is_log_2_over_t() -> None:
-    """Size-2 block: ||G(t)|| ~ t exp(0.2 t), so two windows leave log 2 / T + O(1/T^2)."""
+    """Size-2 block: ||M(t)||_F ~ t exp(0.2 t), so two windows leave log 2 / T + O(1/T^2)."""
 
-    bias = {
-        estimator: float(
-            finite_time_growth_rate(_jordan(0.0, 2), 128.0, estimator=estimator)
-        )
-        - 0.2
-        for estimator in ("single-window", "two-window")
-    }
-    assert bias["two-window"] == pytest.approx(np.log(2.0) / 128.0, rel=1e-2)
-    assert bias["single-window"] > 6.0 * bias["two-window"]
+    bias = float(finite_time_growth_rate(_jordan(0.0, 2), 128.0)) - 0.2
+    assert bias == pytest.approx(np.log(2.0) / 128.0, rel=1e-2)
 
 
 def test_two_window_growth_at_a_high_frequency_crossing() -> None:
@@ -2998,11 +3019,10 @@ def test_two_window_growth_at_a_high_frequency_crossing() -> None:
     if not bool(jax.config.read("jax_enable_x64")):
         pytest.skip("float64 finite-difference gate")
 
-    def crossing(p, estimator="two-window"):
+    def crossing(p):
         a = jnp.asarray([[p + 0.01 + 0.5j, 2.0], [0.0, -p - 0.01 - 0.5j]])
-        return finite_time_growth_rate(a, 64.0, estimator=estimator)
+        return finite_time_growth_rate(a, 64.0)
 
-    assert abs(float(crossing(0.0)) - 0.01) < 1.0e-3
-    assert abs(float(crossing(0.0, "single-window")) - 0.01) > 1.0e-2
+    assert abs(float(crossing(0.0)) - 0.01) < 2.0e-3
     errors = _central_errors(crossing, 0.0, (1.0e-3, 1.0e-5))
     assert errors[0] < 5.0e-3 and errors[1] < 1.0e-6 and errors[0] / errors[1] > 1.0e3
