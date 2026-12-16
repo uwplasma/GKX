@@ -301,7 +301,7 @@ def _resolve_boozer_core_request(
         raise ValueError("torflux must lie inside (0, 1)")
     if surface_stencil_width is not None and int(surface_stencil_width) < 3:
         raise ValueError("surface_stencil_width must be >= 3 when provided")
-    if isinstance(npol, bool) or int(npol) != npol or npol < 1:
+    if isinstance(npol, bool) or not isinstance(npol, (int, np.integer)) or npol < 1:
         raise ValueError(f"npol must be a positive integer, got {npol!r}")
     return _BoozerCoreRequest(
         ntheta=ntheta_int,

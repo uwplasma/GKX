@@ -269,7 +269,7 @@ def _solver_geometry_context(
     n_hermite_int = int(n_hermite)
     if n_laguerre_int < 1 or n_hermite_int < 1:
         raise ValueError("n_laguerre and n_hermite must be positive")
-    if isinstance(npol, bool) or int(npol) != npol or npol < 1:
+    if isinstance(npol, bool) or not isinstance(npol, (int, np.integer)) or npol < 1:
         raise ValueError(f"npol must be a positive integer, got {npol!r}")
     if spectral_grid is not None and npol != 1:
         raise ValueError("npol sets the built grid; spectral_grid carries its own z")
