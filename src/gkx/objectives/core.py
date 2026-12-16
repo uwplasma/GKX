@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import dataclasses
 from dataclasses import dataclass
-from typing import Any, Literal
+from typing import Any, Literal, get_args
 
 import jax
 import jax.numpy as jnp
@@ -408,6 +408,12 @@ def _finite_time_branch(
             _is_tracer(beta) or np.any(beta)
         ):
             raise ValueError("the free-energy metric is electrostatic (beta = 0)")
+        mask = context.grid.dealias_mask  # all True on the grids built here
+        if not _is_tracer(mask) and not np.all(np.asarray(mask)):
+            raise ValueError(
+                "the free-energy metric needs every mode of the grid kept: "
+                "dealias_mask has False entries, where the metric is singular"
+            )
         vol_fac = fieldline_quadrature_weights(context.geometry, context.grid)[0]
         p = free_energy_metric(
             context.cache, context.linear_params, vol_fac, context.state_shape
@@ -877,6 +883,10 @@ def solver_objective_vector_from_geometry(
         params_linear=params_linear,
         terms=terms,
     )
+    if propagator_metric not in get_args(PropagatorMetric):
+        raise ValueError(
+            f"metric must be 'euclidean' or 'free_energy', got {propagator_metric!r}"
+        )
     if eigensolver == "dense":
         branch = _dominant_linear_branch(context)
     elif eigensolver == "finite-time":

@@ -598,6 +598,7 @@ class VMEXTransportObjectiveConfig:
             "nx": int(self.nx),
             "ny": int(self.ny),
             "npol": int(self.npol),
+            "propagator_metric": self.propagator_metric,
             "reference_length": self.reference_length,
             "reference_b": self.reference_b,
             "validate_finite": bool(self.validate_finite),

@@ -3298,6 +3298,19 @@ def test_free_energy_and_euclidean_traces_agree_at_long_horizons_only() -> None:
         solver_objective_vector_from_geometry(
             geom, eigensolver="finite-time", propagator_metric="energy"
         )
+    with pytest.raises(ValueError, match="metric must be"):
+        solver_objective_vector_from_geometry(geom, propagator_metric="energy")
+    grid = select_ky_grid(
+        build_spectral_grid(GridConfig(Nx=1, Ny=4, Nz=8, Lx=6.0, Ly=12.0)), 1
+    )
+    masked = replace(grid, dealias_mask=jnp.zeros_like(grid.dealias_mask))
+    with pytest.raises(ValueError, match="dealias_mask"):
+        solver_objective_vector_from_geometry(
+            geom,
+            spectral_grid=masked,
+            eigensolver="finite-time",
+            propagator_metric="free_energy",
+        )
     with pytest.raises(ValueError, match="electrostatic"):
         solver_objective_vector_from_geometry(
             geom,
