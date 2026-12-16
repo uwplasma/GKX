@@ -28,6 +28,7 @@ from gkx.operators.linear.cache_builder import build_linear_cache
 from gkx.operators.linear.params import (
     LinearParams,
     LinearTerms,
+    _is_tracer,
     linear_terms_to_term_config,
 )
 from gkx.operators.linear.rhs import linear_rhs_cached
@@ -88,6 +89,11 @@ def _default_gradient_linear_params(geometry: Any | None = None) -> LinearParams
     optimizer follows.
     """
 
+    kpar_scale = 1.0
+    if geometry is not None:
+        gradpar = geometry.gradpar()
+        # A traced gradpar (jax.grad over geometry parameters) stays traced.
+        kpar_scale = gradpar if _is_tracer(gradpar) else float(gradpar)
     return LinearParams(
         fprim=0.8,
         tprim=2.49,
@@ -97,7 +103,7 @@ def _default_gradient_linear_params(geometry: Any | None = None) -> LinearParams
         hypercollisions_kz=1.0,
         nu_hyper_m=1.0,
         p_hyper_m=4.0,
-        kpar_scale=1.0 if geometry is None else float(geometry.gradpar()),
+        kpar_scale=kpar_scale,
         D_hyper=0.0,
         beta=0.0,
         fapar=0.0,

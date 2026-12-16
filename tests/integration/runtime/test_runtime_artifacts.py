@@ -2773,6 +2773,7 @@ def test_saved_linear_summary_reports_no_status_as_null(tmp_path: Path) -> None:
         "eigen_route",
         "eigen_residual",
         "eigen_certified",
+        "eigen_dominance_verified",
         "implicit_converged",
         "implicit_unconverged_solves",
     ):

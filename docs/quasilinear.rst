@@ -247,14 +247,17 @@ amplitude from :func:`gkx.diagnostics.quasilinear_transport.mixing_length_amplit
 The solver objective vector uses the signed growth rate. To use its eigenvector
 heat-flux weight and effective perpendicular wavenumber in the VMEX objective,
 set ``VMEXTransportObjectiveConfig(kind="eigenvector_quasilinear_flux")``.
-Its optional ``growth_softplus_beta`` smooths the drive through marginality as
-:math:`\log(1+e^{\beta x})/\beta`, which is at most :math:`\log 2/\beta`
-for a stable mode.
+Its optional ``growth_softplus_beta``, the sharpness :math:`\beta`, smooths
+the drive through marginality as the smooth positive part
+:math:`x\,\sigma(\beta x)`: zero at :math:`x=0`, :math:`0.98x` at
+:math:`x=4/\beta`, and between :math:`-0.28/\beta` and zero for a stable mode.
 
-Existing configurations retain their objective values. The default
-``nonlinear_window_heat_flux`` is a linear growth-rate and geometry proxy
-with the original ``nonlinear_csat`` and ``nonlinear_saturation_floor``
-options. Explicit ``quasilinear_flux`` uses geometry weights.
+The default ``nonlinear_window_heat_flux`` is a linear growth-rate and geometry
+proxy with the ``nonlinear_csat`` and ``nonlinear_saturation_floor`` options.
+It takes the same smooth positive part of gamma (in :math:`v_t/a`) with
+:math:`\beta = 4/\gamma_{\rm ref}`, :math:`\gamma_{\rm ref} = 0.01`: a
+marginal mode adds nothing and a mode at :math:`\gamma_{\rm ref}` keeps 0.98
+of its rate. Explicit ``quasilinear_flux`` uses geometry weights.
 To evaluate the eigenvector proxy on an existing optimization, specify
 ``eigenvector_quasilinear_flux``, remove the legacy saturation options and
 rebaseline the objective and gradients with the same samples. Use nonlinear
