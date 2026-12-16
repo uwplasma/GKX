@@ -531,7 +531,11 @@ class VMEXTransportObjectiveConfig:
             raise ValueError(f"unknown VMEX transport objective kind {self.kind!r}")
         if int(self.ntheta) < 4:
             raise ValueError("ntheta must be >= 4")
-        if isinstance(self.npol, bool) or int(self.npol) != self.npol or self.npol < 1:
+        if (
+            isinstance(self.npol, bool)
+            or not isinstance(self.npol, (int, np.integer))
+            or self.npol < 1
+        ):
             raise ValueError(f"npol must be a positive integer, got {self.npol!r}")
         if int(self.mboz) < 21 or int(self.nboz) < 21:
             raise ValueError(
@@ -593,6 +597,7 @@ class VMEXTransportObjectiveConfig:
             "n_hermite": int(self.n_hermite),
             "nx": int(self.nx),
             "ny": int(self.ny),
+            "npol": int(self.npol),
             "reference_length": self.reference_length,
             "reference_b": self.reference_b,
             "validate_finite": bool(self.validate_finite),
