@@ -9,7 +9,6 @@ import os
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, Literal, cast
-import jax
 import jax.numpy as jnp
 import numpy as np
 from dataclasses import asdict
@@ -22,10 +21,22 @@ from gkx.diagnostics.quasilinear_transport import (
     _smooth_positive,
     saturated_flux_from_linear_weight,
 )
+from gkx.objectives.tube_reductions import (
+    cvar,
+    effective_tubes,
+    mean_smooth_max,
+    smooth_max,
+    solve_temperature,
+    surface_sum,
+    volume_weighted_mean,
+)
 from gkx.objectives.core import (
     SOLVER_OBJECTIVE_NAMES,
+    _default_gradient_linear_params,
     solver_growth_rate_from_geometry,
+    solver_objective_table_from_geometries,
     solver_objective_vector_from_geometry,
+    stack_flux_tube_geometries,
 )
 
 
@@ -340,147 +351,6 @@ def aggregate_objective_portfolio(
     raise ValueError("reduction must be one of 'weighted_mean', 'mean', or 'max'")
 
 
-# ---- Smooth reductions over the tubes of one surface (tubes on the last axis;
-# leading axes batch surfaces). Pure and traceable; ``tau`` is a float frozen per
-# optimization stage: solve it once on the seed table with ``solve_temperature``.
-def _tube_weights(q: jnp.ndarray, weights: Any, volumes: Any) -> jnp.ndarray:
-    """Quadrature weight times tube volume, normalized to sum to one."""
-
-    w = jnp.ones(q.shape[-1], q.dtype) if weights is None else jnp.asarray(weights)
-    if volumes is not None:
-        w = w * jnp.asarray(volumes)
-    return w / jnp.sum(w, axis=-1, keepdims=True)
-
-
-def volume_weighted_mean(q: Any, weights: Any = None, volumes: Any = None):
-    """Mean over tubes with weights ``w_i V_i`` (the surface mean of a flux)."""
-
-    q = jnp.asarray(q)
-    return jnp.sum(_tube_weights(q, weights, volumes) * q, axis=-1)
-
-
-def smooth_max(q: Any, tau: float):
-    """``tau log sum_i exp(q_i / tau)``, between ``max q`` and ``max q + tau log N``."""
-
-    return tau * jax.scipy.special.logsumexp(jnp.asarray(q) / tau, axis=-1)
-
-
-def effective_tubes(q: Any, tau: float):
-    """``1 / sum_i p_i^2`` of the smooth-maximum weights ``p = softmax(q / tau)``."""
-
-    p = jax.nn.softmax(jnp.asarray(q) / tau, axis=-1)
-    return 1.0 / jnp.sum(p * p, axis=-1)
-
-
-def solve_temperature(q: Any, target: float, *, tol: float = 1.0e-13) -> float:
-    """The ``tau`` at which ``effective_tubes(q, tau) = target`` for a 1-D table.
-
-    The effective number rises monotonically from 1 (``tau -> 0``) to N
-    (``tau -> inf``) unless the tubes tie, so ``target`` must lie in (1, N) and
-    the table must not be constant. Concrete values only: the result is a
-    frozen float, never differentiated.
-    """
-
-    values = np.asarray(q, dtype=np.float64)
-    n = values.size
-    if values.ndim != 1 or not 1.0 < target < n:
-        raise ValueError("q must be 1-D and target must lie strictly between 1 and N")
-    spread = float(values.max() - values.min())
-    if spread == 0.0:
-        raise ValueError("a constant table has effective number N at every tau")
-
-    def eff(tau: float) -> float:
-        p = np.exp((values - values.max()) / tau)
-        p /= p.sum()
-        return 1.0 / float(np.sum(p * p))
-
-    lo, hi = np.log(spread) - 40.0, np.log(spread) + 40.0
-    if not eff(np.exp(lo)) < target < eff(np.exp(hi)):
-        raise ValueError("target effective number is not bracketed by the table")
-    for _ in range(300):
-        mid = 0.5 * (lo + hi)
-        lo, hi = (mid, hi) if eff(np.exp(mid)) < target else (lo, mid)
-        if hi - lo < tol:
-            break
-    return float(np.exp(0.5 * (lo + hi)))
-
-
-def mean_smooth_max(
-    q: Any,
-    *,
-    smooth_weight: float,
-    temperature: float,
-    weights: Any = None,
-    volumes: Any = None,
-    normalization: Any = None,
-):
-    """Surface term ``(1 - lambda) qbar + lambda S_tau(q)``.
-
-    ``qbar`` is the weighted mean of :func:`volume_weighted_mean`; the smooth
-    maximum takes every tube with weight one. ``normalization`` (the seed's
-    surface mean, one number per surface) divides ``q`` first.
-    """
-
-    q = jnp.asarray(q)
-    if normalization is not None:
-        q = q / jnp.asarray(normalization)[..., None]
-    mean = volume_weighted_mean(q, weights, volumes)
-    return (1.0 - smooth_weight) * mean + smooth_weight * smooth_max(q, temperature)
-
-
-def cvar(
-    q: Any,
-    *,
-    level: float,
-    temperature: float,
-    weights: Any = None,
-    volumes: Any = None,
-    iterations: int = 80,
-):
-    """Smoothed conditional value at risk of the tubes (Rockafellar-Uryasev).
-
-    ``min_eta eta + sum_i w_i softplus_tau(q_i - eta) / (1 - level)``. The
-    minimizer is found by bisection and held fixed in the derivative, which is
-    exact by the envelope theorem. ``tau -> 0`` gives the mean of the worst
-    ``1 - level`` fraction of the weight; the smoothed value is above it.
-    """
-
-    q = jnp.asarray(q)
-    w = _tube_weights(q, weights, volumes)
-    tau = jnp.asarray(temperature, q.dtype)
-
-    def slope(eta):  # derivative of the objective in eta
-        return 1.0 - jnp.sum(w * jax.nn.sigmoid((q - eta[..., None]) / tau), -1) / (
-            1.0 - level
-        )
-
-    def bisect(_, bounds):
-        lo, hi = bounds
-        mid = 0.5 * (lo + hi)
-        up = slope(mid) > 0.0  # slope rises with eta: the minimum lies below mid
-        return jnp.where(up, lo, mid), jnp.where(up, mid, hi)
-
-    pad = 40.0 * tau
-    lo, hi = jax.lax.stop_gradient(
-        jax.lax.fori_loop(
-            0,
-            iterations,
-            bisect,
-            (jnp.min(q, -1) - pad, jnp.max(q, -1) + pad),
-        )
-    )
-    eta = jax.lax.stop_gradient(0.5 * (lo + hi))
-    excess = tau * jax.nn.softplus((q - eta[..., None]) / tau)
-    return eta + jnp.sum(w * excess, axis=-1) / (1.0 - level)
-
-
-def surface_sum(values: Any, surface_weights: Any):
-    """``sum_j W_j F_j`` with the surface weights normalized to sum to one."""
-
-    w = jnp.asarray(surface_weights)
-    return jnp.sum(w / jnp.sum(w) * jnp.asarray(values), axis=-1)
-
-
 VMEXTransportObjectiveKind = Literal[
     "growth",
     "quasilinear_flux",
@@ -488,6 +358,7 @@ VMEXTransportObjectiveKind = Literal[
     "eigenvector_quasilinear_flux",
 ]
 VMEXTransportObjectiveTransform = Literal["raw", "scaled", "log1p"]
+VMEXTransportWeights = Literal["eigenvector", "geometric_heuristic"]
 
 
 # Growth rates are in v_t / a. Below this a mode counts as marginal: the smooth
@@ -624,6 +495,9 @@ class VMEXTransportObjectiveConfig:
     surface_chunk_size: int = 0
     validate_finite: bool = True
     growth_softplus_beta: float | None = None
+    # heat weight and kperp^2 of the flux kinds: the dominant eigenvector's, or
+    # the earlier fixed formula of metric and drift moments (kept for comparison)
+    transport_weights: VMEXTransportWeights = "eigenvector"
 
     def __post_init__(self) -> None:
         if self.kind not in (
@@ -651,10 +525,18 @@ class VMEXTransportObjectiveConfig:
                 or self.growth_softplus_beta <= 0.0
             ):
                 raise ValueError("growth_softplus_beta must be positive and finite")
-            if self.kind != "eigenvector_quasilinear_flux":
-                raise ValueError(
-                    "growth_softplus_beta requires kind='eigenvector_quasilinear_flux'"
-                )
+            if self.kind == "growth" or self.transport_weights != "eigenvector":
+                raise ValueError("growth_softplus_beta applies to eigenvector fluxes")
+        if self.transport_weights not in ("eigenvector", "geometric_heuristic"):
+            raise ValueError(f"unknown transport_weights {self.transport_weights!r}")
+        if self.transport_weights != "eigenvector" and self.kind not in (
+            "quasilinear_flux",
+            "nonlinear_window_heat_flux",
+        ):
+            raise ValueError(
+                "transport_weights='geometric_heuristic' applies to quasilinear_flux "
+                "and nonlinear_window_heat_flux only"
+            )
         if self.objective_transform not in ("raw", "scaled", "log1p"):
             raise ValueError(
                 f"unknown VMEX transport objective transform {self.objective_transform!r}"
@@ -711,21 +593,20 @@ def _solver_table_to_nonlinear_window_proxy(
 ) -> jnp.ndarray:
     """Map linear solver rows to a smooth reduced nonlinear heat-flux proxy."""
 
-    idx = {name: i for i, name in enumerate(SOLVER_OBJECTIVE_NAMES)}
-    gamma = jnp.asarray(table[..., idx["gamma"]])
-    kperp_eff2 = jnp.asarray(table[..., idx["kperp_eff2"]])
-    heat_weight = jnp.asarray(table[..., idx["linear_heat_flux_weight"]])
-    gamma_plus = _smooth_positive(gamma, beta=4.0 / _REFERENCE_GROWTH)
-    saturation = 1.0 + 2.2 * jnp.maximum(kperp_eff2, 0.0) + 0.15 * gamma_plus
-    mean_energy = (
-        2.0
-        * gamma_plus
-        / jnp.maximum(
-            saturation,
-            jnp.asarray(config.nonlinear_saturation_floor, dtype=gamma_plus.dtype),
+    idx, beta = _SOLVER_OBJECTIVE_INDEX, _softplus_beta(config)
+    gamma, weight = table[..., idx["gamma"]], table[..., idx["linear_heat_flux_weight"]]
+    if config.transport_weights == "eigenvector":
+        gamma_plus, weight = (
+            _smooth_positive(gamma, beta=beta),
+            _smooth_positive(weight, beta=beta),
         )
-    )
-    return float(config.nonlinear_csat) * jnp.maximum(heat_weight, 0.0) * mean_energy
+    else:  # the geometric option keeps its weight >= 0.08
+        gamma_plus = _smooth_positive(gamma, beta=beta)
+    kperp_eff2 = jnp.maximum(table[..., idx["kperp_eff2"]], 0.0)
+    saturation = 1.0 + 2.2 * kperp_eff2 + 0.15 * gamma_plus
+    floor = float(config.nonlinear_saturation_floor)
+    mean_energy = 2.0 * gamma_plus / jnp.maximum(saturation, floor)
+    return float(config.nonlinear_csat) * weight * mean_energy
 
 
 def _normalized_axis_weights(values: Sequence[float] | None, size: int) -> np.ndarray:
@@ -826,89 +707,104 @@ def _static_grid_options_from_ky_values(
     }
 
 
-def _geometry_transport_weights(
-    geom: Any,
-    *,
-    selected_ky_index: int,
-    ly: float,
-) -> tuple[jnp.ndarray, jnp.ndarray, jnp.ndarray]:
-    """Return trace-safe geometry weights for VMEX transport residuals."""
-
-    theta = jnp.asarray(getattr(geom, "theta"))
-    dtype = theta.dtype
-    bmag = jnp.asarray(getattr(geom, "bmag_profile", jnp.ones_like(theta)), dtype=dtype)
-    jac = jnp.abs(
-        jnp.asarray(
-            getattr(geom, "jacobian_profile", jnp.ones_like(theta)), dtype=dtype
-        )
-    )
-    norm = jnp.maximum(jnp.sum(jac), jnp.asarray(1.0e-30, dtype=dtype))
-    weights = jac / norm
-    gds2 = jnp.asarray(getattr(geom, "gds2_profile", jnp.ones_like(theta)), dtype=dtype)
-    gds21 = jnp.asarray(
-        getattr(geom, "gds21_profile", jnp.zeros_like(theta)), dtype=dtype
-    )
-    gds22 = jnp.asarray(
-        getattr(geom, "gds22_profile", jnp.ones_like(theta)), dtype=dtype
-    )
-    cv = jnp.asarray(getattr(geom, "cv_profile", jnp.zeros_like(theta)), dtype=dtype)
-    gb = jnp.asarray(getattr(geom, "gb_profile", jnp.zeros_like(theta)), dtype=dtype)
-    cv0 = jnp.asarray(getattr(geom, "cv0_profile", jnp.zeros_like(theta)), dtype=dtype)
-    gb0 = jnp.asarray(getattr(geom, "gb0_profile", jnp.zeros_like(theta)), dtype=dtype)
-    mean_b = jnp.sum(weights * bmag)
-    ripple = jnp.sqrt(
-        jnp.sum(
-            weights
-            * (
-                bmag / jnp.maximum(jnp.abs(mean_b), jnp.asarray(1.0e-30, dtype=dtype))
-                - 1.0
-            )
-            ** 2
-        )
-    )
-    metric = jnp.sqrt(jnp.sum(weights * (gds2**2 + 2.0 * gds21**2 + gds22**2)))
-    drift = jnp.sqrt(jnp.sum(weights * (cv**2 + gb**2 + cv0**2 + gb0**2)))
-    ky = jnp.asarray(2.0 * np.pi * float(selected_ky_index) / float(ly), dtype=dtype)
-    kperp_eff2 = jnp.maximum(
-        ky**2 * jnp.sum(weights * jnp.maximum(gds2, jnp.asarray(1.0e-8, dtype=dtype))),
-        jnp.asarray(1.0e-8, dtype=dtype),
-    )
-    heat_weight = 0.08 + 0.35 * ripple + 0.08 * metric + 0.22 * drift
-    particle_weight = 0.25 * heat_weight
-    return kperp_eff2, heat_weight, particle_weight
-
-
 def _solver_objective_row(gamma: jnp.ndarray) -> jnp.ndarray:
     row = jnp.zeros((len(SOLVER_OBJECTIVE_NAMES),), dtype=jnp.asarray(gamma).dtype)
     return row.at[_SOLVER_OBJECTIVE_INDEX["gamma"]].set(gamma)
 
 
-def _transport_weighted_solver_row(
-    geom: Any,
-    gamma: jnp.ndarray,
-    *,
-    selected_ky_index: int,
-    ly: float,
+def _geometric_heuristic_row(
+    geom: Any, gamma: jnp.ndarray, *, selected_ky_index: int, ly: float
 ) -> jnp.ndarray:
-    kperp, heat_weight, particle_weight = _geometry_transport_weights(
-        geom,
-        selected_ky_index=int(selected_ky_index),
-        ly=float(ly),
+    """Row of ``transport_weights="geometric_heuristic"``: fixed-formula weights.
+
+    Heat weight ``0.08 + 0.35 ripple + 0.08 metric + 0.22 drift`` of
+    Jacobian-weighted field-line moments, ``kperp^2 = ky^2 <gds2>`` and the
+    signed flux ``gamma W / kperp^2``; no eigenvector enters.
+    """
+
+    theta = jnp.asarray(getattr(geom, "theta"))
+    dtype = theta.dtype
+
+    def profile(name: str, default: float) -> jnp.ndarray:
+        value = getattr(geom, f"{name}_profile", jnp.full_like(theta, default))
+        return jnp.asarray(value, dtype=dtype)
+
+    jac = jnp.abs(profile("jacobian", 1.0))
+    weights = jac / jnp.maximum(jnp.sum(jac), 1.0e-30)
+    bmag, gds2 = profile("bmag", 1.0), profile("gds2", 1.0)
+    mean_b = jnp.maximum(jnp.abs(jnp.sum(weights * bmag)), 1.0e-30)
+    ripple = jnp.sqrt(jnp.sum(weights * (bmag / mean_b - 1.0) ** 2))
+    gds21, gds22 = profile("gds21", 0.0), profile("gds22", 1.0)
+    metric = jnp.sqrt(jnp.sum(weights * (gds2**2 + 2.0 * gds21**2 + gds22**2)))
+    drift = jnp.sqrt(
+        jnp.sum(
+            weights
+            * sum(profile(name, 0.0) ** 2 for name in ("cv", "gb", "cv0", "gb0"))
+        )
     )
-    ql_proxy = (
-        gamma
-        * heat_weight
-        / jnp.maximum(kperp, jnp.asarray(1.0e-12, dtype=jnp.asarray(gamma).dtype))
+    ky = jnp.asarray(2.0 * np.pi * float(selected_ky_index) / float(ly), dtype=dtype)
+    kperp = jnp.maximum(ky**2 * jnp.sum(weights * jnp.maximum(gds2, 1.0e-8)), 1.0e-8)
+    heat_weight = 0.08 + 0.35 * ripple + 0.08 * metric + 0.22 * drift
+    index = _SOLVER_OBJECTIVE_INDEX
+    return (
+        _solver_objective_row(gamma)
+        .at[index["kperp_eff2"]]
+        .set(kperp)
+        .at[index["linear_heat_flux_weight"]]
+        .set(heat_weight)
+        .at[index["linear_particle_flux_weight"]]
+        .set(0.25 * heat_weight)
+        .at[index["mixing_length_heat_flux_proxy"]]
+        .set(gamma * heat_weight / jnp.maximum(kperp, 1.0e-12))
     )
-    row = _solver_objective_row(gamma)
-    row = row.at[_SOLVER_OBJECTIVE_INDEX["kperp_eff2"]].set(kperp)
-    row = row.at[_SOLVER_OBJECTIVE_INDEX["linear_heat_flux_weight"]].set(heat_weight)
-    row = row.at[_SOLVER_OBJECTIVE_INDEX["linear_particle_flux_weight"]].set(
-        particle_weight
+
+
+def _tube_linear_params(geom: Any) -> Any:
+    """Default drive with the closure scale from the tube, traced or not."""
+    gradpar = getattr(geom, "gradpar_value", None)
+    if gradpar is None:
+        return None
+    return replace(_default_gradient_linear_params(), kpar_scale=gradpar)
+
+
+def _softplus_beta(config: VMEXTransportObjectiveConfig) -> float:
+    beta = config.growth_softplus_beta
+    return 4.0 / _REFERENCE_GROWTH if beta is None else beta
+
+
+def _with_eigenvector_flux(
+    rows: jnp.ndarray, config: VMEXTransportObjectiveConfig
+) -> jnp.ndarray:
+    """Set the flux column of eigenvector rows (last axis) for the configured kind.
+
+    ``quasilinear_flux``: :func:`_smooth_positive` of gamma and of ``W_Q``, so a
+    stable mode or a ``W_Q < 0`` transient adds almost nothing.
+    ``eigenvector_quasilinear_flux`` keeps the signed gamma, or its smooth
+    positive part when ``growth_softplus_beta`` is given.
+    """
+
+    index, beta = _SOLVER_OBJECTIVE_INDEX, config.growth_softplus_beta
+    if config.kind == "eigenvector_quasilinear_flux" and beta is None:
+        return rows
+    gamma, weight = (
+        rows[..., index["gamma"]],
+        rows[..., index["linear_heat_flux_weight"]],
     )
-    return row.at[_SOLVER_OBJECTIVE_INDEX["mixing_length_heat_flux_proxy"]].set(
-        ql_proxy
-    )
+    kperp = jnp.maximum(rows[..., index["kperp_eff2"]], 1.0e-12)
+    if config.kind == "eigenvector_quasilinear_flux":
+        flux = saturated_flux_from_linear_weight(
+            weight, gamma, kperp, growth_softplus_beta=beta
+        )
+    else:
+        beta = _softplus_beta(config)
+        weight, gamma = (
+            _smooth_positive(weight, beta=beta),
+            _smooth_positive(gamma, beta=beta),
+        )
+        flux = saturated_flux_from_linear_weight(
+            weight, gamma, kperp, include_stable_modes=True
+        )
+    return rows.at[..., index["mixing_length_heat_flux_proxy"]].set(flux)
 
 
 def _transport_row_from_geometry(
@@ -918,11 +814,11 @@ def _transport_row_from_geometry(
     config: VMEXTransportObjectiveConfig,
     grid_options: dict[str, Any],
 ) -> jnp.ndarray:
-    """Objective row of one (tube, k_y): growth only, or the eigenvector observables.
+    """Objective row of one (tube, k_y), the per-tube form of the batched table.
 
-    The eigenvector quasilinear row is ``solver_objective_vector_from_geometry``: heat-flux
-    weight and ``k_perp`` from the eigenvector, flux ``gamma W_Q / kperp_eff2``;
-    with ``growth_softplus_beta`` gamma is replaced by its smooth positive part.
+    ``growth`` and the geometric-heuristic weights take only the growth rate;
+    otherwise the row is ``solver_objective_vector_from_geometry``: gamma, omega,
+    and the eigenvector's ``kperp_eff2`` and flux weights.
     """
 
     options: dict[str, Any] = {
@@ -932,27 +828,17 @@ def _transport_row_from_geometry(
         "nx": int(config.nx),
         "ny": int(grid_options["ny"]),
         "ly": float(grid_options["ly"]),
+        "params_linear": _tube_linear_params(geom),
     }
-    if config.kind != "eigenvector_quasilinear_flux":
+    if config.kind == "growth" or config.transport_weights != "eigenvector":
         gamma = solver_growth_rate_from_geometry(geom, **options)
         if config.kind == "growth":
             return _solver_objective_row(gamma)
-        return _transport_weighted_solver_row(
-            geom,
-            gamma,
-            selected_ky_index=selected_ky_index,
-            ly=float(grid_options["ly"]),
+        return _geometric_heuristic_row(
+            geom, gamma, selected_ky_index=selected_ky_index, ly=options["ly"]
         )
     row = solver_objective_vector_from_geometry(geom, **options)
-    if config.growth_softplus_beta is None:
-        return row
-    flux = saturated_flux_from_linear_weight(
-        row[_SOLVER_OBJECTIVE_INDEX["linear_heat_flux_weight"]],
-        row[_SOLVER_OBJECTIVE_INDEX["gamma"]],
-        row[_SOLVER_OBJECTIVE_INDEX["kperp_eff2"]],
-        growth_softplus_beta=float(config.growth_softplus_beta),
-    )
-    return row.at[_SOLVER_OBJECTIVE_INDEX["mixing_length_heat_flux_proxy"]].set(flux)
+    return _with_eigenvector_flux(row, config)
 
 
 def _transport_feature_table_from_state(
@@ -963,47 +849,55 @@ def _transport_feature_table_from_state(
     config: VMEXTransportObjectiveConfig,
     grid_options: dict[str, Any],
 ) -> jnp.ndarray:
-    """Return solver-objective rows with trace-safe growth-rate derivatives."""
+    """Rows ``(surface, alpha, ky, objective)``; eigenvector rows vmap over tubes and ky.
+
+    Each tube is its own Boozer transform, built in a Python loop.
+    """
 
     samples = config.sample_set
-    selected_indices = cast(tuple[int, ...], grid_options["selected_ky_indices"])
-    rows: list[jnp.ndarray] = []
-    for torflux in samples.surfaces:
-        for alpha in samples.alphas:
-            geom = flux_tube_geometry_from_vmec_boozer_state(
-                state,
-                static,
-                indata,
-                wout_reference,
-                torflux=float(torflux),
-                alpha=float(alpha),
-                ntheta=int(config.ntheta),
-                mboz=int(config.mboz),
-                nboz=int(config.nboz),
-                reference_length=config.reference_length,
-                reference_b=config.reference_b,
-                validate_finite=bool(config.validate_finite),
-            )
-            for selected_ky_index in selected_indices:
-                rows.append(
-                    _transport_row_from_geometry(
-                        geom,
-                        selected_ky_index=int(selected_ky_index),
-                        config=config,
-                        grid_options=grid_options,
-                    )
-                )
-    if not rows:
+    selected = cast(tuple[int, ...], grid_options["selected_ky_indices"])
+    geometries = [
+        flux_tube_geometry_from_vmec_boozer_state(
+            state,
+            static,
+            indata,
+            wout_reference,
+            torflux=float(torflux),
+            alpha=float(alpha),
+            ntheta=int(config.ntheta),
+            mboz=int(config.mboz),
+            nboz=int(config.nboz),
+            reference_length=config.reference_length,
+            reference_b=config.reference_b,
+            validate_finite=bool(config.validate_finite),
+        )
+        for torflux in samples.surfaces
+        for alpha in samples.alphas
+    ]
+    if not geometries:
         raise RuntimeError("VMEX transport objective produced no sample rows")
-    return jnp.reshape(
-        jnp.stack(rows),
-        (
-            len(samples.surfaces),
-            len(samples.alphas),
-            len(samples.ky_values),
-            len(SOLVER_OBJECTIVE_NAMES),
-        ),
-    )
+    if config.kind == "growth" or config.transport_weights != "eigenvector":
+        rows = [
+            _transport_row_from_geometry(
+                geom, selected_ky_index=k, config=config, grid_options=grid_options
+            )
+            for geom in geometries
+            for k in selected
+        ]
+        table = jnp.stack(rows)
+    else:
+        table = solver_objective_table_from_geometries(
+            stack_flux_tube_geometries(geometries),
+            jnp.asarray(selected),
+            n_laguerre=int(config.n_laguerre),
+            n_hermite=int(config.n_hermite),
+            nx=int(config.nx),
+            ny=int(grid_options["ny"]),
+            ly=float(grid_options["ly"]),
+        )
+        table = _with_eigenvector_flux(table, config)
+    shape = (len(samples.surfaces), len(samples.alphas), len(selected), -1)
+    return jnp.reshape(table, shape)
 
 
 def _apply_objective_transform(

@@ -852,6 +852,12 @@ Solver Objective Core
 .. automodule:: gkx.objectives.core
    :members:
 
+Multi-Tube Reductions
+---------------------
+
+.. automodule:: gkx.objectives.tube_reductions
+   :members:
+
 VMEX Transport Objective
 ------------------------
 

@@ -252,16 +252,21 @@ the drive through marginality as the smooth positive part
 :math:`x\,\sigma(\beta x)`: zero at :math:`x=0`, :math:`0.98x` at
 :math:`x=4/\beta`, and between :math:`-0.28/\beta` and zero for a stable mode.
 
-The default ``nonlinear_window_heat_flux`` is a linear growth-rate and geometry
-proxy with the ``nonlinear_csat`` and ``nonlinear_saturation_floor`` options.
-It takes the same smooth positive part of gamma (in :math:`v_t/a`) with
-:math:`\beta = 4/\gamma_{\rm ref}`, :math:`\gamma_{\rm ref} = 0.01`: a
-marginal mode adds nothing and a mode at :math:`\gamma_{\rm ref}` keeps 0.98
-of its rate. Explicit ``quasilinear_flux`` uses geometry weights.
-To evaluate the eigenvector proxy on an existing optimization, specify
-``eigenvector_quasilinear_flux``, remove the legacy saturation options and
-rebaseline the objective and gradients with the same samples. Use nonlinear
-flux measurements to calibrate the proxy before interpreting its absolute scale.
+``quasilinear_flux`` and the default ``nonlinear_window_heat_flux`` also take
+the eigenvector's heat-flux weight and ``kperp_eff2``. Both use the smooth
+positive part :math:`x\,\sigma(\beta x)` of gamma and of the heat-flux weight:
+zero at :math:`x=0`, :math:`x` once :math:`\beta x \gg 1`, never below
+:math:`-0.28/\beta`. Gamma is in :math:`v_t/a`; the default
+:math:`\beta = 4/\gamma_{\rm ref}` with :math:`\gamma_{\rm ref} = 0.01`
+(``growth_softplus_beta`` overrides it). The softplus used before had a
+:math:`\log 2/\beta` offset at zero, so a marginal mode counted as one growing
+at :math:`0.04\,v_t/a`.
+The rows of every tube and ``ky`` come from one vmapped call of
+:func:`gkx.objectives.core.solver_objective_table_from_geometries`.
+``transport_weights="geometric_heuristic"`` restores the earlier fixed formula
+of field-line metric and drift moments, with the signed growth rate (the
+nonlinear-window proxy takes its smooth positive part). Use nonlinear flux
+measurements to calibrate the proxy before interpreting its absolute scale.
 
 ``gkx.diagnostics.quasilinear_transport.quasilinear_feature_objective`` exposes
 the same rules on feature vectors ``[gamma, kperp_eff2, flux_weight]``; the unit
