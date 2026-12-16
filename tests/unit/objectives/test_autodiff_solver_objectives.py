@@ -3316,3 +3316,36 @@ def test_free_energy_trace_weight_gradient_reaches_the_metric() -> None:
     )
     assert np.all(np.isfinite(grad)) and np.all(grad != 0.0)
     _assert_second_order_agreement(errors)
+
+
+def test_trace_weights_do_not_change_when_field_dark_columns_are_rotated() -> None:
+    """95 of 96 columns carry no phi and the block's total |phi|^2 is 1e-28: a
+    unitary mix of the columns must leave the traces, and so the weights, alone."""
+
+    from gkx.objectives.core import (
+        _DominantLinearBranch,
+        _linear_rhs_phi,
+        _linear_transport_weights,
+    )
+
+    context = _cyclone_context()
+    n, shape = int(np.prod(context.state_shape)), context.state_shape
+    rng = np.random.default_rng(7)
+    x = rng.normal(size=(n, n)) + 1j * rng.normal(size=(n, n))
+    m0 = np.broadcast_to((np.arange(3) == 0)[None, :, None, None, None], shape)
+    x[m0.reshape(-1), 1:] = 0.0  # columns 1.. have no m = 0 moment, so no phi
+
+    def weights(block):
+        state = jnp.reshape(block.T, (-1, *shape))
+        phi = jax.vmap(lambda g: _linear_rhs_phi(g, context)[1])(state)
+        w = _linear_transport_weights(
+            context.geometry, context, _DominantLinearBranch(0j, state, phi)
+        )
+        return np.asarray([w.kperp_eff2, w.heat_flux_weight, w.particle_flux_weight])
+
+    vol = fieldline_quadrature_weights(context.geometry, context.grid)[0]
+    phi0 = _linear_rhs_phi(jnp.reshape(x[:, 0], shape), context)[1]
+    norm = float(jnp.sum(jnp.abs(phi0) ** 2 * 2.0 * vol))  # fac 2 on ky > 0
+    x = jnp.asarray(x * np.sqrt(1.0e-28 / norm))
+    dft = jnp.asarray(np.fft.fft(np.eye(n)) / np.sqrt(n))
+    np.testing.assert_allclose(weights(x @ dft), weights(x), rtol=1e-10, atol=1e-14)

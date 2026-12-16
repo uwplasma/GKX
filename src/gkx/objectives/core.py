@@ -17,9 +17,8 @@ from gkx.diagnostics import (
     particle_flux_species,
 )
 from gkx.diagnostics.quasilinear_transport import (
-    effective_kperp2,
-    phi_norm2,
     saturated_flux_from_linear_weight,
+    spectral_phi_weights,
 )
 from gkx.core_grid import build_spectral_grid, select_ky_grid
 from gkx.objectives.autodiff_validation import explicit_complex_operator_matrix
@@ -719,8 +718,10 @@ def _linear_transport_weights(
 
     One column for an eigenvector; for the propagated block of
     :func:`_finite_time_branch` the sums are traces, ``tr(X^H H X) / tr(X^H N
-    X)``, with ``N`` the ``phi`` norm. Each column's norm is floored at 1e-30
-    (:func:`phi_norm2`): a block whose every column has ``phi = 0`` gives zero
+    X)``, with ``N`` the ``phi_rms`` norm of
+    :func:`~gkx.diagnostics.quasilinear_transport.phi_norm2`. The norm is
+    floored at 1e-30 after the sum over columns, so the traces stay invariant
+    under a unitary mix of the columns; a block with ``phi = 0`` gives zero
     weights with derivatives up to 1e30.
     """
 
@@ -732,17 +733,18 @@ def _linear_transport_weights(
     def sums(state: jnp.ndarray, phi: jnp.ndarray) -> jnp.ndarray:
         cache, params, zero = context.cache, context.linear_params, jnp.zeros_like(phi)
         args = (state, phi, zero, zero, cache, context.grid, params, flux_fac)
-        norm2 = phi_norm2(phi, cache, params, vol_fac)
+        weights = spectral_phi_weights(phi, cache, vol_fac)
         return jnp.stack(
             [
-                norm2,
-                effective_kperp2(phi, cache, vol_fac) * norm2,
+                jnp.sum(weights),
+                jnp.sum(cache.kperp2 * weights),
                 jnp.real(jnp.sum(heat_flux_species(*args))),
                 jnp.real(jnp.sum(particle_flux_species(*args))),
             ]
         )
 
     norm2, kperp, heat, particle = jnp.sum(jax.vmap(sums)(state, phi), axis=0)
+    norm2 = jnp.maximum(norm2, 1.0e-30)
     return _LinearTransportWeights(
         kperp_eff2=kperp / norm2,
         heat_flux_weight=heat / norm2,
