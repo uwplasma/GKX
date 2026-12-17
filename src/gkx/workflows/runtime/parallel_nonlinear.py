@@ -364,9 +364,10 @@ def choose_auto_placement(
         why = "only one device is visible"
     else:
         why = f"no fitting mesh for Ns={ns}, Nm={nm} within the device budgets"
-    if plan.implicit:
+    if plan.implicit or blocked_count is not None:
+        prefix = "Untuned" if plan.implicit else "Auto"
         raise NonlinearPlacementMemoryError(
-            f"Untuned nonlinear placement cannot fit: {estimate} ({why}). "
+            f"{prefix} nonlinear placement cannot fit: {estimate} ({why}). "
             "Reduce the resolution or expose more suitable GPUs. "
             "Set [parallel] strategy='serial' to force serial."
         )
@@ -523,10 +524,10 @@ def resolve_species_hermite_mesh(
         )
     ns = shape[0] if len(shape) == 6 else 1
     nm = shape[2] if len(shape) == 6 else shape[1]
-    balanced = plan.auto and jax.process_count() > 1
+    balanced = plan.auto and not plan.forced and jax.process_count() > 1
     devices = _process_balanced_devices(plan.devices) if balanced else plan.devices
     count = len(devices)
-    if plan.auto:
+    if plan.auto and not plan.forced:
         feasible = species_hermite_device_counts(ns, nm, limit=count)
         count = max(
             (
@@ -534,12 +535,9 @@ def resolve_species_hermite_mesh(
                 for n in feasible
                 if n >= 2
                 and (not balanced or n % jax.process_count() == 0)
-                and (
-                    plan.forced
-                    or not _hangs_in_one_process(
-                        build_species_hermite_mesh_plan(shape, num_devices=n).chunks,
-                        devices[:n],
-                    )
+                and not _hangs_in_one_process(
+                    build_species_hermite_mesh_plan(shape, num_devices=n).chunks,
+                    devices[:n],
                 )
             ),
             default=count,
@@ -570,7 +568,7 @@ def resolve_species_hermite_mesh(
             f"example srun -n {count} --gpus-per-task=1 gkx run ...), where the same mesh "
             f"runs, or set num_devices = {chunks['s']} to split only the species axis"
         )
-    if balanced:
+    if plan.auto and jax.process_count() > 1:
         selected = tuple(sorted(devices[:count], key=lambda d: d.process_index))
         devices = selected + tuple(d for d in plan.devices if d not in selected)
     return replace(plan, mesh_plan=mesh_plan, devices=devices)

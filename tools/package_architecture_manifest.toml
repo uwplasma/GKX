@@ -478,8 +478,8 @@ recursive = true
 # 75236 -> 75268: MaskedHypercollisionWarning when a cache requests |k_z| hypercollisions at n_hermite <= 3 (measured after merging main).
 # 75268 -> 75273: startup phi-seed zonal correction keyed on cache.kx == 0.0, not on kx_i <= 0.
 # 75273 -> 75274: open-ends startup phi-seed skips zonal <phi> subtraction.
-# 75274 -> 75327: refuse a two-axis species-Hermite mesh whose GPUs share a process in placement and mesh resolution (measured after merging main).
-baseline = 75327
+# 75274 -> 75325: refuse a two-axis species-Hermite mesh whose GPUs share a process in placement and mesh resolution (measured after merging main).
+baseline = 75325
 target = 45000
 
 [[line_budget_policy.counts]]
@@ -660,8 +660,9 @@ recursive = true
 # 73397 -> 73474: init_field='phi' zonal seed follows kx value, not kx index.
 # 73474 -> 73544: tiny nonzero ky skips the zonal <phi> subtraction in startup phi-seed.
 # 73544 -> 73563: parameterize startup phi-seed kx-value test over periodic and open boundaries.
-# 73563 -> 73642: one-process two-axis GPU mesh refusal, forced num_devices, GPU platforms, and auto-placement memory check (measured after merging main).
-baseline = 73642
+# 73563 -> 73585: the release-surface coverage floor reads the combined wide coverage (measured after merging main).
+# 73585 -> 73704: one-process two-axis GPU mesh refusal, forced num_devices, GPU platforms, and auto-placement memory check (measured after merging main).
+baseline = 73704
 target = 35000
 
 [[line_budget_policy.counts]]
