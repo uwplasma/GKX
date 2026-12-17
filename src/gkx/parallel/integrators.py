@@ -837,6 +837,8 @@ def _species_hermite_mapped(
     ns = int(G0.shape[0])
     hermite_count = int(G0.shape[2])
     real_dtype = jnp.real(jnp.empty((), dtype=G0.dtype)).dtype
+    rate = params.end_damping_rate(cache.dz * cache.damp_profile.shape[-1], real_dtype)
+    params = replace(params, damp_ends_rate=rate)  # fastest species, as in serial
     nm_chunks = int(plan.chunks.get("m", 1))
     ghost_depth = int(plan.hermite_ghost_depth)
     (

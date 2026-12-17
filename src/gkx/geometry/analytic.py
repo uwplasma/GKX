@@ -15,8 +15,24 @@ import jax.numpy as jnp
 import numpy as np
 
 from gkx.config import GeometryConfig
+from gkx.geometry.backend_discovery import _is_traced
 
 ZERO_SHAT_THRESHOLD = 1.0e-5
+
+
+def _float_or_traced(value, name: str = "value"):
+    """Return ``float(value)``, or a traced scalar unchanged.
+
+    Concrete inputs keep the host-float contract. A JAX tracer passes through
+    so that ``jax.grad`` and ``jax.jacfwd`` can reach geometry parameters; only
+    its (static) shape is checked.
+    """
+
+    if _is_traced(value):
+        if jnp.ndim(value) != 0:
+            raise ValueError(f"{name} must be scalar")
+        return value
+    return float(value)
 
 
 def zero_shear_enabled(
@@ -258,7 +274,7 @@ class SAlphaGeometry(_SpectralGeometryMixin):
     def gradpar(self) -> float:
         """Parallel gradient factor for s-alpha geometry (constant for equal-arc)."""
 
-        return float(abs(1.0 / (self.q * self.R0)))
+        return _float_or_traced(abs(1.0 / (self.q * self.R0)), "gradpar")
 
     def bgrad(self, theta: jnp.ndarray) -> jnp.ndarray:
         """Magnetic field gradient term used in mirror force."""

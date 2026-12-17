@@ -539,6 +539,7 @@ def _build_explicit_runtime_policies(
         rate = collision_rate_bound(
             lambda G: nonlinear_rhs_cached(G, cache, params, terms)[0].astype(G.dtype),
             prepared.G0,
+            compile=cached_jit,
         )
         if not fixed_dt or rate * collision_interval * dt <= _COLLISION_EULER_LIMIT:
             collision_policy = replace(collision_policy, rate=rate)

@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, replace
-from typing import Callable, NamedTuple
+from typing import Any, Callable, NamedTuple
 
 import jax
 import jax.numpy as jnp
@@ -155,6 +155,7 @@ def collision_rate_bound(
     *,
     iterations: int = 30,
     margin: float = 1.25,
+    compile: Callable[[Callable[..., Any]], Callable[..., Any]] = jax.jit,
 ) -> float:
     """Largest ``|eigenvalue|`` of the linear operator ``apply``, by power iteration.
 
@@ -162,13 +163,15 @@ def collision_rate_bound(
     eigenvalues (they grow with the Hermite and Laguerre index), so the norm ratio
     converges from below within a few tens of applications; ``margin`` covers the
     remainder. Forward Euler on ``apply`` is stable for ``dt * rate < 2``.
+    ``compile`` wraps ``apply``; a caller that builds a new closure per run
+    passes one that reuses the executable across equal closures.
     """
 
     key = jax.random.PRNGKey(0)
     v = jax.random.normal(key, like.shape, dtype=jnp.real(like).dtype).astype(
         like.dtype
     )
-    run = jax.jit(apply)
+    run = compile(apply)
     rate = 0.0
     for _ in range(iterations):
         v = v / jnp.linalg.norm(v)

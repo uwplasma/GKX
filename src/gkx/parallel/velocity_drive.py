@@ -299,10 +299,11 @@ def electrostatic_phi_reference(
     mask0: Any | None = None,
     jacobian: Any | None = None,
     ky: Any | None = None,
+    kx: Any | None = None,
 ) -> Any:
     """Return electrostatic phi from a full single- or multi-species state.
 
-    Pass ``jacobian`` and ``ky`` to include the ``ky = 0`` adiabatic
+    Pass ``jacobian`` and ``ky`` (and ``kx``) to include the ``ky = 0`` adiabatic
     flux-surface-average term. Without them the zonal potential is
     over-screened; the production solve in ``terms/fields.py`` supplies both.
     """
@@ -338,6 +339,7 @@ def electrostatic_phi_reference(
         jacobian=None if jacobian is None else jnp.asarray(jacobian),
         ky=None if ky is None else jnp.asarray(ky),
         charge=charge_s,
+        kx=kx,
     )
 
 
@@ -355,6 +357,7 @@ def electrostatic_phi_shard_map(
     axis_name: str = "m",
     jacobian: Any | None = None,
     ky: Any | None = None,
+    kx: Any | None = None,
 ) -> Any:
     """Solve electrostatic phi using a species- or Hermite-sharded reduction.
 
@@ -393,6 +396,7 @@ def electrostatic_phi_shard_map(
                 mask0=mask0,
                 jacobian=jacobian,
                 ky=ky,
+                kx=kx,
             )
         species = int(arr.shape[0])
         jl = _normalise_species_jl(Jl, species=species)
@@ -450,7 +454,7 @@ def electrostatic_phi_shard_map(
         )
         denominator = jnp.asarray(tau_e, dtype=real_dtype) + qneut
         phi_avg = _zonal_adiabatic_correction(
-            nbar, qneut, tau_e, jacobian=jacobian, ky=ky, charge=charge_s
+            nbar, qneut, tau_e, jacobian=jacobian, ky=ky, charge=charge_s, kx=kx
         )
         phi = (nbar + jnp.asarray(tau_e, dtype=real_dtype) * phi_avg[..., None]) / (
             jnp.where(denominator == 0.0, jnp.inf, denominator)
@@ -474,6 +478,7 @@ def electrostatic_phi_shard_map(
             mask0=mask0,
             jacobian=jacobian,
             ky=ky,
+            kx=kx,
         )
 
     jl = _normalise_single_species_jl(Jl)
@@ -517,7 +522,7 @@ def electrostatic_phi_shard_map(
     )
     nbar = hermite_mapped(jax.device_put(arr, shard_ctx.sharding))
     phi_avg = _zonal_adiabatic_correction(
-        nbar, qneut, tau_e, jacobian=jacobian, ky=ky, charge=charge_s
+        nbar, qneut, tau_e, jacobian=jacobian, ky=ky, charge=charge_s, kx=kx
     )
     phi = (nbar + jnp.asarray(tau_e, dtype=real_dtype) * phi_avg[..., None]) / den_safe
     if mask0 is not None:
