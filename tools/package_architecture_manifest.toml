@@ -661,8 +661,9 @@ recursive = true
 # 73397 -> 73474: init_field='phi' zonal seed follows kx value, not kx index.
 # 73474 -> 73544: tiny nonzero ky skips the zonal <phi> subtraction in startup phi-seed.
 # 73544 -> 73563: parameterize startup phi-seed kx-value test over periodic and open boundaries.
-# 73563 -> 73626: both mesh routes are handed the kept block and end on the serial state (measured after merging main).
-baseline = 73626
+# 73563 -> 73585: the release-surface coverage floor reads the combined wide coverage (measured after merging main).
+# 73585 -> 73648: both mesh routes are handed the kept block and end on the serial state (measured after merging main).
+baseline = 73648
 target = 35000
 
 [[line_budget_policy.counts]]
