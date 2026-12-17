@@ -227,6 +227,7 @@ def test_three_field_dense_system_independent_moments(
         kperp2=jnp.asarray(k2[None, None, :], dtype),
         jacobian=jnp.ones(3, dtype),
         ky=jnp.array([0.2], dtype),
+        kx=jnp.zeros(1, dtype),
         mask0=jnp.zeros((1, 1, 3), dtype=bool),
         kperp2_bmag=False,
     )
@@ -1234,6 +1235,54 @@ def test_serial_reference_matches_canonical_zonal_value_and_gradient() -> None:
     expected_grad = jax.grad(lambda state: loss(production_phi, state))(G)
     observed_grad = jax.grad(lambda state: loss(reference_phi, state))(G)
     assert jnp.allclose(observed_grad, expected_grad, rtol=1.0e-5, atol=1.0e-5)
+
+
+@pytest.mark.parametrize("beta", [0.0, 0.05])
+def test_zonal_correction_follows_kx_value_not_index(beta) -> None:
+    """A ky = 0 mode solves the same on a grid whose only kx is that mode's kx.
+
+    The ``<phi>`` subtraction is keyed on ``kx != 0``; keyed on ``kx`` index > 0
+    it was dropped on a one-kx grid holding a nonzero kx (``phi`` ~400x smaller).
+    """
+
+    cfg = CycloneBaseCase(grid=GridConfig(Nx=4, Ny=4, Nz=8, Lx=62.8, Ly=62.8))
+    geom = SAlphaGeometry.from_config(cfg.geometry)
+    params = LinearParams(beta=beta, fapar=0.0, tau_e=1.0, nu=0.0, nu_hyper=0.0)
+    grid = select_ky_grid(build_spectral_grid(cfg.grid), 0)
+    kx1 = float(grid.kx[1])
+    one = select_ky_grid(build_spectral_grid(replace(cfg.grid, Nx=1)), 0)
+    one = replace(one, kx=np.asarray([kx1]), kx_grid=np.full_like(one.kx_grid, kx1))
+    unit = jnp.ones((), jnp.float32)
+    species = dict(charge=unit[None], density=unit[None], temp=unit[None])
+    species |= dict(mass=unit[None], tz=unit[None], vth=unit[None])
+    profile = jnp.asarray(0.2 + 0.05j * jnp.cos(jnp.asarray(grid.z)), jnp.complex64)
+
+    def fields(g, kxi):
+        cache = build_linear_cache(g, geom, params, Nl=3, Nm=4)
+        G = jnp.zeros((1, 3, 4, 1, g.kx.size, 8), jnp.complex64)
+        G = G.at[0, 0, 0, 0, kxi, :].set(profile).at[0, 1, 0, 0, kxi, :].set(profile)
+        out = _solve_fields_impl(
+            G, cache, params, **species, fapar=0.0 * unit, w_bpar=jnp.sign(beta) * unit
+        )
+        return cache, G, out
+
+    cache, _, std = fields(grid, 1)
+    cache_one, G_one, one_kx = fields(one, 0)
+    assert float(cache.kx[0]) == 0.0 and np.all(np.asarray(cache.mask0)[0, 0])
+    np.testing.assert_allclose(one_kx.phi[0, 0], std.phi[0, 1], rtol=1e-5, atol=0)
+    np.testing.assert_allclose(one_kx.bpar[0, 0], std.bpar[0, 1], rtol=1e-5, atol=0)
+    assert float(jnp.abs(std.phi[0, 0]).max()) == 0.0  # kx = ky = 0 stays zeroed
+    reference = electrostatic_phi_reference(
+        G_one[0],
+        Jl=cache_one.Jl[0],
+        tau_e=params.tau_e,
+        mask0=cache_one.mask0,
+        jacobian=cache_one.jacobian,
+        ky=cache_one.ky,
+        kx=cache_one.kx,
+    )
+    if beta == 0.0:
+        np.testing.assert_allclose(reference, one_kx.phi, rtol=1e-5, atol=0)
 
 
 # ---- from test_terms_assembly.py ----
