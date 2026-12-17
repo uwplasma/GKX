@@ -178,6 +178,7 @@ class _BoozerCoreRequest:
     ns_full: int
     surface_index: int
     torflux: float
+    npol: int = 1
 
 
 @dataclass(frozen=True)
@@ -263,6 +264,7 @@ def _resolve_boozer_core_request(
     mboz: int,
     nboz: int,
     surface_stencil_width: int | None,
+    npol: int = 1,
 ) -> _BoozerCoreRequest:
     ntheta_int = int(ntheta)
     if ntheta_int < 4:
@@ -299,6 +301,8 @@ def _resolve_boozer_core_request(
         raise ValueError("torflux must lie inside (0, 1)")
     if surface_stencil_width is not None and int(surface_stencil_width) < 3:
         raise ValueError("surface_stencil_width must be >= 3 when provided")
+    if isinstance(npol, bool) or not isinstance(npol, (int, np.integer)) or npol < 1:
+        raise ValueError(f"npol must be a positive integer, got {npol!r}")
     return _BoozerCoreRequest(
         ntheta=ntheta_int,
         mboz=mboz_int,
@@ -307,6 +311,7 @@ def _resolve_boozer_core_request(
         ns_full=ns_full,
         surface_index=sidx,
         torflux=s_value,
+        npol=int(npol),
     )
 
 
@@ -539,7 +544,8 @@ def _build_equal_arc_field_line(
     alpha: float,
 ) -> _EqualArcFieldLine:
     dtype = request.base_Rcos.dtype
-    theta_closed = jnp.linspace(-jnp.pi, jnp.pi, request.ntheta + 1, dtype=dtype)
+    half, nz = jnp.pi * request.npol, request.ntheta * request.npol
+    theta_closed = jnp.linspace(-half, half, nz + 1, dtype=dtype)
     mod_b, _dmod_b_dtheta = _evaluate_boozer_cosine_series_on_field_line(
         theta_closed,
         coeffs=profiles.bmnc_b,
@@ -559,11 +565,9 @@ def _build_equal_arc_field_line(
         / jnp.maximum(jnp.abs(mod_b_safe * sqrt_g_booz), eps)
     )
     inv_gradpar_int = _cumulative_trapezoid(1.0 / gradpar_raw, theta_closed)
-    gradpar_eqarc = 2.0 * jnp.pi / jnp.maximum(inv_gradpar_int[-1], eps)
-    theta_eqarc = gradpar_eqarc * inv_gradpar_int - jnp.pi
-    theta_uniform_closed = jnp.linspace(
-        -jnp.pi, jnp.pi, request.ntheta + 1, dtype=dtype
-    )
+    gradpar_eqarc = 2.0 * half / jnp.maximum(inv_gradpar_int[-1], eps)
+    theta_eqarc = gradpar_eqarc * inv_gradpar_int - half
+    theta_uniform_closed = jnp.linspace(-half, half, nz + 1, dtype=dtype)
     bmag_closed = jnp.asarray(
         _interp_equal_arc_profile(
             theta_uniform_closed,
@@ -576,7 +580,7 @@ def _build_equal_arc_field_line(
     gradpar = gradpar_eqarc * jnp.ones_like(theta)
     dtheta = 2.0 * jnp.pi / float(request.ntheta)
     bmag_safe = jnp.maximum(jnp.abs(bmag), eps)
-    wave_number = 2.0 * jnp.pi * jnp.fft.fftfreq(request.ntheta, d=float(dtheta))
+    wave_number = 2.0 * jnp.pi * jnp.fft.fftfreq(nz, d=float(dtheta))
     dbmag_dtheta = jnp.real(jnp.fft.ifft(1j * wave_number * jnp.fft.fft(bmag)))
     bgrad = gradpar_eqarc * dbmag_dtheta / bmag_safe
     dpsidrho = (
@@ -895,6 +899,7 @@ def vmex_boozer_equal_arc_core_profiles_from_state(  # pragma: no cover
     surface_stencil_width: int | None = None,
     reference_length: float | None = None,
     reference_b: float | None = None,
+    npol: int = 1,
 ) -> dict[str, Any]:
     """Return Boozer equal-arc core profiles from a solved ``vmex`` state.
 
@@ -915,6 +920,7 @@ def vmex_boozer_equal_arc_core_profiles_from_state(  # pragma: no cover
         mboz=mboz,
         nboz=nboz,
         surface_stencil_width=surface_stencil_width,
+        npol=npol,
     )
     scales = _resolve_reference_scales(
         wout, reference_length=reference_length, reference_b=reference_b
@@ -957,6 +963,7 @@ def flux_tube_geometry_from_vmec_boozer_state(  # pragma: no cover
     reference_b: float | None = None,
     source_model: str = "mode21_vmec_boozer_state",
     validate_finite: bool = True,
+    npol: int = 1,
 ) -> FluxTubeGeometryData:
     """Build solver-ready geometry directly from an in-memory vmex/Boozer state.
 
@@ -964,7 +971,8 @@ def flux_tube_geometry_from_vmec_boozer_state(  # pragma: no cover
     ``SpectralState -> Boozer tables -> booz_xform_jax -> FluxTubeGeometryData``.
     Runtime file generation can still use NetCDF/EIK, but differentiable
     optimization should use this function or a higher-level objective so its
-    gradient never passes through filesystem artifacts.
+    gradient never passes through filesystem artifacts. The tube spans
+    ``npol`` poloidal turns, ``ntheta`` points per turn.
     """
 
     mapping = vmex_boozer_equal_arc_core_profiles_from_state(
@@ -982,6 +990,7 @@ def flux_tube_geometry_from_vmec_boozer_state(  # pragma: no cover
         surface_stencil_width=surface_stencil_width,
         reference_length=reference_length,
         reference_b=reference_b,
+        npol=npol,
     )
     return flux_tube_geometry_from_mapping(
         mapping,
