@@ -11,6 +11,7 @@ from __future__ import annotations
 from dataclasses import asdict, dataclass
 from typing import Any, Iterable, Sequence
 
+import jax
 import jax.numpy as jnp
 import numpy as np
 
@@ -248,16 +249,32 @@ def saturation_amplitude2(
         return None
     if kperp_eff2_value <= 0.0 or not np.isfinite(kperp_eff2_value):
         return 0.0
-    drive = float(gamma) - float(gamma_floor)
-    if not include_stable_modes:
-        drive = max(drive, 0.0)
     if rule_key == "linear_weight":
         return float(csat)
     if rule_key in {"absolute_growth_mixing_length", "abs_growth_mixing_length"}:
         return float(csat) * abs(float(gamma)) / float(kperp_eff2_value)
     if rule_key in {"mixing_length", "lapillonne_2011"}:
-        return float(csat) * drive / float(kperp_eff2_value)
+        return float(
+            mixing_length_amplitude2_jax(
+                gamma,
+                kperp_eff2_value,
+                csat=csat,
+                gamma_floor=gamma_floor,
+                include_stable_modes=include_stable_modes,
+            )
+        )
     return None
+
+
+def _smooth_positive(x: jnp.ndarray | float, *, beta: float) -> jnp.ndarray:
+    """``x sigmoid(beta x)``: 0 at 0, ``x`` once ``beta x >> 1``, never below ``-0.28 / beta``.
+
+    Unlike ``softplus_beta(x)`` it has no ``log 2 / beta`` offset at ``x = 0``,
+    which made a marginal mode count as one growing at ``0.04 v_t / a``.
+    """
+
+    arr = jnp.asarray(x)
+    return arr * jax.nn.sigmoid(jnp.asarray(beta, dtype=arr.dtype) * arr)
 
 
 def mixing_length_amplitude2_jax(
@@ -267,14 +284,28 @@ def mixing_length_amplitude2_jax(
     csat: float = 1.0,
     gamma_floor: float = 0.0,
     include_stable_modes: bool = False,
+    growth_softplus_beta: float | None = None,
     eps: float = 1.0e-30,
 ) -> jnp.ndarray:
-    """JAX-differentiable mixing-length squared-amplitude rule."""
+    """The one mixing-length squared-amplitude rule, ``csat * drive / kperp_eff2``.
+
+    ``drive`` is ``gamma - gamma_floor``, clamped at zero unless
+    ``include_stable_modes``. With ``growth_softplus_beta`` (the sharpness
+    ``beta``) the drive is the smooth positive part :func:`_smooth_positive` of
+    ``x = gamma - gamma_floor``, ``x sigmoid(beta x)``: zero at marginality,
+    ``0.98 x`` at ``x = 4 / beta``, and between ``-0.28 / beta`` and 0 for a
+    stable mode. Every caller (runtime payload, feature objective, solver objectives)
+    goes through this function.
+    """
 
     gamma_arr = jnp.asarray(gamma)
     kperp_arr = jnp.asarray(kperp_eff2_value)
     drive = gamma_arr - jnp.asarray(gamma_floor, dtype=gamma_arr.dtype)
-    if not include_stable_modes:
+    if growth_softplus_beta is not None:
+        if float(growth_softplus_beta) <= 0.0:
+            raise ValueError("growth_softplus_beta must be positive")
+        drive = _smooth_positive(drive, beta=growth_softplus_beta)
+    elif not include_stable_modes:
         drive = jnp.maximum(drive, jnp.asarray(0.0, dtype=gamma_arr.dtype))
     denom = jnp.maximum(kperp_arr, jnp.asarray(eps, dtype=kperp_arr.dtype))
     return jnp.asarray(csat, dtype=gamma_arr.dtype) * drive / denom
@@ -288,8 +319,9 @@ def saturated_flux_from_linear_weight(
     csat: float = 1.0,
     gamma_floor: float = 0.0,
     include_stable_modes: bool = False,
+    growth_softplus_beta: float | None = None,
 ) -> jnp.ndarray:
-    """Return a differentiable mixing-length saturated flux estimate."""
+    """The quasilinear flux: linear flux weight times the mixing-length amplitude."""
 
     amp2 = mixing_length_amplitude2_jax(
         gamma,
@@ -297,6 +329,7 @@ def saturated_flux_from_linear_weight(
         csat=csat,
         gamma_floor=gamma_floor,
         include_stable_modes=include_stable_modes,
+        growth_softplus_beta=growth_softplus_beta,
     )
     return jnp.asarray(linear_flux_weight) * amp2
 

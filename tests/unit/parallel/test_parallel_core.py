@@ -996,7 +996,7 @@ def test_indivisible_device_count_names_the_counts_that_work() -> None:
     assert "divide" in message
 
 
-@pytest.mark.parametrize("platform", ["gpu", "cpu"])
+@pytest.mark.parametrize("platform", ["gpu", "cuda", "rocm", "cpu"])
 def test_one_process_two_axis_gpu_mesh_is_refused(platform) -> None:
     """2 species x 2 Hermite on GPUs of one process aborted in XLA's first
     all-reduce on A100s; refused there, kept on CPUs and for one split axis."""
@@ -1018,16 +1018,57 @@ def test_one_process_two_axis_gpu_mesh_is_refused(platform) -> None:
             resolve_species_hermite_mesh(two_species, plan)
     one_species = jnp.zeros((1, 2, 8, 3, 4, 4), dtype=jnp.complex64)
     assert resolve_species_hermite_mesh(one_species, plan).mesh_shape == (1, 4)
-    if platform == "gpu":  # auto mode falls back to the species-only split
+    if platform != "cpu":
+        # Unforced auto mode falls back to the species-only split.
         auto = resolve_species_hermite_mesh(two_species, replace(plan, auto=True))
         assert auto.mesh_shape == (2, 1)
+        # Explicit num_devices with auto=True honors the refusal instead of downgrading.
+        with pytest.raises(NonlinearParallelRoutingError, match="one process per GPU"):
+            resolve_species_hermite_mesh(
+                two_species, replace(plan, auto=True, forced=True)
+            )
         two_per_process = tuple(
-            SimpleNamespace(platform="gpu", process_index=i // 2) for i in range(4)
+            SimpleNamespace(platform=platform, process_index=i // 2) for i in range(4)
         )
         with pytest.raises(NonlinearParallelRoutingError, match="num_devices = 2"):
             resolve_species_hermite_mesh(
                 two_species, replace(plan, devices=two_per_process)
             )
+
+
+def test_auto_placement_accounts_for_one_process_two_axis_gpu_refusal(
+    monkeypatch,
+) -> None:
+    """Auto placement skips a hanging one-process 2x2 GPU mesh before printing or
+    committing to a mesh that would silently shrink to an OOM 2x1 split."""
+
+    from gkx.workflows.runtime import parallel_nonlinear as pn
+
+    devices = _fake_gpus(4, limit_gib=40.0, platform="cuda")
+    monkeypatch.setattr(jax, "local_devices", lambda *a, **k: devices)
+    monkeypatch.setattr(jax, "process_count", lambda: 1)
+    # 100.16 GiB working set: 25.04 GiB/GPU on 4 GPUs (fits, but 2x2 hangs),
+    # 50.08 GiB/GPU on 2 GPUs (> 36.0 GiB budget).
+    oversized = (2, 4, 32, 33, 192, 296)
+    implicit_plan = NonlinearParallelPlan(
+        "species_hermite", devices, strict_identity=False, auto=True, implicit=True
+    )
+    with pytest.raises(
+        pn.NonlinearPlacementMemoryError, match="srun -n 4 --gpus-per-task=1"
+    ):
+        pn.choose_auto_placement(implicit_plan, oversized, itemsize=16)
+
+    chosen, why = pn.choose_auto_placement(
+        replace(implicit_plan, implicit=False), oversized, itemsize=16
+    )
+    assert chosen is None and "srun -n 4 --gpus-per-task=1" in why
+
+    # When 2 GPUs fit (25.04 GiB/GPU <= 36.0 GiB), auto selects 2 GPUs directly.
+    fits_two = (2, 4, 16, 33, 192, 296)
+    chosen, why = pn.choose_auto_placement(implicit_plan, fits_two, itemsize=16)
+    assert chosen is not None and len(chosen.devices) == 2 and "more than one" in why
+    resolved = pn.resolve_species_hermite_mesh(SimpleNamespace(shape=fits_two), chosen)
+    assert resolved.mesh_shape == (2, 1)
 
 
 def test_independent_worker_options_are_rejected() -> None:
@@ -2018,11 +2059,14 @@ def test_auto_placement_picks_the_fastest_route_that_fits(monkeypatch) -> None:
         return (None if found is None else len(found.devices)), why
 
     small, large = (1, 4, 8, 33, 64, 48), (2, 4, 16, 33, 64, 48)
+    large_one_species = (1, 4, 32, 33, 64, 48)
     assert route(_fake_gpus(1), large)[0] is None
     assert route(_fake_gpus(4, platform="cpu"), large)[0] is None
     assert route(_fake_gpus(4), large)[0] is None  # fits one device: serial is fastest
-    count, why = route(_fake_gpus(4, limit_gib=1.2), large)
+    count, why = route(_fake_gpus(4, limit_gib=1.2), large_one_species)
     assert count == 4 and "more than one" in why
+    count, why = route(_fake_gpus(4, limit_gib=1.2), large)
+    assert count is None and "one process per GPU" in why
     assert route(_fake_gpus(4, limit_gib=0.01), (1, 4, 3, 33, 64, 48))[0] is None
     assert (
         route(_fake_gpus(4), small, forced=True)[0] == 4
@@ -2030,7 +2074,8 @@ def test_auto_placement_picks_the_fastest_route_that_fits(monkeypatch) -> None:
     assert route(_fake_gpus(1), small, forced=True)[0] is None
     # complex64 state (8 B) fits where complex128 (16 B) needs a mesh
     gpus = _fake_gpus(4, limit_gib=2)
-    assert route(gpus, large, itemsize=16)[0] == 4
+    assert route(gpus, large_one_species, itemsize=16)[0] == 4
+    assert route(gpus, large, itemsize=16)[0] == 2
     assert route(gpus, large, itemsize=8)[0] is None
 
 
