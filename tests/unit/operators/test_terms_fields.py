@@ -3044,6 +3044,29 @@ def test_a_collisionless_species_without_the_nyquist_sink_warns(change):
         warn_unsunk_nyquist(replace(params, nu=0.1), replace(terms, collisions=1.0), 8)
 
 
+def test_kz_hypercollisions_warn_where_the_mask_removes_every_moment():
+    from gkx.case_paths import MaskedHypercollisionWarning
+    from gkx.operators.linear.cache_arrays import warn_masked_kz_hypercollisions
+
+    params = LinearParams(hypercollisions_kz=1.0)
+    grid = build_spectral_grid(GridConfig(Nx=1, Ny=4, Nz=8, Lx=6.0, Ly=12.0))
+    geom = SAlphaGeometry(q=1.4, s_hat=0.8, epsilon=0.18)
+    with pytest.warns(MaskedHypercollisionWarning, match="n_hermite = 3"):
+        cache = build_linear_cache(grid, geom, params, 2, 3)
+    assert not np.any(np.asarray(cache.mask_kz))
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        build_linear_cache(grid, geom, params, 2, 4)  # m = 3 is damped
+        for off in ("hypercollisions_kz", "nu_hyper_m"):
+            warn_masked_kz_hypercollisions(3, replace(params, **{off: 0.0}))
+        warn_masked_kz_hypercollisions(3, replace(params, closure=1.0))
+        jax.jit(  # a traced amplitude is not checked
+            lambda kz: warn_masked_kz_hypercollisions(
+                3, replace(params, hypercollisions_kz=kz)
+            )
+        )(1.0)
+
+
 # ---- Electromagnetic and parallel-sign bug classes found in other gyrokinetic codes ----
 # Each test is anchored to an analytic identity; the code commit or issue that made the
 # bug class visible elsewhere is cited in the test.
