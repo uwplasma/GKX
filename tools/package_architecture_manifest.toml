@@ -475,7 +475,8 @@ recursive = true
 # 75199 -> 75201: the trace phi norm is floored after the sum over columns.
 # 75201 -> 75215: trace invariance stated in the norm used; hypercollisions_kz is zero at n_hermite <= 3.
 # 75215 -> 75236: zonal <phi> correction keyed on kx != 0, not on the kx index.
-baseline = 75236
+# 75236 -> 75268: MaskedHypercollisionWarning when a cache requests |k_z| hypercollisions at n_hermite <= 3 (measured after merging main).
+baseline = 75268
 target = 45000
 
 [[line_budget_policy.counts]]
@@ -652,7 +653,8 @@ recursive = true
 # 73109 -> 73279: free-energy metric equals the budget (ky > 0, zonal); zero-drive conservation; agreement at long horizons only; gradient through A and P; VMEX gradient in the free-energy norm.
 # 73279 -> 73325: trace weights unchanged by a unitary mix of field-dark columns.
 # 73325 -> 73374: a one-kx grid holding a nonzero kx solves the zonal fields of the standard grid.
-baseline = 73374
+# 73374 -> 73397: the masked |k_z| hypercollision warning fires at n_hermite = 3 only when requested and concrete (measured after merging main).
+baseline = 73397
 target = 35000
 
 [[line_budget_policy.counts]]
