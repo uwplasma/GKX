@@ -84,6 +84,16 @@ respect to ``s_hat`` agree with central finite differences
 (``tests/unit/geometry/test_geometry.py``). Derivatives across the zero-shear
 switch are not claimed.
 
+The same holds through the solver: ``sample_flux_tube_geometry`` keeps traced
+parameters traced, so ``jax.grad`` of ``solver_growth_rate_from_geometry``
+reaches s-alpha ``q``, ``s_hat`` and ``epsilon``, slab ``s_hat`` and mirror
+``mirror_ratio``, ``z0`` and ``rhoc``, also with the default
+``params_linear=None`` (``kpar_scale`` follows the traced ``gradpar``).
+Concrete parameters are still stored as Python floats. Slab ``z0`` is static
+pytree metadata and Miller geometry is built on the host with NumPy, so
+neither is differentiable. The gradients agree with central differences
+(``tests/unit/objectives/test_autodiff_solver_objectives.py``).
+
 Parameters
 ----------
 
