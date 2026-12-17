@@ -1384,12 +1384,22 @@ def test_runtime_phi_init_inverts_adiabatic_zonal_quasineutrality(
     assert not np.allclose(seeded_density.real, expected_phi)
 
 
-def test_runtime_phi_init_zonal_correction_follows_kx_value_not_index() -> None:
+@pytest.mark.parametrize("boundary", ["periodic", "open"])
+def test_runtime_phi_init_zonal_correction_follows_kx_value_not_index(
+    boundary: str,
+) -> None:
+    base = _base_runtime_cfg()
     cfg = replace(
-        _base_runtime_cfg(),
-        grid=GridConfig(
-            Nx=4, Ny=4, Nz=16, Lx=62.8, Ly=2.0 * np.pi, boundary="periodic"
+        base,
+        geometry=(
+            replace(base.geometry, s_hat=0.0) if boundary == "open" else base.geometry
         ),
+        collisions=(
+            replace(base.collisions, hypercollisions_kz=0.0)
+            if boundary == "open"
+            else base.collisions
+        ),
+        grid=GridConfig(Nx=4, Ny=4, Nz=16, Lx=62.8, Ly=2.0 * np.pi, boundary=boundary),
         init=InitializationConfig(
             init_field="phi",
             init_amp=0.25,
@@ -1444,21 +1454,30 @@ def test_runtime_phi_init_zonal_correction_follows_kx_value_not_index() -> None:
         np.asarray(fields_one.phi[0, 0, :]).imag, 0.0, atol=1.0e-7
     )
 
+    algebra = startup._phi_moment_algebra(
+        cache=cache_one, params=params, nspecies=1, ky_i=0, kx_i=0
+    )
+    phi_c = expected_phi.astype(np.complex64)
+    uncorrected = algebra.denom.astype(np.complex64) * phi_c
+    nbar_one = startup._density_average_for_target_phi(
+        phi_c, algebra=algebra, cache=cache_one, ky_i=0, kx_i=0
+    )
+    if boundary == "open":
+        assert cache_one.open_ends
+        np.testing.assert_allclose(nbar_one, uncorrected, rtol=1.0e-6, atol=0.0)
+        return
+
+    assert not cache_one.open_ends
+    assert not np.allclose(nbar_one, uncorrected)
     # Zero kx at a nonzero index keeps the uncorrected density average.
     zero_at_one = SimpleNamespace(
         ky=np.asarray([0.0]),
         kx=np.asarray([kx1, 0.0]),
     )
-    algebra = startup._phi_moment_algebra(
-        cache=cache_one, params=params, nspecies=1, ky_i=0, kx_i=0
-    )
-    phi_c = expected_phi.astype(np.complex64)
     nbar_zero = startup._density_average_for_target_phi(
         phi_c, algebra=algebra, cache=zero_at_one, ky_i=0, kx_i=1
     )
-    np.testing.assert_allclose(
-        nbar_zero, algebra.denom.astype(np.complex64) * phi_c, rtol=1.0e-6, atol=0.0
-    )
+    np.testing.assert_allclose(nbar_zero, uncorrected, rtol=1.0e-6, atol=0.0)
 
 
 def test_runtime_phi_init_tiny_nonzero_ky_skips_zonal_correction() -> None:

@@ -168,6 +168,7 @@ def _density_average_for_target_phi(
         or boltzmann_ions
         or not ky_is_zonal
         or float(np.asarray(cache.kx)[int(kx_i)]) == 0.0
+        or getattr(cache, "open_ends", False)
     ):
         return nbar
 

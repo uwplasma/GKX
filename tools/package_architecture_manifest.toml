@@ -477,7 +477,8 @@ recursive = true
 # 75215 -> 75236: zonal <phi> correction keyed on kx != 0, not on the kx index.
 # 75236 -> 75268: MaskedHypercollisionWarning when a cache requests |k_z| hypercollisions at n_hermite <= 3 (measured after merging main).
 # 75268 -> 75273: startup phi-seed zonal correction keyed on cache.kx == 0.0, not on kx_i <= 0.
-baseline = 75273
+# 75273 -> 75274: open-ends startup phi-seed skips zonal <phi> subtraction.
+baseline = 75274
 target = 45000
 
 [[line_budget_policy.counts]]
@@ -657,7 +658,8 @@ recursive = true
 # 73374 -> 73397: the masked |k_z| hypercollision warning fires at n_hermite = 3 only when requested and concrete (measured after merging main).
 # 73397 -> 73474: init_field='phi' zonal seed follows kx value, not kx index.
 # 73474 -> 73544: tiny nonzero ky skips the zonal <phi> subtraction in startup phi-seed.
-baseline = 73544
+# 73544 -> 73563: parameterize startup phi-seed kx-value test over periodic and open boundaries.
+baseline = 73563
 target = 35000
 
 [[line_budget_policy.counts]]
