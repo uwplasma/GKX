@@ -656,7 +656,8 @@ recursive = true
 # 73325 -> 73374: a one-kx grid holding a nonzero kx solves the zonal fields of the standard grid.
 # 73374 -> 73397: the masked |k_z| hypercollision warning fires at n_hermite = 3 only when requested and concrete (measured after merging main).
 # 73397 -> 73474: init_field='phi' zonal seed follows kx value, not kx index.
-baseline = 73474
+# 73474 -> 73544: tiny nonzero ky skips the zonal <phi> subtraction in startup phi-seed.
+baseline = 73544
 target = 35000
 
 [[line_budget_policy.counts]]

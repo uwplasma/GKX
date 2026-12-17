@@ -1461,6 +1461,76 @@ def test_runtime_phi_init_zonal_correction_follows_kx_value_not_index() -> None:
     )
 
 
+def test_runtime_phi_init_tiny_nonzero_ky_skips_zonal_correction() -> None:
+    base = _base_runtime_cfg()
+    cfg = replace(
+        base,
+        geometry=replace(base.geometry, s_hat=0.0),
+        grid=GridConfig(
+            Nx=1,
+            Ny=4,
+            Nz=16,
+            Lx=62.8,
+            Ly=2.0 * np.pi * 1.0e9,
+            boundary="periodic",
+        ),
+        init=InitializationConfig(
+            init_field="phi",
+            init_amp=0.25,
+            init_single=True,
+            gaussian_init=True,
+            gaussian_width=1.0,
+        ),
+        physics=RuntimePhysicsConfig(adiabatic_electrons=True, tau_e=1.0),
+        species=(
+            RuntimeSpeciesConfig(
+                name="ion", charge=1.0, density=1.0, temperature=1.0, kinetic=True
+            ),
+        ),
+    )
+    kx1 = 0.1
+    one_base = build_spectral_grid(cfg.grid)
+    one = replace(
+        one_base,
+        kx=np.asarray([kx1]),
+        kx_grid=np.full_like(one_base.kx_grid, kx1),
+    )
+    assert float(one.ky[1]) != 0.0
+    assert np.isclose(float(one.ky[1]), 0.0)
+
+    geom = SAlphaGeometry.from_config(cfg.geometry)
+    params = build_runtime_linear_params(cfg, Nm=2, geom=geom)
+    g_one = _build_initial_condition(
+        one, geom, cfg, ky_index=1, kx_index=0, Nl=2, Nm=2, nspecies=1
+    )
+    cache_one = build_linear_cache(one, geom, params, Nl=2, Nm=2)
+    fields_one = compute_fields_cached(
+        jnp.asarray(g_one), cache_one, params, use_custom_vjp=False
+    )
+
+    z = np.asarray(one.z, dtype=float)
+    expected_phi = cfg.init.init_amp * np.exp(-((z / cfg.init.gaussian_width) ** 2))
+    algebra = startup._phi_moment_algebra(
+        cache=cache_one, params=params, nspecies=1, ky_i=1, kx_i=0
+    )
+    phi_c = expected_phi.astype(np.complex64)
+    nbar = startup._density_average_for_target_phi(
+        phi_c, algebra=algebra, cache=cache_one, ky_i=1, kx_i=0
+    )
+    np.testing.assert_allclose(
+        nbar, algebra.denom.astype(np.complex64) * phi_c, rtol=1.0e-6, atol=0.0
+    )
+    np.testing.assert_allclose(
+        np.asarray(fields_one.phi[1, 0, :]).real,
+        expected_phi,
+        rtol=1.0e-5,
+        atol=1.0e-6,
+    )
+    np.testing.assert_allclose(
+        np.asarray(fields_one.phi[1, 0, :]).imag, 0.0, atol=1.0e-7
+    )
+
+
 def test_runtime_phi_init_rejects_masked_gauge_mode() -> None:
     cfg = replace(
         _base_runtime_cfg(),

@@ -161,7 +161,7 @@ def _density_average_for_target_phi(
     kx_i: int,
 ) -> np.ndarray:
     nbar = algebra.denom.astype(np.complex64) * phi
-    ky_is_zonal = np.isclose(float(np.asarray(cache.ky)[int(ky_i)]), 0.0)
+    ky_is_zonal = float(np.asarray(cache.ky)[int(ky_i)]) == 0.0
     boltzmann_ions = not np.any(algebra.charge > 0.0)
     if (
         algebra.tau_e <= 0.0
