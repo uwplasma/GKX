@@ -1333,6 +1333,7 @@ def _run_sharded(
                     f"[parallel] asked for the species x Hermite mesh, but {why} route "
                     "the run to whole-state placement (correct, not the mesh)",
                     RuntimeWarning,
+                    stacklevel=2,
                 )
             status(
                 "using whole-state placement; named collectives do not support these settings"

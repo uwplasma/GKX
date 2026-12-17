@@ -61,7 +61,9 @@ recursive = true
 # 132 -> 133: gkx/doctor.py, the environment report behind gkx doctor.
 # 132 -> 133: geometry/gvec_state.py, GVEC state files read without GVEC.
 # 134 -> 133: the gkx/api package (188-name root table) becomes the module gkx/api.py.
-baseline = 133
+# 133 -> 134: objectives/tube_reductions.py, the multi-tube reductions out of vmec_transport.py.
+# 134 -> 135: objectives/finite_time.py, propagator growth and horizons (keeps core.py under 1200 lines).
+baseline = 135
 target = 45
 
 [[topology_policy.counts]]
@@ -141,7 +143,8 @@ api = 8
 [cohesion_policy]
 description = "Promote cohesion instead of capping file length. A per-file line cap does not reduce complexity, it relocates it: a module that outgrows the cap gets split and the offcut becomes a helper with exactly one consumer."
 min_imported_names_for_split = 6
-single_consumer_baseline = 2
+# 2 -> 3: objectives/tube_reductions.py has vmec_transport.py as its only consumer; folding its 152 lines in would put that module over the 1200-line limit.
+single_consumer_baseline = 3
 single_consumer_target = 0
 low_cohesion_baseline = 8
 low_cohesion_target = 0
@@ -238,7 +241,8 @@ path = "solvers/nonlinear/diagnostics.py"
 # 2961 -> 2967: stiff_linear_split takes the fast-species mask for traced params (after merging main).
 # 2962 -> 2968: stiff_linear_split takes the fast-species mask for traced params (after merging main, #625).
 # 2968 -> 3012: free-energy budget at diagnostic rows.
-baseline_lines = 3020
+# 3020 -> 3021: the collision-rate probe reuses its executable across runs.
+baseline_lines = 3021
 target_lines = 1200
 reason = "The explicit and IMEX diagnostic drivers, the state integrators and the cached RHS share one set of kernels and options; the split modules only forwarded names to each other."
 
@@ -246,7 +250,8 @@ reason = "The explicit and IMEX diagnostic drivers, the state integrators and th
 path = "solvers/linear/integrators.py"
 # 1114 -> 1280: linear imex-ars3/imex-ark3: chain factor, its tangent rule, dense GPU inverse, run plumbing.
 # 1280 -> 1296: a factor of another dt or method is refused; dense budget from free memory; the factor rides in the scan carry.
-baseline_lines = 1296
+# 1296 -> 1298: the species-sharded route damps the end layer at the run-wide rate.
+baseline_lines = 1298
 target_lines = 1200
 reason = "The linear time integrators share one scan, sampler and RHS binding; the chain step is one more advance of the same scan."
 
@@ -313,8 +318,8 @@ path = "workflows/nonlinear.py"
 # 1580 -> 1591: [parallel] auto chooses serial or the mesh and prints its route.
 # 1591 -> 1594: serial nonlinear runs print their route.
 # 1594 -> 1595: free-energy budget at diagnostic rows.
-# 1595 -> 1636: a mesh request that falls back to whole-state placement warns with the settings that refused it.
-baseline_lines = 1636
+# 1595 -> 1637: a mesh request that falls back to whole-state placement warns with the settings that refused it.
+baseline_lines = 1637
 target_lines = 1000
 reason = "One nonlinear-runtime dispatcher keeps the solver branches reporting the same result contract; reduce the per-branch duplication rather than splitting the dispatcher."
 
@@ -447,8 +452,35 @@ recursive = true
 # 73763 -> 73798: itemsize-aware auto placement, once-per-process serial route lines, flushed compile line for cached steps.
 # 73803 -> 73935: free-energy budget at diagnostic rows.
 # 74366 -> 74519: per-device nonlinear placement budgets and CLI reporting.
-# 74575 -> 74617: a refused species x Hermite mesh request warns and names the settings that refused it.
-baseline = 74617
+# Retain both geometry-weighted transport objectives during the migration.
+# 74647 -> 74650: growth-rate fits floor only zero amplitudes.
+# 74650 -> 74659: explicit_time refuses a sharded linear request (velocity, state, explicit shard_map) instead of running serial.
+# 74659 -> 74663: run-wide end-damping rate on the species-sharded linear route and nonlinear mesh.
+# 74663 -> 74667: the collision-rate probe reuses its executable across runs.
+# 74667 -> 74687: no persistent compilation cache in a multi-task step by default; one on/off reader for GKX_DISTRIBUTED.
+# 74687 -> 74775: the banded eigenpair reports whether it is identified as the dense rightmost; a damped unverified Krylov value warns.
+# 74775 -> 74786: one smooth positive part of the growth rate, x sigmoid(beta x), without an offset at zero.
+# 74786 -> 74813: analytic geometry parameters and gradpar stay traced under jax.grad.
+# 74813 -> 74901: finite-time propagator growth rate (no eigenvalue selection), shifted and scaled, two-window estimator.
+# 74901 -> 74956: eigenvector transport weights by default, batched over tubes and ky; geometric formula kept as an option. Smooth positive part without offset.
+# 74947 -> 74987: propagated-state transport weights (no eigenpair selected).
+# 74987 -> 75105: two-window propagated state, per-sample horizons and their chooser, W sigmoid in quasilinear_flux.
+# 75105 -> 75170: e-folding weight, chooser to T = 512, horizon diagnostics.
+# 75170 -> 75190: chooser keeps doubling while gamma_2 rises; scaled first candidate.
+# 75190 -> 75196: convergence needs N_e >= min_efolds.
+# 75196 -> 75257: chooser from the dense spectrum (marginal / converged / mixed_modes / unconverged); vmex_transport_horizons.
+# 75257 -> 75276: horizons inside expm's norm range, short horizon for fast modes; flux test of the configured kind; horizons sliced with surface chunks.
+# 75230 -> 75043: trace propagator (every start column, rescaled squarings): horizon chooser, statuses and start-vector options removed; finite horizons only.
+# 75043 -> 75090: npol, the poloidal turns of a tube, in the VMEX/Boozer tube builder, the objective grid and VMEXTransportObjectiveConfig.
+# 75090 -> 75199: trace propagator in the free-energy norm: the metric of free_energy_budget, its Cholesky similarity and propagator_metric.
+# 75199 -> 75201: the trace phi norm is floored after the sum over columns.
+# 75201 -> 75215: trace invariance stated in the norm used; hypercollisions_kz is zero at n_hermite <= 3.
+# 75215 -> 75236: zonal <phi> correction keyed on kx != 0, not on the kx index.
+# 75236 -> 75268: MaskedHypercollisionWarning when a cache requests |k_z| hypercollisions at n_hermite <= 3 (measured after merging main).
+# 75268 -> 75273: startup phi-seed zonal correction keyed on cache.kx == 0.0, not on kx_i <= 0.
+# 75273 -> 75274: open-ends startup phi-seed skips zonal <phi> subtraction.
+# 75274 -> 75317: a refused species x Hermite mesh request warns and names the settings that refused it (measured after merging main).
+baseline = 75317
 target = 45000
 
 [[line_budget_policy.counts]]
@@ -599,9 +631,38 @@ recursive = true
 # 69833 -> 70112: nonlinear placement, CLI overrides, and budget fallback tests.
 # The split collision hook regression checks full RHS parity and conserved moments.
 # The implicit step probe regression covers reuse across trials and rate fits.
-# Grouped electromagnetic parity, default stepper order, and final-state refusal.
-# 71435 -> 71489: a refused mesh request warns; each refusal reason is tested; run_to=t_max does not warn.
-baseline = 71489
+# Quasilinear objective tests cover the shared flux rule and the VMEC transport API.
+# The solver objective regression checks flux below and above the wavenumber floor.
+# Cover the omitted objective kind and both legacy transport formulas.
+# A growth-rate fit over 100 e-folds is exact; edge samples fit as before.
+# explicit_time refuses velocity, state and explicit shard_map requests and accepts serial and auto.
+# Species-sharded linear and nonlinear-mesh end damping match the serial route.
+# Parallel test fixtures follow the x64 setting; end damping checked across species orders and a 3-step mesh.
+# A repeated collisional run compiles nothing new.
+# A multi-task step runs without the persistent compilation cache; launcher and switch precedence.
+# A damped spectrum past a truncated estimate; dense identification and its adversarial inputs; status of explicit shifts and adaptive; the damped warning; the kinetic-electron dense pin.
+# 71975 -> 71989: the smooth drive is zero at marginality and its slope matches central differences.
+# 71989 -> 72162: growth-rate gradients over s-alpha, slab and mirror parameters checked against central differences.
+# 72162 -> 72380: finite-time growth: horizon limit, branch swap, exceptional points, T gamma = +-400, gyrokinetic gradient. Two windows: Jordan bias, high-frequency crossing.
+# 72380 -> 72589: batched transport table equals the tube loop; its gradient against central differences. Smooth heat weight, neutral sample and one softplus beta.
+# 72589 -> 72651: propagated-state weights: limit, default-drive gradient, batched equals loop.
+# 72651 -> 72768: propagated-state smoothness, horizon chooser, per-sample horizons, negative W_Q.
+# 72768 -> 72800: e-folding weight properties, horizon diagnostics.
+# 72800 -> 72843: buried emerging mode, wide damping spread.
+# 72843 -> 72856: gapped modes wait for four e-folds.
+# 72856 -> 72901: spectrum chooser statuses, hidden active modes (damped transients), exponent range, frozen horizons and their gradient.
+# 72901 -> 72972: expm norm range, fast growth, gamma_1 = mu spectra; flux test of the configured kind and surface chunks with per-sample horizons.
+# 72955 -> 72975: trace weights at degeneracies, basis invariance, neutral samples, long horizons and the range limits; chooser tests removed.
+# 72975 -> 73109: npol: one turn builds the same grid; three turns give the Cyclone deck's growth rate; gradients on three turns against central differences; refusals.
+# 73109 -> 73279: free-energy metric equals the budget (ky > 0, zonal); zero-drive conservation; agreement at long horizons only; gradient through A and P; VMEX gradient in the free-energy norm.
+# 73279 -> 73325: trace weights unchanged by a unitary mix of field-dark columns.
+# 73325 -> 73374: a one-kx grid holding a nonzero kx solves the zonal fields of the standard grid.
+# 73374 -> 73397: the masked |k_z| hypercollision warning fires at n_hermite = 3 only when requested and concrete (measured after merging main).
+# 73397 -> 73474: init_field='phi' zonal seed follows kx value, not kx index.
+# 73474 -> 73544: tiny nonzero ky skips the zonal <phi> subtraction in startup phi-seed.
+# 73544 -> 73563: parameterize startup phi-seed kx-value test over periodic and open boundaries.
+# 73563 -> 73617: a refused mesh request warns; each refusal reason is tested; run_to=t_max does not warn (measured after merging main).
+baseline = 73617
 target = 35000
 
 [[line_budget_policy.counts]]

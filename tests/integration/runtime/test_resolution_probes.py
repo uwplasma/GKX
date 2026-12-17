@@ -293,3 +293,27 @@ def test_no_shipped_deck_is_below_the_minimum_resolution(path: Path) -> None:
         nodal=cfg.run.mu_vperp_max is not None,
     )
     assert found == ()
+
+
+@pytest.mark.parametrize("verified", [False, True])
+def test_damped_krylov_value_warns_unless_dominance_is_shown(monkeypatch, verified):
+    """A damped eigenvalue not shown to be the least damped is quoted with a warning."""
+
+    import gkx.workflows.linear as wl
+
+    solve = wl.dominant_eigenpair
+
+    def damped(*args, **kwargs):
+        _eig, vec, status = solve(*args, **kwargs)
+        return -0.01 + 0.5j, vec, replace(status, dominance_verified=verified)
+
+    monkeypatch.setattr(wl, "dominant_eigenpair", damped)
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        result = gkx.solve(_tiny(), ky_target=KY, solver="krylov", Nl=4, Nm=8)
+    flagged = [
+        w for w in caught if "not established as the least damped" in str(w.message)
+    ]
+    assert result.gamma == pytest.approx(-0.01)
+    assert result.summary()["eigen_dominance_verified"] is verified
+    assert len(flagged) == (0 if verified else 1)

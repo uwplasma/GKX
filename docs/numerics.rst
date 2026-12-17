@@ -1192,6 +1192,22 @@ traces with the same windowing rules and keeps the higher score. Set
 ``solver = "time"``, ``"explicit_time"`` or ``"krylov"`` and ``fit_signal =
 "phi"`` or ``"density"`` to override.
 
+A time fit is a growth rate only once ``fit_settled`` is true. With kinetic
+electrons the operator is far from normal (on Cyclone and TEM decks at
+``(Nl, Nm) = (2, 12)`` its free-energy numerical abscissa is 7 to 216 times the
+growth rate) and the trace overshoots before one mode leads. On
+``cyclone_miller_kinetic_linear.toml`` at ``k_y = 0.3``, ``ntheta = 6``,
+``(2, 12)``, the fitted rate is 8.7, 8.1, 1.48, 0.87, 1.02 and 1.002 times the
+rightmost eigenvalue of the dense operator at ``t_max`` = 1, 2, 4, 8, 16 and 30
+(1.0003 at the deck's 60); every fit up to ``t_max = 16`` is flagged unsettled.
+Exact propagation gives the same numbers, so this is the transient of the
+operator, not step error. A short run says little about the growth rate: extend
+it until the flag is set, or use ``solver = "krylov"``. Only amplitudes that
+are exactly zero take the :math:`10^{-30}` floor; a floor at that fraction of the
+peak read 0.977 of the rate over 76 e-folds. A sample still underflows to zero
+below the smallest float, about 740 e-folds under the peak in float64 and about
+100 in float32, so a window must stay within that range.
+
 Custom collision operators
 --------------------------
 
