@@ -15,6 +15,7 @@ import jax
 import jax.numpy as jnp
 import numpy as np
 from jax import tree_util
+from jax.sharding import NamedSharding, PartitionSpec
 
 from gkx.callbacks import local_cpu_device
 from gkx.compilation_cache import enable_persistent_compilation_cache
@@ -1338,7 +1339,19 @@ def _run_sharded(
             status(
                 "using whole-state placement; named collectives do not support these settings"
             )
-            sharded_ctx = replace(ctx, G0=shard_nonlinear_state(ctx.G0, plan))
+            placed = shard_nonlinear_state(ctx.G0, plan)
+            if (
+                plan.axis == "species_hermite"
+                and plan.mesh_shape[1] > 1
+                and all(d.platform == "cpu" for d in plan.devices)
+            ):
+                # XLA:CPU lays out an SPMD all-gather on a non-leading axis with that
+                # axis major, tripping fft_thunk (IsMonotonicWithDim0Major) on JAX 0.10.
+                placed = jax.device_put(
+                    host_copy(placed),
+                    NamedSharding(placed.sharding.mesh, PartitionSpec()),
+                )
+            sharded_ctx = replace(ctx, G0=placed)
             result, sharded_state = _run_once(
                 cfg, sharded_ctx, policy, method=method, status=status
             )
