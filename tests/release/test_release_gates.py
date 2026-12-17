@@ -189,6 +189,28 @@ def test_ci_wide_coverage_matrix_matches_the_shard_count() -> None:
     assert f"--shards {shard_count}" in combine_step["run"]
 
 
+def test_release_surface_floor_reads_the_combined_wide_coverage() -> None:
+    """The per-file floor uses the whole suite's data, not a rerun of five files."""
+
+    root = Path(__file__).resolve().parents[2]
+    workflow = yaml.safe_load((root / ".github" / "workflows" / "ci.yml").read_text())
+    assert "fast-coverage" not in workflow["jobs"]
+    assert "fast-coverage" not in workflow["jobs"]["ci-required"]["needs"]
+    step = next(
+        step
+        for step in workflow["jobs"]["wide-coverage"]["steps"]
+        if step.get("name") == "Release-surface coverage (>=95% of lines)"
+    )
+    assert 'ET.parse("coverage-wide.xml")' in step["run"]
+    for name in (
+        "cli.py",
+        "plotting.py",
+        "workflows/runtime/artifacts.py",
+        "analysis.py",
+    ):
+        assert f'"{name}": 95.0' in step["run"]
+
+
 def _release_artifact_manifest(
     tmp_path: Path, *, sha: str, size: int, action: str = "move_to_release"
 ) -> Path:
