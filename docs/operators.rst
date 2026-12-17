@@ -869,6 +869,10 @@ Hermite/Laguerre branch, and a :math:`|k_z|`-scaled Hermite branch:
    \propto
    -w_{hyper}\,\nu_{k_z}\,|k_z|\,m^{p_m}\,G.
 
+The :math:`|k_z|` branch acts on :math:`m > 2` (``mask_kz``): at ``Nm <= 3`` it
+damps no moment and only the z-Nyquist sink of the ``k_y = 0`` row below remains;
+building the linear cache then raises ``gkx.case_paths.MaskedHypercollisionWarning``.
+
 The real ``k_y = 0`` row carries one more piece of the :math:`|k_z|` branch. Its
 sampled z-Nyquist wave :math:`(-1)^j` has zero parallel derivative (the row is real,
 so the derivative of that wave is zero), streaming never carries it to the moments

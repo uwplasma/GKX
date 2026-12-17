@@ -21,6 +21,7 @@ from gkx.solvers.linear.adaptive_propagator import (
     banded_fits,
     banded_ritz_pairs,
     certifiable_residual_tolerance,
+    dominance_shown,
 )
 from gkx.solvers.linear.krylov_algorithms import (
     _advance_imex2,
@@ -114,6 +115,12 @@ class EigenSolveStatus:
     produced the pair: a shift-invert fallback reports its fallback method.
     ``inner`` summarizes the inner FGMRES solves of the shift-invert build that
     produced the pair and is ``None`` for every other route.
+    ``dominance_verified`` says whether the pair is shown to be the rightmost
+    eigenvalue: true only when ``banded`` without a shift had the dense spectrum
+    of the whole operator and the pair is its rightmost (``dominance_shown``);
+    false (not established, never disproved) when ``auto``, ``banded`` or
+    ``adaptive`` returned the fastest-growing pair without that evidence (a small
+    residual is not it); ``None`` when no such claim is made.
     """
 
     method: str
@@ -125,6 +132,7 @@ class EigenSolveStatus:
     #: True when the run's (Nl, Nm) or Nz is below the minimum named by
     #: ``gkx.case_paths.resolution_shortfalls``; set by the caller that knows them.
     resolution_below_minimum: bool = False
+    dominance_verified: bool | None = None
 
 
 def eigen_status_payload(status: EigenSolveStatus | None) -> dict[str, Any]:
@@ -143,6 +151,9 @@ def eigen_status_payload(status: EigenSolveStatus | None) -> dict[str, Any]:
         "eigen_tolerance": None if status is None else status.tolerance,
         "eigen_certified": None if status is None else status.certified,
         "eigen_inner_converged": None if inner is None else inner["converged"],
+        "eigen_dominance_verified": None
+        if status is None
+        else status.dominance_verified,
         "resolution_below_minimum": None
         if status is None
         else status.resolution_below_minimum,
@@ -837,6 +848,7 @@ def _pick_certified(
     shift: complex,
     select_overlap: bool,
     route: str,
+    spectrum=None,
 ) -> tuple[jnp.ndarray, jnp.ndarray, EigenSolveStatus]:
     """Gate shift-invert candidates on the original operator and pick one.
 
@@ -891,6 +903,9 @@ def _pick_certified(
         residual=float(residuals[selected]),
         tolerance=float(gates[selected]),
         certified=True,
+        dominance_verified=dominance_shown(
+            values[selected], residuals[selected], spectrum, certified[selected]
+        ),
     )
     return values[selected], vectors[selected], status
 
@@ -961,6 +976,7 @@ def _adaptive_branch(
         ),
         tolerance=tol,
         certified=True,
+        dominance_verified=False,  # its Krylov candidates are not the whole spectrum
     )
     return solution.eigenvalue, solution.eigenvector, status
 
@@ -999,7 +1015,7 @@ def _dispatch_dominant_eigenpair(
             select_overlap=select_overlap,
         )
     if cfg.method == "banded":  # Hermite-banded direct shift-invert
-        values, vectors, shift = banded_ritz_pairs(
+        values, vectors, shift, spectrum = banded_ritz_pairs(
             v0, cache, params, term_cfg, cfg.shift, status_callback
         )
         return _pick_certified(
@@ -1015,6 +1031,7 @@ def _dispatch_dominant_eigenpair(
             shift=shift,
             select_overlap=select_overlap,
             route="banded",
+            spectrum=spectrum,
         )
     if cfg.method == "power":
         pair = _power_branch(v0, cache, params, term_cfg, cfg, status_callback)

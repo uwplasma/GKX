@@ -852,6 +852,19 @@ Solver Objective Core
 .. automodule:: gkx.objectives.core
    :members:
 
+Finite-Time Propagator Objectives
+---------------------------------
+
+.. automodule:: gkx.objectives.finite_time
+   :members:
+   :private-members:
+
+Multi-Tube Reductions
+---------------------
+
+.. automodule:: gkx.objectives.tube_reductions
+   :members:
+
 VMEX Transport Objective
 ------------------------
 
