@@ -1156,26 +1156,6 @@ def dominant_eigenpair(
     return solved if return_status else solved[:2]
 
 
-def dominant_eigenvalue(
-    v0: jnp.ndarray,
-    cache: LinearCache,
-    params: LinearParams,
-    terms: LinearTerms | None = None,
-    *,
-    krylov_dim: int = 24,
-    restarts: int = 2,
-) -> jnp.ndarray:
-    eig, _vec = dominant_eigenpair(
-        v0,
-        cache,
-        params,
-        terms,
-        krylov_dim=krylov_dim,
-        restarts=restarts,
-    )
-    return eig
-
-
 __all__ = [
     "KrylovConfig",
     "_advance_imex2",
@@ -1196,5 +1176,4 @@ __all__ = [
     "dominant_eigenpair_cached",
     "dominant_eigenpair_power",
     "dominant_eigenpair_propagator_cached",
-    "dominant_eigenvalue",
 ]
