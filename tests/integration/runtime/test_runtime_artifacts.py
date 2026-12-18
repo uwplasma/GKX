@@ -2085,8 +2085,11 @@ def test_flux_channel_helper_matches_public_split_reductions(
     contribs = contrib_fn(*flux, use_dealias=False, flux_scale=1.0)
     resolved = resolved_fn(*flux, use_dealias=False)
 
+    from gkx.operators.moments import _transport_ky_pair_fold
+
+    fold = _transport_ky_pair_fold(grid)
     for contrib, reduced in zip(contribs, resolved, strict=True):
-        expected = _reduce_species_kykxz(contrib)
+        expected = _reduce_species_kykxz(contrib, fold)
         for got_arr, expected_arr in zip(reduced, expected, strict=True):
             np.testing.assert_allclose(
                 np.asarray(got_arr), np.asarray(expected_arr), rtol=1.0e-6, atol=1.0e-6
@@ -3013,3 +3016,137 @@ def test_restart_controller_step_is_optional(tmp_path: Path) -> None:
     with Dataset(path, "a") as root:
         root.createVariable("dt_next", "f8", ())[:] = 0.1234567890123
     assert load_netcdf_restart_dt(path) == 0.1234567890123
+
+
+def test_electrostatic_field_energy_includes_species_polarization_and_bessel_power() -> (
+    None
+):
+    """Wphi must include n_s Z_s^2 / T_s and respect cache.b (bessel_bmag_power)."""
+
+    import jax
+
+    from gkx.operators.nonlinear.rhs import free_energy_budget
+    from gkx.terms.config import TermConfig
+    from gkx.terms.fields import solve_fields
+
+    with jax.enable_x64():
+        grid = build_spectral_grid(
+            GridConfig(Nx=8, Ny=8, Nz=4, boundary="periodic", ky_layout="half")
+        )
+        for epsilon, bessel_power in ((0.0, 0.0), (0.2, 2.0)):
+            geom = SAlphaGeometry(
+                q=1.4,
+                s_hat=0.0,
+                epsilon=epsilon,
+                R0=2.77778,
+                bessel_bmag_power=bessel_power,
+            )
+            vol_fac, _ = fieldline_quadrature_weights(geom, grid)
+            params = LinearParams(
+                charge_sign=jnp.asarray([3.0]),
+                density=jnp.asarray([0.2]),
+                mass=jnp.asarray([12.0]),
+                temp=jnp.asarray([0.5]),
+                vth=jnp.asarray([np.sqrt(0.5 / 12.0)]),
+                rho=jnp.asarray([np.sqrt(0.5 * 12.0) / 3.0]),
+                tz=jnp.asarray([0.5 / 3.0]),
+                tau_e=0.0,
+            )
+            cache = build_linear_cache(grid, geom, params, Nl=8, Nm=4)
+            G = (
+                jnp.zeros((1, 8, 4, grid.ky.size, 8, 4), dtype=jnp.complex128)
+                .at[0, 0, 0, 1, 1, :]
+                .set(1.0)
+            )
+            fields = solve_fields(
+                G,
+                cache,
+                params,
+                params.charge_sign,
+                params.density,
+                params.temp,
+                params.mass,
+                params.tz,
+                params.vth,
+                jnp.asarray(0.0),
+                jnp.asarray(0.0),
+            )
+            W_exact = float(
+                free_energy_budget(
+                    G, G, jnp.asarray(0.1), cache, params, TermConfig(), vol_fac
+                )[0]
+            )
+            Wg = float(distribution_free_energy(G, grid, params, vol_fac))
+            Wphi = float(electrostatic_field_energy(fields.phi, cache, params, vol_fac))
+            Wphi_res = float(
+                jnp.sum(
+                    electrostatic_field_energy_resolved(
+                        fields.phi, cache, params, vol_fac
+                    )[0]
+                )
+            )
+            np.testing.assert_allclose(Wphi, W_exact - Wg, rtol=1.0e-13, atol=1.0e-14)
+            np.testing.assert_allclose(Wphi_res, Wphi, rtol=1.0e-14, atol=1.0e-14)
+
+
+def test_flux_channel_resolved_species_folds_conjugate_kx_pairs_symmetrically() -> None:
+    """Resolved heat and particle kx spectra must split (+ky,+kx)/(-ky,-kx) pairs symmetrically."""
+
+    import jax
+
+    with jax.enable_x64():
+        geom = SAlphaGeometry(q=1.4, s_hat=0.0, epsilon=0.0, R0=2.77778)
+        grid_half = build_spectral_grid(
+            GridConfig(Nx=8, Ny=8, Nz=4, boundary="periodic", ky_layout="half")
+        )
+        grid_full = build_spectral_grid(
+            GridConfig(Nx=8, Ny=8, Nz=4, boundary="periodic", ky_layout="full")
+        )
+        params = LinearParams(
+            charge_sign=jnp.asarray([1.0, -1.0]),
+            density=jnp.asarray([1.0, 1.0]),
+            mass=jnp.asarray([1.0, 1.0 / 1836.0]),
+            temp=jnp.asarray([1.0, 2.0]),
+            vth=jnp.asarray([1.0, np.sqrt(2.0 * 1836.0)]),
+            rho=jnp.asarray([1.0, np.sqrt(2.0 / 1836.0)]),
+            tz=jnp.asarray([1.0, -2.0]),
+            tau_e=0.0,
+        )
+        cache_h = build_linear_cache(grid_half, geom, params, Nl=2, Nm=4)
+        cache_f = build_linear_cache(grid_full, geom, params, Nl=2, Nm=4)
+        _, flx_h = fieldline_quadrature_weights(geom, grid_half)
+        _, flx_f = fieldline_quadrature_weights(geom, grid_full)
+
+        phi_f = (
+            jnp.zeros((8, 8, 4), dtype=jnp.complex128)
+            .at[1, 1, :]
+            .set(1.0)
+            .at[7, 7, :]
+            .set(1.0)
+        )
+        G_f = (
+            jnp.zeros((2, 2, 4, 8, 8, 4), dtype=jnp.complex128)
+            .at[:, 0, 0, 1, 1, :]
+            .set(1.0j)
+            .at[:, 0, 0, 7, 7, :]
+            .set(-1.0j)
+        )
+        zero_f = jnp.zeros_like(phi_f)
+        phi_h, G_h, zero_h = phi_f[:5], G_f[:, :, :, :5], zero_f[:5]
+
+        for fn in (
+            heat_flux_channel_resolved_species,
+            particle_flux_channel_resolved_species,
+        ):
+            es_h, _, _ = fn(
+                G_h, phi_h, zero_h, zero_h, cache_h, grid_half, params, flx_h
+            )
+            es_f, _, _ = fn(
+                G_f, phi_f, zero_f, zero_f, cache_f, grid_full, params, flx_f
+            )
+            kx_h = np.asarray(es_h[1][0])
+            kx_f = np.asarray(es_f[1][0])
+            assert abs(kx_h[1]) > 0.0
+            np.testing.assert_allclose(kx_h[1], kx_h[7], rtol=1.0e-14)
+            np.testing.assert_allclose(kx_h, kx_f, rtol=1.0e-14, atol=1.0e-14)
+            np.testing.assert_allclose(np.sum(kx_h), float(es_h[0][0]), rtol=1.0e-14)

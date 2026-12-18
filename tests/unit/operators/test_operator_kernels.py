@@ -3489,3 +3489,145 @@ def test_cfl_bound_covers_the_wall_discharge_of_kinetic_electrons() -> None:
         radius = measured_streaming_frequency(params, cache, nl=2, nm=8)
         assert radius < bound < 1.3 * radius or kys == 0.5, (radius, bound)
     assert np.isclose(bound, np.sqrt(4000.0) * 1.5 / (np.pi / 4) * np.sqrt(10) / 0.5)
+
+
+def test_skew_mirror_bgrad_avoids_gibbs_overshoot_on_nonperiodic_field_line() -> None:
+    """Non-periodic stellarator and open-boundary B(theta) must not incur FFT Gibbs spikes."""
+
+    from gkx.geometry import FluxTubeGeometryData, MirrorGeometry
+    from gkx.operators.linear.streaming import skew_mirror_bgrad
+
+    with jax.enable_x64():
+        prev_err = np.inf
+        for nz in (32, 64, 128, 256):
+            theta = np.linspace(-np.pi, np.pi, nz, endpoint=False)
+            bmag = 1.0 + 0.1 * np.cos(theta) + 0.1 * np.sin(0.65 * theta)
+            bgrad_exact = (-0.1 * np.sin(theta) + 0.065 * np.cos(0.65 * theta)) / bmag
+            bgrad_got = skew_mirror_bgrad(np, bmag, 1.0, theta)
+            err = float(np.max(np.abs(bgrad_got - bgrad_exact)))
+            assert err < prev_err
+            prev_err = err
+        assert prev_err < 1.0e-7
+
+        nz = 64
+        grid = build_spectral_grid(GridConfig(Nx=1, Ny=2, Nz=nz, boundary="periodic"))
+        theta = np.asarray(grid.z, dtype=np.float64)
+        bmag = 1.0 + 0.1 * np.cos(theta) + 0.1 * np.sin(0.65 * theta)
+        bgrad_exact = (-0.1 * np.sin(theta) + 0.065 * np.cos(0.65 * theta)) / bmag
+        ones = jnp.ones(nz, dtype=jnp.float64)
+        zeros = jnp.zeros(nz, dtype=jnp.float64)
+        geom = FluxTubeGeometryData(
+            theta=jnp.asarray(theta),
+            gradpar_value=1.0,
+            bmag_profile=jnp.asarray(bmag),
+            bgrad_profile=jnp.asarray(bgrad_exact),
+            gds2_profile=ones,
+            gds21_profile=zeros,
+            gds22_profile=ones,
+            cv_profile=zeros,
+            gb_profile=zeros,
+            cv0_profile=zeros,
+            gb0_profile=zeros,
+            jacobian_profile=ones,
+            grho_profile=ones,
+            q=1.4,
+            s_hat=0.0,
+            epsilon=0.1,
+            R0=2.0,
+            source_model="stellarator-test",
+        )
+        cache = build_linear_cache(grid, geom, LinearParams(kpar_scale=1.0), Nl=1, Nm=2)
+        np.testing.assert_allclose(np.asarray(cache.bgrad), bgrad_exact, atol=1.0e-14)
+
+        grid_open = build_spectral_grid(
+            GridConfig(
+                Nx=1,
+                Ny=2,
+                Nz=32,
+                boundary="open",
+                z_min=-1.25 * np.pi,
+                z_max=1.25 * np.pi,
+            )
+        )
+        mirror = MirrorGeometry(mirror_ratio=4.0, z0=2.0)
+        cache_open = build_linear_cache(
+            grid_open,
+            mirror,
+            LinearParams(hypercollisions_kz=0.0, nu_hyper_m=0.0, kpar_scale=1.0),
+            Nl=1,
+            Nm=4,
+        )
+        np.testing.assert_allclose(
+            np.asarray(cache_open.bgrad),
+            np.asarray(mirror.bgrad(grid_open.z)),
+            atol=1.0e-13,
+        )
+
+
+def test_wall_fluxes_perpendicular_energy_uses_alternating_laguerre_sign() -> None:
+    """In GKX alternating Laguerre basis x = Ltilde_0 + Ltilde_1, so g1 enters with +g1."""
+
+    with jax.enable_x64():
+        grid = build_spectral_grid(
+            GridConfig(Nx=1, Ny=2, Nz=8, boundary="open", ky_layout="half")
+        )
+        geom = SlabGeometry()
+        cache = build_linear_cache(
+            grid,
+            geom,
+            LinearParams(hypercollisions_kz=0.0, nu_hyper_m=0.0, kpar_scale=1.0),
+            Nl=2,
+            Nm=4,
+        )
+        G_tperp = (
+            jnp.zeros((1, 2, 4, grid.ky.size, 1, 8), dtype=jnp.complex128)
+            .at[0, 1, 1, 0, 0, :]
+            .set(1.0)
+        )
+        wf = wall_fluxes(
+            G_tperp,
+            G_tperp,
+            cache,
+            SimpleNamespace(charge=jnp.asarray([1.0])),
+            kpar=1.0,
+        )
+        np.testing.assert_allclose(
+            np.asarray(wf["particle"][:, 0, 0, 0]).real, [0.0, 0.0], atol=1.0e-14
+        )
+        np.testing.assert_allclose(
+            np.asarray(wf["energy"][:, 0, 0, 0]).real, [0.5, -0.5], atol=1.0e-14
+        )
+
+
+def test_coulomb_finite_kperp_config_uses_nu_directly_and_supports_charge_z4() -> None:
+    """collision_operator_from_config must not double-scale nu; direct builder scales by Z^4."""
+
+    from gkx.operators.linear.collision_tables import (
+        build_finite_wavelength_coulomb_operator,
+        collision_operator_from_config,
+    )
+
+    with jax.enable_x64():
+        op_cfg = collision_operator_from_config(
+            "coulomb_finite_kperp",
+            density=jnp.asarray([0.5]),
+            mass=jnp.asarray([4.0]),
+            temperature=jnp.asarray([2.0]),
+            nu=jnp.asarray([0.1]),
+            moments=8,
+        )
+        assert op_cfg is not None
+        np.testing.assert_allclose(
+            np.asarray(op_cfg.pair_frequency), np.asarray([[0.1]]), rtol=1.0e-14
+        )
+
+        op_z = build_finite_wavelength_coulomb_operator(
+            jnp.asarray([0.5]),
+            jnp.asarray([4.0]),
+            jnp.asarray([2.0]),
+            charge=jnp.asarray([2.0]),
+        )
+        expected_z = 0.5 * (2.0**4) / (np.sqrt(4.0) * (2.0**1.5))
+        np.testing.assert_allclose(
+            np.asarray(op_z.pair_frequency), np.asarray([[expected_z]]), rtol=1.0e-14
+        )

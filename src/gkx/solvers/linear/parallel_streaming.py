@@ -463,7 +463,7 @@ def _species_hermite_rhs(arr, *operands, mesh, specs):
         if cache.use_twist_shift and cache.linked_damp_profile.size != 0:
             damping_profile = cache.linked_damp_profile[None, None, None, ...]
         else:
-            damping_profile = (cache.ky > 0.0)[
+            damping_profile = (cache.ky != 0.0)[
                 None, None, None, :, None, None
             ] * cache.damp_profile[None, None, None, None, None, :]
         end_damping = (

@@ -2532,7 +2532,11 @@ def test_low_rank_moment_cache_keeps_high_order_kz_hypercollision_finite() -> No
     assert float(np.max(np.asarray(cache["m_pow"]))) <= 1.0
 
 
-def test_hypercollision_damping_preserves_low_moments_and_grows_with_kz() -> None:
+def test_hypercollision_damping_preserves_low_moments_and_excludes_spectral_kz() -> (
+    None
+):
+    from gkx.operators.linear.cache_arrays import hypercollision_kz_coefficient
+
     params = LinearParams(
         nu_hyper=0.0,
         nu_hyper_l=0.2,
@@ -2553,13 +2557,18 @@ def test_hypercollision_damping_preserves_low_moments_and_grows_with_kz() -> Non
     )
 
     damping = np.asarray(hypercollision_damping(cache, params, jnp.float32))
+    kz_coeff = np.asarray(hypercollision_kz_coefficient(cache, params, jnp.float32))
 
-    assert damping.shape == (1, 3, 5, 1, 1, 3)
+    # Real-space diagonal damping must not multiply spectral |k_z| pointwise in z.
+    assert damping.shape == (1, 3, 5, 1, 1, 1)
     np.testing.assert_allclose(damping[0, 0, 0, 0, 0], 0.0, atol=0.0)
     np.testing.assert_allclose(damping[0, 1, 2, 0, 0], 0.0, atol=0.0)
     assert damping[0, 2, 0, 0, 0, 0] > 0.0
-    assert damping[0, 0, 4, 0, 0, 2] > damping[0, 0, 4, 0, 0, 1]
-    assert damping[0, 0, 4, 0, 0, 1] > damping[0, 0, 4, 0, 0, 0]
+    assert damping[0, 0, 4, 0, 0, 0] > 0.0
+    assert float(kz_coeff.reshape(1, 1, 5, 1, 1, 1)[0, 0, 4, 0, 0, 0]) > 0.0
+    np.testing.assert_allclose(
+        kz_coeff.reshape(1, 1, 5, 1, 1, 1)[0, 0, :3, 0, 0, 0], 0.0, atol=0.0
+    )
 
 
 def test_gyroaverage_cache_helper_matches_species_vmap_convention() -> None:
@@ -3733,3 +3742,182 @@ def test_ntft_linked_derivative_follows_the_ballooning_mode() -> None:
         -2.0 * z / 0.64 * bump,
         atol=1.0e-4,
     )
+
+
+def test_spectral_kz_hypercollision_split_and_imex_stability() -> None:
+    """Fourier |k_z| hypercollisions must act in k_z space for split and IMEX steps."""
+
+    from gkx.operators.linear.cache_arrays import hypercollision_kz_coefficient
+    from gkx.operators.linear.dissipation import hypercollisions_contribution
+    from gkx.operators.nonlinear.collisions import (
+        _apply_collision_split,
+        build_nonlinear_collision_split_policy,
+    )
+    from gkx.terms.config import TermConfig
+
+    with jax.enable_x64():
+        grid = build_spectral_grid(
+            GridConfig(Nx=1, Ny=4, Nz=16, boundary="periodic", ky_layout="half")
+        )
+        geom = SAlphaGeometry(q=1.4, s_hat=0.0, epsilon=0.3, R0=2.77778)
+        params = LinearParams(
+            hypercollisions_const=0.0,
+            hypercollisions_kz=1.0,
+            nu_hyper_m=1.0,
+            kpar_scale=float(geom.gradpar()),
+        )
+        cache = build_linear_cache(grid, geom, params, Nl=2, Nm=8)
+
+        # 1. Nonlinear collision_split leaves kz=0 invariant and damps cos(7z) analytically.
+        policy = build_nonlinear_collision_split_policy(
+            cache,
+            params,
+            TermConfig(),
+            jnp.float64,
+            squeeze_species=False,
+            collision_split=True,
+        )
+        G_const = (
+            jnp.zeros((1, 2, 8, grid.ky.size, 1, 16), dtype=jnp.complex128)
+            .at[0, 0, 7, 1, 0, :]
+            .set(1.0)
+        )
+        for scheme in ("implicit", "exp"):
+            G_split = _apply_collision_split(
+                G_const, policy.damping, jnp.asarray(0.1), scheme
+            )
+            np.testing.assert_allclose(
+                np.asarray(G_split), np.asarray(G_const), atol=1.0e-14
+            )
+
+        z = np.asarray(grid.z)
+        G_hi = jnp.zeros_like(G_const).at[0, 0, 7, 1, 0, :].set(np.cos(7.0 * z))
+        rate_m7 = float(
+            np.asarray(
+                hypercollision_kz_coefficient(cache, params, jnp.float64)
+            ).reshape(-1)[7]
+        )
+        G_hi_imp = _apply_collision_split(
+            G_hi, policy.damping, jnp.asarray(0.1), "implicit"
+        )
+        np.testing.assert_allclose(
+            np.asarray(G_hi_imp),
+            np.asarray(G_hi) / (1.0 + 0.1 * rate_m7 * 7.0),
+            rtol=1.0e-13,
+            atol=1.0e-13,
+        )
+
+        # 2. Linear imex and imex2 decay high-kz modes cleanly without blowup.
+        hc_only = LinearTerms(
+            streaming=0.0,
+            mirror=0.0,
+            curvature=0.0,
+            gradb=0.0,
+            diamagnetic=0.0,
+            collisions=0.0,
+            hyperdiffusion=0.0,
+            end_damping=0.0,
+            apar=0.0,
+            bpar=0.0,
+            hypercollisions=1.0,
+        )
+        G_imex, _ = integrate_linear(
+            G_hi,
+            grid,
+            geom,
+            params,
+            dt=0.2,
+            steps=5,
+            method="imex",
+            cache=cache,
+            terms=hc_only,
+        )
+        G_imex2, _ = integrate_linear(
+            G_hi,
+            grid,
+            geom,
+            params,
+            dt=0.2,
+            steps=5,
+            method="imex2",
+            cache=cache,
+            terms=hc_only,
+        )
+        assert float(jnp.linalg.norm(G_imex)) < 1.0e-2
+        assert float(jnp.linalg.norm(G_imex2)) < 1.0e-2
+
+        # 3. Exact operator parity against hypercollisions_contribution.
+        from gkx.operators.linear.cache_arrays import (
+            apply_damping_operator,
+            combine_spectral_damping,
+        )
+
+        rng = np.random.default_rng(11)
+        G_rand = jnp.asarray(
+            rng.normal(size=(1, 2, 8, grid.ky.size, 1, 16))
+            + 1j * rng.normal(size=(1, 2, 8, grid.ky.size, 1, 16))
+        )
+        sd = combine_spectral_damping(
+            jnp.zeros((1, 2, 8, 1, 1, 1), dtype=jnp.float64),
+            cache,
+            params,
+            1.0,
+            jnp.float64,
+        )
+        dG_sd = -apply_damping_operator(G_rand, sd)
+        dG_ref = hypercollisions_contribution(
+            G_rand,
+            vth=jnp.asarray([1.0]),
+            nu_hyper=jnp.asarray(0.0),
+            nu_hyper_l=jnp.asarray(0.0),
+            nu_hyper_m=jnp.asarray(1.0),
+            nu_hyper_lm=jnp.asarray(0.0),
+            hyper_ratio=cache.hyper_ratio,
+            ratio_l=cache.ratio_l,
+            ratio_m=cache.ratio_m,
+            ratio_lm=cache.ratio_lm,
+            mask_const=cache.mask_const,
+            mask_kz=cache.mask_kz,
+            m_pow=cache.m_pow,
+            m_norm_kz_factor=cache.m_norm_kz_factor,
+            kz=cache.kz,
+            kpar_scale=jnp.asarray(params.kpar_scale),
+            hypercollisions_const=jnp.asarray(0.0),
+            hypercollisions_kz=jnp.asarray(1.0),
+            weight=jnp.asarray(1.0),
+            ny_full=grid.ny_full,
+        )
+        np.testing.assert_allclose(np.asarray(dG_sd), np.asarray(dG_ref), atol=1.0e-13)
+
+
+def test_exact_periodic_boundary_zeroes_end_damping_and_full_ky_masks_both_signs() -> (
+    None
+):
+    """exact periodic tubes must have zero end damping; full ky masks ky != 0."""
+
+    from gkx.operators.linear.dissipation import end_damping_contribution
+
+    with jax.enable_x64():
+        geom = SAlphaGeometry(q=1.4, s_hat=0.0, epsilon=0.0, R0=2.77778)
+        grid = build_spectral_grid(
+            GridConfig(Nx=4, Ny=4, Nz=16, boundary="exact periodic", ky_layout="half")
+        )
+        cache = build_linear_cache(grid, geom, LinearParams(kpar_scale=1.0), Nl=2, Nm=4)
+        assert not cache.use_twist_shift
+        np.testing.assert_allclose(np.asarray(cache.damp_profile), 0.0, atol=0.0)
+
+        ky_full = jnp.asarray([0.0, 0.1, -0.2, -0.1])
+        G = jnp.ones((1, 1, 1, 4, 1, 4), dtype=jnp.complex128)
+        ed = end_damping_contribution(
+            G,
+            ky=ky_full,
+            damp_profile=jnp.ones((4,), dtype=jnp.float64),
+            linked_damp_profile=None,
+            damp_amp=jnp.asarray(1.0, dtype=jnp.float64),
+            weight=jnp.asarray(1.0, dtype=jnp.float64),
+        )
+        np.testing.assert_allclose(
+            np.asarray(ed[0, 0, 0, :, 0, 0]).real,
+            np.asarray([0.0, -1.0, -1.0, -1.0]),
+            atol=1.0e-14,
+        )

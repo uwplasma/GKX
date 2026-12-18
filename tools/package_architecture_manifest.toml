@@ -485,7 +485,8 @@ recursive = true
 # 75399 -> 75455: a refused species x Hermite mesh request warns with its reasons and keeps CPU whole-state fallback replicated (measured after merging main).
 # 75455 -> 75585: derive differentiable Aminor_p, phi, and pres from VMEX state/runtime and refuse missing or invalid reference scales (measured after merging main).
 # 75585 -> 75692: spline-refined fix-aspect cut, symmetric-endpoint validation (endpoint-max gds22 and odd-parity gds21) for linked/fix-aspect/continuous-drifts VMEC tubes, versioned eik cache key, and closed-interval eik detection (measured after merging main).
-baseline = 75692
+# 75692 -> 76134: sheared real-FFT bracket radial_phase support, Fourier-space |k_z| hypercollision damping for split/IMEX steps, non-periodic skew_mirror_bgrad fallback, wall_fluxes sign fix, Wphi polarization and flux kx pair folding, exact periodic end damping, and explicit config method/coulomb frequency fixes.
+baseline = 76134
 target = 45000
 
 [[line_budget_policy.counts]]
@@ -673,7 +674,8 @@ recursive = true
 # 73821 -> 73844: two process scan workers match a serial scan bitwise; CPU scan workers are processes (measured after merging main).
 # 73844 -> 74117: unit and VMEX integration tests for differentiable Aminor_p/phi/pres scale derivation and invalid-scale refusal (measured after merging main).
 # 74117 -> 74512: unit and VMEC integration tests for closed/open eik detection, versioned cache invalidation, and symmetric-endpoint (endpoint-max gds22 and odd-parity gds21) enforcement on linked/fix-aspect/continuous-drifts cuts (measured after merging main).
-baseline = 74512
+# 74512 -> 75124: float64 regression tests covering sheared real-FFT brackets, spectral |k_z| hypercollisions, non-periodic bgrad, open wall_fluxes, Wphi polarization, symmetric flux kx folding, exact periodic end damping, explicit config method, and coulomb_finite_kperp scaling.
+baseline = 75124
 target = 35000
 
 [[line_budget_policy.counts]]

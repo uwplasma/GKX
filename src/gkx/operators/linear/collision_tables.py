@@ -96,6 +96,8 @@ def build_finite_wavelength_coulomb_operator(
     mass: jnp.ndarray,
     temperature: jnp.ndarray,
     moments: int = 8,
+    *,
+    charge: jnp.ndarray | None = None,
 ) -> EqualSpeciesFiniteWavelengthCoulombOperator:
     r"""Build the gyrokinetic (finite-Larmor) Coulomb operator for one species.
 
@@ -142,9 +144,31 @@ def build_finite_wavelength_coulomb_operator(
         )
 
     arrays, _ = _finite_wavelength_coulomb_bundle(moments)
-    dtype = jnp.result_type(density_s, mass_s, temperature_s, float)
-    # Same dimensionless normalization as the drift-kinetic assemblers.
-    frequency = density_s[0] / (jnp.sqrt(mass_s[0]) * temperature_s[0] ** 1.5)
+    if charge is None:
+        charge_s = jnp.ones_like(
+            density_s, dtype=jnp.result_type(density_s, mass_s, temperature_s, float)
+        )
+    else:
+        charge_s = jnp.atleast_1d(
+            jnp.asarray(
+                charge, dtype=jnp.result_type(density_s, mass_s, temperature_s, float)
+            )
+        )
+        if charge_s.shape != density_s.shape:
+            raise ValueError(
+                "density, mass, temperature, and charge must have equal length"
+            )
+        if not isinstance(charge_s, jax.core.Tracer) and np.any(
+            np.asarray(charge_s) == 0.0
+        ):
+            raise ValueError("charge must be nonzero")
+    dtype = jnp.result_type(density_s, mass_s, temperature_s, charge_s, float)
+    # Dimensionless like-species self-collision scaling n Z^4 / (m^{1/2} T^{3/2}).
+    frequency = (
+        density_s[0]
+        * (charge_s[0] ** 4)
+        / (jnp.sqrt(mass_s[0]) * temperature_s[0] ** 1.5)
+    )
     # The stored block names are the generator's; the operator names its two
     # matrix fields *_table.
     field_names = {
@@ -354,11 +378,12 @@ def collision_operator_from_config(
     finite = build_finite_wavelength_coulomb_operator(
         density, mass, temperature, moments
     )
-    scale = jnp.asarray(nu)
+    scale = jnp.asarray(nu, dtype=finite.pair_frequency.dtype)
     if scale.ndim > 1:
         raise ValueError("nu must be a scalar or a per-species vector")
-    scale = scale.reshape(() if scale.ndim == 0 else (-1, 1))
-    return dataclasses.replace(finite, pair_frequency=finite.pair_frequency * scale)
+    if scale.ndim == 1 and int(scale.size) != 1:
+        raise ValueError("coulomb_finite_kperp requires a single-species nu")
+    return dataclasses.replace(finite, pair_frequency=jnp.reshape(scale, (1, 1)))
 
 
 # ---- Linearized Landau operator at any Hermite-Laguerre resolution ----
