@@ -34,6 +34,7 @@ from gkx.terms.assembly import (
     split_species,
 )
 from gkx.terms.config import FieldState, TermConfig
+from gkx.terms.linear_terms import mu_energy
 from gkx.terms.nonlinear import nonlinear_em_contribution
 
 RhsCallable = Callable[..., tuple[jnp.ndarray, FieldState]]
@@ -77,9 +78,7 @@ def _bracket(
             laguerre_to_grid=c.laguerre_to_grid,
             laguerre_to_spectral=c.laguerre_to_spectral,
             laguerre_roots=(
-                c.laguerre_roots[:, None] * c.bmag[None, :]
-                if getattr(c, "mu_grid", False)
-                else c.laguerre_roots
+                mu_energy(c, 2) if getattr(c, "mu_grid", False) else c.laguerre_roots
             ),
             laguerre_j0=c.laguerre_j0,
             laguerre_j1_over_alpha=c.laguerre_j1_over_alpha,

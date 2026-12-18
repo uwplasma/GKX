@@ -609,6 +609,7 @@ def _species_hermite_local_rhs(
     )
     from gkx.terms.assembly import assemble_rhs_cached_with_fields
     from gkx.terms.fields import _solve_fields_impl
+    from gkx.terms.linear_terms import mu_energy
     from gkx.terms.nonlinear import nonlinear_em_contribution
 
     # ``index`` covers the *extended* slab; the head is built from the rows the
@@ -681,7 +682,7 @@ def _species_hermite_local_rhs(
         laguerre_to_grid=cache.laguerre_to_grid,
         laguerre_to_spectral=cache.laguerre_to_spectral,
         laguerre_roots=(
-            cache.laguerre_roots[:, None] * cache.bmag[None, :]
+            mu_energy(cache, 2)
             if getattr(cache, "mu_grid", False)
             else cache.laguerre_roots
         ),

@@ -28,6 +28,7 @@ from gkx.geometry import (
 from gkx.operators.linear.cache_model import LinearCache
 from gkx.operators.linear.params import LinearParams
 from gkx.operators.linear.streaming import shift_axis
+from gkx.terms.linear_terms import mu_energy
 
 
 def fieldline_quadrature_weights(
@@ -93,13 +94,6 @@ def _species_array(val: float | jnp.ndarray, ns: int) -> jnp.ndarray:
     return arr
 
 
-def _mu_grid_energy(cache: LinearCache, dtype: Any) -> jnp.ndarray:
-    """Return nodal perpendicular energy ``mu_j B(z)`` shaped ``(Nmu, 1, 1, Nz)``."""
-
-    nodes = jnp.asarray(cache.laguerre_roots, dtype=dtype)[:, None, None, None]
-    return nodes * jnp.asarray(cache.bmag, dtype=dtype)[None, None, None, :]
-
-
 def _jl_family(cache: LinearCache) -> tuple[jnp.ndarray, jnp.ndarray, jnp.ndarray]:
     """Return (Jl, JlB, Jfac) arrays in Laguerre-Hermite or nodal mu-grid conventions."""
 
@@ -119,7 +113,9 @@ def _jl_family(cache: LinearCache) -> tuple[jnp.ndarray, jnp.ndarray, jnp.ndarra
         raise ValueError(f"unexpected JlB rank {JlB.ndim}; expected 4 or 5")
 
     if getattr(cache, "mu_grid", False):
-        Jfac = (_mu_grid_energy(cache, Jl_s.dtype)[None, ...] + 0.5) * Jl_s
+        Jfac = (
+            jnp.asarray(mu_energy(cache, 4), dtype=Jl_s.dtype)[None, ...] + 0.5
+        ) * Jl_s
         return Jl_s, JlB_s, Jfac
 
     Nl = Jl_s.shape[1]
@@ -279,7 +275,9 @@ def _heat_flux_channel_contrib_species(
         p_bar = jnp.sum(Jfac_s * G0 + (1.0 / sqrt2) * Jl_s * G2, axis=0)
         q_bar = jnp.sum(Jfac_s * G1 + Jl_s * (sqrt32 * G3 + G1), axis=0)
         if getattr(cache, "mu_grid", False):
-            qB_coeff = (_mu_grid_energy(cache, JlB_s.dtype) + 0.5) * JlB_s
+            qB_coeff = (
+                jnp.asarray(mu_energy(cache, 4), dtype=JlB_s.dtype) + 0.5
+            ) * JlB_s
         else:
             # Energy recurrence applied to JlB, the x*2J1(A)/A kernel.
             JlB_m1 = shift_axis(JlB_s, -1, axis=0)

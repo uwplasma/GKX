@@ -2836,11 +2836,15 @@ def test_propagator_table_takes_one_horizon_per_sample(monkeypatch) -> None:
     np.testing.assert_allclose(mixed, table(8.0), rtol=1e-12, atol=1e-15)
 
 
-@pytest.mark.parametrize("ky_weights", [None, (0.0, 0.0, 1.0)], ids=["gaps", "neutral"])
+@pytest.mark.parametrize(
+    ("ky_weights", "is_neutral"),
+    [(None, False), ((1.0, 0.0, 0.0), False), ((0.0, 0.0, 1.0), True)],
+    ids=["gaps", "weighted", "neutral"],
+)
 def test_propagator_weights_gradient_at_the_default_drive(
-    monkeypatch, ky_weights
+    monkeypatch, ky_weights, is_neutral
 ) -> None:
-    """a/L_T = 2.49: branch gaps of 0.002 to 0.01, and a sample whose modes are all neutral.
+    """a/L_T = 2.49: narrow branch gaps, positive-drive ky_weights, and a neutral sample.
 
     The eigenvector weights gave 0.69 relative error at h = 1e-3 on the same tubes.
     """
@@ -2860,9 +2864,10 @@ def test_propagator_weights_gradient_at_the_default_drive(
         lambda x: vmex_transport_objective_from_state(x, None, None, None, cfg)
     )
     state = jnp.asarray([1.4, 0.8, 0.18])
+    value = float(objective(state))
     grad = np.asarray(jax.grad(objective)(state))
     errors = []
-    for h in (1.0e-3, 1.0e-5) if ky_weights is None else (1.0e-5, 1.0e-7):
+    for h in (1.0e-5, 1.0e-7) if is_neutral else (1.0e-3, 1.0e-5):
         fd = np.asarray(
             [
                 (float(objective(state + h * e)) - float(objective(state - h * e)))
@@ -2870,13 +2875,14 @@ def test_propagator_weights_gradient_at_the_default_drive(
                 for e in jnp.eye(3)
             ]
         )
-        if ky_weights is not None:
-            assert float(objective(state)) == 0.0
+        if is_neutral:
+            assert value == 0.0
             assert np.max(np.abs(grad)) == 0.0 and np.max(np.abs(fd)) == 0.0
         else:
             errors.append(np.max(np.abs(grad - fd)) / np.max(np.abs(fd)))
-    if ky_weights is None:
-        # falls as h^2 (no kink) across narrow branch gaps
+    if not is_neutral:
+        assert value > 0.0 and np.max(np.abs(grad)) > 0.0
+        # falls as h^2 (no kink) across narrow branch gaps and weighted ky samples
         assert errors[1] < 1.0e-4 and errors[0] / errors[1] > 1.0e3
 
 

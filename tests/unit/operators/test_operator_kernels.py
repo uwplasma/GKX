@@ -2793,6 +2793,7 @@ def test_mu_grid_heat_flux_bpar_bracket_low_nm_collisions_and_lawson() -> None:
         fieldline_quadrature_weights,
     )
     from gkx.operators.nonlinear.rhs import _bracket
+    from gkx.parallel.integrators import _prepare_species_hermite_rhs
     from gkx.solvers.nonlinear.lawson import build_drift_factor
     from gkx.terms.linear_terms import drift_contributions, mu_energy
     from gkx.terms.nonlinear import nonlinear_em_contribution
@@ -2902,7 +2903,48 @@ def test_mu_grid_heat_flux_bpar_bracket_low_nm_collisions_and_lawson() -> None:
         np.asarray(br_mu), np.asarray(br_mu_otf), rtol=1.0e-13, atol=1.0e-14
     )
 
-    # 3. Nodal Dougherty collisions at Nm = 1 and Nm = 2 do not leak via OOB indexing.
+    # 2b. Single-device sharded species x Hermite RHS matches _bracket for mu_grid B_par.
+    sharded_bpar_terms = TermConfig(
+        streaming=0.0,
+        mirror=0.0,
+        curvature=0.0,
+        gradb=0.0,
+        diamagnetic=0.0,
+        collisions=0.0,
+        hypercollisions=0.0,
+        end_damping=0.0,
+        apar=0.0,
+        bpar=1.0,
+        nonlinear=1.0,
+    )
+    sharded_rhs, _ = _prepare_species_hermite_rhs(
+        g_mu,
+        c_mu,
+        p_mu,
+        terms=sharded_bpar_terms,
+        plan=None,
+        devices=[jax.devices()[0]],
+    )
+    dg_sharded, sharded_fields = sharded_rhs(g_mu)
+    assert sharded_fields.bpar is not None
+    assert float(jnp.linalg.norm(sharded_fields.bpar)) > 0.0
+    br_sharded_ref = _bracket(
+        nonlinear_em_contribution,
+        g_mu,
+        c_mu,
+        p_mu,
+        phi=sharded_fields.phi,
+        apar=None,
+        bpar=sharded_fields.bpar,
+        weight=jnp.asarray(1.0),
+        apar_weight=0.0,
+        bpar_weight=1.0,
+    )
+    np.testing.assert_allclose(
+        np.asarray(dg_sharded), np.asarray(br_sharded_ref), rtol=1.0e-13, atol=1.0e-14
+    )
+
+    # 3. Nodal Dougherty collisions at Nm = 1 and Nm = 2 do not leak and match Laguerre at Nm = 2.
     for low_nm in (1, 2):
         c_low = build_linear_cache(grid, geom, p_mu, Nl=4, Nm=low_nm)
         h_low = jnp.zeros((1, 4, low_nm, *fshape), dtype=jnp.complex128)
@@ -2925,6 +2967,41 @@ def test_mu_grid_heat_flux_bpar_bracket_low_nm_collisions_and_lawson() -> None:
         assert bool(jnp.all(jnp.isfinite(coll)))
         if low_nm == 2:
             assert float(jnp.max(jnp.abs(coll[0, :, 0]))) == 0.0
+    c_lag_nm2 = build_linear_cache(grid, geom, p_lag, Nl=nl, Nm=2)
+    c_mu_nm2 = build_linear_cache(grid, geom, p_mu, Nl=nl, Nm=2)
+    g_lag_nm2 = g_lag[:, :, :2]
+    g_mu_nm2 = g_mu[:, :, :2]
+    coll_lag_nm2 = collisions_contribution(
+        g_lag_nm2,
+        G=g_lag_nm2,
+        Jl=c_lag_nm2.Jl,
+        JlB=c_lag_nm2.JlB,
+        b=c_lag_nm2.b,
+        nu=jnp.asarray([0.2]),
+        collision_lam=c_lag_nm2.collision_lam,
+        lb_lam=c_lag_nm2.lb_lam,
+        weight=jnp.asarray(1.0),
+    )
+    coll_mu_nm2 = collisions_contribution(
+        g_mu_nm2,
+        G=g_mu_nm2,
+        Jl=c_mu_nm2.Jl,
+        JlB=c_mu_nm2.JlB,
+        b=c_mu_nm2.b,
+        nu=jnp.asarray([0.2]),
+        collision_lam=c_mu_nm2.collision_lam,
+        lb_lam=c_mu_nm2.lb_lam,
+        weight=jnp.asarray(1.0),
+        mu_grid=(c_mu_nm2.mu_lb, mu_energy(c_mu_nm2, 4)),
+    )
+    coll_lag_nm2_as_mu = jnp.einsum("slmyxz,ljz->sjmyxz", coll_lag_nm2, modes)
+    assert (
+        float(
+            jnp.linalg.norm(coll_mu_nm2 - coll_lag_nm2_as_mu)
+            / jnp.linalg.norm(coll_lag_nm2_as_mu)
+        )
+        < 5.0e-3
+    )
 
     # 4. Lawson drift factor diagonalizes nodal mu_grid with vb = I and mu_j B(z).
     drift_terms = TermConfig(

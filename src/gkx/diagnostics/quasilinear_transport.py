@@ -270,9 +270,12 @@ def _smooth_positive(x: jnp.ndarray | float, *, beta: float) -> jnp.ndarray:
 
     Identically zero (with zero first and second derivatives) for ``x <= 0``,
     strictly non-negative and monotone non-decreasing everywhere, and within
-    0.14% of ``x`` by ``x = 4 / beta``. Unlike ``softplus_beta(x)`` it has no
-    ``log 2 / beta`` offset at ``x = 0``, and unlike ``x * sigmoid(beta * x)``
-    it never dips negative or reverses slope for damped modes ``x < 0``.
+    0.14% of ``x`` by ``x = 4 / beta``. Its slope is non-negative everywhere
+    and reaches a peak of ~1.321 near ``beta * x = 1.35`` before relaxing to
+    ``1``, while ``0 <= f(x) <= max(x, 0)`` everywhere. Unlike
+    ``softplus_beta(x)`` it has no ``log 2 / beta`` offset at ``x = 0``, and
+    unlike ``x * sigmoid(beta * x)`` it never dips negative or reverses slope
+    for damped modes ``x < 0``.
     """
 
     arr = jnp.asarray(x)
