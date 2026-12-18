@@ -207,10 +207,11 @@ def test_reversed_field_and_one_field_period_keep_the_flux_tube(
     cfg, _ = load_runtime_from_toml(deck)
     names = ("bmag", "bgrad", "gds2", "gds21", "gds22", "cv", "gb", "cv0", "gb0")
     tubes = []
+    grid_unlinked = replace(cfg.grid, boundary="periodic")
     for k, source in enumerate((eq, flipped, one)):
         wout = desc_to_wout(source, tmp_path / f"w{k}.nc", ns=16)
         geo = replace(cfg.geometry, model="vmec", vmec_file=str(wout), alpha=0.4)
-        g = build_runtime_geometry(replace(cfg, geometry=geo))
+        g = build_runtime_geometry(replace(cfg, grid=grid_unlinked, geometry=geo))
         tubes.append({n: np.asarray(getattr(g, f"{n}_profile")) for n in names})
     base, reversed_b, one_period = tubes
     for n in names:

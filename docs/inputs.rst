@@ -637,7 +637,7 @@ rates and departures from the stepper carry a comment (:ref:`common-deck`).
    "``epsilon``","float","``0.18``","Inverse aspect ratio of the ``s-alpha`` model."
    "``R0``","float","``1.0``","Major radius over ``a``."
    "``B0``","float","``1.0``","Magnetic field on axis."
-   "``alpha``","float","``0.0``","Field-line label of the VMEC flux tube."
+   "``alpha``","float","``0.0``","Field-line label of the VMEC flux tube. ``linked``, ``fix aspect``, and ``continuous drifts`` cuts with VMEC, DESC, or GVEC require a stellarator-symmetric field line (``alpha = 0`` or ``alpha = -iota * pi / nfp``)."
    "``drift_scale``","float","``1.0``","Magnetic-drift convention: 1 standard, 2 doubled."
    "``kperp2_bmag``","bool","``true``","Include the ``1/B^2`` factor in ``k_perp^2``."
    "``bessel_bmag_power``","float","``0.0``","Power of ``1/B`` in the Bessel argument."

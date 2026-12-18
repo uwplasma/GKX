@@ -348,6 +348,29 @@ def _infer_root_theta_closed_interval(theta: np.ndarray, variables: Any) -> bool
 
     if theta.ndim != 1 or theta.size < 2:
         return False
+    if "theta_closed_interval" in variables:
+        return bool(
+            int(round(float(np.asarray(variables["theta_closed_interval"][:]))))
+        )
+    if theta.size >= 3:
+        diffs = np.diff(theta)
+        dz = float(diffs[0])
+        if dz > 0.0 and np.allclose(diffs, dz, rtol=1.0e-5, atol=1.0e-6):
+            span = float(theta[-1] - theta[0])
+            tol = min(1.0e-2 * dz, 1.0e-5 * max(span, 1.0))
+            if (
+                span > np.pi
+                and abs(span - 2.0 * np.pi * round(span / (2.0 * np.pi))) <= tol
+                and abs(float(theta[0] + theta[-1])) <= tol
+            ):
+                return True
+            open_span = span + dz
+            if (
+                open_span > np.pi
+                and abs(open_span - 2.0 * np.pi * round(open_span / (2.0 * np.pi)))
+                <= tol
+            ):
+                return False
     profile_names = (
         "bmag",
         "gds2",
