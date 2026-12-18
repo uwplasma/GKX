@@ -243,7 +243,8 @@ path = "solvers/nonlinear/diagnostics.py"
 # 2968 -> 3012: free-energy budget at diagnostic rows.
 # 3020 -> 3021: the collision-rate probe reuses its executable across runs.
 # 3021 -> 3042: the named species-Hermite RHS is built on the kept block (measured after merging main).
-baseline_lines = 3042
+# 3042 -> 3055: rebuild split hypercollision damping on the compact cache when compact_modes is active.
+baseline_lines = 3055
 target_lines = 1200
 reason = "The explicit and IMEX diagnostic drivers, the state integrators and the cached RHS share one set of kernels and options; the split modules only forwarded names to each other."
 
@@ -486,7 +487,8 @@ recursive = true
 # 75455 -> 75585: derive differentiable Aminor_p, phi, and pres from VMEX state/runtime and refuse missing or invalid reference scales (measured after merging main).
 # 75585 -> 75692: spline-refined fix-aspect cut, symmetric-endpoint validation (endpoint-max gds22 and odd-parity gds21) for linked/fix-aspect/continuous-drifts VMEC tubes, versioned eik cache key, and closed-interval eik detection (measured after merging main).
 # 75692 -> 76134: sheared real-FFT bracket radial_phase support, Fourier-space |k_z| hypercollision damping for split/IMEX steps, non-periodic skew_mirror_bgrad fallback, wall_fluxes sign fix, Wphi polarization and flux kx pair folding, exact periodic end damping, and explicit config method/coulomb frequency fixes.
-baseline = 76134
+# 76134 -> 76147: rebuild split hypercollision damping on the compact cache when compact_modes is active.
+baseline = 76147
 target = 45000
 
 [[line_budget_policy.counts]]
