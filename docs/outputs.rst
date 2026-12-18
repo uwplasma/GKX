@@ -198,12 +198,19 @@ publishes the pair sum, twice these values for ``ky > 0``), so their totals
 are the sum with weight 2 on every ``ky > 0`` row; the ``kx`` spectra, the
 flux spectra and every ``*_t``/``*_st`` total already include both partners.
 
-``Wg + Wphi`` (plus ``Wapar`` when electromagnetic) is not a conserved
-functional: ``Wphi`` weights :math:`|\phi|^2` by :math:`1-\Gamma_0` only and
-leaves out the Boltzmann-electron energy, so the drifts move free energy in and
-out of the sum (bounded excursions of 30--40 per cent with no secular
-production). A zero-drive configuration has exactly ``gamma = 0``. The
-:ref:`free-energy-budget` tracks the discrete balance.
+GKX weights the electrostatic energy of species :math:`s` by
+:math:`n_s Z_s^2 [1-\Gamma_0(b_s)]/(2T_s)` times :math:`|\phi|^2`.
+The field solve supplies :math:`b_s`, including its magnetic-field
+scaling. GX omits the species factor in this diagnostic. For example,
+:math:`n_s=0.2, Z_s=3, T_s=0.5` gives a factor of 3.6 at fixed
+:math:`b_s`. A Boltzmann electron response contributes separately to the
+:ref:`free-energy-budget`, so the kinetic species sum alone need not close it.
+
+For radial transport spectra, GX places a conjugate pair in the bin of
+its positive-``ky`` representative. GKX assigns half of that pair to each
+of ``kx`` and ``-kx`` so the radial spectrum is symmetric. Self-conjugate
+rows keep their own contributions. Compare pair sums or total fluxes
+across codes. Individual signed radial bins can differ.
 
 ``*.big.nc``
 ^^^^^^^^^^^^
