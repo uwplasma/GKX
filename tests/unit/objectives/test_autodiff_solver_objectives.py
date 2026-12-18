@@ -1887,7 +1887,10 @@ def test_vmex_transport_objective_vmec_callback_builds_reference_wout(
         return jnp.asarray(0.125)
 
     monkeypatch.setattr(mod, "vmex_transport_objective_from_state", fake_eval)
-    objective = VMEXGKXTransportObjective()
+    explicit_wout = SimpleNamespace(
+        nfp=3, signgs=-1, Aminor_p=0.25, phi=np.asarray([0.0, 0.1])
+    )
+    objective = VMEXGKXTransportObjective(wout_reference=explicit_wout)
     ctx = SimpleNamespace(
         static=SimpleNamespace(cfg=SimpleNamespace(nfp=3)), indata="indata", signgs=-1
     )
@@ -1897,8 +1900,12 @@ def test_vmex_transport_objective_vmec_callback_builds_reference_wout(
     assert float(value) == 0.125
     assert captured["state"] == "state"
     assert captured["indata"] == "indata"
+    assert captured["wout"] is explicit_wout
     assert captured["wout"].nfp == 3
     assert captured["wout"].signgs == -1
+
+    with pytest.raises(ValueError, match="toroidal flux phi"):
+        VMEXGKXTransportObjective().J(ctx, "state")
 
 
 def test_vmex_transport_config_rejects_underresolved_boozer_modes() -> None:
@@ -3374,3 +3381,268 @@ def test_trace_weights_do_not_change_when_field_dark_columns_are_rotated() -> No
     x = jnp.asarray(x * np.sqrt(1.0e-28 / norm))
     dft = jnp.asarray(np.fft.fft(np.eye(n)) / np.sqrt(n))
     np.testing.assert_allclose(weights(x @ dft), weights(x), rtol=1e-10, atol=1e-14)
+
+
+def test_reference_wout_from_context_derives_real_scales_refuses_incomplete_and_preserves_ad(
+    monkeypatch,
+) -> None:
+    """vmex_reference_wout_from_state rejects incomplete inputs, computes real
+    Aminor_p/phi/pres without VMEX installed, and preserves JAX AD through scales."""
+
+    from gkx.geometry.vmec_boozer_core import (
+        _raw_metric_profiles,
+        _resolve_reference_scales,
+        vmex_reference_wout_from_state,
+    )
+    import gkx.objectives.vmec_transport as vmec_transport_mod
+    from gkx.objectives.vmec_transport import _reference_wout_from_context
+
+    # 1. Incomplete contexts (including mixed real phiedge without setup/trig/R_cos)
+    # must raise ValueError instead of silently falling back to stub values.
+    mixed_ctx = SimpleNamespace(
+        static=SimpleNamespace(cfg=SimpleNamespace(nfp=2)),
+        indata=SimpleNamespace(phiedge=0.0838573),
+        signgs=-1,
+    )
+    with pytest.raises(ValueError, match="toroidal flux phi"):
+        _reference_wout_from_context(mixed_ctx)
+
+    phips = np.array([0.0, -0.0133463, -0.0133463, -0.0133463, -0.0133463])
+    no_state_ctx = SimpleNamespace(
+        static=SimpleNamespace(
+            setup=SimpleNamespace(signgs=-1, phips=phips, sqrts=np.sqrt([0.0, 1.0])),
+            trig=SimpleNamespace(wint=np.ones((4, 4)) / 16.0),
+        ),
+        indata=SimpleNamespace(nfp=2),
+    )
+    with pytest.raises(ValueError, match="Aminor_p"):
+        _reference_wout_from_context(no_state_ctx, state=None)
+
+    # 2. Synthetic VMEX state + runtime with monkeypatched statephysics._field_chain
+    # exercises the full Aminor_p / phi / pres derivation without requiring vmex.
+    theta_grid = np.linspace(0.0, 2.0 * np.pi, 16, endpoint=False)
+    wint = np.full((theta_grid.size,), 1.0 / float(theta_grid.size))
+
+    def fake_field_chain(state, _runtime):
+        a = state.a_scale
+        r0 = 1.5
+        r_even = jnp.stack(
+            [jnp.full_like(theta_grid, r0), r0 + a * jnp.cos(theta_grid)]
+        )
+        r_odd = jnp.zeros_like(r_even)
+        dz_even = jnp.stack([jnp.zeros_like(theta_grid), a * jnp.cos(theta_grid)])
+        dz_odd = jnp.zeros_like(dz_even)
+        geom = SimpleNamespace(
+            R_even=r_even,
+            R_odd=r_odd,
+            dZ_dtheta_even=dz_even,
+            dZ_dtheta_odd=dz_odd,
+        )
+        mu0 = 4.0e-7 * np.pi
+        fields = SimpleNamespace(pressure=jnp.asarray([99.0, 2.0 * mu0, 1.0 * mu0]))
+        return geom, None, None, fields, None
+
+    fake_vmex = ModuleType("vmex")
+    fake_core = ModuleType("vmex.core")
+    fake_sp = ModuleType("vmex.core.statephysics")
+    fake_sp._field_chain = fake_field_chain  # type: ignore[attr-defined]
+    monkeypatch.setitem(sys.modules, "vmex", fake_vmex)
+    monkeypatch.setitem(sys.modules, "vmex.core", fake_core)
+    monkeypatch.setitem(sys.modules, "vmex.core.statephysics", fake_sp)
+
+    runtime_res = SimpleNamespace(
+        setup=SimpleNamespace(signgs=None, phips=phips, sqrts=np.array([0.0, 1.0])),
+        trig=SimpleNamespace(wint=wint),
+        resolution=SimpleNamespace(nfp=3),
+    )
+    state_obj = SimpleNamespace(R_cos=jnp.ones((2, 2)), a_scale=jnp.asarray(0.25))
+    ctx_res = SimpleNamespace(static=runtime_res, indata=SimpleNamespace(), signgs=-1)
+    wout_res = _reference_wout_from_context(ctx_res, state=state_obj)
+    rtol = 1.0e-12 if bool(jax.config.read("jax_enable_x64")) else 1.0e-5
+    assert wout_res.nfp == 3
+    assert wout_res.signgs == -1
+    assert float(wout_res.Aminor_p) == pytest.approx(0.25, rel=rtol)
+    assert float(wout_res.phi[-1]) == pytest.approx(
+        -2.0 * np.pi * (-0.0133463), rel=rtol
+    )
+    np.testing.assert_allclose(
+        np.asarray(wout_res.pres), np.array([0.0, 2.0, 1.0]), rtol=rtol
+    )
+
+    # Check nfp fallback via runtime.cfg when indata and resolution lack nfp.
+    runtime_cfg = SimpleNamespace(
+        setup=SimpleNamespace(signgs=-1, phips=phips, sqrts=np.array([0.0, 1.0])),
+        trig=SimpleNamespace(wint=wint),
+        cfg=SimpleNamespace(nfp=4),
+    )
+    wout_cfg = vmex_reference_wout_from_state(state_obj, runtime_cfg, SimpleNamespace())
+    assert wout_cfg.nfp == 4
+
+    # 3. JAX JIT + reverse-mode AD through vmex_reference_wout_from_state and
+    # _resolve_reference_scales (both concrete and traced).
+    def b_ref_from_state_scale(a_scale):
+        st = SimpleNamespace(R_cos=jnp.ones((2, 2)), a_scale=a_scale)
+        w = vmex_reference_wout_from_state(st, runtime_cfg, SimpleNamespace(nfp=2))
+        scales = _resolve_reference_scales(w, reference_length=None, reference_b=None)
+        return scales.magnetic_field
+
+    b0 = float(jax.jit(b_ref_from_state_scale)(jnp.asarray(0.25)))
+    da = float(jax.grad(b_ref_from_state_scale)(jnp.asarray(0.25)))
+    assert da == pytest.approx(-2.0 * b0 / 0.25, rel=rtol)
+
+    concrete_scales = _resolve_reference_scales(
+        wout_cfg, reference_length=None, reference_b=None
+    )
+    assert isinstance(concrete_scales.length, float)
+    assert isinstance(concrete_scales.magnetic_field, float)
+    assert concrete_scales.magnetic_field == pytest.approx(b0, rel=rtol)
+    explicit_b_scales = _resolve_reference_scales(
+        wout_cfg, reference_length=0.5, reference_b=1.25
+    )
+    assert explicit_b_scales.length == pytest.approx(0.5)
+    assert explicit_b_scales.magnetic_field == pytest.approx(1.25)
+
+    # Explicit wout missing Aminor_p, missing/empty phi, or non-positive/non-finite
+    # scales must raise ValueError rather than silently substituting 1.0.
+    for bad_wout, match in (
+        (SimpleNamespace(phi=np.array([0.0, 2.0 * np.pi]), signgs=-1), "Aminor_p"),
+        (SimpleNamespace(Aminor_p=None, phi=np.array([0.0, 2.0 * np.pi])), "Aminor_p"),
+        (SimpleNamespace(Aminor_p=0.25, signgs=-1), "wout.phi"),
+        (SimpleNamespace(Aminor_p=0.25, phi=np.array([])), "wout.phi"),
+        (SimpleNamespace(Aminor_p=0.0, phi=np.array([0.0, 2.0 * np.pi])), "positive"),
+        (
+            SimpleNamespace(Aminor_p=-0.25, phi=np.array([0.0, 2.0 * np.pi])),
+            "positive",
+        ),
+        (
+            SimpleNamespace(Aminor_p=np.nan, phi=np.array([0.0, 2.0 * np.pi])),
+            "positive",
+        ),
+        (SimpleNamespace(Aminor_p=0.25, phi=np.array([0.0, 0.0])), "magnetic field"),
+    ):
+        with pytest.raises(ValueError, match=match):
+            _resolve_reference_scales(bad_wout, reference_length=None, reference_b=None)
+
+    # 4. _raw_metric_profiles stays differentiable with respect to traced scales.
+    def gds2_mean_from_a(a_scale):
+        st = SimpleNamespace(R_cos=jnp.ones((2, 2)), a_scale=a_scale)
+        w = vmex_reference_wout_from_state(st, runtime_cfg, SimpleNamespace(nfp=2))
+        scales = _resolve_reference_scales(w, reference_length=None, reference_b=None)
+        req = SimpleNamespace(base_Rcos=jnp.ones((1,)), torflux=0.5)
+        prof = SimpleNamespace(s_hat=jnp.asarray(0.4))
+        mstate = SimpleNamespace(
+            metric_bmag_sq=jnp.ones((4,)),
+            g_sup_psi_psi_safe=jnp.full((4,), 2.0),
+            local_shear_l1=jnp.full((4,), 0.5),
+        )
+        return jnp.mean(_raw_metric_profiles(req, scales, prof, mstate).gds2)
+
+    assert np.isfinite(float(jax.grad(gds2_mean_from_a)(jnp.asarray(0.25))))
+
+    # 5. vmex_transport_objective_from_state derives wout_reference when None
+    # and static is supplied, and VMEXGKXTransportObjective.J delegates via ctx.
+    seen_wout: list[Any] = []
+    monkeypatch.setattr(
+        vmec_transport_mod,
+        "_transport_objective_raw_value_from_state",
+        lambda _s, _rt, _inp, w_ref, _cfg: (
+            seen_wout.append(w_ref) or jnp.asarray(float(w_ref.Aminor_p))
+        ),
+    )
+    val_direct = vmex_transport_objective_from_state(
+        state_obj,
+        runtime_cfg,
+        SimpleNamespace(nfp=4),
+        None,
+        VMEXTransportObjectiveConfig(),
+    )
+    assert float(val_direct) == pytest.approx(0.25, rel=rtol)
+    assert len(seen_wout) == 1 and float(seen_wout[0].Aminor_p) == pytest.approx(0.25)
+    val_cb = VMEXGKXTransportObjective().J(ctx_res, state_obj)
+    assert float(val_cb) == pytest.approx(0.25, rel=rtol)
+
+
+@pytest.mark.integration
+@pytest.mark.slow
+def test_vmex_transport_default_wout_matches_real_wout_and_differentiates_aminor() -> (
+    None
+):
+    """VMEXGKXTransportObjective with default wout_reference=None matches real wout geometry,
+    growth rate, and heat-flux objective to < 1e-12, and differentiates through Aminor_p(state)."""
+
+    pytest.importorskip("vmex")
+    pytest.importorskip("booz_xform_jax")
+    from gkx.geometry.vmec_boozer_core import (
+        flux_tube_geometry_from_vmec_boozer_state,
+        load_solved_vmex_case,
+    )
+    from gkx.objectives.vmec_transport import _reference_wout_from_context
+
+    inp, state, runtime, wout = load_solved_vmex_case("LandremanPaul2021_QA_lowres")
+    ctx = SimpleNamespace(static=runtime, indata=inp, signgs=runtime.setup.signgs)
+    wout_ctx = _reference_wout_from_context(ctx, state=state)
+    assert float(wout_ctx.Aminor_p) == pytest.approx(float(wout.Aminor_p), rel=1.0e-12)
+    assert float(wout_ctx.phi[-1]) == pytest.approx(float(wout.phi[-1]), rel=1.0e-12)
+
+    g_real = flux_tube_geometry_from_vmec_boozer_state(
+        state, runtime, inp, wout, torflux=0.5, alpha=0.0, ntheta=32, mboz=21, nboz=21
+    )
+    g_ctx = flux_tube_geometry_from_vmec_boozer_state(
+        state,
+        runtime,
+        inp,
+        wout_ctx,
+        torflux=0.5,
+        alpha=0.0,
+        ntheta=32,
+        mboz=21,
+        nboz=21,
+    )
+    for attr in (
+        "gradpar_value",
+        "bmag_profile",
+        "gds2_profile",
+        "gds21_profile",
+        "gds22_profile",
+        "gb_profile",
+        "cv_profile",
+        "s_hat",
+    ):
+        np.testing.assert_allclose(
+            np.asarray(getattr(g_ctx, attr), dtype=float),
+            np.asarray(getattr(g_real, attr), dtype=float),
+            rtol=1.0e-12,
+            atol=1.0e-12,
+        )
+
+    samples = StellaratorITGSampleSet(
+        surfaces=(0.5,), alphas=(0.0,), ky_values=(0.2, 0.4)
+    )
+    for kind in ("growth", "nonlinear_window_heat_flux"):
+        cfg = VMEXTransportObjectiveConfig(
+            kind=kind, sample_set=samples, ntheta=16, validate_finite=False
+        )
+        val_auto = float(VMEXGKXTransportObjective(config=cfg).J(ctx, state))
+        val_real = float(
+            VMEXGKXTransportObjective(config=cfg, wout_reference=wout).J(ctx, state)
+        )
+        assert val_auto == pytest.approx(val_real, rel=1.0e-12, abs=1.0e-14)
+
+    cfg = VMEXTransportObjectiveConfig(
+        sample_set=samples, ntheta=16, validate_finite=False
+    )
+    obj_auto = VMEXGKXTransportObjective(config=cfg)
+    obj_real = VMEXGKXTransportObjective(config=cfg, wout_reference=wout)
+
+    def loss_auto(x):
+        return obj_auto.J(ctx, replace(state, Z_sin=state.Z_sin * (1.0 + x)))
+
+    def loss_fixed(x):
+        return obj_real.J(ctx, replace(state, Z_sin=state.Z_sin * (1.0 + x)))
+
+    grad_auto = float(jax.grad(loss_auto)(0.0))
+    h = 1.0e-6
+    fd_auto = (float(loss_auto(h)) - float(loss_auto(-h))) / (2.0 * h)
+    assert abs(fd_auto - grad_auto) <= 1.0e-5 * abs(fd_auto), (grad_auto, fd_auto)
+    grad_fixed = float(jax.grad(loss_fixed)(0.0))
+    assert abs(grad_auto - grad_fixed) > 0.01 * abs(grad_fixed)

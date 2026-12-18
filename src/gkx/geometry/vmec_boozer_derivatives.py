@@ -912,8 +912,8 @@ def raw_drift_profiles(
 
     dtype = request.base_Rcos.dtype
     s_arr = jnp.asarray(request.torflux, dtype=dtype)
-    L = jnp.asarray(float(scales.length), dtype=dtype)
-    Bref = jnp.asarray(float(scales.magnetic_field), dtype=dtype)
+    L = jnp.asarray(scales.length, dtype=dtype)
+    Bref = jnp.asarray(scales.magnetic_field, dtype=dtype)
     boozer_current_sum = profiles.boozer_g + profiles.iota_safe * profiles.boozer_i
     d_sqrt_g_booz_d_theta = (
         -2.0

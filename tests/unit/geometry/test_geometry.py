@@ -3741,7 +3741,7 @@ def test_vmex_in_memory_route_reads_signgs_as_the_wout_reader_does():
 
     def edge(**wout):
         scales = _resolve_reference_scales(
-            SimpleNamespace(phi=np.array([0.0, 2.0 * np.pi]), **wout),
+            SimpleNamespace(Aminor_p=1.0, phi=np.array([0.0, 2.0 * np.pi]), **wout),
             reference_length=None,
             reference_b=None,
         )
