@@ -3879,3 +3879,32 @@ def test_finite_wavelength_coulomb_rejects_invalid_species_inputs() -> None:
             nu=jnp.ones(2),
             moments=8,
         )
+
+
+def test_open_line_uses_geometry_mirror_derivative() -> None:
+    from gkx.geometry import MirrorGeometry
+
+    with jax.enable_x64():
+        grid_open = build_spectral_grid(
+            GridConfig(
+                Nx=1,
+                Ny=2,
+                Nz=32,
+                boundary="open",
+                z_min=-1.25 * np.pi,
+                z_max=1.25 * np.pi,
+            )
+        )
+        mirror = MirrorGeometry(mirror_ratio=4.0, z0=2.0)
+        cache_open = build_linear_cache(
+            grid_open,
+            mirror,
+            LinearParams(hypercollisions_kz=0.0, nu_hyper_m=0.0, kpar_scale=1.0),
+            Nl=1,
+            Nm=4,
+        )
+        np.testing.assert_allclose(
+            np.asarray(cache_open.bgrad),
+            np.asarray(mirror.bgrad(grid_open.z)),
+            atol=1.0e-13,
+        )

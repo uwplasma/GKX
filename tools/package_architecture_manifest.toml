@@ -677,8 +677,8 @@ recursive = true
 # 73844 -> 74117: unit and VMEX integration tests for differentiable Aminor_p/phi/pres scale derivation and invalid-scale refusal (measured after merging main).
 # 74117 -> 74512: unit and VMEC integration tests for closed/open eik detection, versioned cache invalidation, and symmetric-endpoint (endpoint-max gds22 and odd-parity gds21) enforcement on linked/fix-aspect/continuous-drifts cuts (measured after merging main).
 # 74512 -> 74895: float64 regression tests for odd-parity/slab dominant_eigenpair, non-negative monotone _smooth_positive and weighted/neutral ky_weights propagator gradients, nodal mu_grid (heat flux, serial and single-device sharded B_par bracket, low-Nm collision leak and Laguerre parity, Lawson), and free_energy_metric dealias guard.
-# 74895 -> 75377: Shear, damping, wall energy, time stepping and conservation checks.
-baseline = 75377
+# 74895 -> 75406: Shear, damping, wall energy, time stepping and conservation checks.
+baseline = 75406
 target = 35000
 
 [[line_budget_policy.counts]]
