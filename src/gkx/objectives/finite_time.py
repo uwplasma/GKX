@@ -10,6 +10,7 @@ import jax
 import jax.numpy as jnp
 import numpy as np
 
+from gkx.operators.linear.params import _is_tracer
 from gkx.operators.moments import _cached_hermitian_mode_weight
 from gkx.terms.assembly import _species_arrays
 from gkx.terms.fields import (
@@ -122,8 +123,19 @@ def free_energy_metric(
     field solve ``nbar -> phi`` (with the zonal adiabatic-electron correction),
     and ``C g`` the weighted ``sum J_l g / tz_s`` it multiplies. ``K`` comes
     from one field solve per ``(k_y, k_x, z)`` point, not one per state.
+
+    Every entry of ``cache.dealias_mask`` must be ``True`` (a ``False`` entry
+    leaves a zero row and column, making the metric singular). When calling
+    under ``jax.jit``, ``cache.dealias_mask`` must be static/concrete because
+    traced arrays cannot be validated at trace time.
     """
 
+    mask = getattr(cache, "dealias_mask", None)
+    if mask is not None and not _is_tracer(mask) and not np.all(np.asarray(mask)):
+        raise ValueError(
+            "the free-energy metric needs every mode of the grid kept: "
+            "dealias_mask has False entries, where the metric is singular"
+        )
     shape = tuple(state_shape) if len(state_shape) == 6 else (1, *state_shape)
     ns, nl, nm = shape[:3]
     real = jnp.real(cache.Jl).dtype

@@ -2175,11 +2175,10 @@ def test_softplus_quasilinear_flux_matches_hand_value_and_stable_bound(
         grid_options={"ny": 4, "ly": 10.0},
     )
     flux = float(row[SOLVER_OBJECTIVE_NAMES.index("mixing_length_heat_flux_proxy")])
-    plus = gamma / (1.0 + np.exp(-beta * gamma))  # x sigmoid(beta x), 0 at 0
+    pos = max(gamma, 0.0)
+    plus = pos * np.tanh(beta * pos) ** 2
     assert flux == pytest.approx(weight * plus / kperp, rel=1e-12, abs=1e-300)
-    assert (
-        (flux > 0.0) if gamma > 0.0 else (-0.28 * weight / (beta * kperp) < flux <= 0)
-    )
+    assert (flux > 0.0) if gamma > 0.0 else (flux == 0.0)
 
 
 def test_nonlinear_window_proxy_is_smooth_where_the_heat_weight_changes_sign() -> None:
@@ -2193,10 +2192,14 @@ def test_nonlinear_window_proxy_is_smooth_where_the_heat_weight_changes_sign() -
         return transport_tables._solver_table_to_nonlinear_window_proxy(row, cfg)
 
     slopes = [float(jax.grad(proxy)(w)) for w in (-1.0e-6, 0.0, 1.0e-6)]
-    # max(W, 0) jumped from 0 to the full slope here; W sigmoid(beta W) moves by O(beta h)
-    assert slopes[0] > 0.0 and abs(slopes[2] - slopes[0]) < 0.01 * slopes[1]
+    full_slope = float(jax.grad(proxy)(0.1))
+    # max(W, 0) jumped from 0 to full_slope here; C^2 smooth positive part moves by O((beta h)^2)
+    assert slopes[0] == 0.0 and slopes[1] == 0.0 and slopes[2] >= 0.0
+    assert abs(slopes[2] - slopes[0]) < 1.0e-5 * full_slope
     fd = (float(proxy(1.0e-6)) - float(proxy(-1.0e-6))) / 2.0e-6
-    assert fd == pytest.approx(slopes[1], rel=1e-8)
+    assert abs(fd - slopes[1]) < 1.0e-6 * full_slope
+    fd_pos = (float(proxy(1.0e-3 + 1.0e-7)) - float(proxy(1.0e-3 - 1.0e-7))) / 2.0e-7
+    assert fd_pos == pytest.approx(float(jax.grad(proxy)(1.0e-3)), rel=1e-7)
 
 
 def test_a_neutral_sample_adds_nothing_to_the_nonlinear_window_objective(
@@ -2226,7 +2229,7 @@ def test_a_neutral_sample_adds_nothing_to_the_nonlinear_window_objective(
 def test_growth_softplus_beta_sets_every_smooth_positive_part(
     monkeypatch, kind: str
 ) -> None:
-    gamma, weight, kperp, beta = -0.1, -0.05, 0.5, 5.0
+    gamma, weight, kperp, beta = 0.08, 0.05, 0.5, 5.0
     monkeypatch.setattr(
         transport_tables, "flux_tube_geometry_from_vmec_boozer_state", lambda *a, **k: 0
     )
@@ -2241,7 +2244,8 @@ def test_growth_softplus_beta_sets_every_smooth_positive_part(
     got = float(vmex_transport_objective_from_state("s", "t", "i", object(), cfg))
 
     def plus(x):
-        return x / (1.0 + np.exp(-beta * x))
+        pos = max(x, 0.0)
+        return pos * np.tanh(beta * pos) ** 2
 
     if kind == "quasilinear_flux":
         expected = plus(weight) * plus(gamma) / kperp
@@ -2250,22 +2254,35 @@ def test_growth_softplus_beta_sets_every_smooth_positive_part(
         expected = 0.85 * plus(weight) * energy
     assert got == pytest.approx(expected, rel=1e-12)
 
+    # Damped mode with negative weight must stay zero, never flip to positive flux.
+    _patch_batched_table(
+        monkeypatch,
+        _row_values(gamma=-0.005, kperp_eff2=kperp, linear_heat_flux_weight=-0.005),
+    )
+    assert (
+        float(vmex_transport_objective_from_state("s", "t", "i", object(), cfg)) == 0.0
+    )
+
 
 def test_smooth_positive_part_has_no_offset_at_marginality() -> None:
-    """softplus_18 gave 0.0398 for gamma = 0.00265 (15 gamma), as much as a mode at 0.04."""
+    """Smooth positive part is non-negative, monotone, zero for x <= 0, and C^2."""
 
     beta = transport_tables._softplus_beta(VMEXTransportObjectiveConfig())
     gamma = jnp.asarray([0.0, 0.00265, 0.0239, 0.1])
     smooth = np.asarray(transport_tables._smooth_positive(gamma, beta=beta))
     assert smooth[0] == 0.0 and np.all(smooth[1:] <= np.asarray(gamma[1:]))
     np.testing.assert_allclose(smooth[2:], gamma[2:], rtol=1e-3)  # resolved growth
-    assert (
-        -0.28 / beta < float(transport_tables._smooth_positive(-0.002, beta=beta)) < 0
-    )
+    assert float(transport_tables._smooth_positive(-0.002, beta=beta)) == 0.0
     slope = jax.grad(lambda x: transport_tables._smooth_positive(x, beta=beta))
-    assert float(slope(0.0)) == pytest.approx(0.5) and float(
-        slope(0.1)
-    ) == pytest.approx(1.0, abs=1e-12)
+    assert float(slope(0.0)) == 0.0 and float(slope(0.1)) == pytest.approx(
+        1.0, abs=1e-12
+    )
+    xs = jnp.linspace(-0.05, 0.05, 401)
+    vals = np.asarray(transport_tables._smooth_positive(xs, beta=beta))
+    grads = np.asarray(jax.vmap(slope)(xs))
+    assert np.all(vals >= 0.0) and np.all(grads >= 0.0)
+    assert np.all(vals[np.asarray(xs) <= 0.0] == 0.0)
+    assert float(slope(-0.005)) == 0.0
 
 
 def test_geometric_heuristic_weights_keep_their_values(monkeypatch) -> None:
@@ -2787,8 +2804,8 @@ def test_quasilinear_flux_of_a_negative_heat_weight_is_negligible(monkeypatch) -
     samples = StellaratorITGSampleSet(surfaces=(0.5,), alphas=(0.0,), ky_values=(0.2,))
     cfg = VMEXTransportObjectiveConfig(kind="quasilinear_flux", sample_set=samples)
     value = float(vmex_transport_objective_from_state("s", "t", "i", object(), cfg))
-    # W sigmoid(beta W) of W = -0.5 is below 1e-80 here; the signed flux was -0.2
-    assert -4.0e-5 < value <= 0.0
+    # Non-negative smooth positive part maps W = -0.5 to exact zero.
+    assert value == 0.0
 
 
 def test_propagator_table_takes_one_horizon_per_sample(monkeypatch) -> None:
@@ -2819,11 +2836,15 @@ def test_propagator_table_takes_one_horizon_per_sample(monkeypatch) -> None:
     np.testing.assert_allclose(mixed, table(8.0), rtol=1e-12, atol=1e-15)
 
 
-@pytest.mark.parametrize("ky_weights", [None, (0.0, 0.0, 1.0)], ids=["gaps", "neutral"])
+@pytest.mark.parametrize(
+    ("ky_weights", "is_neutral"),
+    [(None, False), ((1.0, 0.0, 0.0), False), ((0.0, 0.0, 1.0), True)],
+    ids=["gaps", "weighted", "neutral"],
+)
 def test_propagator_weights_gradient_at_the_default_drive(
-    monkeypatch, ky_weights
+    monkeypatch, ky_weights, is_neutral
 ) -> None:
-    """a/L_T = 2.49: branch gaps of 0.002 to 0.01, and a sample whose modes are all neutral.
+    """a/L_T = 2.49: narrow branch gaps, positive-drive ky_weights, and a neutral sample.
 
     The eigenvector weights gave 0.69 relative error at h = 1e-3 on the same tubes.
     """
@@ -2843,9 +2864,10 @@ def test_propagator_weights_gradient_at_the_default_drive(
         lambda x: vmex_transport_objective_from_state(x, None, None, None, cfg)
     )
     state = jnp.asarray([1.4, 0.8, 0.18])
+    value = float(objective(state))
     grad = np.asarray(jax.grad(objective)(state))
     errors = []
-    for h in (1.0e-3, 1.0e-5) if ky_weights is None else (1.0e-5, 1.0e-7):
+    for h in (1.0e-5, 1.0e-7) if is_neutral else (1.0e-3, 1.0e-5):
         fd = np.asarray(
             [
                 (float(objective(state + h * e)) - float(objective(state - h * e)))
@@ -2853,10 +2875,15 @@ def test_propagator_weights_gradient_at_the_default_drive(
                 for e in jnp.eye(3)
             ]
         )
-        errors.append(np.max(np.abs(grad - fd)) / np.max(np.abs(fd)))
-    # falls as h^2 (no kink); the neutral sample (value -4e-10, gradient 2e-5 at
-    # T = 512) is strongly curved for its size: 1.5e-2 at h = 1e-5
-    assert errors[1] < 1.0e-4 and errors[0] / errors[1] > 1.0e3
+        if is_neutral:
+            assert value == 0.0
+            assert np.max(np.abs(grad)) == 0.0 and np.max(np.abs(fd)) == 0.0
+        else:
+            errors.append(np.max(np.abs(grad - fd)) / np.max(np.abs(fd)))
+    if not is_neutral:
+        assert value > 0.0 and np.max(np.abs(grad)) > 0.0
+        # falls as h^2 (no kink) across narrow branch gaps and weighted ky samples
+        assert errors[1] < 1.0e-4 and errors[0] / errors[1] > 1.0e3
 
 
 # ---- from test_vmex_qa_transport_optimization.py ----
@@ -3327,6 +3354,96 @@ def test_free_energy_and_euclidean_traces_agree_at_long_horizons_only() -> None:
             terms=replace(_default_gradient_linear_terms(), apar=1.0),
             **_ANALYTIC_GRID,
         )
+
+
+def test_free_energy_metric_rejects_dealiased_cache_directly() -> None:
+    """Direct free_energy_metric call fails loudly on dealiased grids instead of NaN Cholesky."""
+
+    from gkx.operators.linear.cache_builder import build_linear_cache
+
+    grid = build_spectral_grid(GridConfig(Nx=1, Ny=4, Nz=8, Lx=6.0, Ly=12.0))
+    geom = SAlphaGeometry.from_config(CycloneBaseCase().geometry)
+    params = _default_gradient_linear_params()
+    cache = build_linear_cache(grid, geom, params, Nl=2, Nm=3)
+    vol = fieldline_quadrature_weights(geom, grid)[0]
+    shape = (1, 2, 3, grid.ky.size, grid.kx.size, grid.z.size)
+    with pytest.raises(ValueError, match="dealias_mask has False entries"):
+        free_energy_metric(cache, params, vol, shape)
+
+
+def test_dominant_eigenpair_converges_for_odd_parity_and_slab_kz_modes() -> None:
+    """Inverse-iteration seed basis handles eigenvectors orthogonal to ones."""
+
+    if not bool(jax.config.read("jax_enable_x64")):
+        pytest.skip("float64 eigenpair residual and gradient gate")
+
+    from gkx.geometry import SlabGeometry
+    from gkx.objectives.core import (
+        _dominant_linear_branch,
+        _solver_geometry_context,
+        _solver_operator_matrix,
+        solver_growth_rate_from_geometry,
+    )
+    from gkx.objectives.eigen import dominant_eigenpair, dominant_real_eigenvalue
+
+    def odd_matrix(alpha: jnp.ndarray) -> jnp.ndarray:
+        return jnp.asarray([[1.0 + alpha, -1.0], [-1.0, 1.0]], dtype=jnp.complex128)
+
+    alpha0 = jnp.asarray(0.0, dtype=jnp.float64)
+    eig, vec = dominant_eigenpair(
+        lambda a, x: odd_matrix(a) @ x, 2, jnp.complex128, alpha0
+    )
+    residual = float(
+        jnp.linalg.norm(odd_matrix(alpha0) @ vec - eig * vec) / jnp.linalg.norm(vec)
+    )
+    assert residual < 1.0e-14
+    grad_ad = float(jax.grad(lambda a: dominant_real_eigenvalue(odd_matrix(a)))(alpha0))
+    assert grad_ad == pytest.approx(0.5, rel=1.0e-12, abs=1.0e-12)
+
+    slab_grid = build_spectral_grid(GridConfig(Nx=1, Ny=4, Nz=16, Lx=6.0, Ly=10.0))
+    slab = sample_flux_tube_geometry(SlabGeometry(), slab_grid.z)
+    p_slab = LinearParams(tprim=8.0, fprim=0.0, nu=0.0, hypercollisions_const=0.0)
+    ctx = _solver_geometry_context(
+        slab,
+        selected_ky_index=1,
+        nx=1,
+        ny=4,
+        lx=6.0,
+        ly=10.0,
+        n_laguerre=2,
+        n_hermite=4,
+        params_linear=p_slab,
+        terms=None,
+    )
+    matrix = _solver_operator_matrix(ctx)
+    branch = _dominant_linear_branch(ctx)
+    flat = branch.state.reshape(-1)
+    slab_residual = float(
+        jnp.linalg.norm(matrix @ flat - branch.eigenvalue * flat)
+        / jnp.linalg.norm(flat)
+    )
+    assert float(jnp.real(branch.eigenvalue)) > 0.1
+    assert slab_residual < 1.0e-13
+
+    def slab_gamma(tprim: jnp.ndarray) -> jnp.ndarray:
+        params = LinearParams(tprim=tprim, fprim=0.0, nu=0.0, hypercollisions_const=0.0)
+        return solver_growth_rate_from_geometry(
+            slab,
+            selected_ky_index=1,
+            nx=1,
+            ny=4,
+            lx=6.0,
+            ly=10.0,
+            n_laguerre=2,
+            n_hermite=4,
+            params_linear=params,
+        )
+
+    tp = jnp.asarray(8.0, dtype=jnp.float64)
+    ad = float(jax.grad(slab_gamma)(tp))
+    step = 1.0e-6
+    fd = (float(slab_gamma(tp + step)) - float(slab_gamma(tp - step))) / (2.0 * step)
+    assert ad == pytest.approx(fd, rel=1.0e-7)
 
 
 def test_free_energy_trace_weight_gradient_reaches_the_metric() -> None:
