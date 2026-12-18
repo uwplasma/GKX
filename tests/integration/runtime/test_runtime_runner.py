@@ -2750,6 +2750,24 @@ def test_combined_ky_on_its_fall_through_axis_still_reaches_the_worker() -> None
     np.testing.assert_array_equal(dispatched.omega, serial.omega)
 
 
+def test_process_scan_workers_match_a_serial_scan_bitwise() -> None:
+    """The default on a CPU: two spawned workers give the serial digits."""
+
+    cfg = replace(
+        _base_runtime_cfg(),
+        species=(RuntimeSpeciesConfig(name="ion", tprim=3.0, fprim=1.0),),
+        normalization=RuntimeNormalizationConfig(contract="cyclone"),
+    )
+    shared = dict(
+        ky_values=[1.0, 2.0], Nl=2, Nm=4, solver="time", method="rk4",
+        dt=0.025, steps=400, sample_stride=4, fit_signal="phi",
+    )  # fmt: skip
+    serial = run_runtime_scan(cfg, **shared)
+    spawned = run_runtime_scan(cfg, workers=2, parallel_executor="process", **shared)
+    np.testing.assert_array_equal(spawned.gamma, serial.gamma)
+    np.testing.assert_array_equal(spawned.omega, serial.omega)
+
+
 def test_a_process_scan_says_what_it_runs(monkeypatch, capsys) -> None:
     """Worker processes cannot call back: the scan names the work, they print."""
 

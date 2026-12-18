@@ -603,8 +603,12 @@ def test_cpu_scan_defaults_to_one_pinned_process_per_cache_domain(
     assert workers() == (1, "process") and pinned == [4]
     assert "opt in: --workers 8" in capsys.readouterr().err
     assert workers(no_progress=True) == (1, "process") and not capsys.readouterr().err
-    monkeypatch.setattr(parallel, "_affinity", lambda: None)  # macOS: never processes
-    assert workers() == (1, "thread") and workers(workers=4) == (4, "thread")
+    monkeypatch.setattr(
+        parallel, "_affinity", lambda: None
+    )  # macOS: unpinned processes
+    assert workers() == (1, "process") and workers(workers=4) == (4, "process")
+    monkeypatch.setattr(parallel, "jax_runs_on_cpu", lambda: False)  # one accelerator
+    assert workers(workers=4) == (4, "thread")
     # gkx run never places itself; --cpu-threads N does, 0 keeps every CPU.
     cfg = type("Cfg", (), {"physics": type("Phys", (), {"nonlinear": False})()})()
     patch_runtime(monkeypatch, "load_runtime_from_toml", lambda _path: (cfg, {}))

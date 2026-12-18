@@ -668,7 +668,8 @@ recursive = true
 # 73585 -> 73648: both mesh routes are handed the kept block and end on the serial state (measured after merging main).
 # 73648 -> 73767: one-process two-axis GPU mesh refusal, forced num_devices, GPU platforms, and auto-placement memory check (measured after merging main).
 # 73767 -> 73821: a refused mesh request warns; each refusal reason is tested; run_to=t_max does not warn (measured after merging main).
-baseline = 73821
+# 73821 -> 73844: two process scan workers match a serial scan bitwise; CPU scan workers are processes (measured after merging main).
+baseline = 73844
 target = 35000
 
 [[line_budget_policy.counts]]
