@@ -266,13 +266,16 @@ form is in the docs). The first task writes the outputs. The tasks share the kin
 IMEX chain solve: a whole step of the 48 x 48 x 48 Cyclone box runs 1.7 times
 faster on 4 A100s (40 GB) than on one, and 2.0 times faster on 16. The
 species-Hermite mesh of `[parallel]` divides the memory per GPU by the GPU
-count and speeds up explicit runs once each GPU keeps about 16 Hermite moments:
-for the 192 x 64 x 24 Cyclone box in float64 on A100s, 2.15 times faster on 4
-GPUs than on one at Nm = 64, but 2 GPUs are slower than one at Nm = 16 (December
-2026). On CPUs it does not pay; run one process with all cores. `gkx scan
---workers N` runs k_y points side by side on one machine; on a CPU use worker
-processes: eight k_y ran 3.5 times faster in 8 processes on an M3 Max, and 0.94
-times in 8 threads. Limits, memory per GPU and measurements are in
+count and speeds up explicit runs even when the state fits one GPU: for the
+192 x 64 x 24 Cyclone box in float64 on A100-80GB GPUs (December 2026), 2 GPUs
+are 1.45 times faster than one and 4 GPUs are 2.25 times faster at Nm = 16; at
+Nm = 64, 4 GPUs are 3.0 times faster and 8 GPUs on two nodes are 3.9 times
+faster. On a workstation CPU, logical devices slow the mesh down; on a 64-core
+EPYC 7763 node (float32, Nm = 16), 8 processes of 8 cores ran 1.7 times faster
+than one process. `gkx scan --workers N` runs k_y points side by side on one
+machine; on a CPU use worker processes: eight k_y ran 3.5 times faster in 8
+processes on an M3 Max, and 0.94 times in 8 threads. Limits, memory per GPU and
+measurements are in
 [parallelization](docs/parallelization.rst).
 
 `[parallel] auto = true` chooses the device route for one nonlinear run (auto
