@@ -13,6 +13,8 @@ from types import SimpleNamespace
 import jax
 import jax.numpy as jnp
 import numpy as np
+import warnings
+
 import pytest
 
 import gkx
@@ -1595,6 +1597,58 @@ def _inject_shard_perturbation(monkeypatch) -> None:
         return sharded + jnp.asarray(1.0e-3, dtype=sharded.dtype)
 
     monkeypatch.setattr(nonlinear_workflow, "shard_nonlinear_state", perturbed)
+
+
+def test_a_refused_mesh_warns_and_names_the_setting() -> None:
+    """run_to='saturation' (the default) keeps a diagnostics-off run off the mesh."""
+
+    _require_devices(2)
+    mesh = RuntimeParallelConfig(
+        strategy="shard_map", axis="species_hermite", num_devices=2,
+        strict_identity=False,
+    )  # fmt: skip
+    cfg = _nonlinear_cfg(mesh)
+    with pytest.warns(RuntimeWarning, match="run_to='saturation'.*t_max"):
+        run_runtime_nonlinear(cfg, diagnostics=False, **_RUN_KWARGS)
+    fixed = replace(cfg, time=replace(cfg.time, run_to="t_max"))
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", RuntimeWarning)
+        run_runtime_nonlinear(fixed, diagnostics=False, **_RUN_KWARGS)
+
+
+@pytest.mark.parametrize(
+    ("diagnostics", "time", "nu", "expected"),
+    [
+        (False, {}, 0.0, ["run_to='saturation' (set 't_max')"]),
+        (
+            False,
+            {"method": "rk4-pi", "run_to": "t_max"},
+            0.0,
+            ["method='rk4-pi' (use a fixed-step method)"],
+        ),
+        (False, {"fixed_dt": False}, 0.0, []),  # the named diagnostic route runs
+        (True, {}, 0.0, []),
+        (False, {"run_to": "t_max"}, 0.1, ["collisions with nu != 0"]),
+        (True, {"checkpoint": True}, 0.0, ["checkpoint"]),
+    ],
+)
+def test_mesh_refusal_names_only_what_refused(diagnostics, time, nu, expected):
+    """The reasons follow the same predicates as the route choice in _run_sharded."""
+
+    base = dict(
+        method="rk2", fixed_dt=True, run_to="saturation", checkpoint=False,
+        collision_split=False, state_sharding=None,
+    )  # fmt: skip
+    cfg = SimpleNamespace(time=SimpleNamespace(**{**base, **time}), species=())
+    policy = SimpleNamespace(
+        diagnostics_on=diagnostics, fixed_mode_on=False, source_on=False
+    )
+    ctx = SimpleNamespace(
+        G0=np.zeros((1, 3, 4, 1, 1, 1)),
+        params=SimpleNamespace(nu=nu),
+        terms=SimpleNamespace(collisions=1.0),
+    )
+    assert nonlinear_workflow._mesh_refusal(cfg, ctx, policy, None) == expected
 
 
 def test_strict_identity_raises_when_the_sharded_answer_drifts(monkeypatch) -> None:
