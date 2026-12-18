@@ -28,6 +28,7 @@ shards and exchange only error scalars.
 
 from __future__ import annotations
 
+from collections import Counter
 from dataclasses import dataclass, replace
 from functools import partial
 from typing import Any, Callable
@@ -308,10 +309,14 @@ def choose_auto_placement(
 
     ns = shape[0] if len(shape) == 6 else 1
     nm = shape[2] if len(shape) == 6 else shape[1]
-    from gkx.parallel.velocity_plan import species_hermite_device_counts
+    from gkx.parallel.velocity_plan import (
+        build_species_hermite_mesh_plan,
+        species_hermite_device_counts,
+    )
 
     processes = jax.process_count()
     counts = species_hermite_device_counts(ns, nm, limit=len(plan.devices))
+    blocked_count: int | None = None
     if processes == 1:
         # Prefer the widest compatible local mesh, checking each member.
         local_budgets = tuple((dev, _allocator_budget(dev)) for dev in plan.devices)
@@ -323,26 +328,47 @@ def choose_auto_placement(
                 for dev, room in local_budgets
                 if room is not None and need / count <= room
             )
-            if len(fitting) >= count:
-                return replace(plan, devices=fitting[:count]), (
-                    f"{estimate} (more than one device is needed)"
-                )
+            if len(fitting) < count:
+                continue
+            chosen = fitting[:count]
+            if _hangs_in_one_process(
+                build_species_hermite_mesh_plan(shape, num_devices=count).chunks,
+                chosen,
+            ):
+                blocked_count = max(blocked_count or 0, count)
+                continue
+            return replace(plan, devices=chosen), (
+                f"{estimate} (more than one device is needed)"
+            )
     else:
         # Preserve the explicit distributed policy. Only local stats are available.
         for count in sorted(counts):
             if count >= 2 and count % processes == 0 and need / count <= budget:
-                return replace(plan, devices=plan.devices[:count]), (
+                chosen = plan.devices[:count]
+                if _hangs_in_one_process(
+                    build_species_hermite_mesh_plan(shape, num_devices=count).chunks,
+                    chosen,
+                ):
+                    blocked_count = max(blocked_count or 0, count)
+                    continue
+                return replace(plan, devices=chosen), (
                     f"{estimate} (more than one device is needed)"
                 )
 
-    why = (
-        "only one device is visible"
-        if len(plan.devices) < 2
-        else f"no fitting mesh for Ns={ns}, Nm={nm} within the device budgets"
-    )
-    if plan.implicit:
+    if blocked_count is not None:
+        why = (
+            f"fitting {blocked_count}-GPU mesh splits both species and Hermite "
+            "across GPUs sharing a process; run one process per GPU "
+            f"(for example srun -n {blocked_count} --gpus-per-task=1 gkx run ...)"
+        )
+    elif len(plan.devices) < 2:
+        why = "only one device is visible"
+    else:
+        why = f"no fitting mesh for Ns={ns}, Nm={nm} within the device budgets"
+    if plan.implicit or blocked_count is not None:
+        prefix = "Untuned" if plan.implicit else "Auto"
         raise NonlinearPlacementMemoryError(
-            f"Untuned nonlinear placement cannot fit: {estimate} ({why}). "
+            f"{prefix} nonlinear placement cannot fit: {estimate} ({why}). "
             "Reduce the resolution or expose more suitable GPUs. "
             "Set [parallel] strategy='serial' to force serial."
         )
@@ -471,6 +497,17 @@ def place_auto(
     return chosen
 
 
+def _hangs_in_one_process(chunks: Any, devices: Any) -> bool:
+    """Both mesh axes split and one process driving more than one of its GPUs."""
+
+    per_process = Counter(getattr(d, "process_index", 0) for d in devices)
+    return (
+        min(int(chunks.get("s", 1)), int(chunks.get("m", 1))) > 1
+        and max(per_process.values(), default=0) > 1
+        and any(getattr(d, "platform", "") in _GPU_PLATFORMS for d in devices)
+    )
+
+
 def resolve_species_hermite_mesh(
     state: Any, plan: NonlinearParallelPlan
 ) -> NonlinearParallelPlan:
@@ -488,16 +525,21 @@ def resolve_species_hermite_mesh(
         )
     ns = shape[0] if len(shape) == 6 else 1
     nm = shape[2] if len(shape) == 6 else shape[1]
-    balanced = plan.auto and jax.process_count() > 1
+    balanced = plan.auto and not plan.forced and jax.process_count() > 1
     devices = _process_balanced_devices(plan.devices) if balanced else plan.devices
     count = len(devices)
-    if plan.auto:
+    if plan.auto and not plan.forced:
         feasible = species_hermite_device_counts(ns, nm, limit=count)
         count = max(
             (
                 n
                 for n in feasible
-                if n >= 2 and (not balanced or n % jax.process_count() == 0)
+                if n >= 2
+                and (not balanced or n % jax.process_count() == 0)
+                and not _hangs_in_one_process(
+                    build_species_hermite_mesh_plan(shape, num_devices=n).chunks,
+                    devices[:n],
+                )
             ),
             default=count,
         )
@@ -518,7 +560,16 @@ def resolve_species_hermite_mesh(
             "Nm exactly, so this grid supports "
             f"{', '.join(str(count) for count in supported)} devices."
         ) from exc
-    if balanced:
+    chunks = mesh_plan.chunks
+    if _hangs_in_one_process(chunks, devices[:count]):
+        raise NonlinearParallelRoutingError(
+            f"a {chunks['s']} species x {chunks['m']} Hermite mesh with GPUs sharing a "
+            "process can hang in XLA's first all-reduce ('Expected 2 threads to join "
+            "the rendezvous'; 5 of 12 runs on A100 nodes); run one process per GPU (for "
+            f"example srun -n {count} --gpus-per-task=1 gkx run ...), where the same mesh "
+            f"runs, or set num_devices = {chunks['s']} to split only the species axis"
+        )
+    if plan.auto and jax.process_count() > 1:
         selected = tuple(sorted(devices[:count], key=lambda d: d.process_index))
         devices = selected + tuple(d for d in plan.devices if d not in selected)
     return replace(plan, mesh_plan=mesh_plan, devices=devices)

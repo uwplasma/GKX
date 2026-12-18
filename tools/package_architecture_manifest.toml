@@ -480,7 +480,8 @@ recursive = true
 # 75268 -> 75273: startup phi-seed zonal correction keyed on cache.kx == 0.0, not on kx_i <= 0.
 # 75273 -> 75274: open-ends startup phi-seed skips zonal <phi> subtraction.
 # 75274 -> 75348: the species-Hermite mesh steps the kept 2/3 block (measured after merging main).
-baseline = 75348
+# 75348 -> 75399: refuse a two-axis species-Hermite mesh whose GPUs share a process in placement and mesh resolution (measured after merging main).
+baseline = 75399
 target = 45000
 
 [[line_budget_policy.counts]]
@@ -663,7 +664,8 @@ recursive = true
 # 73544 -> 73563: parameterize startup phi-seed kx-value test over periodic and open boundaries.
 # 73563 -> 73585: the release-surface coverage floor reads the combined wide coverage (measured after merging main).
 # 73585 -> 73648: both mesh routes are handed the kept block and end on the serial state (measured after merging main).
-baseline = 73648
+# 73648 -> 73767: one-process two-axis GPU mesh refusal, forced num_devices, GPU platforms, and auto-placement memory check (measured after merging main).
+baseline = 73767
 target = 35000
 
 [[line_budget_policy.counts]]
