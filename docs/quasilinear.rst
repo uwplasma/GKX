@@ -323,7 +323,7 @@ horizons, near-marginal or undriven tubes and :math:`k_y = 0`. Its cost is one
 field solve per :math:`(k_x, z)` point, a Cholesky factor and three triangular
 solves per sample: about 7 % more time for one value at :math:`4\times6`, and
 10 % more peak memory for the 84-sample boundary gradient at :math:`2\times3`.
-``transport_weights="geometric_heuristic"`` restores the earlier fixed formula
+``transport_weights="geometric_heuristic"`` selects the fixed formula
 of field-line metric and drift moments, with the signed growth rate (the
 nonlinear-window proxy takes its smooth positive part). Use nonlinear flux
 measurements to calibrate the proxy before interpreting its absolute scale.
