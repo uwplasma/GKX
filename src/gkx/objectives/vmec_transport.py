@@ -7,7 +7,6 @@ from dataclasses import dataclass, field, replace
 import importlib
 import os
 from pathlib import Path
-from types import SimpleNamespace
 from typing import Any, Literal, cast, get_args
 import jax.numpy as jnp
 import numpy as np
@@ -16,6 +15,7 @@ from dataclasses import asdict
 from gkx.geometry.backend_discovery import geometry_precision
 from gkx.geometry.vmec_boozer_core import (
     flux_tube_geometry_from_vmec_boozer_state,
+    vmex_reference_wout_from_state,
 )
 from gkx.diagnostics.quasilinear_transport import (
     _smooth_positive,
@@ -606,16 +606,14 @@ class VMEXTransportObjectiveConfig:
         return {key: value for key, value in options.items() if value is not None}
 
 
-def _reference_wout_from_context(ctx: Any) -> Any:
-    """Return the minimal WOUT metadata needed by the VMEC/Boozer bridge."""
+def _reference_wout_from_context(ctx: Any, state: Any | None = None) -> Any:
+    """Return differentiable WOUT scale metadata for the VMEC/Boozer bridge."""
 
-    cfg = getattr(getattr(ctx, "static", None), "cfg", None)
-    nfp = int(getattr(cfg, "nfp", 1))
-    return SimpleNamespace(
-        signgs=int(getattr(ctx, "signgs", -1)),
-        nfp=nfp,
-        Aminor_p=1.0,
-        phi=np.asarray([0.0, -np.pi], dtype=float),
+    return vmex_reference_wout_from_state(
+        state,
+        getattr(ctx, "static", None),
+        getattr(ctx, "indata", None),
+        fallback_signgs=getattr(ctx, "signgs", None),
     )
 
 
@@ -1073,6 +1071,8 @@ def vmex_transport_objective_from_state(
 
     _pin_current_optional_backend_paths()
     cfg = config or VMEXTransportObjectiveConfig()
+    if wout_reference is None and static is not None:
+        wout_reference = vmex_reference_wout_from_state(state, static, indata)
     if int(cfg.surface_chunk_size) > 0:
         value = _chunked_transport_objective_raw_value_from_state(
             state,
@@ -1107,7 +1107,7 @@ class VMEXGKXTransportObjective:
         wout_ref = (
             self.wout_reference
             if self.wout_reference is not None
-            else _reference_wout_from_context(ctx)
+            else _reference_wout_from_context(ctx, state=state)
         )
         return vmex_transport_objective_from_state(
             state,

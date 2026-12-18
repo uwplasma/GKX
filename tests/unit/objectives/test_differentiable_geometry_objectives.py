@@ -589,6 +589,7 @@ def test_vmex_boozer_equal_arc_core_profiles_supports_surface_stencil(
         ),
         ntheta=8,
         surface_stencil_width=3,
+        reference_b=1.0,
     )
     for key in ("gds2", "gds21", "gds22", "grho", "cvdrift", "gbdrift", "jacobian"):
         assert np.all(np.isfinite(np.asarray(zero_flux_mapping[key])))
