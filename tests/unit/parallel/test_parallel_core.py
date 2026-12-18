@@ -1392,6 +1392,48 @@ def test_mesh_never_holds_a_whole_state_on_one_device(monkeypatch, fixed_dt) -> 
     assert np.isfinite(np.asarray(state)).all()
 
 
+@pytest.mark.parametrize("fixed_dt", [True, False])
+def test_mesh_steps_the_kept_block_as_the_serial_run_does(
+    monkeypatch, fixed_dt
+) -> None:
+    """Both mesh routes (fixed-step final state; adaptive with diagnostics) are
+    handed the kept 2/3 block, as the serial step is, and end on its state."""
+    import gkx.parallel.integrators as integrators
+
+    _require_devices(2)
+    mesh = RuntimeParallelConfig(
+        strategy="shard_map", axis="species_hermite", num_devices=2, strict_identity=False
+    )  # fmt: skip
+    cfg = _live_cfg(mesh, ky_layout="half")
+    cfg = replace(
+        cfg,
+        grid=replace(cfg.grid, boundary="linked"),
+        time=replace(
+            cfg.time, fixed_dt=fixed_dt, diagnostics=not fixed_dt, run_to="t_max"
+        ),
+    )
+    shapes = []
+    for name in ("_prepare_nonlinear_species_hermite", "_prepare_species_hermite_rhs"):
+        real = getattr(integrators, name)
+
+        def seen(G0, *args, _real=real, **kwargs):
+            shapes.append(tuple(G0.shape[-3:-1]))
+            return _real(G0, *args, **kwargs)
+
+        monkeypatch.setattr(integrators, name, seen)
+    options = {**_RUN_KWARGS, "Nm": 4, "return_state": True}
+    sharded = run_runtime_nonlinear(cfg, **options).state
+    serial = run_runtime_nonlinear(
+        replace(cfg, parallel=RuntimeParallelConfig()), **options
+    ).state
+    # The stepping RHS gets 3 of 5 ky rows and 3 of 4 kx (the adaptive CFL probe
+    # before it applies the named RHS to the whole start, as the serial one does).
+    assert shapes and shapes[-1] == (3, 3), shapes
+    ref = np.asarray(serial)
+    tol = 1e-12 if jax.config.jax_enable_x64 else 1e-5
+    assert np.max(np.abs(np.asarray(sharded) - ref)) <= tol * np.max(np.abs(ref))
+
+
 def test_a_serial_run_keeps_the_callers_default_device(monkeypatch, capsys) -> None:
     _require_devices(2)
     seen, build = [], nonlinear_workflow._build_initial_condition
