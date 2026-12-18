@@ -150,11 +150,11 @@ def twist_shift_params(
     if grid.jtwist is None:
         jtwist = int(round(twist_shift_geo_fac))
         if jtwist == 0:
-            jtwist = 1
+            jtwist = -1 if twist_shift_geo_fac < 0.0 else 1
     else:
         jtwist = int(grid.jtwist)
         if jtwist == 0:
-            jtwist = 1
+            jtwist = -1 if twist_shift_geo_fac < 0.0 else 1
     if twist_shift_geo_fac == 0.0:
         x0 = y0
     else:

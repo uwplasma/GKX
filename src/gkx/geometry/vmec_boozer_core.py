@@ -27,6 +27,7 @@ from gkx.geometry.numerics import (
 from gkx.geometry.vmec_boozer_derivatives import (
     boozer_cartesian_derivatives,
     boozer_coordinate_gradients,
+    boozer_pfirsch_schluter_beta,
     evaluate_boozer_field_line_derivatives,
     RawDriftProfiles,
     boozer_pressure_gradient,
@@ -207,6 +208,7 @@ class _BoozerRadialProfiles:
     boozer_i: jnp.ndarray
     boozer_g: jnp.ndarray
     d_pressure_ds: jnp.ndarray
+    gmnc_b: jnp.ndarray | None = None
 
 
 @dataclass(frozen=True)
@@ -247,6 +249,7 @@ class _MetricDifferentialState:
     shear_phase: jnp.ndarray
     local_shear_l1: jnp.ndarray
     metric_bmag_sq: jnp.ndarray
+    beta_b: jnp.ndarray | None = None
 
 
 @dataclass(frozen=True)
@@ -656,6 +659,7 @@ def _interpolate_boozer_radial_profiles(
         boozer_i=boozer_i,
         boozer_g=boozer_g,
         d_pressure_ds=boozer_pressure_gradient(wout, s_value=s_value, dtype=dtype),
+        gmnc_b=interp_profile("gmnc_b") if "gmnc_b" in out else None,
     )
 
 
@@ -670,7 +674,7 @@ def _build_equal_arc_field_line(
     dtype = request.base_Rcos.dtype
     half, nz = jnp.pi * request.npol, request.ntheta * request.npol
     theta_closed = jnp.linspace(-half, half, nz + 1, dtype=dtype)
-    mod_b, _dmod_b_dtheta = _evaluate_boozer_cosine_series_on_field_line(
+    mod_b, dmod_b_dtheta = _evaluate_boozer_cosine_series_on_field_line(
         theta_closed,
         coeffs=profiles.bmnc_b,
         ixm_b=jnp.asarray(out["ixm_b"]),
@@ -699,14 +703,18 @@ def _build_equal_arc_field_line(
             mod_b_safe / jnp.asarray(scales.magnetic_field, dtype=dtype),
         )
     )
+    bgrad_closed = jnp.asarray(
+        _interp_equal_arc_profile(
+            theta_uniform_closed,
+            theta_eqarc,
+            gradpar_raw * dmod_b_dtheta / mod_b_safe,
+        )
+    )
     theta = theta_uniform_closed[:-1]
     bmag = bmag_closed[:-1]
     gradpar = gradpar_eqarc * jnp.ones_like(theta)
-    dtheta = 2.0 * jnp.pi / float(request.ntheta)
     bmag_safe = jnp.maximum(jnp.abs(bmag), eps)
-    wave_number = 2.0 * jnp.pi * jnp.fft.fftfreq(nz, d=float(dtheta))
-    dbmag_dtheta = jnp.real(jnp.fft.ifft(1j * wave_number * jnp.fft.fft(bmag)))
-    bgrad = gradpar_eqarc * dbmag_dtheta / bmag_safe
+    bgrad = bgrad_closed[:-1]
     dpsidrho = (
         2.0
         * jnp.sqrt(jnp.asarray(request.torflux, dtype=dtype))
@@ -798,6 +806,16 @@ def _metric_differential_state(
     )
     local_shear_l1 = grad_alpha_dot_grad_psi / g_sup_psi_psi_safe
     metric_bmag_sq = equal_arc.mod_b_safe * equal_arc.mod_b_safe
+    beta_b = boozer_pfirsch_schluter_beta(
+        out,
+        theta_closed=equal_arc.theta_closed,
+        alpha=alpha,
+        iota_safe=profiles.iota_safe,
+        gmnc_b=profiles.gmnc_b,
+        d_pressure_ds=profiles.d_pressure_ds,
+        etf_safe=etf_safe,
+        base_dtype=dtype,
+    )
     return _MetricDifferentialState(
         spectral=spectral,
         etf=etf,
@@ -807,6 +825,7 @@ def _metric_differential_state(
         shear_phase=shear_phase,
         local_shear_l1=local_shear_l1,
         metric_bmag_sq=metric_bmag_sq,
+        beta_b=beta_b,
     )
 
 
@@ -831,12 +850,12 @@ def _raw_metric_profiles(
         * L
         * s_arr
     )
-    gds21 = state.g_sup_psi_psi_safe * state.local_shear_l1 * profiles.s_hat / Bref
+    s_hat_eff = jnp.where(
+        profiles.s_hat == 0.0, jnp.ones_like(profiles.s_hat), profiles.s_hat
+    )
+    gds21 = state.g_sup_psi_psi_safe * state.local_shear_l1 * s_hat_eff / Bref
     gds22 = (
-        state.g_sup_psi_psi_safe
-        * profiles.s_hat
-        * profiles.s_hat
-        / (L * L * Bref * Bref * s_arr)
+        state.g_sup_psi_psi_safe * s_hat_eff * s_hat_eff / (L * L * Bref * Bref * s_arr)
     )
     grho = jnp.sqrt(state.g_sup_psi_psi_safe / (L * L * Bref * Bref * s_arr))
     return _RawMetricProfiles(gds2=gds2, gds21=gds21, gds22=gds22, grho=grho)
@@ -949,10 +968,10 @@ def _assemble_core_mapping(
         else [int(x) for x in np.asarray(surface_indices)],
         "field_line_convention": "Boozer theta, alpha=theta-iota*zeta, equal-arc remap",
         "scope": (
-            "Boozer equal-arc bmag/gradpar/Jacobian plus finite-beta metric/drift "
-            "parity: the equilibrium mu0 dp/ds enters the curvature drift and splits "
-            "gbdrift from cvdrift; Hegna-Nakajima local-equilibrium drift gates "
-            "(beta_b mode correction, D_HNGC shear term) remain open"
+            "Boozer equal-arc bmag/bgrad/gradpar/Jacobian plus finite-beta "
+            "metric/drift parity: the equilibrium mu0 dp/ds and Pfirsch-Schluter "
+            "beta_b enter the drifts; Hegna-Nakajima local-equilibrium "
+            "shear/pressure variation gates (D_HNGC) remain open"
         ),
     }
 

@@ -4143,3 +4143,704 @@ def test_vmec_fix_aspect_and_linked_symmetry_and_nz_trim(
                         output_path=out_path, request=_make_req(0.3, alpha, boundary)
                     )
             assert not [w for w in caught if issubclass(w.category, RuntimeWarning)]
+
+
+def test_flux_surface_boozer_geometry_phi_derivatives_match_analytic_3d_modes() -> None:
+    """3-D Boozer dR/dphi and dnu/dphi must use the exact trig basis for D1 and D2."""
+
+    from gkx.geometry.vmec_boozer_derivatives import (
+        _flux_surface_boozer_geometry,
+        _flux_surface_grid,
+        _flux_surface_hngc_averages,
+        _hngc_mode_corrections,
+        _fieldline_metric_geometry,
+    )
+    from gkx.geometry.vmec_state_controls import (
+        _fieldline_scalar_profiles,
+        _sample_fieldline_boozer_state,
+    )
+
+    xm_b = np.array([0, 1, 0, 1, 1], dtype=float)
+    xn_b = np.array([0, 0, 3, 3, -3], dtype=float)
+    rmnc_b = np.array([[3.0, 0.25, 0.14, 0.06, -0.04]], dtype=float)
+    zmns_b = np.array([[0.0, 0.28, -0.11, 0.05, 0.03]], dtype=float)
+    numns_b = np.array([[0.0, 0.04, 0.07, -0.03, 0.02]], dtype=float)
+    gmnc_b = np.array([[-2.4, 0.22, -0.15, 0.08, -0.05]], dtype=float)
+    lambmnc_b = np.array([[0.0, 0.18, -0.12, 0.07, -0.03]], dtype=float)
+
+    grid = _flux_surface_grid(res_theta=65, res_phi=65)
+    geom = _flux_surface_boozer_geometry(
+        xm_b=xm_b,
+        xn_b=xn_b,
+        flipit=False,
+        lambmnc_b=lambmnc_b,
+        rmnc_b=rmnc_b,
+        zmns_b=zmns_b,
+        numns_b=numns_b,
+        gmnc_b=gmnc_b,
+        grid=grid,
+    )
+    eps = 1.0e-6
+    grid_p = SimpleNamespace(
+        theta_b_2d=grid.theta_b_2d,
+        phi_b_2d=grid.phi_b_2d + eps,
+        theta_b_grid=grid.theta_b_grid,
+        phi_b_grid=grid.phi_b_grid,
+    )
+    grid_m = SimpleNamespace(
+        theta_b_2d=grid.theta_b_2d,
+        phi_b_2d=grid.phi_b_2d - eps,
+        theta_b_grid=grid.theta_b_grid,
+        phi_b_grid=grid.phi_b_grid,
+    )
+    gp = _flux_surface_boozer_geometry(
+        xm_b=xm_b,
+        xn_b=xn_b,
+        flipit=False,
+        lambmnc_b=lambmnc_b,
+        rmnc_b=rmnc_b,
+        zmns_b=zmns_b,
+        numns_b=numns_b,
+        gmnc_b=gmnc_b,
+        grid=grid_p,
+    )
+    gm = _flux_surface_boozer_geometry(
+        xm_b=xm_b,
+        xn_b=xn_b,
+        flipit=False,
+        lambmnc_b=lambmnc_b,
+        rmnc_b=rmnc_b,
+        zmns_b=zmns_b,
+        numns_b=numns_b,
+        gmnc_b=gmnc_b,
+        grid=grid_m,
+    )
+    d_r_fd = (gp.R_b - gm.R_b) / (2.0 * eps)
+    d_nu_fd = (gp.nu_b - gm.nu_b) / (2.0 * eps)
+    np.testing.assert_allclose(geom.d_R_b_d_phi_b, d_r_fd, rtol=1.0e-7, atol=1.0e-9)
+    np.testing.assert_allclose(geom.d_nu_b_d_phi_b, d_nu_fd, rtol=1.0e-7, atol=1.0e-9)
+
+    def const(value: float):
+        return lambda x: np.full_like(np.asarray(x), value, dtype=float)
+
+    iota_irrat = 0.5591887686
+    vs = SimpleNamespace(
+        phiedge=2.0 * np.pi * 0.15,
+        Aminor_p=0.35,
+        nfp=3,
+        raxis_cc=np.array([3.0]),
+        mnbooz=int(xm_b.size),
+        xm_b=xm_b,
+        xn_b=xn_b,
+        rmnc_b=[const(v) for v in rmnc_b[0]],
+        zmns_b=[const(v) for v in zmns_b[0]],
+        numns_b=[const(v) for v in numns_b[0]],
+        d_rmnc_b_d_s=[const(0.1 * v) for v in rmnc_b[0]],
+        d_zmns_b_d_s=[const(0.1 * v) for v in zmns_b[0]],
+        d_numns_b_d_s=[const(0.0) for _ in numns_b[0]],
+        gmnc_b=[const(v) for v in gmnc_b[0]],
+        bmnc_b=[const(v) for v in (1.0, 0.08, -0.06, 0.04, -0.02)],
+        d_bmnc_b_d_s=[const(0.0) for _ in xm_b],
+        Gfun=const(-2.4),
+        Ifun=const(0.05),
+        iota=const(iota_irrat),
+        d_iota_d_s=const(-0.12),
+        d_pressure_d_s=const(-1.0e4),
+    )
+    scalars = _fieldline_scalar_profiles(
+        vs, s_val=0.5, alpha=0.0, iota_input=None, s_hat_input=None
+    )
+    theta_erg = np.linspace(-150.0 * np.pi, 150.0 * np.pi, 30001)
+    samples = _sample_fieldline_boozer_state(
+        vs, scalars, theta1d=theta_erg, isaxisym=False
+    )
+    hngc = _hngc_mode_corrections(scalars, samples)
+    metric_geom = _fieldline_metric_geometry(scalars, samples)
+    d1, d2 = _flux_surface_hngc_averages(
+        xm_b=xm_b,
+        xn_b=xn_b,
+        flipit=False,
+        lambmnc_b=hngc.lambmnc_b,
+        rmnc_b=rmnc_b,
+        zmns_b=zmns_b,
+        numns_b=numns_b,
+        gmnc_b=gmnc_b,
+        res_theta=129,
+        res_phi=129,
+    )
+    inv_g = 1.0 / metric_geom.alpha_gradients.g_sup_psi_psi[0, 0]
+    lam = hngc.lambda_b[0, 0]
+    d1_erg = float(np.mean(inv_g))
+    d2_erg = float(np.mean(lam * inv_g))
+    assert d1 == pytest.approx(d1_erg, rel=2.0e-3)
+    assert d2 == pytest.approx(d2_erg, rel=5.0e-3)
+
+
+def _synthetic_3d_boozer_output(
+    *,
+    d_iota_ds: float = -0.15,
+    pressure_slope: float = -2.5e5,
+) -> tuple[dict[str, jnp.ndarray], SimpleNamespace, SimpleNamespace, SimpleNamespace]:
+    """Build a synthetic 3-D stellarator Boozer output bundle for bridge tests."""
+
+    from gkx.geometry.vmec_boozer_core import _BoozerCoreRequest, _ReferenceScales
+
+    ns_b = 5
+    s_half = jnp.asarray((np.arange(ns_b) + 0.5) / float(ns_b), dtype=jnp.float64)
+    ds = s_half - 0.5
+    xm_b = jnp.asarray([0, 1, 0, 1, 1], dtype=jnp.int32)
+    xn_b = jnp.asarray([0, 0, 3, 3, -3], dtype=jnp.int32)
+
+    bmnc_base = jnp.asarray([1.0, 0.08, -0.07, 0.05, -0.03], dtype=jnp.float64)
+    rmnc_base = jnp.asarray([3.0, 0.24, 0.12, 0.05, -0.03], dtype=jnp.float64)
+    zmns_base = jnp.asarray([0.0, 0.26, -0.10, 0.04, 0.02], dtype=jnp.float64)
+    pmns_base = jnp.asarray([0.0, -0.03, -0.05, 0.02, -0.01], dtype=jnp.float64)
+    gmnc_base = jnp.asarray([-2.4, 0.35, -0.28, 0.18, -0.12], dtype=jnp.float64)
+
+    bmnc_b = bmnc_base[None, :] + ds[:, None] * jnp.asarray(
+        [0.04, 0.02, -0.02, 0.01, -0.01], dtype=jnp.float64
+    )
+    rmnc_b = rmnc_base[None, :] + ds[:, None] * jnp.asarray(
+        [0.0, 0.25, 0.08, 0.03, -0.02], dtype=jnp.float64
+    )
+    zmns_b = zmns_base[None, :] + ds[:, None] * jnp.asarray(
+        [0.0, 0.25, -0.06, 0.02, 0.01], dtype=jnp.float64
+    )
+    pmns_b = pmns_base[None, :] + ds[:, None] * jnp.zeros((1, 5), dtype=jnp.float64)
+    gmnc_b = gmnc_base[None, :] + ds[:, None] * jnp.zeros((1, 5), dtype=jnp.float64)
+    iota_b = 0.559 + d_iota_ds * ds
+    buco_b = jnp.full((ns_b,), 0.04, dtype=jnp.float64)
+    bvco_b = jnp.full((ns_b,), -2.4, dtype=jnp.float64)
+    jlist = jnp.arange(2, ns_b + 2, dtype=jnp.int32)
+
+    out = {
+        "ixm_b": xm_b,
+        "ixn_b": xn_b,
+        "bmnc_b": bmnc_b,
+        "rmnc_b": rmnc_b,
+        "zmns_b": zmns_b,
+        "pmns_b": pmns_b,
+        "gmnc_b": gmnc_b,
+        "iota_b": iota_b,
+        "buco_b": buco_b,
+        "bvco_b": bvco_b,
+        "jlist": jlist,
+    }
+    req = _BoozerCoreRequest(
+        ntheta=64,
+        mboz=21,
+        nboz=21,
+        base_Rcos=jnp.zeros((ns_b + 1, 2), dtype=jnp.float64),
+        ns_full=ns_b + 1,
+        surface_index=3,
+        torflux=0.5,
+        npol=1,
+    )
+    scales = _ReferenceScales(
+        length=0.35,
+        magnetic_field=1.2,
+        edge_toroidal_flux_over_2pi=-0.0735,
+    )
+    ns_pres = 21
+    s_pres = (np.arange(1, ns_pres) - 0.5) / float(ns_pres - 1)
+    pres = np.concatenate([[0.0], pressure_slope * (s_pres - 1.0)])
+    wout = SimpleNamespace(pres=pres)
+    return out, req, scales, wout
+
+
+def test_vmec_boozer_core_and_imported_bgrad_avoid_periodic_fft_gibbs_ringing() -> None:
+    """Analytic bgrad eliminates periodic-FFT Gibbs ringing and stays AD-accurate."""
+
+    from gkx.geometry.numerics import (
+        _cumulative_trapezoid,
+        _evaluate_boozer_cosine_series_on_field_line,
+        _interp_equal_arc_profile,
+    )
+    from gkx.geometry.vmec_boozer_core import _core_mapping_from_boozer_output
+
+    out, req, scales, wout = _synthetic_3d_boozer_output(pressure_slope=0.0)
+    for alpha in (0.0, float(np.pi / 3.0)):
+        res = _core_mapping_from_boozer_output(
+            out,
+            req,
+            scales,
+            wout=wout,
+            alpha=alpha,
+            surface_stencil_width=None,
+            surface_indices=None,
+        )
+        # Independent exact analytic bgrad on theta_closed remapped to equal-arc.
+        theta_closed = jnp.linspace(-jnp.pi, jnp.pi, req.ntheta + 1, dtype=jnp.float64)
+        mod_b, dmod_b_dtheta = _evaluate_boozer_cosine_series_on_field_line(
+            theta_closed,
+            coeffs=out["bmnc_b"][2],
+            ixm_b=out["ixm_b"],
+            ixn_b=out["ixn_b"],
+            iota=out["iota_b"][2],
+            alpha=alpha,
+        )
+        sqrt_g = (out["bvco_b"][2] + out["iota_b"][2] * out["buco_b"][2]) / (mod_b**2)
+        gradpar_raw = jnp.abs(scales.length * out["iota_b"][2] / (mod_b * sqrt_g))
+        inv_int = _cumulative_trapezoid(1.0 / gradpar_raw, theta_closed)
+        gradpar_eq = 2.0 * jnp.pi / inv_int[-1]
+        theta_eq = gradpar_eq * inv_int - jnp.pi
+        expected = _interp_equal_arc_profile(
+            theta_closed, theta_eq, gradpar_raw * dmod_b_dtheta / mod_b
+        )[:-1]
+        np.testing.assert_allclose(
+            np.asarray(res["bgrad"]),
+            np.asarray(expected),
+            rtol=by_precision(1.0e-12, 1.0e-5),
+            atol=by_precision(1.0e-14, 1.0e-6),
+        )
+        # Confirm periodic FFT would have produced >10% Gibbs error here.
+        bmag = np.asarray(res["bmag"], dtype=float)
+        h = 2.0 * np.pi / float(req.ntheta)
+        bgrad_fft = (
+            float(res["gradpar"][0]) * _periodic_spectral_derivative(bmag, h) / bmag
+        )
+        fft_rel = float(
+            np.max(np.abs(bgrad_fft - np.asarray(expected)))
+            / np.max(np.abs(np.asarray(expected)))
+        )
+        assert fft_rel > 0.10
+
+        # Non-periodic closed fallback in _bgrad_from_bmag avoids Gibbs ringing too.
+        bmag_closed = np.asarray(
+            _interp_equal_arc_profile(
+                theta_closed, theta_eq, mod_b / scales.magnetic_field
+            ),
+            dtype=float,
+        )
+        bgrad_fallback = _bgrad_from_bmag(
+            np.asarray(theta_closed, dtype=float),
+            bmag_closed,
+            float(gradpar_eq),
+            closed=True,
+        )[:-1]
+        fallback_rel = float(
+            np.max(np.abs(bgrad_fallback - np.asarray(expected)))
+            / np.max(np.abs(np.asarray(expected)))
+        )
+        assert fallback_rel < 2.0e-2
+
+    # AD vs central FD on analytic bgrad.
+    def bgrad_loss(bmnc_scale: jnp.ndarray) -> jnp.ndarray:
+        mod_out = {**out, "bmnc_b": out["bmnc_b"] * bmnc_scale}
+        res = _core_mapping_from_boozer_output(
+            mod_out,
+            req,
+            scales,
+            wout=wout,
+            alpha=float(np.pi / 3.0),
+            surface_stencil_width=None,
+            surface_indices=None,
+        )
+        return jnp.sum(res["bgrad"] ** 2)
+
+    grad_ad = float(jax.grad(bgrad_loss)(jnp.asarray(1.0, dtype=jnp.float64)))
+    eps = by_precision(1.0e-6, 1.0e-3)
+    grad_fd = float((bgrad_loss(1.0 + eps) - bgrad_loss(1.0 - eps)) / (2.0 * eps))
+    assert grad_ad == pytest.approx(grad_fd, rel=by_precision(1.0e-6, 1.0e-2))
+
+
+def test_vmec_boozer_core_includes_pfirsch_schluter_beta_b_and_matches_ad_fd() -> None:
+    """Finite-beta differentiable drifts must include equilibrium beta_b and smooth AD."""
+
+    from gkx.geometry.numerics import _cumulative_trapezoid, _interp_equal_arc_profile
+    from gkx.geometry.vmec_boozer_core import _core_mapping_from_boozer_output
+
+    out, req, scales, wout = _synthetic_3d_boozer_output(pressure_slope=-4.0e5)
+    res_with = _core_mapping_from_boozer_output(
+        out,
+        req,
+        scales,
+        wout=wout,
+        alpha=0.25,
+        surface_stencil_width=None,
+        surface_indices=None,
+    )
+    out_no_g = {k: v for k, v in out.items() if k != "gmnc_b"}
+    res_without = _core_mapping_from_boozer_output(
+        out_no_g,
+        req,
+        scales,
+        wout=wout,
+        alpha=0.25,
+        surface_stencil_width=None,
+        surface_indices=None,
+    )
+
+    # Independent analytic beta_b contribution to cvdrift and gbdrift.
+    theta_closed = np.linspace(-np.pi, np.pi, req.ntheta + 1, dtype=float)
+    iota_0 = float(out["iota_b"][2])
+    phi_b = (theta_closed - 0.25) / iota_0
+    m = np.asarray(out["ixm_b"], dtype=float)
+    n = np.asarray(out["ixn_b"], dtype=float)
+    phase = m[:, None] * theta_closed[None, :] - n[:, None] * phi_b[None, :]
+    bmnc_0 = np.asarray(out["bmnc_b"][2], dtype=float)
+    gmnc_0 = np.asarray(out["gmnc_b"][2], dtype=float)
+    mod_b = np.sum(bmnc_0[:, None] * np.cos(phase), axis=0)
+    d_mod_b_d_phi = np.sum(bmnc_0[:, None] * (n[:, None] * np.sin(phase)), axis=0)
+    booz_g = float(out["bvco_b"][2])
+    booz_i = float(out["buco_b"][2])
+    booz_sum = booz_g + iota_0 * booz_i
+    sqrt_g = booz_sum / (mod_b**2)
+    d_sqrt_g_d_phi = -2.0 * booz_sum * d_mod_b_d_phi / (mod_b**3)
+    nz_mask = (m != 0.0) | (n != 0.0)
+    betamns = np.zeros_like(gmnc_0)
+    betamns[nz_mask] = (
+        gmnc_0[nz_mask]
+        * (_MU_0 * (-4.0e5))
+        / (
+            float(scales.edge_toroidal_flux_over_2pi)
+            * (m[nz_mask] * iota_0 - n[nz_mask])
+        )
+    )
+    beta_b_ref = np.sum(betamns[:, None] * np.sin(phase), axis=0)
+    delta_kappa_n = -beta_b_ref * d_sqrt_g_d_phi / (2.0 * sqrt_g * booz_sum)
+    raw_delta_drift = (
+        -float(scales.magnetic_field)
+        * float(scales.length) ** 2
+        * np.sqrt(0.5)
+        * delta_kappa_n
+        * np.sign(float(scales.edge_toroidal_flux_over_2pi))
+    )
+    gradpar_raw = np.abs(float(scales.length) * iota_0 / (mod_b * sqrt_g))
+    inv_int = np.asarray(
+        _cumulative_trapezoid(jnp.asarray(1.0 / gradpar_raw), jnp.asarray(theta_closed))
+    )
+    theta_eq = (2.0 * np.pi / inv_int[-1]) * inv_int - np.pi
+    expected_delta = np.asarray(
+        _interp_equal_arc_profile(
+            jnp.asarray(theta_closed),
+            jnp.asarray(theta_eq),
+            jnp.asarray(raw_delta_drift),
+        )
+    )[:-1]
+
+    # Verify cvdrift and gbdrift both receive the exact analytic beta_b shift (>1% effect).
+    cv_delta = np.asarray(res_with["cvdrift"]) - np.asarray(res_without["cvdrift"])
+    gb_delta = np.asarray(res_with["gbdrift"]) - np.asarray(res_without["gbdrift"])
+    np.testing.assert_allclose(
+        cv_delta,
+        expected_delta,
+        rtol=by_precision(1.0e-12, 1.0e-3),
+        atol=by_precision(1.0e-14, 1.0e-5),
+    )
+    np.testing.assert_allclose(
+        gb_delta,
+        expected_delta,
+        rtol=by_precision(1.0e-12, 1.0e-3),
+        atol=by_precision(1.0e-14, 1.0e-5),
+    )
+    rel_shift = float(
+        np.max(np.abs(cv_delta)) / np.max(np.abs(np.asarray(res_with["cvdrift"])))
+    )
+    assert rel_shift > 1.0e-2
+
+    # AD vs central FD through gmnc_b (isolated beta_b path) and pres.
+    def beta_b_loss(gmnc_scale: jnp.ndarray, pres_scale: jnp.ndarray) -> jnp.ndarray:
+        mod_out = {**out, "gmnc_b": out["gmnc_b"] * gmnc_scale}
+        mod_wout = SimpleNamespace(pres=jnp.asarray(wout.pres) * pres_scale)
+        res = _core_mapping_from_boozer_output(
+            mod_out,
+            req,
+            scales,
+            wout=mod_wout,
+            alpha=0.25,
+            surface_stencil_width=None,
+            surface_indices=None,
+        )
+        return jnp.sum(res["cvdrift"] ** 2) + jnp.sum(res["gbdrift"] ** 2)
+
+    g_ad_0, g_ad_1 = jax.grad(beta_b_loss, argnums=(0, 1))(
+        jnp.asarray(1.0, dtype=jnp.float64), jnp.asarray(1.0, dtype=jnp.float64)
+    )
+    assert np.isfinite(float(g_ad_0)) and np.isfinite(float(g_ad_1))
+    eps = by_precision(1.0e-6, 1.0e-3)
+    g_fd_0 = float(
+        (beta_b_loss(1.0 + eps, 1.0) - beta_b_loss(1.0 - eps, 1.0)) / (2.0 * eps)
+    )
+    g_fd_1 = float(
+        (beta_b_loss(1.0, 1.0 + eps) - beta_b_loss(1.0, 1.0 - eps)) / (2.0 * eps)
+    )
+    assert float(g_ad_0) == pytest.approx(g_fd_0, rel=by_precision(1.0e-6, 1.0e-2))
+    assert float(g_ad_1) == pytest.approx(g_fd_1, rel=by_precision(1.0e-6, 1.0e-2))
+
+
+def test_twist_shift_jtwist_preserves_negative_shear_sign_when_rounding_to_zero() -> (
+    None
+):
+    """Weak negative shear (-0.5 < twist_shift_geo_fac < 0) must yield jtwist = -1."""
+
+    from gkx.operators.linear.cache_builder import _jtwist_and_x0_target
+
+    grid_cfg = GridConfig(Nx=8, Ny=8, Nz=16, y0=10.0, boundary="linked")
+    neg_geom = SAlphaGeometry(q=1.4, s_hat=-0.05, epsilon=0.18)
+    pos_geom = SAlphaGeometry(q=1.4, s_hat=0.05, epsilon=0.18)
+    zero_geom = SAlphaGeometry(q=1.4, s_hat=0.0, epsilon=0.18)
+
+    jtwist_neg, _ = twist_shift_params(neg_geom, grid_cfg)
+    jtwist_pos, _ = twist_shift_params(pos_geom, grid_cfg)
+    jtwist_zero, _ = twist_shift_params(zero_geom, grid_cfg)
+    assert jtwist_neg == -1
+    assert jtwist_pos == 1
+    assert jtwist_zero == 1
+
+    sgrid = build_spectral_grid(grid_cfg)
+    jt_cb_neg, _ = _jtwist_and_x0_target(
+        sgrid, y0=10.0, x0_eff=10.0, twist_shift_geo_fac=-0.3
+    )
+    jt_cb_pos, _ = _jtwist_and_x0_target(
+        sgrid, y0=10.0, x0_eff=10.0, twist_shift_geo_fac=0.3
+    )
+    assert jt_cb_neg == -1
+    assert jt_cb_pos == 1
+
+    cache_neg = build_linear_cache(sgrid, neg_geom, LinearParams(), Nl=2, Nm=3)
+    assert cache_neg.jtwist == -1
+
+
+def test_zero_shear_miller_and_vmec_geometries_retain_radial_flr_and_drifts(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """At s_hat = 0, Miller and VMEC must match the s_hat -> 0 limit for kx != 0."""
+
+    from gkx.geometry.imported_miller import generate_miller_eik_internal
+    from gkx.geometry.vmec_boozer_core import _core_mapping_from_boozer_output
+
+    # 1. Miller geometry continuity across s_hat = 0.
+    tiny_shat = by_precision(1.0e-5, 1.0e-3)
+    miller_geoms = {}
+    for shat in (0.0, tiny_shat, -tiny_shat):
+        out_path = tmp_path / f"miller_shat_{shat:+.1e}.eik.nc"
+        req = SimpleNamespace(
+            ntheta=32,
+            nperiod=1,
+            rhoc=0.5,
+            qinp=1.4,
+            shat=shat,
+            Rmaj=2.78,
+            R_geo=2.78,
+            shift=0.0,
+            akappa=1.0,
+            tri=0.0,
+            akappri=0.0,
+            tripri=0.0,
+            betaprim=0.0,
+        )
+        generate_miller_eik_internal(output_path=out_path, request=req)
+        miller_geoms[shat] = load_imported_geometry_netcdf(out_path)
+
+    assert miller_geoms[0.0].s_hat == 0.0
+    kx = jnp.asarray([0.5], dtype=jnp.float64)
+    ky0 = jnp.asarray([0.0], dtype=jnp.float64)
+    ky = jnp.asarray([0.3], dtype=jnp.float64)
+    th_m = miller_geoms[0.0].theta
+    kp_m0 = np.asarray(
+        miller_geoms[0.0].k_perp2(
+            kx[None, :, None], ky0[:, None, None], th_m[None, None, :]
+        )
+    )
+    kp_mp = np.asarray(
+        miller_geoms[tiny_shat].k_perp2(
+            kx[None, :, None], ky0[:, None, None], th_m[None, None, :]
+        )
+    )
+    assert float(np.max(np.abs(kp_m0))) > 0.1
+    np.testing.assert_allclose(
+        kp_m0,
+        kp_mp,
+        rtol=by_precision(1.0e-5, 5.0e-3),
+        atol=by_precision(1.0e-8, 1.0e-5),
+    )
+    cv_m0, gb_m0 = miller_geoms[0.0].drift_components(kx, ky0, th_m)
+    cv_mp, gb_mp = miller_geoms[tiny_shat].drift_components(kx, ky0, th_m)
+    assert float(np.max(np.abs(np.asarray(cv_m0)))) > 0.05
+    np.testing.assert_allclose(
+        np.asarray(cv_m0),
+        np.asarray(cv_mp),
+        rtol=by_precision(1.0e-5, 5.0e-3),
+        atol=by_precision(1.0e-8, 1.0e-5),
+    )
+    np.testing.assert_allclose(
+        np.asarray(gb_m0),
+        np.asarray(gb_mp),
+        rtol=by_precision(1.0e-5, 5.0e-3),
+        atol=by_precision(1.0e-8, 1.0e-5),
+    )
+    kp_mix0 = np.asarray(
+        miller_geoms[0.0].k_perp2(
+            kx[None, :, None], ky[:, None, None], th_m[None, None, :]
+        )
+    )
+    kp_mixp = np.asarray(
+        miller_geoms[tiny_shat].k_perp2(
+            kx[None, :, None], ky[:, None, None], th_m[None, None, :]
+        )
+    )
+    np.testing.assert_allclose(
+        kp_mix0,
+        kp_mixp,
+        rtol=by_precision(1.0e-4, 5.0e-3),
+        atol=by_precision(1.0e-6, 1.0e-4),
+    )
+
+    # 2. Imported VMEC runtime path at native shat = 0 vs shat = 1e-5.
+    def const(value: float):
+        return lambda x: np.full_like(np.asarray(x), value, dtype=float)
+
+    def _zero_shear_surface(shat_val: float) -> SimpleNamespace:
+        iota_val = 0.6
+        return SimpleNamespace(
+            phiedge=2.0 * np.pi * 0.02,
+            Aminor_p=0.25,
+            nfp=1,
+            raxis_cc=np.array([3.0]),
+            mnbooz=2,
+            xm_b=np.array([0, 1]),
+            xn_b=np.array([0, 0]),
+            rmnc_b=[const(3.0), const(0.1)],
+            zmns_b=[const(0.0), const(0.1)],
+            numns_b=[const(0.0), const(0.0)],
+            d_rmnc_b_d_s=[const(0.0), const(0.2)],
+            d_zmns_b_d_s=[const(0.0), const(0.2)],
+            d_numns_b_d_s=[const(0.0), const(0.0)],
+            gmnc_b=[const(-2.0), const(0.1)],
+            bmnc_b=[const(1.0), const(0.1)],
+            d_bmnc_b_d_s=[const(0.02), const(0.01)],
+            Gfun=const(-2.0),
+            Ifun=const(0.03),
+            iota=const(iota_val),
+            d_iota_d_s=const(-shat_val * iota_val / 0.5),
+            d_pressure_d_s=const(0.0),
+        )
+
+    vmec_req = SimpleNamespace(
+        vmec_file="synthetic",
+        torflux=0.25,
+        beta=0.0,
+        alpha=0.0,
+        include_shear_variation=False,
+        include_pressure_variation=False,
+        npol=1.0,
+        npol_min=None,
+        ntheta=32,
+        isaxisym=True,
+        boundary="periodic",
+        which_crossing=None,
+        betaprim=0.0,
+        y0=10.0,
+        x0=None,
+        jtwist=None,
+    )
+    vmec_geoms = {}
+    for shat_val in (0.0, 1.0e-5):
+        monkeypatch.setattr(
+            vmec_backend,
+            "_load_vmec_boozer_splines",
+            lambda _f, s=shat_val: (
+                SimpleNamespace(close=lambda: None),
+                _zero_shear_surface(s),
+            ),
+        )
+        p = tmp_path / f"vmec_shat_{shat_val:.1e}.eik.nc"
+        generate_vmec_eik_internal(output_path=p, request=vmec_req)
+        vmec_geoms[shat_val] = load_imported_geometry_netcdf(p)
+
+    assert vmec_geoms[0.0].s_hat == 0.0
+    th_v = vmec_geoms[0.0].theta
+    kp_v0 = np.asarray(
+        vmec_geoms[0.0].k_perp2(
+            kx[None, :, None], ky0[:, None, None], th_v[None, None, :]
+        )
+    )
+    kp_vp = np.asarray(
+        vmec_geoms[1.0e-5].k_perp2(
+            kx[None, :, None], ky0[:, None, None], th_v[None, None, :]
+        )
+    )
+    assert float(np.max(np.abs(kp_v0))) > 1.0e-2
+    np.testing.assert_allclose(kp_v0, kp_vp, rtol=1.0e-4, atol=1.0e-8)
+    cv_v0, _ = vmec_geoms[0.0].drift_components(kx, ky0, th_v)
+    cv_vp, _ = vmec_geoms[1.0e-5].drift_components(kx, ky0, th_v)
+    assert float(np.max(np.abs(np.asarray(cv_v0)))) > 1.0e-3
+    np.testing.assert_allclose(
+        np.asarray(cv_v0), np.asarray(cv_vp), rtol=1.0e-4, atol=1.0e-8
+    )
+
+    # 3. Differentiable vmec_boozer_core at s_hat = 0 vs tiny nonzero shear, plus AD.
+    from gkx.geometry.flux_tube_contract import flux_tube_geometry_from_mapping
+
+    out0, req0, scales0, wout0 = _synthetic_3d_boozer_output(
+        d_iota_ds=0.0, pressure_slope=0.0
+    )
+    outp, reqp, scalesp, woutp = _synthetic_3d_boozer_output(
+        d_iota_ds=-1.0e-5, pressure_slope=0.0
+    )
+    g_core0 = flux_tube_geometry_from_mapping(
+        _core_mapping_from_boozer_output(
+            out0,
+            req0,
+            scales0,
+            wout=wout0,
+            alpha=0.0,
+            surface_stencil_width=None,
+            surface_indices=None,
+        )
+    )
+    g_corep = flux_tube_geometry_from_mapping(
+        _core_mapping_from_boozer_output(
+            outp,
+            reqp,
+            scalesp,
+            wout=woutp,
+            alpha=0.0,
+            surface_stencil_width=None,
+            surface_indices=None,
+        )
+    )
+    assert float(g_core0.s_hat) == 0.0
+    th_c = g_core0.theta
+    kp_c0 = np.asarray(
+        g_core0.k_perp2(kx[None, :, None], ky0[:, None, None], th_c[None, None, :])
+    )
+    kp_cp = np.asarray(
+        g_corep.k_perp2(kx[None, :, None], ky0[:, None, None], th_c[None, None, :])
+    )
+    assert float(np.max(np.abs(kp_c0))) > 1.0e-2
+    np.testing.assert_allclose(kp_c0, kp_cp, rtol=1.0e-3, atol=1.0e-7)
+    cv_c0, _ = g_core0.drift_components(kx, ky0, th_c)
+    cv_cp, _ = g_corep.drift_components(kx, ky0, th_c)
+    assert float(np.max(np.abs(np.asarray(cv_c0)))) > 1.0e-3
+    np.testing.assert_allclose(
+        np.asarray(cv_c0), np.asarray(cv_cp), rtol=1.0e-3, atol=1.0e-7
+    )
+
+    # Smooth AD remains intact at nonzero shear.
+    out_nz, req_nz, scales_nz, wout_nz = _synthetic_3d_boozer_output(
+        d_iota_ds=-0.15, pressure_slope=0.0
+    )
+
+    def shear_loss(iota_slope_scale: jnp.ndarray) -> jnp.ndarray:
+        iota_base = out_nz["iota_b"][2]
+        mod_out = {
+            **out_nz,
+            "iota_b": iota_base + (out_nz["iota_b"] - iota_base) * iota_slope_scale,
+        }
+        res = _core_mapping_from_boozer_output(
+            mod_out,
+            req_nz,
+            scales_nz,
+            wout=wout_nz,
+            alpha=0.0,
+            surface_stencil_width=None,
+            surface_indices=None,
+        )
+        return jnp.sum(res["gds22"] ** 2) + jnp.sum(res["cvdrift0"] ** 2)
+
+    g_s_ad = float(jax.grad(shear_loss)(jnp.asarray(1.0, dtype=jnp.float64)))
+    eps = by_precision(1.0e-6, 1.0e-3)
+    g_s_fd = float((shear_loss(1.0 + eps) - shear_loss(1.0 - eps)) / (2.0 * eps))
+    assert g_s_ad == pytest.approx(g_s_fd, rel=by_precision(1.0e-6, 1.0e-2))

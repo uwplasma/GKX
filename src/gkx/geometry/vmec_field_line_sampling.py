@@ -137,6 +137,8 @@ class _FieldlineBoozerTensors:
     d_sqrt_g_booz_d_phi_b: np.ndarray
     modB_b: np.ndarray
     d_B_b_d_s: np.ndarray
+    d_modB_b_d_theta_b: np.ndarray
+    d_modB_b_d_phi_b: np.ndarray
 
 
 @dataclass(frozen=True)
@@ -181,6 +183,7 @@ class _FieldlineLocalShear:
 @dataclass(frozen=True)
 class _FieldlineMetricDrifts:
     bmag: np.ndarray
+    bgrad: np.ndarray
     gradpar_theta_b: np.ndarray
     gradpar_phi: np.ndarray
     gds2: np.ndarray
@@ -204,6 +207,7 @@ class _FieldlineCurvatureComponents:
 @dataclass(frozen=True)
 class _FieldlineMetricProfiles:
     bmag: np.ndarray
+    bgrad: np.ndarray
     gradpar_theta_b: np.ndarray
     gradpar_phi: np.ndarray
     gds2: np.ndarray
@@ -371,6 +375,8 @@ def _fieldline_boozer_tensors(
         d_sqrt_g_booz_d_phi_b=_boozer_mode_sum(gmnc_b, nsinangle_b),
         modB_b=_boozer_mode_sum(bmnc_b, cosangle_b),
         d_B_b_d_s=_boozer_mode_sum(d_bmnc_b_d_s, cosangle_b),
+        d_modB_b_d_theta_b=-_boozer_mode_sum(bmnc_b, msinangle_b),
+        d_modB_b_d_phi_b=_boozer_mode_sum(bmnc_b, nsinangle_b),
     )
 
 
@@ -620,23 +626,35 @@ def _fieldline_metric_profiles(
     """Return normalized metric profiles before magnetic-drift assembly."""
 
     modB_b = tensors.modB_b
+    gradpar_theta_b = -L_reference / modB_b / tensors.sqrt_g_booz * iota[:, None, None]
+    iota_3d = iota[:, None, None]
+    d_modB_along_line = (
+        np.abs(iota_3d) * tensors.d_modB_b_d_theta_b
+        + np.sign(iota_3d) * tensors.d_modB_b_d_phi_b
+    )
+    bgrad = (
+        L_reference
+        / (modB_b * np.abs(tensors.sqrt_g_booz))
+        * d_modB_along_line
+        / modB_b
+    )
     grad_alpha_dot_grad_alpha_b = (
         modB_b**2 / alpha_gradients.g_sup_psi_psi
         + alpha_gradients.g_sup_psi_psi * shear.L1**2
     )
     grad_alpha_dot_grad_psi_b = alpha_gradients.g_sup_psi_psi * shear.L1
+    shat_eff = sfac * shat[:, None, None]
+    shat_eff = np.where(shat_eff == 0.0, 1.0, shat_eff)
     return _FieldlineMetricProfiles(
         bmag=modB_b / B_reference,
-        gradpar_theta_b=-L_reference
-        / modB_b
-        / tensors.sqrt_g_booz
-        * iota[:, None, None],
+        bgrad=bgrad,
+        gradpar_theta_b=gradpar_theta_b,
         gradpar_phi=L_reference / modB_b / tensors.sqrt_g_booz,
         gds2=grad_alpha_dot_grad_alpha_b * L_reference**2 * s[:, None, None],
-        gds21=grad_alpha_dot_grad_psi_b * sfac * shat[:, None, None] / B_reference,
+        gds21=grad_alpha_dot_grad_psi_b * shat_eff / B_reference,
         gds22=(
             alpha_gradients.g_sup_psi_psi
-            * (sfac * shat[:, None, None]) ** 2
+            * shat_eff**2
             / (L_reference**2 * B_reference**2 * s[:, None, None])
         ),
         grho=np.sqrt(
@@ -664,11 +682,12 @@ def _fieldline_drift_profiles(
 
     modB_b = tensors.modB_b
     sqrt_s = np.sqrt(s)
+    shat_eff = sfac * shat[:, None, None]
+    shat_eff = np.where(shat_eff == 0.0, 1.0, shat_eff)
     gbdrift0 = (
         -curvature.b_cross_kappa_dot_grad_psi
         * 2.0
-        * sfac
-        * shat[:, None, None]
+        * shat_eff
         / (modB_b**2 * sqrt_s[:, None, None])
         * toroidal_flux_sign
     )
@@ -724,9 +743,10 @@ def _fieldline_gradient_vectors(
             ]
         )
     )
+    shat_eff = sfac * shat[:, None, None]
+    shat_eff = np.where(shat_eff == 0.0, 1.0, shat_eff)
     grad_x = (
-        sfac
-        * shat[:, None, None]
+        shat_eff
         * np.array(
             [
                 gradients.grad_psi_X,
@@ -746,6 +766,7 @@ def _pack_fieldline_metric_drifts(
 ) -> _FieldlineMetricDrifts:
     return _FieldlineMetricDrifts(
         bmag=metrics.bmag,
+        bgrad=metrics.bgrad,
         gradpar_theta_b=metrics.gradpar_theta_b,
         gradpar_phi=metrics.gradpar_phi,
         gds2=metrics.gds2,

@@ -163,6 +163,8 @@ def write_vmec_eik_netcdf(
         _v("theta")[:] = theta
         _v("theta_PEST")[:] = np.asarray(profiles["theta_PEST"], dtype=float)
         _v("bmag")[:] = bmag
+        if "bgrad" in profiles:
+            _v("bgrad")[:] = np.asarray(profiles["bgrad"], dtype=float)
         _v("gradpar")[:] = np.asarray(profiles["gradpar"], dtype=float)
         _v("grho")[:] = np.asarray(profiles["grho"], dtype=float)
         _v("gds2")[:] = np.asarray(profiles["gds2"], dtype=float)
@@ -257,6 +259,7 @@ class _FluxTubeSamples:
     phi: np.ndarray
     grad_x: np.ndarray
     grad_y: np.ndarray
+    bgrad: np.ndarray | None = None
 
 
 def _vmec_line_samples(geo: _Struct) -> _FluxTubeSamples:
@@ -265,8 +268,10 @@ def _vmec_line_samples(geo: _Struct) -> _FluxTubeSamples:
     def _sl(arr: np.ndarray) -> np.ndarray:
         return np.asarray(arr[0, 0])
 
+    raw_bgrad = getattr(geo, "bgrad", None)
     return _FluxTubeSamples(
         bmag=_sl(geo.bmag),
+        bgrad=None if raw_bgrad is None else _sl(raw_bgrad),
         gradpar=np.abs(_sl(geo.gradpar_theta_b)),
         cvdrift=_sl(geo.cvdrift),
         gbdrift=_sl(geo.gbdrift),
@@ -316,7 +321,7 @@ def _remap_flux_tube_samples(
             for i in range(3)
         ]
     )
-    return {
+    out = {
         "theta": theta_cut,
         "theta_PEST": theta_cut,
         "bmag": _interp(samples.bmag),
@@ -336,6 +341,9 @@ def _remap_flux_tube_samples(
         "grad_y": grad_y_arr,
         "b_vec": _unit_b_from_gradients(grad_x_arr, grad_y_arr),
     }
+    if samples.bgrad is not None:
+        out["bgrad"] = _interp(samples.bgrad)
+    return out
 
 
 def _select_flux_tube_crossing(
@@ -579,6 +587,8 @@ def _equal_arc_remap(
         "b_vec": bv / bv_norm,
         "scale": domain_scaling_factor,
     }
+    if "bgrad" in arrays:
+        out["bgrad"] = _interp(arrays["bgrad"])
     return gradpar_eqarc, out
 
 

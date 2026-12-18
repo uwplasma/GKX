@@ -485,7 +485,8 @@ recursive = true
 # 75399 -> 75455: a refused species x Hermite mesh request warns with its reasons and keeps CPU whole-state fallback replicated (measured after merging main).
 # 75455 -> 75585: derive differentiable Aminor_p, phi, and pres from VMEX state/runtime and refuse missing or invalid reference scales (measured after merging main).
 # 75585 -> 75692: spline-refined fix-aspect cut, symmetric-endpoint validation (endpoint-max gds22 and odd-parity gds21) for linked/fix-aspect/continuous-drifts VMEC tubes, versioned eik cache key, and closed-interval eik detection (measured after merging main).
-baseline = 75692
+# 75692 -> 75837: fix 3-D Boozer phi-derivative trig basis for HNGC D1/D2, use analytic bgrad and non-periodic closed fallback, include equilibrium Pfirsch-Schluter beta_b in differentiable drifts, preserve jtwist sign on weak negative shear, and preserve radial metrics/drifts at exact zero shear.
+baseline = 75837
 target = 45000
 
 [[line_budget_policy.counts]]
@@ -673,7 +674,8 @@ recursive = true
 # 73821 -> 73844: two process scan workers match a serial scan bitwise; CPU scan workers are processes (measured after merging main).
 # 73844 -> 74117: unit and VMEX integration tests for differentiable Aminor_p/phi/pres scale derivation and invalid-scale refusal (measured after merging main).
 # 74117 -> 74512: unit and VMEC integration tests for closed/open eik detection, versioned cache invalidation, and symmetric-endpoint (endpoint-max gds22 and odd-parity gds21) enforcement on linked/fix-aspect/continuous-drifts cuts (measured after merging main).
-baseline = 74512
+# 74512 -> 75213: float64 regression and AD-vs-FD parity tests for 3-D Boozer HNGC phi derivatives, analytic bgrad and non-periodic fallback, finite-beta Pfirsch-Schluter beta_b, negative-shear jtwist sign, and zero-shear Miller and VMEC radial metrics/drifts.
+baseline = 75213
 target = 35000
 
 [[line_budget_policy.counts]]
