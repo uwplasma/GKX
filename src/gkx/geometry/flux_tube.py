@@ -265,32 +265,6 @@ def _periodic_spectral_derivative(values: np.ndarray, spacing: float) -> np.ndar
     return np.fft.ifft(deriv_hat).real.astype(values.dtype, copy=False)
 
 
-def _is_c1_periodic_closed_profile(values: np.ndarray, spacing: float) -> bool:
-    """Return whether a closed-interval profile is value- and slope-periodic."""
-
-    scale = max(float(np.ptp(values)), 1.0e-12)
-    if abs(float(values[-1] - values[0])) > 1.0e-6 * scale:
-        return False
-    if values.size < 6:
-        return True
-    slope_scale = max(float(np.max(np.abs(np.diff(values)))) / abs(spacing), 1.0e-12)
-    d_left = (
-        -25.0 * values[0]
-        + 48.0 * values[1]
-        - 36.0 * values[2]
-        + 16.0 * values[3]
-        - 3.0 * values[4]
-    ) / (12.0 * spacing)
-    d_right = (
-        25.0 * values[-1]
-        - 48.0 * values[-2]
-        + 36.0 * values[-3]
-        - 16.0 * values[-4]
-        + 3.0 * values[-5]
-    ) / (12.0 * spacing)
-    return abs(float(d_right - d_left)) <= 2.0e-2 * slope_scale
-
-
 def _bgrad_from_bmag(
     theta: np.ndarray, bmag: np.ndarray, gradpar_val: float, *, closed: bool
 ) -> np.ndarray:
@@ -307,12 +281,6 @@ def _bgrad_from_bmag(
     if theta.size < 2:
         return np.zeros_like(bmag)
     if closed:
-        spacing = float(theta[1] - theta[0])
-        if theta.size >= 4 and not _is_c1_periodic_closed_profile(bmag, spacing):
-            from scipy.interpolate import CubicSpline
-
-            d_bmag = CubicSpline(theta, bmag, bc_type="not-a-knot").derivative()(theta)
-            return float(gradpar_val) * d_bmag / np.clip(bmag, 1.0e-30, None)
         work_theta = theta[:-1]
         work_bmag = bmag[:-1]
     else:

@@ -4348,81 +4348,105 @@ def _synthetic_3d_boozer_output(
     return out, req, scales, wout
 
 
-def test_vmec_boozer_core_and_imported_bgrad_avoid_periodic_fft_gibbs_ringing() -> None:
-    """Analytic bgrad eliminates periodic-FFT Gibbs ringing and stays AD-accurate."""
+def _independent_equal_arc_bgrad_fd(
+    theta_targets: np.ndarray,
+    *,
+    bmnc: np.ndarray,
+    xm: np.ndarray,
+    xn: np.ndarray,
+    iota: float,
+    booz_g: float,
+    booz_i: float,
+    L_ref: float,
+    alpha: float,
+    n_fine: int = 16384,
+) -> np.ndarray:
+    """Compute equal-arc bgrad via pure-NumPy fine-grid finite differences."""
 
-    from gkx.geometry.numerics import (
-        _cumulative_trapezoid,
-        _evaluate_boozer_cosine_series_on_field_line,
-        _interp_equal_arc_profile,
+    theta_f = np.linspace(-np.pi, np.pi, n_fine + 1, dtype=float)
+    phi_f = (theta_f - float(alpha)) / float(iota)
+    phase = xm[:, None] * theta_f[None, :] - xn[:, None] * phi_f[None, :]
+    mod_b = np.sum(bmnc[:, None] * np.cos(phase), axis=0)
+    sqrt_g = (float(booz_g) + float(iota) * float(booz_i)) / (mod_b**2)
+    gradpar_raw = np.abs(float(L_ref) * float(iota) / (mod_b * sqrt_g))
+    inv_gp = 1.0 / gradpar_raw
+    inv_int = np.concatenate(
+        [[0.0], np.cumsum(0.5 * (inv_gp[1:] + inv_gp[:-1]) * np.diff(theta_f))]
     )
+    gradpar_eq = 2.0 * np.pi / inv_int[-1]
+    theta_eq = gradpar_eq * inv_int - np.pi
+    d_mod_b_d_theta_eq = np.gradient(mod_b, theta_eq, edge_order=2)
+    bgrad_f = gradpar_eq * d_mod_b_d_theta_eq / mod_b
+    return np.interp(np.asarray(theta_targets, dtype=float), theta_eq, bgrad_f)
+
+
+def test_vmec_boozer_core_and_imported_bgrad_avoid_periodic_fft_gibbs_ringing() -> None:
+    """Analytic core bgrad avoids periodic-FFT Gibbs ringing and converges at O(h^2)."""
+
     from gkx.geometry.vmec_boozer_core import _core_mapping_from_boozer_output
 
     out, req, scales, wout = _synthetic_3d_boozer_output(pressure_slope=0.0)
-    for alpha in (0.0, float(np.pi / 3.0)):
-        res = _core_mapping_from_boozer_output(
-            out,
-            req,
-            scales,
-            wout=wout,
-            alpha=alpha,
-            surface_stencil_width=None,
-            surface_indices=None,
-        )
-        # Independent exact analytic bgrad on theta_closed remapped to equal-arc.
-        theta_closed = jnp.linspace(-jnp.pi, jnp.pi, req.ntheta + 1, dtype=jnp.float64)
-        mod_b, dmod_b_dtheta = _evaluate_boozer_cosine_series_on_field_line(
-            theta_closed,
-            coeffs=out["bmnc_b"][2],
-            ixm_b=out["ixm_b"],
-            ixn_b=out["ixn_b"],
-            iota=out["iota_b"][2],
-            alpha=alpha,
-        )
-        sqrt_g = (out["bvco_b"][2] + out["iota_b"][2] * out["buco_b"][2]) / (mod_b**2)
-        gradpar_raw = jnp.abs(scales.length * out["iota_b"][2] / (mod_b * sqrt_g))
-        inv_int = _cumulative_trapezoid(1.0 / gradpar_raw, theta_closed)
-        gradpar_eq = 2.0 * jnp.pi / inv_int[-1]
-        theta_eq = gradpar_eq * inv_int - jnp.pi
-        expected = _interp_equal_arc_profile(
-            theta_closed, theta_eq, gradpar_raw * dmod_b_dtheta / mod_b
-        )[:-1]
-        np.testing.assert_allclose(
-            np.asarray(res["bgrad"]),
-            np.asarray(expected),
-            rtol=by_precision(1.0e-12, 1.0e-5),
-            atol=by_precision(1.0e-14, 1.0e-6),
-        )
-        # Confirm periodic FFT would have produced >10% Gibbs error here.
-        bmag = np.asarray(res["bmag"], dtype=float)
-        h = 2.0 * np.pi / float(req.ntheta)
-        bgrad_fft = (
-            float(res["gradpar"][0]) * _periodic_spectral_derivative(bmag, h) / bmag
-        )
-        fft_rel = float(
-            np.max(np.abs(bgrad_fft - np.asarray(expected)))
-            / np.max(np.abs(np.asarray(expected)))
-        )
-        assert fft_rel > 0.10
+    bmnc_0 = np.asarray(out["bmnc_b"][2], dtype=float)
+    xm_0 = np.asarray(out["ixm_b"], dtype=float)
+    xn_0 = np.asarray(out["ixn_b"], dtype=float)
+    iota_0 = float(out["iota_b"][2])
+    booz_g = float(out["bvco_b"][2])
+    booz_i = float(out["buco_b"][2])
 
-        # Non-periodic closed fallback in _bgrad_from_bmag avoids Gibbs ringing too.
-        bmag_closed = np.asarray(
-            _interp_equal_arc_profile(
-                theta_closed, theta_eq, mod_b / scales.magnetic_field
-            ),
-            dtype=float,
-        )
-        bgrad_fallback = _bgrad_from_bmag(
-            np.asarray(theta_closed, dtype=float),
-            bmag_closed,
-            float(gradpar_eq),
-            closed=True,
-        )[:-1]
-        fallback_rel = float(
-            np.max(np.abs(bgrad_fallback - np.asarray(expected)))
-            / np.max(np.abs(np.asarray(expected)))
-        )
-        assert fallback_rel < 2.0e-2
+    for alpha in (0.0, float(np.pi / 3.0)):
+        errs: dict[int, float] = {}
+        for ntheta in (64, 128):
+            req_n = replace(req, ntheta=ntheta)
+            res = _core_mapping_from_boozer_output(
+                out,
+                req_n,
+                scales,
+                wout=wout,
+                alpha=alpha,
+                surface_stencil_width=None,
+                surface_indices=None,
+            )
+            theta_u = np.asarray(res["theta"], dtype=float)
+            expected = _independent_equal_arc_bgrad_fd(
+                theta_u,
+                bmnc=bmnc_0,
+                xm=xm_0,
+                xn=xn_0,
+                iota=iota_0,
+                booz_g=booz_g,
+                booz_i=booz_i,
+                L_ref=float(scales.length),
+                alpha=alpha,
+            )
+            ref_scale = float(np.max(np.abs(expected)))
+            errs[ntheta] = float(
+                np.max(np.abs(np.asarray(res["bgrad"], dtype=float) - expected))
+                / ref_scale
+            )
+            if ntheta == 64:
+                bmag = np.asarray(res["bmag"], dtype=float)
+                h = 2.0 * np.pi / float(ntheta)
+                bgrad_fft = (
+                    float(res["gradpar"][0])
+                    * _periodic_spectral_derivative(bmag, h)
+                    / bmag
+                )
+                fft_rel = float(np.max(np.abs(bgrad_fft - expected)) / ref_scale)
+                assert fft_rel > 0.10
+        assert errs[64] < 0.05
+        assert errs[128] < 0.01
+        assert errs[128] < errs[64] / 3.0
+
+    # Smooth periodic closed profiles keep exact periodic spectral accuracy even at N=16.
+    theta_coarse = np.linspace(-np.pi, np.pi, 17, dtype=float)
+    eps_tok = 0.3
+    bmag_tok = 1.0 / (1.0 + eps_tok * np.cos(theta_coarse - 0.5))
+    bgrad_tok_exact = eps_tok * np.sin(theta_coarse - 0.5) * bmag_tok
+    bgrad_tok = _bgrad_from_bmag(theta_coarse, bmag_tok, 1.0, closed=True)
+    tok_rel = float(
+        np.max(np.abs(bgrad_tok - bgrad_tok_exact)) / np.max(np.abs(bgrad_tok_exact))
+    )
+    assert tok_rel < 1.0e-4
 
     # AD vs central FD on analytic bgrad.
     def bgrad_loss(bmnc_scale: jnp.ndarray) -> jnp.ndarray:
@@ -4442,6 +4466,170 @@ def test_vmec_boozer_core_and_imported_bgrad_avoid_periodic_fft_gibbs_ringing() 
     eps = by_precision(1.0e-6, 1.0e-3)
     grad_fd = float((bgrad_loss(1.0 + eps) - bgrad_loss(1.0 - eps)) / (2.0 * eps))
     assert grad_ad == pytest.approx(grad_fd, rel=by_precision(1.0e-6, 1.0e-2))
+
+
+def test_vmec_eik_writes_and_loads_analytic_bgrad_matching_fine_fd(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """VMEC field-line EIK path writes root-level analytic bgrad matching fine FD."""
+
+    def const(value: float):
+        return lambda x: np.full_like(np.asarray(x), value, dtype=float)
+
+    xm_b = np.array([0, 1, 0, 1, 1], dtype=float)
+    xn_b = np.array([0, 0, 3, 3, -3], dtype=float)
+    bmnc_vals = np.array([1.0, 0.08, -0.07, 0.05, -0.03], dtype=float)
+    rmnc_vals = np.array([3.0, 0.24, 0.12, 0.05, -0.03], dtype=float)
+    zmns_vals = np.array([0.0, 0.26, -0.10, 0.04, 0.02], dtype=float)
+    numns_vals = np.array([0.0, -0.03, -0.05, 0.02, -0.01], dtype=float)
+    gmnc_vals = np.array([-2.4, 0.35, -0.28, 0.18, -0.12], dtype=float)
+    iota_val = 0.559
+    booz_g = -2.4
+    booz_i = 0.04
+    L_ref = 0.35
+    alpha = 0.3
+
+    vs = SimpleNamespace(
+        phiedge=2.0 * np.pi * 0.0735,
+        Aminor_p=L_ref,
+        nfp=3,
+        raxis_cc=np.array([3.0]),
+        mnbooz=int(xm_b.size),
+        xm_b=xm_b,
+        xn_b=xn_b,
+        rmnc_b=[const(v) for v in rmnc_vals],
+        zmns_b=[const(v) for v in zmns_vals],
+        numns_b=[const(v) for v in numns_vals],
+        d_rmnc_b_d_s=[const(0.1 * v) for v in rmnc_vals],
+        d_zmns_b_d_s=[const(0.1 * v) for v in zmns_vals],
+        d_numns_b_d_s=[const(0.0) for _ in numns_vals],
+        gmnc_b=[const(v) for v in gmnc_vals],
+        bmnc_b=[const(v) for v in bmnc_vals],
+        d_bmnc_b_d_s=[const(0.0) for _ in bmnc_vals],
+        Gfun=const(booz_g),
+        Ifun=const(booz_i),
+        iota=const(iota_val),
+        d_iota_d_s=const(-0.15),
+        d_pressure_d_s=const(0.0),
+    )
+
+    # 1. Direct field-line analytic bgrad vs central FD of B(theta) along the line.
+    theta_line = np.linspace(-np.pi, np.pi, 65, dtype=float)
+    scalars = controls._fieldline_scalar_profiles(
+        vs, s_val=0.5, alpha=alpha, iota_input=None, s_hat_input=None
+    )
+    samples = controls._sample_fieldline_boozer_state(
+        vs, scalars, theta1d=theta_line, isaxisym=False
+    )
+    hngc = vmec_derivatives._hngc_mode_corrections(scalars, samples)
+    coeffs = vmec_derivatives._fieldline_metric_coefficients(
+        scalars,
+        samples,
+        hngc,
+        s_val=0.5,
+        betaprim=0.0,
+        include_shear_variation=False,
+        include_pressure_variation=False,
+        res_theta=21,
+        res_phi=21,
+    )
+    eps_th = 1.0e-6
+
+    def _eval_mod_b(th: np.ndarray) -> np.ndarray:
+        ph = (th - alpha) / iota_val
+        ang = xm_b[:, None] * th[None, :] - xn_b[:, None] * ph[None, :]
+        return np.sum(bmnc_vals[:, None] * np.cos(ang), axis=0)
+
+    mod_b_0 = _eval_mod_b(theta_line)
+    d_mod_b_fd = (
+        _eval_mod_b(theta_line + eps_th) - _eval_mod_b(theta_line - eps_th)
+    ) / (2.0 * eps_th)
+    sqrt_g_line = np.asarray(samples.tensors.sqrt_g_booz[0, 0], dtype=float)
+    bgrad_line_fd = (
+        L_ref * abs(iota_val) / (mod_b_0 * np.abs(sqrt_g_line)) * d_mod_b_fd / mod_b_0
+    )
+    np.testing.assert_allclose(
+        np.asarray(coeffs.bgrad[0, 0], dtype=float),
+        bgrad_line_fd,
+        rtol=1.0e-7,
+        atol=1.0e-9,
+    )
+
+    # 2. End-to-end EIK write (root-level bgrad) and load_imported_geometry_netcdf.
+    monkeypatch.setattr(
+        vmec_backend,
+        "_load_vmec_boozer_splines",
+        lambda _f: (SimpleNamespace(close=lambda: None), vs),
+    )
+    errs: dict[int, float] = {}
+    for ntheta in (64, 128):
+        eik_path = tmp_path / f"vmec_3d_bgrad_{ntheta}.eik.nc"
+        req = SimpleNamespace(
+            vmec_file="synthetic",
+            torflux=0.5,
+            beta=0.0,
+            alpha=alpha,
+            include_shear_variation=False,
+            include_pressure_variation=False,
+            npol=1.0,
+            npol_min=None,
+            ntheta=ntheta,
+            isaxisym=False,
+            boundary="periodic",
+            which_crossing=None,
+            betaprim=0.0,
+            y0=10.0,
+            x0=None,
+            jtwist=None,
+        )
+        generate_vmec_eik_internal(output_path=eik_path, request=req)
+        with nc.Dataset(eik_path, "r") as ds:
+            assert ds.groups == {}
+            assert "bgrad" in ds.variables
+            file_bgrad = np.asarray(ds.variables["bgrad"][:], dtype=float)
+
+        geom = load_imported_geometry_netcdf(eik_path)
+        loaded_bgrad = np.asarray(geom.bgrad_profile, dtype=float)
+        np.testing.assert_allclose(
+            loaded_bgrad,
+            file_bgrad,
+            rtol=1.0e-12,
+            atol=1.0e-14,
+        )
+
+        # Independent fine-grid FD reference using the same sqrt_g(theta) Boozer formula.
+        theta_f = np.linspace(-np.pi, np.pi, 16385, dtype=float)
+        phi_f = (theta_f - alpha) / iota_val
+        phase_f = xm_b[:, None] * theta_f[None, :] - xn_b[:, None] * phi_f[None, :]
+        mod_b_f = np.sum(bmnc_vals[:, None] * np.cos(phase_f), axis=0)
+        sqrt_g_f = np.sum(gmnc_vals[:, None] * np.cos(phase_f), axis=0)
+        gradpar_raw_f = np.abs(L_ref * iota_val / (mod_b_f * sqrt_g_f))
+        inv_gp = 1.0 / gradpar_raw_f
+        inv_int = np.concatenate(
+            [[0.0], np.cumsum(0.5 * (inv_gp[1:] + inv_gp[:-1]) * np.diff(theta_f))]
+        )
+        gradpar_eq_f = 2.0 * np.pi / inv_int[-1]
+        theta_eq_f = gradpar_eq_f * inv_int - np.pi
+        bgrad_f = (
+            gradpar_eq_f * np.gradient(mod_b_f, theta_eq_f, edge_order=2) / mod_b_f
+        )
+        ref_bgrad = np.interp(np.asarray(geom.theta, dtype=float), theta_eq_f, bgrad_f)
+        ref_scale = float(np.max(np.abs(ref_bgrad)))
+        errs[ntheta] = float(np.max(np.abs(loaded_bgrad - ref_bgrad)) / ref_scale)
+
+        if ntheta == 64:
+            fft_bgrad = _bgrad_from_bmag(
+                np.asarray(geom.theta, dtype=float),
+                np.asarray(geom.bmag_profile, dtype=float),
+                float(geom.gradpar()),
+                closed=bool(geom.theta_closed_interval),
+            )
+            fft_rel = float(np.max(np.abs(fft_bgrad - ref_bgrad)) / ref_scale)
+            assert fft_rel > 0.10
+
+    assert errs[64] < 0.05
+    assert errs[128] < 0.01
+    assert errs[128] < errs[64] / 3.0
 
 
 def test_vmec_boozer_core_includes_pfirsch_schluter_beta_b_and_matches_ad_fd() -> None:
@@ -4582,9 +4770,11 @@ def test_twist_shift_jtwist_preserves_negative_shear_sign_when_rounding_to_zero(
     zero_geom = SAlphaGeometry(q=1.4, s_hat=0.0, epsilon=0.18)
 
     jtwist_neg, _ = twist_shift_params(neg_geom, grid_cfg)
+    jtwist_neg_zero, _ = twist_shift_params(neg_geom, replace(grid_cfg, jtwist=0))
     jtwist_pos, _ = twist_shift_params(pos_geom, grid_cfg)
     jtwist_zero, _ = twist_shift_params(zero_geom, grid_cfg)
     assert jtwist_neg == -1
+    assert jtwist_neg_zero == -1
     assert jtwist_pos == 1
     assert jtwist_zero == 1
 
@@ -4605,7 +4795,7 @@ def test_twist_shift_jtwist_preserves_negative_shear_sign_when_rounding_to_zero(
 def test_zero_shear_miller_and_vmec_geometries_retain_radial_flr_and_drifts(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """At s_hat = 0, Miller and VMEC must match the s_hat -> 0 limit for kx != 0."""
+    """Native s_hat = 0 matches s_hat -> 0 for Miller/VMEC; HNGC override refuses 0."""
 
     from gkx.geometry.imported_miller import generate_miller_eik_internal
     from gkx.geometry.vmec_boozer_core import _core_mapping_from_boozer_output
@@ -4769,6 +4959,18 @@ def test_zero_shear_miller_and_vmec_geometries_retain_radial_flr_and_drifts(
     np.testing.assert_allclose(
         np.asarray(cv_v0), np.asarray(cv_vp), rtol=1.0e-4, atol=1.0e-8
     )
+
+    # HNGC shear-variation override refuses exact s_hat_input == 0.0 because
+    # GX's sfac = shat / s_hat_input scaling diverges as s_hat_input -> 0.
+    with pytest.raises(ValueError, match="s_hat_input == 0.0"):
+        vmec_derivatives._hngc_shear_correction(
+            s_val=0.25,
+            iota=np.array([0.6]),
+            shat=np.array([0.2]),
+            iota_input_val=0.6,
+            s_hat_input_val=0.0,
+            include_shear_variation=True,
+        )
 
     # 3. Differentiable vmec_boozer_core at s_hat = 0 vs tiny nonzero shear, plus AD.
     from gkx.geometry.flux_tube_contract import flux_tube_geometry_from_mapping

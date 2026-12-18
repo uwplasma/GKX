@@ -6,6 +6,16 @@ from typing import Any
 
 import jax
 import jax.numpy as jnp
+import numpy as np
+
+
+def _effective_shat(shat: Any) -> Any:
+    """Replace exact zero shear with unity for radial coordinate normalization."""
+
+    if isinstance(shat, np.ndarray):
+        return np.where(shat == 0.0, 1.0, shat)
+    arr = jnp.asarray(shat)
+    return jnp.where(arr == 0.0, jnp.ones_like(arr), arr)
 
 
 def _interp_radial(
@@ -137,6 +147,7 @@ def _cumulative_trapezoid(y: jnp.ndarray, x: jnp.ndarray) -> jnp.ndarray:
 __all__ = [
     "_boozer_half_mesh_s_grid",
     "_cumulative_trapezoid",
+    "_effective_shat",
     "_evaluate_boozer_cosine_series_on_field_line",
     "_interp_equal_arc_profile",
     "_interp_radial",

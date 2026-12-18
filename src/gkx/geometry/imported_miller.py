@@ -545,6 +545,7 @@ def _metric_profiles(
 
 
 def _drift_profiles(
+    params: MillerCoreParams,
     center: _MillerCenterData,
     ext: _MillerExtendedData,
     bishop: _BishopProfiles,
@@ -557,11 +558,11 @@ def _drift_profiles(
     d_b2_l = np.asarray(derm(ext.b**2, "l", "e"), dtype=float)
     d_b2_l_over_dl = d_b2_l / _safe_denom(ext.dl)
     dqdr_eff = (
-        (center.qfac[c] / center.rho[c])
+        (center.qfac[c] / params.rhoc)
         * center.diffrho[c]
         * ext.dpsi_dr
         / center.psi_diff[c]
-        if center.diffq[c] == 0.0
+        if params.shat == 0.0
         else bishop.dqdr
     )
     gbdrift0 = (
@@ -744,7 +745,7 @@ def assemble_miller_profiles(
         theta_st_ex=theta_st_ex,
         straight_state=straight_state,
     )
-    drifts = _drift_profiles(center, ext, bishop, dpsidrho=dpsidrho)
+    drifts = _drift_profiles(params, center, ext, bishop, dpsidrho=dpsidrho)
     interpolated = _interpolate_to_target_grid(
         theta_target_ex=theta_target_ex,
         theta_source_ex=theta_source_ex,

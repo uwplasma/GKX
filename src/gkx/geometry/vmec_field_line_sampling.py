@@ -10,6 +10,7 @@ import numpy as np
 from scipy.interpolate import InterpolatedUnivariateSpline
 
 from gkx.geometry.kernels import finite_diff_nonuniform
+from gkx.geometry.numerics import _effective_shat
 
 
 def _rms_with_floor(arr: jnp.ndarray, epsilon: jnp.ndarray | float) -> jnp.ndarray:
@@ -643,8 +644,7 @@ def _fieldline_metric_profiles(
         + alpha_gradients.g_sup_psi_psi * shear.L1**2
     )
     grad_alpha_dot_grad_psi_b = alpha_gradients.g_sup_psi_psi * shear.L1
-    shat_eff = sfac * shat[:, None, None]
-    shat_eff = np.where(shat_eff == 0.0, 1.0, shat_eff)
+    shat_eff = _effective_shat(sfac * shat[:, None, None])
     return _FieldlineMetricProfiles(
         bmag=modB_b / B_reference,
         bgrad=bgrad,
@@ -682,8 +682,7 @@ def _fieldline_drift_profiles(
 
     modB_b = tensors.modB_b
     sqrt_s = np.sqrt(s)
-    shat_eff = sfac * shat[:, None, None]
-    shat_eff = np.where(shat_eff == 0.0, 1.0, shat_eff)
+    shat_eff = _effective_shat(sfac * shat[:, None, None])
     gbdrift0 = (
         -curvature.b_cross_kappa_dot_grad_psi
         * 2.0
@@ -743,8 +742,7 @@ def _fieldline_gradient_vectors(
             ]
         )
     )
-    shat_eff = sfac * shat[:, None, None]
-    shat_eff = np.where(shat_eff == 0.0, 1.0, shat_eff)
+    shat_eff = _effective_shat(sfac * shat[:, None, None])
     grad_x = (
         shat_eff
         * np.array(

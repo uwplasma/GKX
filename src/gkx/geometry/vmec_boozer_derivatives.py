@@ -24,7 +24,11 @@ from gkx.geometry.vmec_field_line_sampling import (
     _fieldline_metric_drifts,
     _Struct,
 )
-from gkx.geometry.numerics import _interp_radial, _radial_derivative_profile
+from gkx.geometry.numerics import (
+    _effective_shat,
+    _interp_radial,
+    _radial_derivative_profile,
+)
 
 
 @dataclass(frozen=True)
@@ -303,17 +307,18 @@ def _axisym_flip_required(
     )
 
 
-def _safe_mode_denominator(
-    xm_b: np.ndarray, xn_b: np.ndarray, iota: np.ndarray
-) -> np.ndarray:
-    """Guard resonant Boozer denominators without changing resolved modes."""
+def _safe_mode_denominator(denom: Any, *, active: Any | None = None) -> Any:
+    """Guard resonant Boozer denominators ``m * iota - n`` against zero division."""
 
-    denom_mn = xm_b[1:] * iota[:, None] - xn_b[1:]
-    return np.where(
-        np.abs(denom_mn) < 1.0e-30,
-        np.sign(denom_mn + 1.0e-300) * 1.0e-30,
-        denom_mn,
-    )
+    if isinstance(denom, np.ndarray):
+        np_g = np.where(
+            np.abs(denom) < 1.0e-30, np.where(denom >= 0.0, 1.0e-30, -1.0e-30), denom
+        )
+        return np_g if active is None else np.where(active, np_g, 1.0)
+    arr = jnp.asarray(denom)
+    eps = jnp.asarray(1.0e-30, dtype=arr.dtype)
+    jax_g = jnp.where(jnp.abs(arr) < eps, jnp.where(arr >= 0.0, eps, -eps), arr)
+    return jax_g if active is None else jnp.where(active, jax_g, 1.0)
 
 
 def _surface_average_2d(
@@ -378,16 +383,19 @@ def _hngc_shear_correction(
     s_hat_input_val: float,
     include_shear_variation: bool,
 ) -> tuple[np.ndarray, float]:
-    """Return the Hegna-Nakajima shear correction and scale factor."""
+    """Return the HNGC shear correction; refuses s_hat_input==0 (singular sfac)."""
 
     if not include_shear_variation:
         return np.zeros_like(np.asarray(iota, dtype=float)), 1.0
+    if abs(s_hat_input_val) == 0.0:
+        raise ValueError(
+            "include_shear_variation=True forbids s_hat_input == 0.0 (singular "
+            "sfac = shat / s_hat_input); disable it for native zero shear."
+        )
     d_iota_d_s_1 = (
         -(iota_input_val / (2.0 * s_val)) * s_hat_input_val
         + (float(iota[0]) / (2.0 * s_val)) * float(shat[0])
     ) * np.ones_like(np.asarray(iota, dtype=float))
-    if abs(s_hat_input_val) == 0.0:
-        return d_iota_d_s_1, 0.0
     return d_iota_d_s_1, float(shat[0]) / s_hat_input_val
 
 
@@ -579,7 +587,9 @@ def _hngc_mode_corrections(
     delmnc_b = np.zeros((scalars.ns, samples.mnmax_b))
     lambmnc_b = np.zeros((scalars.ns, samples.mnmax_b))
     betamns_b = np.zeros((scalars.ns, samples.mnmax_b))
-    safe_denom_mn = _safe_mode_denominator(samples.xm_b, samples.xn_b, scalars.iota)
+    safe_denom_mn = _safe_mode_denominator(
+        samples.xm_b[1:] * scalars.iota[:, None] - samples.xn_b[1:]
+    )
     delmnc_b[:, 1:] = samples.gmnc_b[:, 1:] / samples.Vprime[:, None]
     betamns_b[:, 1:] = (
         delmnc_b[:, 1:]
@@ -905,14 +915,7 @@ def boozer_pfirsch_schluter_beta(
     phi_b = (theta_closed - jnp.asarray(float(alpha), dtype=base_dtype)) / iota_safe
     phase = m[:, None] * theta_closed[None, :] - n[:, None] * phi_b[None, :]
     nonzero = (m != 0.0) | (n != 0.0)
-    denom = m * iota_safe - n
-    eps = jnp.asarray(1.0e-30, dtype=base_dtype)
-    safe_sign = jnp.where(denom >= 0.0, 1.0, -1.0)
-    denom_safe = jnp.where(
-        nonzero & (jnp.abs(denom) >= eps),
-        denom,
-        jnp.where(nonzero, safe_sign * eps, 1.0),
-    )
+    denom_safe = _safe_mode_denominator(m * iota_safe - n, active=nonzero)
     betamns_b = jnp.where(
         nonzero,
         gmnc_b * (_MU_0 * d_pressure_ds) / (etf_safe * denom_safe),
@@ -1004,9 +1007,7 @@ def raw_drift_profiles(
     b_cross_kappa_dot_grad_psi = kappa_g * state.metric_bmag_sq
     toroidal_flux_sign = jnp.sign(state.etf)
     sqrt_s = jnp.sqrt(s_arr)
-    s_hat_eff = jnp.where(
-        profiles.s_hat == 0.0, jnp.ones_like(profiles.s_hat), profiles.s_hat
-    )
+    s_hat_eff = _effective_shat(profiles.s_hat)
     cvdrift0 = (
         -b_cross_kappa_dot_grad_psi
         * 2.0

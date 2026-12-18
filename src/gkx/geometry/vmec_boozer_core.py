@@ -18,6 +18,7 @@ from gkx.geometry.flux_tube_contract import flux_tube_geometry_from_mapping
 from gkx.geometry.numerics import (
     _boozer_half_mesh_s_grid,
     _cumulative_trapezoid,
+    _effective_shat,
     _evaluate_boozer_cosine_series_on_field_line,
     _interp_equal_arc_profile,
     _interp_radial,
@@ -850,9 +851,7 @@ def _raw_metric_profiles(
         * L
         * s_arr
     )
-    s_hat_eff = jnp.where(
-        profiles.s_hat == 0.0, jnp.ones_like(profiles.s_hat), profiles.s_hat
-    )
+    s_hat_eff = _effective_shat(profiles.s_hat)
     gds21 = state.g_sup_psi_psi_safe * state.local_shear_l1 * s_hat_eff / Bref
     gds22 = (
         state.g_sup_psi_psi_safe * s_hat_eff * s_hat_eff / (L * L * Bref * Bref * s_arr)
