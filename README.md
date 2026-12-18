@@ -20,10 +20,6 @@ its saturation stop are not differentiated.
 
 <img src="docs/_static/tokamak_turbulence.webp" width="760" alt="Animated: Cyclone ITG with Boltzmann electrons beside its ETG image with Boltzmann ions, from linear growth to saturation; the potential at the outboard midplane of each, above the heat flux of each against time">
 
-**Comparing spectra with GX.** GKX includes the species polarization weight
-in `Wphi` and splits conjugate transport pairs between opposite radial modes.
-See [output conventions](docs/outputs.rst) before comparing individual bins.
-
 ## Install
 
 ```bash

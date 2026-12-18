@@ -181,18 +181,9 @@ def _electrostatic_species_terms(
     charge = _species_array(getattr(params, "charge_sign", 1.0), ns).astype(real_dtype)
     temp = _species_array(getattr(params, "temp", 1.0), ns).astype(real_dtype)
     pol_fac = density * (charge * charge) / temp
-    cached_b = getattr(cache, "b", None)
-    if (
-        cached_b is not None
-        and cached_b.ndim == 4
-        and int(cached_b.shape[0]) == ns
-        and tuple(cached_b.shape[1:]) == tuple(phi.shape)
-    ):
-        b_all = jnp.asarray(cached_b, dtype=real_dtype)
-    else:
-        b_all = (rho * rho)[:, None, None, None] * jnp.asarray(
-            cache.kperp2, dtype=real_dtype
-        )[None, ...]
+    if cache.b is None or cache.b.shape != (ns, *phi.shape):
+        raise ValueError(f"Expected cache.b with shape {(ns, *phi.shape)} for Wphi")
+    b_all = jnp.asarray(cache.b, dtype=real_dtype)
     return pol_fac, b_all
 
 
@@ -629,7 +620,7 @@ def _transport_ky_pair_fold(source: Any) -> _KyPairFold:
     """
 
     ky = jnp.asarray(source.ky)
-    self_conj = self_conjugate_row_mask(ky, ny_full=getattr(source, "ny_full", None))
+    self_conj = self_conjugate_row_mask(ky, ny_full=source_ny_full(source))
     paired = (ky > 0.0) & (~self_conj)
     return _KyPairFold(
         inv_weight=jnp.where(paired, 0.5, 1.0),
