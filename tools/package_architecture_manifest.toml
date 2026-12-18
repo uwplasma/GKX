@@ -242,7 +242,8 @@ path = "solvers/nonlinear/diagnostics.py"
 # 2962 -> 2968: stiff_linear_split takes the fast-species mask for traced params (after merging main, #625).
 # 2968 -> 3012: free-energy budget at diagnostic rows.
 # 3020 -> 3021: the collision-rate probe reuses its executable across runs.
-baseline_lines = 3021
+# 3021 -> 3042: the named species-Hermite RHS is built on the kept block (measured after merging main).
+baseline_lines = 3042
 target_lines = 1200
 reason = "The explicit and IMEX diagnostic drivers, the state integrators and the cached RHS share one set of kernels and options; the split modules only forwarded names to each other."
 
@@ -479,8 +480,10 @@ recursive = true
 # 75236 -> 75268: MaskedHypercollisionWarning when a cache requests |k_z| hypercollisions at n_hermite <= 3 (measured after merging main).
 # 75268 -> 75273: startup phi-seed zonal correction keyed on cache.kx == 0.0, not on kx_i <= 0.
 # 75273 -> 75274: open-ends startup phi-seed skips zonal <phi> subtraction.
-# 75274 -> 75330: a refused species x Hermite mesh request warns with its reasons and keeps CPU whole-state fallback replicated (measured after merging main).
-baseline = 75330
+# 75274 -> 75348: the species-Hermite mesh steps the kept 2/3 block (measured after merging main).
+# 75348 -> 75399: refuse a two-axis species-Hermite mesh whose GPUs share a process in placement and mesh resolution (measured after merging main).
+# 75399 -> 75455: a refused species x Hermite mesh request warns with its reasons and keeps CPU whole-state fallback replicated (measured after merging main).
+baseline = 75455
 target = 45000
 
 [[line_budget_policy.counts]]
@@ -662,8 +665,10 @@ recursive = true
 # 73474 -> 73544: tiny nonzero ky skips the zonal <phi> subtraction in startup phi-seed.
 # 73544 -> 73563: parameterize startup phi-seed kx-value test over periodic and open boundaries.
 # 73563 -> 73585: the release-surface coverage floor reads the combined wide coverage (measured after merging main).
-# 73585 -> 73639: a refused mesh request warns; each refusal reason is tested; run_to=t_max does not warn (measured after merging main).
-baseline = 73639
+# 73585 -> 73648: both mesh routes are handed the kept block and end on the serial state (measured after merging main).
+# 73648 -> 73767: one-process two-axis GPU mesh refusal, forced num_devices, GPU platforms, and auto-placement memory check (measured after merging main).
+# 73767 -> 73821: a refused mesh request warns; each refusal reason is tested; run_to=t_max does not warn (measured after merging main).
+baseline = 73821
 target = 35000
 
 [[line_budget_policy.counts]]
