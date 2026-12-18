@@ -13,6 +13,8 @@ from types import SimpleNamespace
 import jax
 import jax.numpy as jnp
 import numpy as np
+import warnings
+
 import pytest
 
 import gkx
@@ -960,13 +962,19 @@ def test_auto_selects_the_species_hermite_mesh_and_says_which(monkeypatch) -> No
     monkeypatch.setattr(jax, "devices", lambda: devices)
     monkeypatch.setattr(jax, "process_count", lambda: 2)
     state = SimpleNamespace(shape=(1, 2, 4, 3, 4, 8))
-    for budget in (2, 3, 4):
+    for num_devices in (None, 2):
         plan = resolve_nonlinear_parallel_plan(
-            RuntimeParallelConfig(auto=True, num_devices=budget)
+            RuntimeParallelConfig(auto=True, num_devices=num_devices)
         )
         resolved = resolve_species_hermite_mesh(state, plan)
         assert resolved.device_count == 2
         assert [d.id for d in resolved.devices[:2]] == [0, 2]
+    for invalid in (3, 4):
+        plan = resolve_nonlinear_parallel_plan(
+            RuntimeParallelConfig(auto=True, num_devices=invalid)
+        )
+        with pytest.raises(NonlinearParallelRoutingError, match=f"factor {invalid}"):
+            resolve_species_hermite_mesh(state, plan)
 
 
 def test_auto_conflicting_with_an_explicit_strategy_is_an_error() -> None:
@@ -994,6 +1002,112 @@ def test_indivisible_device_count_names_the_counts_that_work() -> None:
     message = str(excinfo.value)
     assert "supports 1, 2, 4, 8, 16 devices" in message
     assert "divide" in message
+
+
+@pytest.mark.parametrize("platform", ["gpu", "cuda", "rocm", "cpu"])
+def test_one_process_two_axis_gpu_mesh_is_refused(platform) -> None:
+    """2 species x 2 Hermite on GPUs of one process aborted in XLA's first
+    all-reduce on A100s; refused there, kept on CPUs and for one split axis."""
+
+    from gkx.workflows.runtime.parallel_nonlinear import (
+        NonlinearParallelPlan,
+        resolve_species_hermite_mesh,
+    )
+
+    devices = tuple(
+        SimpleNamespace(platform=platform, process_index=0) for _ in range(4)
+    )
+    plan = NonlinearParallelPlan("species_hermite", devices, strict_identity=False)
+    two_species = jnp.zeros((2, 2, 8, 3, 4, 4), dtype=jnp.complex64)
+    if platform == "cpu":
+        assert resolve_species_hermite_mesh(two_species, plan).mesh_shape == (2, 2)
+    else:
+        with pytest.raises(NonlinearParallelRoutingError, match="one process per GPU"):
+            resolve_species_hermite_mesh(two_species, plan)
+    one_species = jnp.zeros((1, 2, 8, 3, 4, 4), dtype=jnp.complex64)
+    assert resolve_species_hermite_mesh(one_species, plan).mesh_shape == (1, 4)
+    # Forced num_devices=3 with auto=True must validate 3 directly, not shrink to 2x1.
+    with pytest.raises(NonlinearParallelRoutingError, match="cannot factor 3 devices"):
+        resolve_species_hermite_mesh(
+            two_species, replace(plan, devices=devices[:3], auto=True, forced=True)
+        )
+    if platform != "cpu":
+        # Unforced auto mode falls back to the species-only split.
+        auto = resolve_species_hermite_mesh(two_species, replace(plan, auto=True))
+        assert auto.mesh_shape == (2, 1)
+        # Explicit num_devices with auto=True honors the refusal instead of downgrading.
+        with pytest.raises(NonlinearParallelRoutingError, match="one process per GPU"):
+            resolve_species_hermite_mesh(
+                two_species, replace(plan, auto=True, forced=True)
+            )
+        two_per_process = tuple(
+            SimpleNamespace(platform=platform, process_index=i // 2) for i in range(4)
+        )
+        with pytest.raises(NonlinearParallelRoutingError, match="num_devices = 2"):
+            resolve_species_hermite_mesh(
+                two_species, replace(plan, devices=two_per_process)
+            )
+
+
+def test_auto_placement_accounts_for_one_process_two_axis_gpu_refusal(
+    monkeypatch,
+) -> None:
+    """Auto placement skips a hanging one-process 2x2 GPU mesh before printing or
+    committing to a mesh that would silently shrink to an OOM 2x1 split."""
+
+    from gkx.workflows.runtime import parallel_nonlinear as pn
+
+    devices = _fake_gpus(4, limit_gib=40.0, platform="cuda")
+    monkeypatch.setattr(jax, "local_devices", lambda *a, **k: devices)
+    monkeypatch.setattr(jax, "process_count", lambda: 1)
+    # 100.16 GiB working set: 25.04 GiB/GPU on 4 GPUs (fits, but 2x2 hangs),
+    # 50.08 GiB/GPU on 2 GPUs (> 36.0 GiB budget).
+    oversized = (2, 4, 32, 33, 192, 296)
+    implicit_plan = NonlinearParallelPlan(
+        "species_hermite", devices, strict_identity=False, auto=True, implicit=True
+    )
+    for plan in (implicit_plan, replace(implicit_plan, implicit=False)):
+        with pytest.raises(
+            pn.NonlinearPlacementMemoryError, match="srun -n 4 --gpus-per-task=1"
+        ):
+            pn.choose_auto_placement(plan, oversized, itemsize=16)
+    with pytest.raises(
+        pn.NonlinearPlacementMemoryError, match="srun -n 4 --gpus-per-task=1"
+    ):
+        pn.place_auto(
+            replace(implicit_plan, implicit=False), oversized, show_progress=False
+        )
+
+    # When 2 GPUs fit (25.04 GiB/GPU <= 36.0 GiB), auto selects 2 GPUs directly.
+    fits_two = (2, 4, 16, 33, 192, 296)
+    chosen, why = pn.choose_auto_placement(implicit_plan, fits_two, itemsize=16)
+    assert chosen is not None and len(chosen.devices) == 2 and "more than one" in why
+    resolved = pn.resolve_species_hermite_mesh(SimpleNamespace(shape=fits_two), chosen)
+    assert resolved.mesh_shape == (2, 1)
+
+    # Multi-process with 2 GPUs per process: 4-GPU 2x2 hangs, 2-GPU 2x1 fits when small.
+    stats = {"bytes_limit": int(40.0 * 2**30)}
+    two_per_proc = tuple(
+        SimpleNamespace(
+            platform="cuda",
+            id=i,
+            process_index=i % 2,
+            device_kind="A100",
+            memory_stats=lambda: stats,
+        )
+        for i in range(4)
+    )
+    monkeypatch.setattr(jax, "local_devices", lambda *a, **k: two_per_proc[:2])
+    monkeypatch.setattr(jax, "process_count", lambda: 2)
+    mp_plan = NonlinearParallelPlan(
+        "species_hermite", two_per_proc, strict_identity=False, auto=True
+    )
+    with pytest.raises(
+        pn.NonlinearPlacementMemoryError, match="srun -n 4 --gpus-per-task=1"
+    ):
+        pn.choose_auto_placement(mp_plan, oversized, itemsize=16)
+    chosen, why = pn.choose_auto_placement(mp_plan, fits_two, itemsize=16)
+    assert chosen is not None and len(chosen.devices) == 2 and "more than one" in why
 
 
 def test_independent_worker_options_are_rejected() -> None:
@@ -1280,6 +1394,48 @@ def test_mesh_never_holds_a_whole_state_on_one_device(monkeypatch, fixed_dt) -> 
     assert np.isfinite(np.asarray(state)).all()
 
 
+@pytest.mark.parametrize("fixed_dt", [True, False])
+def test_mesh_steps_the_kept_block_as_the_serial_run_does(
+    monkeypatch, fixed_dt
+) -> None:
+    """Both mesh routes (fixed-step final state; adaptive with diagnostics) are
+    handed the kept 2/3 block, as the serial step is, and end on its state."""
+    import gkx.parallel.integrators as integrators
+
+    _require_devices(2)
+    mesh = RuntimeParallelConfig(
+        strategy="shard_map", axis="species_hermite", num_devices=2, strict_identity=False
+    )  # fmt: skip
+    cfg = _live_cfg(mesh, ky_layout="half")
+    cfg = replace(
+        cfg,
+        grid=replace(cfg.grid, boundary="linked"),
+        time=replace(
+            cfg.time, fixed_dt=fixed_dt, diagnostics=not fixed_dt, run_to="t_max"
+        ),
+    )
+    shapes = []
+    for name in ("_prepare_nonlinear_species_hermite", "_prepare_species_hermite_rhs"):
+        real = getattr(integrators, name)
+
+        def seen(G0, *args, _real=real, **kwargs):
+            shapes.append(tuple(G0.shape[-3:-1]))
+            return _real(G0, *args, **kwargs)
+
+        monkeypatch.setattr(integrators, name, seen)
+    options = {**_RUN_KWARGS, "Nm": 4, "return_state": True}
+    sharded = run_runtime_nonlinear(cfg, **options).state
+    serial = run_runtime_nonlinear(
+        replace(cfg, parallel=RuntimeParallelConfig()), **options
+    ).state
+    # The stepping RHS gets 3 of 5 ky rows and 3 of 4 kx (the adaptive CFL probe
+    # before it applies the named RHS to the whole start, as the serial one does).
+    assert shapes and shapes[-1] == (3, 3), shapes
+    ref = np.asarray(serial)
+    tol = 1e-12 if jax.config.jax_enable_x64 else 1e-5
+    assert np.max(np.abs(np.asarray(sharded) - ref)) <= tol * np.max(np.abs(ref))
+
+
 def test_a_serial_run_keeps_the_callers_default_device(monkeypatch, capsys) -> None:
     _require_devices(2)
     seen, build = [], nonlinear_workflow._build_initial_condition
@@ -1441,6 +1597,58 @@ def _inject_shard_perturbation(monkeypatch) -> None:
         return sharded + jnp.asarray(1.0e-3, dtype=sharded.dtype)
 
     monkeypatch.setattr(nonlinear_workflow, "shard_nonlinear_state", perturbed)
+
+
+def test_a_refused_mesh_warns_and_names_the_setting() -> None:
+    """run_to='saturation' (the default) keeps a diagnostics-off run off the mesh."""
+
+    _require_devices(2)
+    mesh = RuntimeParallelConfig(
+        strategy="shard_map", axis="species_hermite", num_devices=2,
+        strict_identity=False,
+    )  # fmt: skip
+    cfg = _nonlinear_cfg(mesh)
+    with pytest.warns(RuntimeWarning, match="run_to='saturation'.*t_max"):
+        run_runtime_nonlinear(cfg, diagnostics=False, **_RUN_KWARGS)
+    fixed = replace(cfg, time=replace(cfg.time, run_to="t_max"))
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", RuntimeWarning)
+        run_runtime_nonlinear(fixed, diagnostics=False, **_RUN_KWARGS)
+
+
+@pytest.mark.parametrize(
+    ("diagnostics", "time", "nu", "expected"),
+    [
+        (False, {}, 0.0, ["run_to='saturation' (set 't_max')"]),
+        (
+            False,
+            {"method": "rk4-pi", "run_to": "t_max"},
+            0.0,
+            ["method='rk4-pi' (use a fixed-step method)"],
+        ),
+        (False, {"fixed_dt": False}, 0.0, []),  # the named diagnostic route runs
+        (True, {}, 0.0, []),
+        (False, {"run_to": "t_max"}, 0.1, ["collisions with nu != 0"]),
+        (True, {"checkpoint": True}, 0.0, ["checkpoint"]),
+    ],
+)
+def test_mesh_refusal_names_only_what_refused(diagnostics, time, nu, expected):
+    """The reasons follow the same predicates as the route choice in _run_sharded."""
+
+    base = dict(
+        method="rk2", fixed_dt=True, run_to="saturation", checkpoint=False,
+        collision_split=False, state_sharding=None,
+    )  # fmt: skip
+    cfg = SimpleNamespace(time=SimpleNamespace(**{**base, **time}), species=())
+    policy = SimpleNamespace(
+        diagnostics_on=diagnostics, fixed_mode_on=False, source_on=False
+    )
+    ctx = SimpleNamespace(
+        G0=np.zeros((1, 3, 4, 1, 1, 1)),
+        params=SimpleNamespace(nu=nu),
+        terms=SimpleNamespace(collisions=1.0),
+    )
+    assert nonlinear_workflow._mesh_refusal(cfg, ctx, policy, None) == expected
 
 
 def test_strict_identity_raises_when_the_sharded_answer_drifts(monkeypatch) -> None:
@@ -1967,7 +2175,10 @@ def _fake_gpus(count: int, limit_gib: float = 40.0, platform: str = "gpu"):
 def test_auto_placement_picks_the_fastest_route_that_fits(monkeypatch) -> None:
     """Serial when one device is enough, a mesh only when it repays its exchange."""
 
-    from gkx.workflows.runtime.parallel_nonlinear import choose_auto_placement
+    from gkx.workflows.runtime.parallel_nonlinear import (
+        NonlinearPlacementMemoryError,
+        choose_auto_placement,
+    )
 
     def route(devices, shape, itemsize=16, **plan):
         monkeypatch.setattr(jax, "local_devices", lambda *a, **k: devices)
@@ -1985,11 +2196,14 @@ def test_auto_placement_picks_the_fastest_route_that_fits(monkeypatch) -> None:
         return (None if found is None else len(found.devices)), why
 
     small, large = (1, 4, 8, 33, 64, 48), (2, 4, 16, 33, 64, 48)
+    large_one_species = (1, 4, 32, 33, 64, 48)
     assert route(_fake_gpus(1), large)[0] is None
     assert route(_fake_gpus(4, platform="cpu"), large)[0] is None
     assert route(_fake_gpus(4), large)[0] is None  # fits one device: serial is fastest
-    count, why = route(_fake_gpus(4, limit_gib=1.2), large)
+    count, why = route(_fake_gpus(4, limit_gib=1.2), large_one_species)
     assert count == 4 and "more than one" in why
+    with pytest.raises(NonlinearPlacementMemoryError, match="one process per GPU"):
+        route(_fake_gpus(4, limit_gib=1.2), large)
     assert route(_fake_gpus(4, limit_gib=0.01), (1, 4, 3, 33, 64, 48))[0] is None
     assert (
         route(_fake_gpus(4), small, forced=True)[0] == 4
@@ -1997,7 +2211,8 @@ def test_auto_placement_picks_the_fastest_route_that_fits(monkeypatch) -> None:
     assert route(_fake_gpus(1), small, forced=True)[0] is None
     # complex64 state (8 B) fits where complex128 (16 B) needs a mesh
     gpus = _fake_gpus(4, limit_gib=2)
-    assert route(gpus, large, itemsize=16)[0] == 4
+    assert route(gpus, large_one_species, itemsize=16)[0] == 4
+    assert route(gpus, large, itemsize=16)[0] == 2
     assert route(gpus, large, itemsize=8)[0] is None
 
 
