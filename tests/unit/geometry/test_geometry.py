@@ -1150,13 +1150,15 @@ def _vmec_runtime_cfg(
     )
 
 
-def _write_minimal_eik_cache(path: Path) -> None:
+def _write_minimal_eik_cache(path: Path, *, include_closed_flag: bool = True) -> None:
     with nc.Dataset(path, "w") as ds:
         ds.createDimension("z", 1)
         for name in ("theta", "bmag", "gradpar", "zeta_plot"):
             ds.createVariable(name, "f8", ("z",))[:] = [1.0]
         ds.createVariable("q", "f8").assignValue(1.4)
         ds.createVariable("shat", "f8").assignValue(0.8)
+        if include_closed_flag:
+            ds.createVariable("theta_closed_interval", "i4").assignValue(1)
 
 
 def test_build_vmec_geometry_request_creates_expected_request(
@@ -1644,18 +1646,20 @@ def _mock_geo_for_cut(
     gbdrift0: np.ndarray | None = None,
 ) -> SimpleNamespace:
     base = np.linspace(1.0, 2.0, theta.size)
+    theta_scale = max(float(np.max(np.abs(theta))), 1.0)
+    even = 1.0 + 0.25 * (theta / theta_scale) ** 2
     gds21_arr = gds21 if gds21 is not None else np.linspace(-1.0, 1.0, theta.size)
     gbdrift0_arr = (
         gbdrift0 if gbdrift0 is not None else np.linspace(-1.0, 1.0, theta.size)
     )
     return SimpleNamespace(
-        bmag=base[None, None, :],
+        bmag=even[None, None, :],
         gradpar_theta_b=np.abs(base)[None, None, :],
         cvdrift=base[None, None, :],
         gbdrift=base[None, None, :],
         cvdrift0=base[None, None, :],
         gbdrift0=gbdrift0_arr[None, None, :],
-        gds2=(base + 1.0)[None, None, :],
+        gds2=(even + 1.0)[None, None, :],
         gds21=gds21_arr[None, None, :],
         gds22=np.ones(theta.size)[None, None, :],
         grho=base[None, None, :],
@@ -3189,10 +3193,11 @@ def test_reversed_field_and_one_field_period_keep_the_gvec_flux_tube(
     )
     names = ("bmag", "bgrad", "gds2", "gds21", "gds22", "cv", "gb", "cv0", "gb0")
     tubes = []
+    grid_unlinked = replace(cfg.grid, boundary="periodic")
     for key in states:
         wout = gvec_to_wout(key, tmp_path / f"{key}.nc", ns=16)
         geo = replace(cfg.geometry, model="vmec", vmec_file=str(wout), alpha=0.4)
-        g = build_runtime_geometry(replace(cfg, geometry=geo))
+        g = build_runtime_geometry(replace(cfg, grid=grid_unlinked, geometry=geo))
         tubes.append({n: np.asarray(getattr(g, f"{n}_profile")) for n in names})
     base, reversed_b, one_period = tubes
     for n in names:
@@ -3495,7 +3500,7 @@ Ny = 4
 Nz = 32
 Lx = 62.8
 Ly = 62.8
-boundary = "linked"
+boundary = "periodic"
 y0 = 5.0
 ntheta = 32
 [geometry]
@@ -3749,3 +3754,392 @@ def test_vmex_in_memory_route_reads_signgs_as_the_wout_reader_does():
 
     assert edge(signgs=-1) == edge() == (-1.0, 2.0)
     assert edge(signgs=1) == (1.0, 2.0)
+
+
+def test_infer_root_theta_closed_interval_metadata_and_open_vs_closed_grids(
+    tmp_path: Path,
+) -> None:
+    """Closed [-pi, +pi] root-level eik files trim 49 -> 48 while open
+    endpoint=False grids stay open (Nz = 48 and 96)."""
+
+    from netCDF4 import Dataset
+
+    def _write_root_eik(
+        path: Path,
+        theta: np.ndarray,
+        *,
+        explicit_flag: bool,
+        constant_profiles: bool = False,
+    ) -> None:
+        with Dataset(path, "w") as ds:
+            ds.createDimension("z", theta.size)
+            ds.createVariable("theta", "f8", ("z",))[:] = theta
+            if constant_profiles:
+                ds.createVariable("bmag", "f8", ("z",))[:] = np.ones_like(theta)
+                ds.createVariable("gds2", "f8", ("z",))[:] = np.full_like(theta, 1.5)
+                ds.createVariable("gds21", "f8", ("z",))[:] = np.zeros_like(theta)
+            else:
+                ds.createVariable("bmag", "f8", ("z",))[:] = 1.0 + 0.2 * np.sin(
+                    theta + 0.37
+                )
+                ds.createVariable("gds2", "f8", ("z",))[:] = 1.5 + 0.5 * np.sin(
+                    theta + 0.9
+                )
+                ds.createVariable("gds21", "f8", ("z",))[:] = -0.02 + 0.4 * np.cos(
+                    theta + 0.2
+                )
+            ds.createVariable("gradpar", "f8", ("z",))[:] = np.full_like(theta, 0.066)
+            ds.createVariable("grho", "f8", ("z",))[:] = np.ones_like(theta)
+            ds.createVariable("gds22", "f8", ("z",))[:] = np.full_like(theta, 0.04)
+            for name in ("gbdrift", "gbdrift0", "cvdrift", "cvdrift0"):
+                ds.createVariable(name, "f8", ("z",))[:] = np.zeros_like(theta)
+            ds.createVariable("drhodpsi", "f8").assignValue(1.0)
+            ds.createVariable("shat", "f8").assignValue(0.02)
+            ds.createVariable("q", "f8").assignValue(2.4)
+            ds.createVariable("Rmaj", "f8").assignValue(1.0)
+            if explicit_flag:
+                ds.createVariable("theta_closed_interval", "i4").assignValue(1)
+
+    closed_theta = np.linspace(-np.pi, np.pi, 49)
+    for idx, explicit_flag in enumerate((True, False)):
+        path = tmp_path / f"closed_{idx}.eik.nc"
+        _write_root_eik(path, closed_theta, explicit_flag=explicit_flag)
+        geom = load_imported_geometry_netcdf(path)
+        assert geom.theta_closed_interval is True
+        adjusted = apply_geometry_grid_defaults(geom, _LINKED_GRID)
+        assert adjusted.Nz == 48
+        assert adjusted.z_min == pytest.approx(-np.pi)
+        assert adjusted.z_max == pytest.approx(np.pi)
+
+    for n_open in (48, 96):
+        open_path = tmp_path / f"open_{n_open}.eik.nc"
+        _write_root_eik(
+            open_path,
+            np.linspace(-np.pi, np.pi, n_open, endpoint=False),
+            explicit_flag=False,
+            constant_profiles=True,
+        )
+        open_geom = load_imported_geometry_netcdf(open_path)
+        assert open_geom.theta_closed_interval is False
+        open_adjusted = apply_geometry_grid_defaults(
+            open_geom, replace(_LINKED_GRID, Nz=n_open)
+        )
+        assert open_adjusted.Nz == n_open
+
+    # Cached VMEC eik files without theta_closed_interval are not reused.
+    from dataclasses import asdict
+    import hashlib
+    import json
+    from gkx.geometry.vmec_eik import (
+        _EIK_CACHE_VERSION,
+        _is_reusable_vmec_eik_cache,
+        build_vmec_geometry_request,
+        default_vmec_eik_output_path,
+    )
+
+    legacy_cache = tmp_path / "legacy_cache.eik.nc"
+    fresh_cache = tmp_path / "fresh_cache.eik.nc"
+    _write_minimal_eik_cache(legacy_cache, include_closed_flag=False)
+    _write_minimal_eik_cache(fresh_cache, include_closed_flag=True)
+    assert _is_reusable_vmec_eik_cache(legacy_cache) is False
+    assert _is_reusable_vmec_eik_cache(fresh_cache) is True
+
+    # A cache file under an unversioned key is not reused even if it contains
+    # theta_closed_interval, because the default cache key includes eik_cache_version.
+    assert _EIK_CACHE_VERSION == 2
+    cfg = _vmec_runtime_cfg(tmp_path, geometry_file=None)
+    request = build_vmec_geometry_request(cfg)
+    vmec_path = Path(request.vmec_file).resolve()
+    stat = vmec_path.stat()
+    unversioned_payload = {
+        **asdict(request),
+        "vmec_file": str(vmec_path),
+        "vmec_size": stat.st_size,
+        "vmec_mtime_ns": stat.st_mtime_ns,
+    }
+    unversioned_digest = hashlib.sha256(
+        json.dumps(unversioned_payload, sort_keys=True).encode("utf-8")
+    ).hexdigest()[:16]
+    cache_dir = tmp_path / "vmec_eik_cache"
+    cache_dir.mkdir()
+    stem = vmec_path.stem.removeprefix("wout_")
+    unversioned_cache = cache_dir / f"{stem}_{unversioned_digest}.eik.nc"
+    _write_minimal_eik_cache(unversioned_cache, include_closed_flag=True)
+    with pytest.MonkeyPatch.context() as mp:
+        patch_attrs(
+            mp,
+            "gkx.geometry.vmec_eik",
+            user_cache_directory=lambda _name: cache_dir,
+            internal_vmec_backend_available=lambda: True,
+        )
+        versioned_path = default_vmec_eik_output_path(request)
+        assert versioned_path != unversioned_cache
+        mock_gen = MagicMock(return_value=versioned_path.resolve())
+        patch_attrs(mp, "gkx.geometry.vmec_eik", generate_vmec_eik_internal=mock_gen)
+        out = generate_runtime_vmec_eik(cfg)
+    assert out == versioned_path.resolve()
+    mock_gen.assert_called_once()
+    assert Path(mock_gen.call_args.kwargs["output_path"]) == versioned_path.resolve()
+
+
+def test_linked_and_fix_aspect_cuts_enforce_endpoint_symmetry_without_warnings() -> (
+    None
+):
+    """Linked and fix-aspect cuts accept symmetric endpoints with exact x0=y0
+    and reject asymmetric endpoints with ValueError and zero RuntimeWarnings."""
+
+    import warnings
+    from gkx.geometry.imported_vmec import (
+        _vmec_flux_tube_cut_kind,
+        _vmec_line_samples,
+        _aspect_cut_candidates,
+        _FluxTubeCutRequest,
+    )
+
+    assert _vmec_flux_tube_cut_kind(SimpleNamespace(boundary="linked")) == "linked"
+    assert _vmec_flux_tube_cut_kind(SimpleNamespace(boundary="fix aspect")) == "aspect"
+    assert (
+        _vmec_flux_tube_cut_kind(SimpleNamespace(boundary="exact periodic")) == "gds21"
+    )
+    assert (
+        _vmec_flux_tube_cut_kind(SimpleNamespace(boundary="continuous drifts"))
+        == "gbdrift0"
+    )
+    assert _vmec_flux_tube_cut_kind(SimpleNamespace(boundary="periodic")) == "none"
+
+    theta = np.linspace(-2.0, 2.0, 17)
+    sym_geo = _mock_geo_for_cut(theta, gds21=theta.copy())
+    sym_geo.alpha = 0.0
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        theta_aspect, arr_aspect = _cut(
+            theta, sym_geo, flux_tube_cut="aspect", jtwist_in=1, y0=1.0, x0=1.0
+        )
+        theta_linked, _arr_linked = _cut(
+            theta, sym_geo, ntheta=theta.size, flux_tube_cut="linked"
+        )
+    assert not [w for w in caught if issubclass(w.category, RuntimeWarning)]
+    assert theta_aspect[-1] == pytest.approx(1.0, abs=1.0e-6)
+    assert arr_aspect["bmag"][-1] == pytest.approx(arr_aspect["bmag"][0], rel=1.0e-12)
+    np.testing.assert_allclose(theta_linked, theta)
+
+    # Zero gds22 returns no aspect cut candidates cleanly.
+    zero_geo = _mock_geo_for_cut(theta, gds21=theta.copy())
+    zero_geo.gds22 = np.zeros_like(theta)[None, None, :]
+    empty = _aspect_cut_candidates(
+        theta,
+        _vmec_line_samples(zero_geo),
+        zero_geo,
+        _FluxTubeCutRequest("aspect", None, 0, 1.0, 1.0, 1, None),
+    )
+    assert empty.size == 0
+
+    # Asymmetric bmag, gds2, or gds22 must raise ValueError for linked, aspect,
+    # and continuous-drifts (gbdrift0) cuts, while emitting zero RuntimeWarnings.
+    for cut_kind in ("aspect", "linked", "gbdrift0"):
+        asym_geo = _mock_geo_for_cut(
+            theta,
+            gds21=theta.copy(),
+            gbdrift0=theta - 0.75 if cut_kind == "gbdrift0" else None,
+        )
+        asym_geo.alpha = np.pi / 8.0
+        asym_geo.gds2 = np.linspace(1.0, 2.5, theta.size)[None, None, :]
+        with warnings.catch_warnings(record=True) as caught:
+            warnings.simplefilter("always")
+            with pytest.raises(ValueError, match="stellarator-symmetric") as exc_info:
+                _cut(
+                    theta,
+                    asym_geo,
+                    ntheta=theta.size,
+                    flux_tube_cut=cut_kind,
+                    jtwist_in=1 if cut_kind == "aspect" else None,
+                )
+        assert "exact periodic" not in str(exc_info.value)
+        assert 'boundary="periodic"' in str(exc_info.value)
+        assert not [w for w in caught if issubclass(w.category, RuntimeWarning)]
+
+    # Odd-parity gds21 check: constant gds21 offset cancels in the aspect-cut
+    # jump while leaving gds21 asymmetric at the endpoints (L=-0.005, R=0.995).
+    for cut_kind in ("aspect", "linked"):
+        offset_geo = _mock_geo_for_cut(theta, gds21=0.5 * theta + 0.495)
+        offset_geo.s_hat_input = 1.0
+        offset_geo.alpha = 0.25
+        with pytest.raises(ValueError, match="gds21="):
+            _cut(
+                theta,
+                offset_geo,
+                ntheta=theta.size,
+                flux_tube_cut=cut_kind,
+                jtwist_in=1 if cut_kind == "aspect" else None,
+                y0=1.0,
+                x0=1.0,
+            )
+
+    # Equal-sign non-zero gds21 offset also raises ValueError.
+    equal_sign_geo = _mock_geo_for_cut(theta, gds21=np.full_like(theta, 0.5))
+    equal_sign_geo.s_hat_input = 1.0
+    with pytest.raises(ValueError, match="gds21=") as exc_info:
+        _cut(theta, equal_sign_geo, ntheta=theta.size, flux_tube_cut="linked")
+    assert "gds22=" not in str(exc_info.value)
+
+    # Endpoint-max scaling for gds22 catches large relative endpoint ratios even
+    # when the interior maximum of gds22 is O(1) and gds21 is strictly odd.
+    t_g22 = np.linspace(-1.0, 1.0, 33)
+    for cut_kind in ("aspect", "linked"):
+        gds22_ratio_geo = _mock_geo_for_cut(t_g22, gds21=0.005 * t_g22)
+        gds22_ratio_geo.alpha = 0.25
+        gds22_ratio_geo.s_hat_input = 1.0
+        gds22_ratio_geo.gds2 = (2.0 + 0.25 * t_g22**2)[None, None, :]
+        gds22_ratio_geo.gds22 = (1.0 - 0.995 * t_g22**2 - 0.00495 * t_g22)[
+            None, None, :
+        ]
+        with pytest.raises(ValueError, match="gds22=") as exc_info:
+            _cut(
+                t_g22,
+                gds22_ratio_geo,
+                ntheta=t_g22.size,
+                flux_tube_cut=cut_kind,
+                jtwist_in=1 if cut_kind == "aspect" else None,
+                y0=21.0,
+                x0=21.0,
+            )
+        msg = str(exc_info.value)
+        assert "gds21=" not in msg
+        assert "bmag=" not in msg
+        assert "gds2=" not in msg
+
+    # Symmetric alpha=0 tubes near shear reversal (including s_hat=1e-13 where
+    # gds22 ~ 1e-26 > 1e-30) pass without false refusal.
+    for s_hat in (1.0e-6, 1.0e-7, 1.0e-13):
+        near_rev_geo = _mock_geo_for_cut(theta, gds21=s_hat * theta)
+        near_rev_geo.alpha = 0.0
+        near_rev_geo.s_hat_input = s_hat
+        near_rev_geo.gds22 = np.full_like(theta, s_hat**2)[None, None, :]
+        _cut(theta, near_rev_geo, ntheta=theta.size, flux_tube_cut="linked")
+
+    # Exact zero shear (gds22 = 0 or <= 1e-30, gds21 ~ 1e-14 noise) passes cleanly.
+    for tiny_gds22 in (0.0, 1.0e-32):
+        zero_shear_geo = _mock_geo_for_cut(theta, gds21=np.full_like(theta, 1.0e-14))
+        zero_shear_geo.alpha = 0.0
+        zero_shear_geo.s_hat_input = 0.0
+        zero_shear_geo.gds22 = np.full_like(theta, tiny_gds22)[None, None, :]
+        _cut(theta, zero_shear_geo, ntheta=theta.size, flux_tube_cut="linked")
+
+    # Zero-offset symmetric control (gds21 = 0.5 * theta) passes both aspect and linked.
+    sym_cross_geo = _mock_geo_for_cut(theta, gds21=0.5 * theta)
+    sym_cross_geo.s_hat_input = 1.0
+    theta_sym_aspect, _ = _cut(
+        theta,
+        sym_cross_geo,
+        ntheta=theta.size,
+        flux_tube_cut="aspect",
+        jtwist_in=1,
+        y0=1.0,
+        x0=1.0,
+    )
+    assert theta_sym_aspect[-1] == pytest.approx(1.0, abs=1.0e-6)
+    _cut(theta, sym_cross_geo, ntheta=theta.size, flux_tube_cut="linked")
+
+
+@pytest.mark.integration
+@pytest.mark.slow
+def test_vmec_fix_aspect_and_linked_symmetry_and_nz_trim(
+    tmp_path: Path,
+) -> None:
+    """LP-QA symmetric field lines (alpha=0 and alpha=-iota*pi/nfp) succeed with
+    x0=y0, Nz=48, and <1e-12 end mismatch; asymmetric alpha raises ValueError
+    for both fix aspect and linked boundaries with zero RuntimeWarnings."""
+
+    pytest.importorskip("vmex")
+    pytest.importorskip("booz_xform_jax")
+    import warnings
+    import vmex
+    from scipy.interpolate import InterpolatedUnivariateSpline
+    from gkx.core_grid import build_spectral_grid
+    from gkx.geometry.imported_vmec import generate_vmec_eik_internal
+    from gkx.geometry.vmec_boozer_core import load_solved_vmex_case
+    from gkx.operators.linear.cache_builder import LinearParams, build_linear_cache
+
+    _inp, _state, _rt, wout = load_solved_vmex_case("LandremanPaul2021_QA_lowres")
+    wout_path = tmp_path / "wout_lpqa.nc"
+    vmex.core.wout.write_wout(wout_path, wout)
+
+    ns = len(wout.iotas)
+    s_half = (np.arange(1, ns, dtype=float) - 0.5) / float(ns - 1)
+    iota_s05 = float(
+        InterpolatedUnivariateSpline(s_half, np.asarray(wout.iotas[1:], dtype=float))(
+            0.5
+        )
+    )
+    alpha_sym2 = -iota_s05 * np.pi / float(wout.nfp)
+
+    def _make_req(s: float, alpha: float, boundary: str) -> SimpleNamespace:
+        return SimpleNamespace(
+            vmec_file=str(wout_path),
+            torflux=s,
+            alpha=alpha,
+            npol=3.0,
+            npol_min=None,
+            ntheta=48,
+            boundary=boundary,
+            y0=21.0,
+            x0=None,
+            jtwist=None,
+            which_crossing=None,
+            beta=0.0,
+            betaprim=None,
+            isaxisym=False,
+            include_shear_variation=False,
+            include_pressure_variation=False,
+            dens=[1.0],
+            temp=[1.0],
+            tprim=[2.49],
+            fprim=[0.8],
+        )
+
+    for s, alpha in ((0.3, 0.0), (0.5, 0.0), (0.5, alpha_sym2)):
+        eik_path = tmp_path / f"lpqa_sym_s{s}_a{alpha:.3f}.eik.nc"
+        with warnings.catch_warnings(record=True) as caught:
+            warnings.simplefilter("always")
+            generate_vmec_eik_internal(
+                output_path=eik_path, request=_make_req(s, alpha, "fix aspect")
+            )
+        assert not [w for w in caught if issubclass(w.category, RuntimeWarning)]
+        geom = load_imported_geometry_netcdf(eik_path)
+        assert geom.theta_closed_interval is True
+        for name in ("bmag_profile", "gds2_profile", "gds22_profile"):
+            arr = np.asarray(getattr(geom, name), dtype=float)
+            assert abs(arr[-1] - arr[0]) / max(np.max(np.abs(arr)), 1.0e-12) < 1.0e-12
+        grid_cfg = GridConfig(
+            Nx=32, Ny=32, Nz=48, Lx=131.95, Ly=131.95, boundary="fix aspect", y0=21.0
+        )
+        adj = apply_geometry_grid_defaults(geom, grid_cfg)
+        assert adj.Nz == 48
+        assert adj.Lx == pytest.approx(2.0 * np.pi * 21.0, rel=2.0e-3)
+        sgrid = build_spectral_grid(adj)
+        cache = build_linear_cache(sgrid, geom, LinearParams(), Nl=2, Nm=3)
+        assert cache.jtwist == adj.jtwist
+        np.testing.assert_allclose(
+            np.asarray(cache.kx), np.asarray(sgrid.kx), rtol=1.0e-12, atol=1.0e-14
+        )
+
+    # Symmetric linked and continuous-drifts tubes also succeed cleanly.
+    for boundary in ("linked", "continuous drifts"):
+        sym_path = tmp_path / f"lpqa_{boundary.replace(' ', '_')}_sym.eik.nc"
+        generate_vmec_eik_internal(
+            output_path=sym_path, request=_make_req(0.5, 0.0, boundary)
+        )
+        assert load_imported_geometry_netcdf(sym_path).theta_closed_interval is True
+
+    # Asymmetric field lines must raise ValueError for fix aspect, linked,
+    # and continuous drifts.
+    for alpha in (np.pi / 8.0, 3.0 * np.pi / 8.0):
+        for boundary in ("fix aspect", "linked", "continuous drifts"):
+            out_path = tmp_path / f"lpqa_asym_{boundary}_{alpha:.3f}.eik.nc"
+            with warnings.catch_warnings(record=True) as caught:
+                warnings.simplefilter("always")
+                with pytest.raises(ValueError, match="stellarator-symmetric"):
+                    generate_vmec_eik_internal(
+                        output_path=out_path, request=_make_req(0.3, alpha, boundary)
+                    )
+            assert not [w for w in caught if issubclass(w.category, RuntimeWarning)]

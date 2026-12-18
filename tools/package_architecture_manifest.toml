@@ -484,7 +484,8 @@ recursive = true
 # 75348 -> 75399: refuse a two-axis species-Hermite mesh whose GPUs share a process in placement and mesh resolution (measured after merging main).
 # 75399 -> 75455: a refused species x Hermite mesh request warns with its reasons and keeps CPU whole-state fallback replicated (measured after merging main).
 # 75455 -> 75585: derive differentiable Aminor_p, phi, and pres from VMEX state/runtime and refuse missing or invalid reference scales (measured after merging main).
-baseline = 75585
+# 75585 -> 75692: spline-refined fix-aspect cut, symmetric-endpoint validation (endpoint-max gds22 and odd-parity gds21) for linked/fix-aspect/continuous-drifts VMEC tubes, versioned eik cache key, and closed-interval eik detection (measured after merging main).
+baseline = 75692
 target = 45000
 
 [[line_budget_policy.counts]]
@@ -671,7 +672,8 @@ recursive = true
 # 73767 -> 73821: a refused mesh request warns; each refusal reason is tested; run_to=t_max does not warn (measured after merging main).
 # 73821 -> 73844: two process scan workers match a serial scan bitwise; CPU scan workers are processes (measured after merging main).
 # 73844 -> 74117: unit and VMEX integration tests for differentiable Aminor_p/phi/pres scale derivation and invalid-scale refusal (measured after merging main).
-baseline = 74117
+# 74117 -> 74512: unit and VMEC integration tests for closed/open eik detection, versioned cache invalidation, and symmetric-endpoint (endpoint-max gds22 and odd-parity gds21) enforcement on linked/fix-aspect/continuous-drifts cuts (measured after merging main).
+baseline = 74512
 target = 35000
 
 [[line_budget_policy.counts]]

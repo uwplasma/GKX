@@ -195,6 +195,7 @@ def write_vmec_eik_netcdf(
             float(profiles["zeta_center"])
         )
         ds.createVariable("nfp", "i4").assignValue(int(profiles["nfp"]))
+        ds.createVariable("theta_closed_interval", "i4").assignValue(1)
 
 
 def _write_vmec_eik_netcdf_atomically(
@@ -373,11 +374,33 @@ def _aspect_cut_candidates(
     geo: _Struct,
     request: _FluxTubeCutRequest,
 ) -> np.ndarray:
-    """Return candidate theta roots for the aspect-ratio twist cut."""
+    """Return candidate theta roots for the aspect-ratio twist cut.
 
-    jtwist_arr = 2.0 * geo.s_hat_input * samples.gds21 / samples.gds22
-    jtwist_line = jtwist_arr / request.y0 * request.x0
-    jtwist_spl = CubicSpline(theta, jtwist_line)
+    Solves the full end-to-end twist-and-shift jump across ``[-cut, +cut]``:
+    ``s_hat * (gds21(-cut)/gds22(-cut) - gds21(+cut)/gds22(+cut)) * x0/y0``
+    evaluated from the same ``InterpolatedUnivariateSpline`` interpolants that
+    ``_remap_flux_tube_samples`` uses for ``gds21`` and ``gds22``. On
+    stellarator-symmetric field lines ``gds21(-theta) = -gds21(theta)`` and
+    ``gds22(-theta) = gds22(theta)``, so this reduces to the symmetric formula
+    ``2 * s_hat * gds21(-cut) / gds22(-cut) * x0/y0``.
+    """
+
+    g21_spl = InterpolatedUnivariateSpline(theta, samples.gds21)
+    g22_spl = InterpolatedUnivariateSpline(theta, samples.gds22)
+    bound = min(abs(float(theta[0])), abs(float(theta[-1])))
+    n_ref = max(8 * (int(theta.size) - 1) + 1, int(theta.size))
+    theta_ref = np.linspace(-bound, bound, n_ref)
+    g22_neg = g22_spl(-theta_ref)
+    g22_pos = g22_spl(theta_ref)
+    if np.any(g22_neg == 0.0) or np.any(g22_pos == 0.0):
+        return np.array([], dtype=float)
+    jtwist_jump = (
+        geo.s_hat_input
+        * (g21_spl(-theta_ref) / g22_neg - g21_spl(theta_ref) / g22_pos)
+        / request.y0
+        * request.x0
+    )
+    jtwist_spl = CubicSpline(theta_ref, jtwist_jump)
     if request.jtwist_in is not None:
         candidates = [float(-request.jtwist_in), float(request.jtwist_in)]
     else:
@@ -421,6 +444,47 @@ def _solve_flux_tube_cut(
     raise ValueError(f"Unknown flux_tube_cut={request.flux_tube_cut!r}")
 
 
+def _validate_linked_endpoint_symmetry(
+    arrays_cut: dict[str, np.ndarray],
+    geo: _Struct,
+    *,
+    boundary_label: str,
+    tol: float = 1.0e-2,
+) -> None:
+    """Reject twist-and-shift flux tubes whose endpoints are not symmetric."""
+
+    mismatches: dict[str, float] = {}
+    for name in ("bmag", "gds2", "gds22"):
+        arr = np.asarray(arrays_cut[name], dtype=float)
+        if name == "gds22":
+            denom = max(abs(float(arr[0])), abs(float(arr[-1])))
+            if denom <= 1.0e-30:
+                mismatches[name] = 0.0
+                continue
+        else:
+            denom = max(float(np.max(np.abs(arr))), 1.0e-12)
+        mismatches[name] = abs(float(arr[-1] - arr[0])) / denom
+    gds21 = np.asarray(arrays_cut["gds21"], dtype=float)
+    gds21_end_scale = max(abs(float(gds21[0])), abs(float(gds21[-1])))
+    mismatches["gds21"] = (
+        0.0
+        if gds21_end_scale <= 1.0e-12
+        else abs(float(gds21[-1]) + float(gds21[0])) / gds21_end_scale
+    )
+    failing = [f"{name}={val:.3g}" for name, val in mismatches.items() if val > tol]
+    if failing:
+        alpha_val = float(getattr(geo, "alpha", 0.0))
+        raise ValueError(
+            f"{boundary_label} twist-and-shift boundary requires "
+            "stellarator-symmetric flux-tube endpoints, but "
+            f"alpha={alpha_val:.6g} has endpoint mismatches "
+            f"({', '.join(failing)} > {tol:g}). "
+            "Use a stellarator-symmetric field line "
+            "(alpha=0 or alpha=-iota*pi/nfp), or switch to "
+            'boundary="periodic" for an unlinked linear run.'
+        )
+
+
 def _apply_flux_tube_cut(
     theta: np.ndarray,
     geo: _Struct,
@@ -449,12 +513,19 @@ def _apply_flux_tube_cut(
         jtwist_max=jtwist_max,
     )
 
-    if flux_tube_cut == "none":
-        return theta, _remap_flux_tube_samples(theta, theta, samples)
+    if flux_tube_cut in {"none", "linked"}:
+        arrays_cut = _remap_flux_tube_samples(theta, theta, samples)
+        if flux_tube_cut == "linked":
+            _validate_linked_endpoint_symmetry(arrays_cut, geo, boundary_label="linked")
+        return theta, arrays_cut
 
     cut = _solve_flux_tube_cut(theta, samples, geo, request)
     theta_cut = np.linspace(-cut, cut, ntheta)
-    return theta_cut, _remap_flux_tube_samples(theta, theta_cut, samples)
+    arrays_cut = _remap_flux_tube_samples(theta, theta_cut, samples)
+    if flux_tube_cut in {"aspect", "gbdrift0"}:
+        label = "fix aspect" if flux_tube_cut == "aspect" else "continuous drifts"
+        _validate_linked_endpoint_symmetry(arrays_cut, geo, boundary_label=label)
+    return theta_cut, arrays_cut
 
 
 def _equal_arc_remap(
@@ -566,6 +637,8 @@ def _vmec_flux_tube_cut_kind(request: Any) -> str:
         return "gbdrift0"
     if boundary == "fix aspect":
         return "aspect"
+    if boundary == "linked":
+        return "linked"
     return "none"
 
 
