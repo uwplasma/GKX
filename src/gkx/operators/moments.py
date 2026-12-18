@@ -14,7 +14,6 @@ from gkx.core_ky_layout import (
     conjugate_kx_order,
     hermitian_mode_weights,
     ky_row_weights,
-    self_conjugate_row_mask,
     source_ky_layout,
     source_ny_full,
     transport_mode_weights,
@@ -160,35 +159,6 @@ def distribution_free_energy(
     return 0.5 * jnp.sum(g2 * fac * vol * nt)
 
 
-def _electrostatic_species_terms(
-    phi: jnp.ndarray, cache: LinearCache, params: LinearParams
-) -> tuple[jnp.ndarray, jnp.ndarray]:
-    """Return ``(pol_fac, b_all)`` per species for electrostatic polarization energy."""
-
-    real_dtype = jnp.real(phi).dtype
-    rho = jnp.asarray(params.rho, dtype=real_dtype)
-    if rho.ndim == 0:
-        rho = rho[None]
-    ns = int(rho.shape[0])
-    density = _species_array(getattr(params, "density", 1.0), ns).astype(real_dtype)
-    charge = _species_array(getattr(params, "charge_sign", 1.0), ns).astype(real_dtype)
-    temp = _species_array(getattr(params, "temp", 1.0), ns).astype(real_dtype)
-    pol_fac = density * (charge * charge) / temp
-    cached_b = getattr(cache, "b", None)
-    if (
-        cached_b is not None
-        and cached_b.ndim == 4
-        and int(cached_b.shape[0]) == ns
-        and tuple(cached_b.shape[1:]) == tuple(phi.shape)
-    ):
-        b_all = jnp.asarray(cached_b, dtype=real_dtype)
-    else:
-        b_all = (rho * rho)[:, None, None, None] * jnp.asarray(
-            cache.kperp2, dtype=real_dtype
-        )[None, ...]
-    return pol_fac, b_all
-
-
 def electrostatic_field_energy(
     phi: jnp.ndarray,
     cache: LinearCache,
@@ -202,13 +172,17 @@ def electrostatic_field_energy(
 
     fac = _cached_hermitian_mode_weight(cache, use_dealias=use_dealias)
     weight = fac[:, :, None] * vol_fac[None, None, :]
-    pol_fac, b_all = _electrostatic_species_terms(phi, cache, params)
+    rho = jnp.asarray(params.rho)
+    if rho.ndim == 0:
+        rho = rho[None]
+    rho2 = rho * rho
 
     wphi = jnp.asarray(0.0, dtype=jnp.real(phi).dtype)
     active = fac[:, :, None] != 0.0
     phi2 = _masked_abs2(phi, active)
-    for s in range(int(pol_fac.shape[0])):
-        contrib = 0.5 * pol_fac[s] * phi2 * (1.0 - gamma0(b_all[s])) * weight
+    for rho2_s in rho2:
+        b = cache.kperp2 * rho2_s
+        contrib = 0.5 * phi2 * (1.0 - gamma0(b)) * weight
         wphi = wphi + jnp.sum(contrib)
     return wphi * jnp.asarray(wphi_scale, dtype=jnp.real(phi).dtype)
 
@@ -609,25 +583,6 @@ def _ky_pair_fold(source: Any) -> _KyPairFold | None:
     )
 
 
-def _transport_ky_pair_fold(source: Any) -> _KyPairFold:
-    """Return the ``kx`` fold for positive-``ky`` representative transport spectra.
-
-    Transport channel kernels fold each ``(ky, kx)`` / ``(-ky, -kx)`` conjugate
-    pair onto its positive-``ky`` representative in both ``half`` and ``full``
-    layouts. Splitting paired rows equally between ``kx`` and ``-kx`` restores
-    the symmetric ``kx`` spectrum.
-    """
-
-    ky = jnp.asarray(source.ky)
-    self_conj = self_conjugate_row_mask(ky, ny_full=getattr(source, "ny_full", None))
-    paired = (ky > 0.0) & (~self_conj)
-    return _KyPairFold(
-        inv_weight=jnp.where(paired, 0.5, 1.0),
-        paired=paired.astype(float),
-        kx_order=conjugate_kx_order(int(np.shape(source.kx)[0])),
-    )
-
-
 def _fold_ky_into_kx(
     kykx: jnp.ndarray, fold: _KyPairFold | None, *, ky_axis: int
 ) -> jnp.ndarray:
@@ -819,15 +774,16 @@ def electrostatic_field_energy_resolved(
 
     fac = _cached_hermitian_mode_weight(cache, use_dealias=use_dealias)
     weight = fac[:, :, None] * vol_fac[None, None, :]
-    pol_fac, b_all = _electrostatic_species_terms(phi, cache, params)
+    rho = jnp.asarray(params.rho)
+    if rho.ndim == 0:
+        rho = rho[None]
     active = fac[:, :, None] != 0.0
     phi2 = _masked_abs2(phi, active)
     contrib_species = []
     scale = jnp.asarray(wphi_scale, dtype=jnp.real(phi).dtype)
-    for s in range(int(pol_fac.shape[0])):
-        contrib_species.append(
-            0.5 * pol_fac[s] * phi2 * (1.0 - gamma0(b_all[s])) * weight * scale
-        )
+    for rho2_s in rho * rho:
+        b = cache.kperp2 * rho2_s
+        contrib_species.append(0.5 * phi2 * (1.0 - gamma0(b)) * weight * scale)
     contrib = jnp.stack(contrib_species, axis=0)
     return _reduce_species_kykxz(contrib, _ky_pair_fold(cache))
 
@@ -852,33 +808,9 @@ def magnetic_vector_potential_energy_resolved(
 
 
 def _channel_resolved(contrib_fn, doc):
-    def resolved(
-        G: jnp.ndarray,
-        phi: jnp.ndarray,
-        apar: jnp.ndarray,
-        bpar: jnp.ndarray,
-        cache: LinearCache,
-        grid: SpectralGrid,
-        params: LinearParams,
-        flux_fac: jnp.ndarray,
-        *,
-        use_dealias: bool = True,
-        flux_scale: float = 1.0,
-    ):
-        parts = contrib_fn(
-            G,
-            phi,
-            apar,
-            bpar,
-            cache,
-            grid,
-            params,
-            flux_fac,
-            use_dealias=use_dealias,
-            flux_scale=flux_scale,
-        )
-        fold = _transport_ky_pair_fold(grid)
-        return tuple(_reduce_species_kykxz(part, fold) for part in parts)
+    def resolved(*args, use_dealias: bool = True, flux_scale: float = 1.0):
+        parts = contrib_fn(*args, use_dealias=use_dealias, flux_scale=flux_scale)
+        return tuple(map(_reduce_species_kykxz, parts))
 
     resolved.__doc__ = doc
     return resolved

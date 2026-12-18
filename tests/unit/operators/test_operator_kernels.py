@@ -3491,25 +3491,14 @@ def test_cfl_bound_covers_the_wall_discharge_of_kinetic_electrons() -> None:
     assert np.isclose(bound, np.sqrt(4000.0) * 1.5 / (np.pi / 4) * np.sqrt(10) / 0.5)
 
 
-def test_skew_mirror_bgrad_avoids_gibbs_overshoot_on_nonperiodic_field_line() -> None:
-    """Non-periodic stellarator and open-boundary B(theta) must not incur FFT Gibbs spikes."""
-
-    from gkx.geometry import FluxTubeGeometryData, MirrorGeometry
-    from gkx.operators.linear.streaming import skew_mirror_bgrad
+@pytest.mark.parametrize("nz", [16, 64])
+def test_streaming_and_mirror_preserve_maxwellian_on_mismatched_endpoints(
+    nz: int,
+) -> None:
+    """A shared discrete derivative cancels mirror and streaming at constant density."""
+    from gkx.geometry import FluxTubeGeometryData
 
     with jax.enable_x64():
-        prev_err = np.inf
-        for nz in (32, 64, 128, 256):
-            theta = np.linspace(-np.pi, np.pi, nz, endpoint=False)
-            bmag = 1.0 + 0.1 * np.cos(theta) + 0.1 * np.sin(0.65 * theta)
-            bgrad_exact = (-0.1 * np.sin(theta) + 0.065 * np.cos(0.65 * theta)) / bmag
-            bgrad_got = skew_mirror_bgrad(np, bmag, 1.0, theta)
-            err = float(np.max(np.abs(bgrad_got - bgrad_exact)))
-            assert err < prev_err
-            prev_err = err
-        assert prev_err < 1.0e-7
-
-        nz = 64
         grid = build_spectral_grid(GridConfig(Nx=1, Ny=2, Nz=nz, boundary="periodic"))
         theta = np.asarray(grid.z, dtype=np.float64)
         bmag = 1.0 + 0.1 * np.cos(theta) + 0.1 * np.sin(0.65 * theta)
@@ -3536,32 +3525,12 @@ def test_skew_mirror_bgrad_avoids_gibbs_overshoot_on_nonperiodic_field_line() ->
             R0=2.0,
             source_model="stellarator-test",
         )
-        cache = build_linear_cache(grid, geom, LinearParams(kpar_scale=1.0), Nl=1, Nm=2)
-        np.testing.assert_allclose(np.asarray(cache.bgrad), bgrad_exact, atol=1.0e-14)
-
-        grid_open = build_spectral_grid(
-            GridConfig(
-                Nx=1,
-                Ny=2,
-                Nz=32,
-                boundary="open",
-                z_min=-1.25 * np.pi,
-                z_max=1.25 * np.pi,
-            )
-        )
-        mirror = MirrorGeometry(mirror_ratio=4.0, z0=2.0)
-        cache_open = build_linear_cache(
-            grid_open,
-            mirror,
-            LinearParams(hypercollisions_kz=0.0, nu_hyper_m=0.0, kpar_scale=1.0),
-            Nl=1,
-            Nm=4,
-        )
-        np.testing.assert_allclose(
-            np.asarray(cache_open.bgrad),
-            np.asarray(mirror.bgrad(grid_open.z)),
-            atol=1.0e-13,
-        )
+        params = LinearParams(kpar_scale=1.0, tz=0.0)
+        cache = build_linear_cache(grid, geom, params, Nl=1, Nm=2)
+        state = jnp.zeros((1, 2, 2, 1, nz), dtype=jnp.complex128).at[0, 0, 0, 0].set(1)
+        terms = replace(STREAMING_ONLY, mirror=1.0)
+        rate, _ = linear_rhs_cached(state, cache, params, terms=terms, use_jit=False)
+        np.testing.assert_allclose(rate, 0, atol=1e-13)
 
 
 def test_wall_fluxes_perpendicular_energy_uses_alternating_laguerre_sign() -> None:
@@ -3630,4 +3599,27 @@ def test_coulomb_finite_kperp_config_uses_nu_directly_and_supports_charge_z4() -
         expected_z = 0.5 * (2.0**4) / (np.sqrt(4.0) * (2.0**1.5))
         np.testing.assert_allclose(
             np.asarray(op_z.pair_frequency), np.asarray([[expected_z]]), rtol=1.0e-14
+        )
+
+
+def test_finite_wavelength_coulomb_rejects_invalid_species_inputs() -> None:
+    from gkx.operators.linear.collision_tables import (
+        build_finite_wavelength_coulomb_operator,
+        collision_operator_from_config,
+    )
+
+    one = jnp.ones(1)
+    for charge, message in (([1, 2], "equal length"), ([0], "nonzero")):
+        with pytest.raises(ValueError, match=message):
+            build_finite_wavelength_coulomb_operator(
+                one, one, one, charge=jnp.asarray(charge)
+            )
+    with pytest.raises(ValueError, match="single-species nu"):
+        collision_operator_from_config(
+            "coulomb_finite_kperp",
+            density=one,
+            mass=one,
+            temperature=one,
+            nu=jnp.ones(2),
+            moments=8,
         )

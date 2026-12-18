@@ -233,11 +233,11 @@ def _build_geometry_cache_arrays(
     def host(value: Any) -> Any:
         return _as_device_dtype(xp, value, real_dtype)
 
-    gds2, gds21, gds22, bmag_raw = (host(v) for v in (gds2, gds21, gds22, bmag_raw))
+    gds2 = host(gds2)
+    gds21 = host(gds21)
+    gds22 = host(gds22)
     gds22_arr = gds22 if gds22.ndim else xp.full_like(theta, gds22)
-    bgrad = skew_mirror_bgrad(
-        xp, bmag_raw, geom_data.gradpar_value, theta, bgrad=host(geom_data.bgrad(theta))
-    )
+    bmag_raw = host(bmag_raw)
     return _GeometryCacheArrays(
         geom_data=geom_data,
         gds2=gds2,
@@ -246,7 +246,7 @@ def _build_geometry_cache_arrays(
         gds22_arr=gds22_arr,
         bmag_raw=bmag_raw,
         bmag=bmag_raw.astype(real_dtype),
-        bgrad=bgrad,
+        bgrad=skew_mirror_bgrad(xp, bmag_raw, geom_data.gradpar_value, theta),
         jacobian=host(geom_data.jacobian(theta)).astype(real_dtype),
         cv=host(cv),
         gb=host(gb),

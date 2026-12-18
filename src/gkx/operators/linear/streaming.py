@@ -68,93 +68,20 @@ def grad_z_periodic(
     return _real_fft_nyquist_derivative(_ifft_last(df_hat), ny_full)
 
 
-def _fd4_nonperiodic(xp, f, h):
-    """Fourth-order non-periodic derivative on a uniform 1D grid."""
-
-    n = int(f.shape[-1])
-    if n < 2:
-        return xp.zeros_like(f)
-    if n < 5:
-        return xp.gradient(f, h)
-    inv_12h = 1.0 / (12.0 * h)
-    interior = (-f[4:] + 8.0 * f[3:-1] - 8.0 * f[1:-3] + f[:-4]) * inv_12h
-    d0 = (-25.0 * f[0] + 48.0 * f[1] - 36.0 * f[2] + 16.0 * f[3] - 3.0 * f[4]) * inv_12h
-    d1 = (-3.0 * f[0] - 10.0 * f[1] + 18.0 * f[2] - 6.0 * f[3] + f[4]) * inv_12h
-    dm2 = (-f[-5] + 6.0 * f[-4] - 18.0 * f[-3] + 10.0 * f[-2] + 3.0 * f[-1]) * inv_12h
-    dm1 = (
-        3.0 * f[-5] - 16.0 * f[-4] + 36.0 * f[-3] - 48.0 * f[-2] + 25.0 * f[-1]
-    ) * inv_12h
-    return xp.concatenate([xp.stack([d0, d1]), interior, xp.stack([dm2, dm1])])
-
-
-def _is_smooth_periodic_profile(xp, f):
-    """Return True when ``f`` is smooth across the periodic seam."""
-
-    n = int(f.shape[-1])
-    if n < 5:
-        return xp.asarray(True)
-    eps = 1.0e-12 * xp.maximum(xp.max(xp.abs(f)), 1.0)
-    d1_int = xp.maximum(xp.max(xp.abs(xp.diff(f, n=1))), eps)
-    d2_int = xp.maximum(xp.max(xp.abs(xp.diff(f, n=2))), eps)
-    d3_int = xp.maximum(xp.max(xp.abs(xp.diff(f, n=3))), eps)
-    d1_seam = xp.abs(f[0] - f[-1])
-    d2_seam = xp.maximum(
-        xp.abs(f[1] - 2.0 * f[0] + f[-1]), xp.abs(f[0] - 2.0 * f[-1] + f[-2])
-    )
-    d3_seam = xp.maximum(
-        xp.abs(f[2] - 3.0 * f[1] + 3.0 * f[0] - f[-1]),
-        xp.maximum(
-            xp.abs(f[1] - 3.0 * f[0] + 3.0 * f[-1] - f[-2]),
-            xp.abs(f[0] - 3.0 * f[-1] + 3.0 * f[-2] - f[-3]),
-        ),
-    )
-    return (
-        (d1_seam <= 1.5 * d1_int)
-        & (d2_seam <= 1.5 * d2_int)
-        & (d3_seam <= 1.5 * d3_int)
-    )
-
-
-def skew_mirror_bgrad(xp, bmag, gradpar, theta, *, bgrad=None, periodic=None):
+def skew_mirror_bgrad(xp, bmag, gradpar, theta):
     """Mirror coefficient ``-2 gradpar B^{1/2} D(B^{-1/2})`` on the solver grid.
 
-    On smooth periodic ``B(theta)``, ``D`` is the real periodic spectral
-    derivative of :func:`grad_z_periodic`, so its ``+1/2`` share in the mirror
-    term cancels the ``-(1/2) d ln B / dz`` of the skew streaming derivative
-    ``B^{1/2} D B^{-1/2}`` exactly (discrete geometric conservation law,
-    Thomas & Lombard, AIAA J. 17, 1030, 1979). On non-periodic field lines
-    (for example 3D stellarators where ``B(-pi) != B(+pi)`` or open boundaries),
-    periodic FFT differentiation creates ``O(Nz)`` Gibbs spikes, so this falls
-    back to the supplied ``bgrad`` profile or a fourth-order non-periodic
-    derivative of ``B^{-1/2}``.
+    ``D`` is the real periodic spectral derivative of :func:`grad_z_periodic`.
+    In the continuum this is ``gradpar d ln B / d theta``; on the grid its
+    ``+1/2`` share in the mirror term cancels the ``-(1/2) d ln B / dz`` of the
+    skew streaming derivative ``B^{1/2} D B^{-1/2}`` exactly, so z-constant
+    functions of energy are stationary (discrete geometric conservation law,
+    Thomas & Lombard, AIAA J. 17, 1030, 1979).
     """
-    n = int(theta.shape[-1])
-    if n < 2:
-        return xp.zeros_like(bmag)
-    dz = theta[1] - theta[0]
     root = xp.sqrt(bmag)
-    inv_root = 1.0 / root
-    if periodic is False:
-        if bgrad is not None:
-            return xp.asarray(bgrad, dtype=bmag.dtype)
-        return (-2.0 * gradpar * root * _fd4_nonperiodic(xp, inv_root, dz)).astype(
-            bmag.dtype
-        )
-    kz = 2 * np.pi * xp.fft.fftfreq(n, d=dz)
-    d_fft = xp.real(xp.fft.ifft(1j * kz * xp.fft.fft(inv_root)))
-    bgrad_fft = (-2.0 * gradpar * root * d_fft).astype(bmag.dtype)
-    if periodic is True:
-        return bgrad_fft
-    bgrad_nonperiodic = (
-        xp.asarray(bgrad, dtype=bmag.dtype)
-        if bgrad is not None
-        else (-2.0 * gradpar * root * _fd4_nonperiodic(xp, inv_root, dz)).astype(
-            bmag.dtype
-        )
-    )
-    return xp.where(
-        _is_smooth_periodic_profile(xp, inv_root), bgrad_fft, bgrad_nonperiodic
-    )
+    kz = 2 * np.pi * xp.fft.fftfreq(theta.shape[-1], d=theta[1] - theta[0])
+    d = xp.real(xp.fft.ifft(1j * kz * xp.fft.fft(1.0 / root)))
+    return (-2.0 * gradpar * root * d).astype(bmag.dtype)
 
 
 def _real_fft_nyquist_derivative(

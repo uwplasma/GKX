@@ -3864,6 +3864,8 @@ def test_spectral_kz_hypercollision_split_and_imex_stability() -> None:
             1.0,
             jnp.float64,
         )
+        # Exercise the same pytree reconstruction used at a JIT boundary.
+        sd = jax.tree_util.tree_map(lambda x: x, sd)
         dG_sd = -apply_damping_operator(G_rand, sd)
         dG_ref = hypercollisions_contribution(
             G_rand,

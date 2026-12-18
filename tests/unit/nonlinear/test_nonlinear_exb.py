@@ -1599,6 +1599,19 @@ def test_compressed_real_fft_sheared_bracket_matches_full_complex_across_remaps(
             radial_phase=upd_G.phase,
             ny_full=16,
         )
+        with pytest.raises(ValueError, match="compact nx_full"):
+            _spectral_bracket(
+                upd_G.state[..., :9, :, :],
+                upd_chi.state[..., :9, :, :],
+                compressed_real_fft=True,
+                kx_grid=upd_G.effective_kx[:9],
+                ky_grid=jnp.abs(grid.ky_grid[:9]),
+                dealias_mask=mask[:9],
+                kxfac=jnp.asarray(1.0),
+                radial_phase=upd_G.phase[:9],
+                ny_full=16,
+                nx_full=16,
+            )
         b_rfft_half = _spectral_bracket(
             upd_G.state[..., :9, :, :],
             upd_chi.state[..., :9, :, :],
