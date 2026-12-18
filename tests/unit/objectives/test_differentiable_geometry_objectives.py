@@ -629,6 +629,8 @@ def test_vmex_boozer_surface_stencil_indices_remain_static_under_ad() -> None:
         (dict(surface_index=5), (6, 4), ValueError, "interior"),
         (dict(torflux=1.0), (6, 4), ValueError, "torflux"),
         (dict(surface_stencil_width=2), (6, 4), ValueError, "stencil"),
+        (dict(npol=0), (6, 4), ValueError, "npol"),
+        (dict(npol=2.0), (6, 4), ValueError, "npol"),
     ],
 )
 def test_boozer_core_request_refuses_bad_resolution_and_surface(

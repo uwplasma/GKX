@@ -344,6 +344,14 @@ def _run_krylov_linear(
         rho_star=float(np.asarray(ctx.params.rho_star)),
         diagnostic_norm=ctx.cfg.normalization.diagnostic_norm,
     )
+    if gamma < 0.0 and not (eigen_status and eigen_status.dominance_verified):
+        message = (
+            f"damped eigenvalue gamma={gamma:.6g} omega={omega:.6g}: an eigenvalue "
+            "near the shift, not established as the least damped "
+            "(eigen_dominance_verified is not true)"
+        )
+        _status(status_callback, message)
+        warnings.warn(message, RuntimeWarning, stacklevel=2)
     _status(
         status_callback, f"Krylov solve complete: gamma={gamma:.6f} omega={omega:.6f}"
     )
@@ -546,6 +554,15 @@ def _validate_parallel_linear_time_path(ctx: _LinearRuntimeContext, tcfg: Any) -
     )
     if parallel_strategy == "serial":
         return
+    explicit = parallel_strategy in {"velocity", "state"} or (
+        parallel_strategy == "shard_map"
+        and not getattr(ctx.cfg.parallel, "auto", False)
+    )  # auto=true also resolves to shard_map and may run on one device
+    if ctx.solver_key == "explicit_time" and explicit:
+        raise NotImplementedError(
+            f"[parallel] strategy={parallel_strategy} needs solver=time; "
+            "solver=explicit_time runs on one device"
+        )
     if need_density:
         raise NotImplementedError(
             "parallel linear RHS runtime path currently requires fit_signal='phi'"

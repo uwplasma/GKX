@@ -327,6 +327,39 @@ oscillator at :math:`-0.002+12.96i` and the nearest converged pair is the damped
 :math:`-0.043+0.158i`; one Cayley check finds the TEM at :math:`0.611+1.202i`.
 An explicit ``shift`` asks for the mode near it and is not checked.
 
+The check cannot see every faster mode. With a real pole, a mode :math:`\delta`
+right of the pair at frequency :math:`\omega` gains at most
+:math:`\operatorname{asinh}(\delta/|\omega|)` per step over all :math:`h`
+(at :math:`h=\sqrt{\delta^2+\omega^2}`), under 1% whenever
+:math:`|\omega|>100\,\delta`, however long the probe. On a damped-only Cyclone
+deck (``examples/01_linear_tokamak``, ``a/L_T = 0.3``, ``(8, 16)``, 3072
+unknowns) whose rightmost eigenvalue is :math:`-0.00390+2.473i`, a dense
+estimate truncated to 1024 unknowns gives the pair :math:`-0.00589+0.771i`:
+six modes lie right of it and none can gain more than 0.00105 per step.
+Truncated to 256 unknowns it gives :math:`-0.0104-1.540i`; two modes gain up to
+0.028 per step at :math:`h=0.24`, but the 100-step probe measured 0.00097
+per step: from a random start they dominate only after about 130 steps. Both pairs
+have residuals below :math:`10^{-12}`. ``EigenSolveStatus.dominance_verified``
+(``eigen_dominance_verified`` in a run's summary) says what was shown. It is
+true only when the dense estimate was the whole operator (at most 3072 unknowns)
+and the pair is identified with its rightmost eigenvalue: within
+:math:`e = r|\lambda|/(1-r) + \epsilon_{32}\lVert A\rVert_F` of it (:math:`r` the
+pair's relative residual, at most :math:`\sqrt{\epsilon_{32}}`, and the second
+term the rounding of the complex64 blocks), with no other dense eigenvalue within
+:math:`10e` and the next one more than :math:`10e` to its left. It is false (not
+established, never disproved) otherwise, for ``auto`` or ``banded`` past a
+truncated estimate and for ``adaptive``, and ``None`` for an explicit shift and the
+raw routes. :math:`e` holds no eigenvalue condition number, so for an
+ill-conditioned rightmost eigenvalue the flag is not guaranteed in either
+direction. On the damped deck above even the whole-operator estimate leaves it
+false: the rightmost leads the next by :math:`2.2\times10^{-4}` and
+:math:`10e = 6.7\times10^{-4}`. Production grids exceed 3072 unknowns, so their
+pairs are reported unverified: still eigenpairs, and on every growing case
+compared with a dense operator the rightmost one, but a damped-only spectrum can
+hide a slower-decaying mode at another frequency. A Krylov run whose eigenvalue is
+damped and not verified warns that it is an eigenvalue near the shift, not
+established as the least damped; quote it as such.
+
 The raw ``"propagator"`` (``KrylovConfig.method``) and ``"power"``
 (``dominant_eigenpair(method=...)``) routes return unchecked pairs; on the
 linked Cyclone deck the propagator route lands on the wrong branch with

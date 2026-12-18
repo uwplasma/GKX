@@ -117,6 +117,7 @@ def _fused_electrostatic_constants(
         qneut=qneut,
         jacobian=getattr(cache, "jacobian", None),
         ky=getattr(cache, "ky", None),
+        kx=getattr(cache, "kx", None),
         mask0=None if cache.mask0 is None else jnp.asarray(cache.mask0),
         ell=ell,
         ell_p1=ell + 1.0,
@@ -210,6 +211,7 @@ def _fused_electrostatic_phi(
         jacobian=data.jacobian,
         ky=data.ky,
         charge=data.charge_s,
+        kx=data.kx,
     )
     phi = (nbar + data.tau * phi_avg[..., None]) / data.den_safe
     return phi if data.mask0 is None else jnp.where(data.mask0, 0.0, phi)
@@ -523,6 +525,7 @@ def _serial_electrostatic_phi(
         devices=device_list,
         jacobian=getattr(cache, "jacobian", None),
         ky=getattr(cache, "ky", None),
+        kx=getattr(cache, "kx", None),
     )
 
 
@@ -833,6 +836,7 @@ def linear_rhs_electrostatic_species_sharded(
         axis_name="species",
         jacobian=getattr(cache, "jacobian", None),
         ky=getattr(cache, "ky", None),
+        kx=getattr(cache, "kx", None),
     )
 
     mesh = Mesh(np.asarray(device_list), ("species",))
