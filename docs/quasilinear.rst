@@ -248,15 +248,18 @@ The solver objective vector uses the signed growth rate. To use its eigenvector
 heat-flux weight and effective perpendicular wavenumber in the VMEX objective,
 set ``VMEXTransportObjectiveConfig(kind="eigenvector_quasilinear_flux")``.
 Its optional ``growth_softplus_beta``, the sharpness :math:`\beta`, smooths
-the drive through marginality as the smooth positive part
-:math:`x\,\sigma(\beta x)`: zero at :math:`x=0`, :math:`0.98x` at
-:math:`x=4/\beta`, and between :math:`-0.28/\beta` and zero for a stable mode.
+the drive through marginality as the :math:`C^2` smooth positive part
+:math:`x_+\tanh^2(\beta x_+)` (:math:`x_+ = \max(x, 0)`): identically zero
+(with zero gradient) for stable modes :math:`x \le 0`, non-negative and
+monotone non-decreasing everywhere with :math:`0 \le f(x) \le \max(x, 0)`
+(slope peaking near ``1.321`` at :math:`\beta x \approx 1.35` before relaxing
+to ``1``), and :math:`0.999x` at :math:`x=4/\beta`.
 
 ``quasilinear_flux`` and the default ``nonlinear_window_heat_flux`` also take
-the eigenvector's heat-flux weight and ``kperp_eff2``. Both use the smooth
-positive part :math:`x\,\sigma(\beta x)` of gamma and of the heat-flux weight:
-zero at :math:`x=0`, :math:`x` once :math:`\beta x \gg 1`, never below
-:math:`-0.28/\beta`. Gamma is in :math:`v_t/a`; the default
+the eigenvector's heat-flux weight and ``kperp_eff2``. Both use the same smooth
+positive part :math:`x_+\tanh^2(\beta x_+)` of gamma and of the heat-flux
+weight: zero for :math:`x \le 0` and :math:`x` once :math:`\beta x \gg 1`.
+Gamma is in :math:`v_t/a`; the default
 :math:`\beta = 4/\gamma_{\rm ref}` with :math:`\gamma_{\rm ref} = 0.01`
 (``growth_softplus_beta`` overrides it). The softplus used before had a
 :math:`\log 2/\beta` offset at zero, so a marginal mode counted as one growing

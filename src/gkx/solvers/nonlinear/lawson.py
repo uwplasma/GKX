@@ -20,7 +20,7 @@ import numpy as np
 from solvax.ode import RK4_2, erk_step
 
 from gkx.terms.assembly import _species_arrays, _term_weights
-from gkx.terms.linear_terms import curvature_term, gradb_term
+from gkx.terms.linear_terms import curvature_term, gradb_term, mu_energy
 
 # Heun's third-order method, the tableau of the explicit ``rk3`` step (no embedded estimate).
 _HEUN3 = RK4_2._replace(
@@ -80,21 +80,24 @@ def build_drift_factor(
             "Lawson steppers need one moment layout for all species"
         )
     lam_c, vc = _eigh(curvature_term, cache.m, int(cache.m.shape[1]), 1)
-    lam_b, vb = _eigh(gradb_term, cache.l, int(cache.l.shape[0]), 0)
-    weights = _term_weights(params, terms, real_dtype)
     real = lambda x: jnp.asarray(x, real_dtype)  # noqa: E731
+    if getattr(cache, "mu_grid", False):
+        vb = jnp.eye(int(cache.l.shape[0]), dtype=real_dtype)
+        lam_b = real(mu_energy(cache, 5))
+    else:
+        lam_b_1d, vb_np = _eigh(gradb_term, cache.l, int(cache.l.shape[0]), 0)
+        vb = real(vb_np)
+        lam_b = real(lam_b_1d)[:, None, None, None, None]
+    weights = _term_weights(params, terms, real_dtype)
     tz_od = real(_species_arrays(params, ns, real_dtype).tz) * real(
         params.omega_d_scale
     )
     scale = tz_od[:, None, None, None, None, None]
     return DriftFactor(
         real(vc),
-        real(vb),
+        vb,
         scale * weights.curvature * real(cache.cv_d) * real(lam_c)[:, None, None, None],
-        scale
-        * weights.gradb
-        * real(cache.gb_d)
-        * real(lam_b)[:, None, None, None, None],
+        scale * weights.gradb * real(cache.gb_d) * lam_b,
     )
 
 

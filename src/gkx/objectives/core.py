@@ -408,12 +408,6 @@ def _finite_time_branch(
             _is_tracer(beta) or np.any(beta)
         ):
             raise ValueError("the free-energy metric is electrostatic (beta = 0)")
-        mask = context.grid.dealias_mask  # all True on the grids built here
-        if not _is_tracer(mask) and not np.all(np.asarray(mask)):
-            raise ValueError(
-                "the free-energy metric needs every mode of the grid kept: "
-                "dealias_mask has False entries, where the metric is singular"
-            )
         vol_fac = fieldline_quadrature_weights(context.geometry, context.grid)[0]
         p = free_energy_metric(
             context.cache, context.linear_params, vol_fac, context.state_shape

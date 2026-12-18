@@ -243,7 +243,7 @@ path = "solvers/nonlinear/diagnostics.py"
 # 2968 -> 3012: free-energy budget at diagnostic rows.
 # 3020 -> 3021: the collision-rate probe reuses its executable across runs.
 # 3021 -> 3042: the named species-Hermite RHS is built on the kept block (measured after merging main).
-# 3042 -> 3055: rebuild split hypercollision damping on the compact cache when compact_modes is active.
+# Reconstruct the compact collision damping on its own grid.
 baseline_lines = 3055
 target_lines = 1200
 reason = "The explicit and IMEX diagnostic drivers, the state integrators and the cached RHS share one set of kernels and options; the split modules only forwarded names to each other."
@@ -486,9 +486,9 @@ recursive = true
 # 75399 -> 75455: a refused species x Hermite mesh request warns with its reasons and keeps CPU whole-state fallback replicated (measured after merging main).
 # 75455 -> 75585: derive differentiable Aminor_p, phi, and pres from VMEX state/runtime and refuse missing or invalid reference scales (measured after merging main).
 # 75585 -> 75692: spline-refined fix-aspect cut, symmetric-endpoint validation (endpoint-max gds22 and odd-parity gds21) for linked/fix-aspect/continuous-drifts VMEC tubes, versioned eik cache key, and closed-interval eik detection (measured after merging main).
-# 75692 -> 76134: sheared real-FFT bracket radial_phase support, Fourier-space |k_z| hypercollision damping for split/IMEX steps, non-periodic skew_mirror_bgrad fallback, wall_fluxes sign fix, Wphi polarization and flux kx pair folding, exact periodic end damping, and explicit config method/coulomb frequency fixes.
-# 76134 -> 76147: rebuild split hypercollision damping on the compact cache when compact_modes is active.
-baseline = 76147
+# 75692 -> 75756: multi-seed dominant_eigenpair inverse iteration, C^2 non-negative monotone _smooth_positive, nodal mu_grid fixes (heat flux, nonlinear B_par bracket, Nm <= 2 Dougherty collisions, Lawson drift via shared mu_energy), and single free_energy_metric dealias guard.
+# 75756 -> 76070: Shear, damping, wall energy, time stepping and conservation checks.
+baseline = 76070
 target = 45000
 
 [[line_budget_policy.counts]]
@@ -676,8 +676,9 @@ recursive = true
 # 73821 -> 73844: two process scan workers match a serial scan bitwise; CPU scan workers are processes (measured after merging main).
 # 73844 -> 74117: unit and VMEX integration tests for differentiable Aminor_p/phi/pres scale derivation and invalid-scale refusal (measured after merging main).
 # 74117 -> 74512: unit and VMEC integration tests for closed/open eik detection, versioned cache invalidation, and symmetric-endpoint (endpoint-max gds22 and odd-parity gds21) enforcement on linked/fix-aspect/continuous-drifts cuts (measured after merging main).
-# 74512 -> 75124: float64 regression tests covering sheared real-FFT brackets, spectral |k_z| hypercollisions, non-periodic bgrad, open wall_fluxes, Wphi polarization, symmetric flux kx folding, exact periodic end damping, explicit config method, and coulomb_finite_kperp scaling.
-baseline = 75124
+# 74512 -> 74895: float64 regression tests for odd-parity/slab dominant_eigenpair, non-negative monotone _smooth_positive and weighted/neutral ky_weights propagator gradients, nodal mu_grid (heat flux, serial and single-device sharded B_par bracket, low-Nm collision leak and Laguerre parity, Lawson), and free_energy_metric dealias guard.
+# 74895 -> 75377: Shear, damping, wall energy, time stepping and conservation checks.
+baseline = 75377
 target = 35000
 
 [[line_budget_policy.counts]]
