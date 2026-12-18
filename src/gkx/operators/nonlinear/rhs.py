@@ -76,7 +76,11 @@ def _bracket(
             kxfac=c.kxfac,
             laguerre_to_grid=c.laguerre_to_grid,
             laguerre_to_spectral=c.laguerre_to_spectral,
-            laguerre_roots=c.laguerre_roots,
+            laguerre_roots=(
+                c.laguerre_roots[:, None] * c.bmag[None, :]
+                if getattr(c, "mu_grid", False)
+                else c.laguerre_roots
+            ),
             laguerre_j0=c.laguerre_j0,
             laguerre_j1_over_alpha=c.laguerre_j1_over_alpha,
             b=c.b,

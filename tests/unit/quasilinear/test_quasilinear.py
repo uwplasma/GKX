@@ -1169,7 +1169,8 @@ def test_one_quasilinear_flux_definition_hand_values() -> None:
 
     gamma 0.3, kperp2 1.5, W 2: 2 * 0.3 / 1.5 = 0.4. The runtime scalar rule,
     the JAX rule and the feature objective all give it; a stable mode gives 0
-    (clamped) or the signed value, and the smooth drive is x sigmoid(beta x).
+    (clamped) or the signed value, and the smooth drive is
+    max(x, 0) * tanh(beta * max(x, 0))**2.
     """
 
     assert saturated_flux_from_linear_weight(2.0, 0.3, 1.5) == pytest.approx(0.4)
@@ -1183,16 +1184,21 @@ def test_one_quasilinear_flux_definition_hand_values() -> None:
     assert saturated_flux_from_linear_weight(
         2.0, -0.3, 1.5, include_stable_modes=True
     ) == pytest.approx(-0.4)
-    soft = saturated_flux_from_linear_weight(2.0, -0.3, 1.5, growth_softplus_beta=10.0)
-    assert float(soft) == pytest.approx(2.0 * -0.3 / (1.0 + np.exp(3.0)) / 1.5)
-    assert -0.28 * 2.0 / (10.0 * 1.5) < float(soft) < 0.0
+    soft_stable = saturated_flux_from_linear_weight(
+        2.0, -0.3, 1.5, growth_softplus_beta=10.0
+    )
+    assert float(soft_stable) == 0.0
+    soft_pos = saturated_flux_from_linear_weight(
+        2.0, 0.05, 1.5, growth_softplus_beta=10.0
+    )
+    assert float(soft_pos) == pytest.approx(2.0 * 0.05 * np.tanh(0.5) ** 2 / 1.5)
     with pytest.raises(ValueError, match="growth_softplus_beta"):
         saturated_flux_from_linear_weight(2.0, 0.3, 1.5, growth_softplus_beta=0.0)
 
 
-@pytest.mark.parametrize("gamma", [-0.01, 0.0, 0.02])
+@pytest.mark.parametrize("gamma", [-0.01, 0.0, 0.005, 0.02])
 def test_smooth_drive_gradient_matches_central_differences(gamma: float) -> None:
-    """Slope of ``x sigmoid(beta x) / kperp2``; at marginality it is ``1 / (2 kperp2)``."""
+    """Slope of ``max(x, 0) * tanh(beta * max(x, 0))**2 / kperp2``."""
 
     if not bool(jax.config.read("jax_enable_x64")):
         pytest.skip("a float64 gate")
@@ -1201,6 +1207,10 @@ def test_smooth_drive_gradient_matches_central_differences(gamma: float) -> None
         return mixing_length_amplitude2_jax(g, 0.5, growth_softplus_beta=400.0)
 
     fd = (float(amp(gamma + 1e-6)) - float(amp(gamma - 1e-6))) / 2e-6
-    assert float(jax.grad(amp)(gamma)) == pytest.approx(fd, rel=1e-7)
+    grad = float(jax.grad(amp)(gamma))
+    assert grad >= 0.0
     if gamma == 0.0:
-        assert float(amp(0.0)) == 0.0 and float(jax.grad(amp)(0.0)) == 1.0
+        assert float(amp(0.0)) == 0.0 and grad == 0.0
+        assert abs(fd - grad) < 1e-6
+    else:
+        assert grad == pytest.approx(fd, rel=1e-7)

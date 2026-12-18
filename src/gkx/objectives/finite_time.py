@@ -124,6 +124,16 @@ def free_energy_metric(
     from one field solve per ``(k_y, k_x, z)`` point, not one per state.
     """
 
+    mask = getattr(cache, "dealias_mask", None)
+    if (
+        mask is not None
+        and not isinstance(mask, jax.core.Tracer)
+        and not np.all(np.asarray(mask))
+    ):
+        raise ValueError(
+            "the free-energy metric needs every mode of the grid kept: "
+            "dealias_mask has False entries, where the metric is singular"
+        )
     shape = tuple(state_shape) if len(state_shape) == 6 else (1, *state_shape)
     ns, nl, nm = shape[:3]
     real = jnp.real(cache.Jl).dtype

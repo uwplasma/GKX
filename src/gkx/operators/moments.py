@@ -93,8 +93,15 @@ def _species_array(val: float | jnp.ndarray, ns: int) -> jnp.ndarray:
     return arr
 
 
+def _mu_grid_energy(cache: LinearCache, dtype: Any) -> jnp.ndarray:
+    """Return nodal perpendicular energy ``mu_j B(z)`` shaped ``(Nmu, 1, 1, Nz)``."""
+
+    nodes = jnp.asarray(cache.laguerre_roots, dtype=dtype)[:, None, None, None]
+    return nodes * jnp.asarray(cache.bmag, dtype=dtype)[None, None, None, :]
+
+
 def _jl_family(cache: LinearCache) -> tuple[jnp.ndarray, jnp.ndarray, jnp.ndarray]:
-    """Return (Jl, JlB, Jfac) arrays in Laguerre-Hermite conventions."""
+    """Return (Jl, JlB, Jfac) arrays in Laguerre-Hermite or nodal mu-grid conventions."""
 
     Jl = cache.Jl
     if Jl.ndim == 5:
@@ -110,6 +117,10 @@ def _jl_family(cache: LinearCache) -> tuple[jnp.ndarray, jnp.ndarray, jnp.ndarra
         JlB_s = JlB[None, ...]
     else:
         raise ValueError(f"unexpected JlB rank {JlB.ndim}; expected 4 or 5")
+
+    if getattr(cache, "mu_grid", False):
+        Jfac = (_mu_grid_energy(cache, Jl_s.dtype)[None, ...] + 0.5) * Jl_s
+        return Jl_s, JlB_s, Jfac
 
     Nl = Jl_s.shape[1]
     ell = jnp.arange(Nl, dtype=Jl_s.dtype)[None, :, None, None, None]
@@ -267,13 +278,14 @@ def _heat_flux_channel_contrib_species(
         G3 = _get_m(3)
         p_bar = jnp.sum(Jfac_s * G0 + (1.0 / sqrt2) * Jl_s * G2, axis=0)
         q_bar = jnp.sum(Jfac_s * G1 + Jl_s * (sqrt32 * G3 + G1), axis=0)
-        # Energy recurrence applied to JlB, the x*2J1(A)/A kernel.
-        JlB_m1 = shift_axis(JlB_s, -1, axis=0)
-        Jfac_m1 = shift_axis(Jfac_s, -1, axis=0)
-        qB_bar = jnp.sum(
-            (Jfac_s + Jfac_m1 + JlB_s + JlB_m1) * G0 + (1.0 / sqrt2) * JlB_s * G2,
-            axis=0,
-        )
+        if getattr(cache, "mu_grid", False):
+            qB_coeff = (_mu_grid_energy(cache, JlB_s.dtype) + 0.5) * JlB_s
+        else:
+            # Energy recurrence applied to JlB, the x*2J1(A)/A kernel.
+            JlB_m1 = shift_axis(JlB_s, -1, axis=0)
+            Jfac_m1 = shift_axis(Jfac_s, -1, axis=0)
+            qB_coeff = Jfac_s + Jfac_m1 + JlB_s + JlB_m1
+        qB_bar = jnp.sum(qB_coeff * G0 + (1.0 / sqrt2) * JlB_s * G2, axis=0)
         weight = 2.0 * flx * fac * nt[s] * flux_scale
         es_species.append((jnp.conj(vphi) * p_bar * weight).real)
         apar_species.append((-vth[s] * jnp.conj(vapar) * q_bar * weight).real)

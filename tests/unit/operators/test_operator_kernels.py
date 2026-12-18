@@ -2780,6 +2780,185 @@ def test_mu_grid_collisional_growth_rate_matches_laguerre():
     assert abs(mu.gamma - laguerre.gamma) < 0.03 * laguerre.gamma
 
 
+def test_mu_grid_heat_flux_bpar_bracket_low_nm_collisions_and_lawson() -> None:
+    """Nodal mu_grid matches Laguerre heat flux, B_par bracket, Nm<=2 collisions, and Lawson."""
+
+    if not bool(jax.config.read("jax_enable_x64")):
+        pytest.skip("float64 mu_grid physics regression gate")
+
+    from gkx.core_velocity import mu_grid_laguerre_modes, mu_grid_nodes
+    from gkx.operators.linear.dissipation import collisions_contribution
+    from gkx.operators.moments import (
+        _heat_flux_channel_contrib_species,
+        fieldline_quadrature_weights,
+    )
+    from gkx.operators.nonlinear.rhs import _bracket
+    from gkx.solvers.nonlinear.lawson import build_drift_factor
+    from gkx.terms.linear_terms import drift_contributions, mu_energy
+    from gkx.terms.nonlinear import nonlinear_em_contribution
+
+    grid = build_spectral_grid(GridConfig(Nx=4, Ny=4, Nz=8, Lx=6.0, Ly=12.0))
+    geom = SAlphaGeometry(q=1.4, s_hat=0.8, epsilon=0.3)
+    p_lag = LinearParams(
+        nu=0.2, beta=0.05, collision_model="dougherty", hypercollisions_const=0.0
+    )
+    p_mu = replace(p_lag, mu_vperp_max=float("inf"))
+    nl, nm = 12, 4
+    c_lag = build_linear_cache(grid, geom, p_lag, Nl=nl, Nm=nm)
+    c_mu = build_linear_cache(grid, geom, p_mu, Nl=nl, Nm=nm)
+
+    nodes, weights = mu_grid_nodes(nl, float("inf"))
+    modes = jnp.asarray(
+        mu_grid_laguerre_modes(nodes, weights, np.asarray(c_mu.bmag), nl),
+        dtype=jnp.float64,
+    )
+    rng = np.random.default_rng(7)
+    shape = (1, nl, nm, grid.ky.size, grid.kx.size, grid.z.size)
+    g_lag = jnp.zeros(shape, dtype=jnp.complex128)
+    low = rng.normal(size=(1, 2, nm, *shape[3:])) + 1j * rng.normal(
+        size=(1, 2, nm, *shape[3:])
+    )
+    g_lag = g_lag.at[:, :2].set(low)
+    g_mu = jnp.einsum("slmyxz,ljz->sjmyxz", g_lag, modes)
+
+    _, flux_fac = fieldline_quadrature_weights(geom, grid)
+    fshape = (grid.ky.size, grid.kx.size, grid.z.size)
+    phi = jnp.asarray(rng.normal(size=fshape) + 1j * rng.normal(size=fshape))
+    apar = jnp.asarray(rng.normal(size=fshape) + 1j * rng.normal(size=fshape))
+    bpar = jnp.asarray(rng.normal(size=fshape) + 1j * rng.normal(size=fshape))
+
+    # 1. Heat flux across ES, A_par, and B_par channels.
+    q_lag = _heat_flux_channel_contrib_species(
+        g_lag,
+        phi,
+        apar,
+        bpar,
+        c_lag,
+        grid,
+        p_lag,
+        flux_fac,
+        use_dealias=True,
+        flux_scale=1.0,
+    )
+    q_mu = _heat_flux_channel_contrib_species(
+        g_mu,
+        phi,
+        apar,
+        bpar,
+        c_mu,
+        grid,
+        p_mu,
+        flux_fac,
+        use_dealias=True,
+        flux_scale=1.0,
+    )
+    for chan_lag, chan_mu in zip(q_lag, q_mu):
+        a, b = float(jnp.sum(chan_lag)), float(jnp.sum(chan_mu))
+        assert abs(a - b) / max(abs(a), 1.0e-30) < 1.0e-6
+
+    # 2. Nonlinear B_par bracket includes B(z) in precomputed and on-the-fly paths.
+    br_lag = _bracket(
+        nonlinear_em_contribution,
+        g_lag,
+        c_lag,
+        p_lag,
+        phi=jnp.zeros_like(phi),
+        apar=None,
+        bpar=bpar,
+        weight=jnp.asarray(1.0),
+        apar_weight=0.0,
+        bpar_weight=1.0,
+    )
+    br_mu = _bracket(
+        nonlinear_em_contribution,
+        g_mu,
+        c_mu,
+        p_mu,
+        phi=jnp.zeros_like(phi),
+        apar=None,
+        bpar=bpar,
+        weight=jnp.asarray(1.0),
+        apar_weight=0.0,
+        bpar_weight=1.0,
+    )
+    br_mu_otf = _bracket(
+        nonlinear_em_contribution,
+        g_mu,
+        replace(c_mu, laguerre_j1_over_alpha=None),
+        p_mu,
+        phi=jnp.zeros_like(phi),
+        apar=None,
+        bpar=bpar,
+        weight=jnp.asarray(1.0),
+        apar_weight=0.0,
+        bpar_weight=1.0,
+    )
+    br_lag_as_mu = jnp.einsum("slmyxz,ljz->sjmyxz", br_lag, modes)
+    assert (
+        float(jnp.linalg.norm(br_mu - br_lag_as_mu) / jnp.linalg.norm(br_lag_as_mu))
+        < 1.0e-5
+    )
+    np.testing.assert_allclose(
+        np.asarray(br_mu), np.asarray(br_mu_otf), rtol=1.0e-13, atol=1.0e-14
+    )
+
+    # 3. Nodal Dougherty collisions at Nm = 1 and Nm = 2 do not leak via OOB indexing.
+    for low_nm in (1, 2):
+        c_low = build_linear_cache(grid, geom, p_mu, Nl=4, Nm=low_nm)
+        h_low = jnp.zeros((1, 4, low_nm, *fshape), dtype=jnp.complex128)
+        if low_nm == 2:
+            h_low = h_low.at[0, :, 1, 1, 0, :].set(1.0)
+        else:
+            h_low = h_low.at[0, :, 0, 1, 0, :].set(1.0)
+        coll = collisions_contribution(
+            h_low,
+            G=h_low,
+            Jl=c_low.Jl,
+            JlB=c_low.JlB,
+            b=c_low.b,
+            nu=jnp.asarray([0.2]),
+            collision_lam=c_low.collision_lam,
+            lb_lam=c_low.lb_lam,
+            weight=jnp.asarray(1.0),
+            mu_grid=(c_low.mu_lb, mu_energy(c_low, 4)),
+        )
+        assert bool(jnp.all(jnp.isfinite(coll)))
+        if low_nm == 2:
+            assert float(jnp.max(jnp.abs(coll[0, :, 0]))) == 0.0
+
+    # 4. Lawson drift factor diagonalizes nodal mu_grid with vb = I and mu_j B(z).
+    drift_terms = TermConfig(
+        streaming=0.0,
+        mirror=0.0,
+        curvature=1.0,
+        gradb=1.0,
+        diamagnetic=0.0,
+        collisions=0.0,
+        hypercollisions=0.0,
+        end_damping=0.0,
+        apar=0.0,
+        bpar=0.0,
+        nonlinear=0.0,
+    )
+    df = build_drift_factor(c_mu, p_mu, drift_terms, 1, jnp.float64)
+    assert float(jnp.max(jnp.abs(df.vb - jnp.eye(nl)))) == 0.0
+    _, curv, gradb = drift_contributions(
+        g_mu,
+        c_mu,
+        vth=jnp.asarray([1.0]),
+        tz=jnp.asarray([1.0]),
+        omega_d_scale=jnp.asarray(1.0),
+        weights=(jnp.asarray(0.0), jnp.asarray(1.0), jnp.asarray(1.0)),
+        imag=jnp.asarray(1j),
+    )
+    ld_exact = curv + gradb
+    ld_lawson = df.inverse(-1j * (df.wc + df.wb) * df.forward(g_mu))
+    assert (
+        float(jnp.linalg.norm(ld_lawson - ld_exact) / jnp.linalg.norm(ld_exact))
+        < 1.0e-14
+    )
+
+
 # ---- edge cases of the Landau/Sugama block operators ----
 
 SUGAMA_MODELS = ("sugama", "improved_sugama")
