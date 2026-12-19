@@ -320,7 +320,7 @@ def _jtwist_and_x0_target(
         if jtwist_val is not None
         else int(np.round(twist_shift_geo_fac))
     )
-    jtwist = 1 if jtwist == 0 else jtwist
+    jtwist = (-1 if twist_shift_geo_fac < 0.0 else 1) if jtwist == 0 else jtwist
     return jtwist, float(y0) * abs(jtwist) / abs(twist_shift_geo_fac)
 
 
