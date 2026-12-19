@@ -688,6 +688,15 @@ jobs:
         with:
           jax-cache: slow-${{ matrix.group }}
 
+      # The QHS and QI wouts wide shard 5 solves and caches; on a miss the VMEC cases skip.
+      - name: Restore the QHS and QI wouts
+        uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25  # v5
+        with:
+          path: |
+            examples/vmec/wout_NuhrenbergZille_1988_QHS.nc
+            examples/vmec/wout_nfp3_QI_fixed_resolution_final.nc
+          key: wouts-vmex-0.15.0-${{ hashFiles('examples/vmec/input.NuhrenbergZille_1988_QHS', 'examples/vmec/input.nfp3_QI_fixed_resolution_final') }}
+
       - name: Tests marked slow (${{ matrix.group }})
         env:
           MPLBACKEND: Agg
