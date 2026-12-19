@@ -2141,3 +2141,50 @@ def test_linear_chain_imex_step_bound_counts_explicit_collisions() -> None:
     assert dt < 0.5 * bound(params)
     _, phi = integrate_linear(G0, grid, geom, collisional, dt, 20, "imex-ars3")
     assert np.all(np.isfinite(np.asarray(phi)))
+
+
+def test_integrate_linear_explicit_from_config_honors_time_cfg_method() -> None:
+    """integrate_linear_explicit_from_config must pass time_cfg.method to ExplicitTimeConfig."""
+
+    from gkx.operators.linear.cache_builder import build_linear_cache
+
+    with jax.enable_x64():
+        geom = SAlphaGeometry(q=1.4, s_hat=0.0, epsilon=0.3, R0=2.77778)
+        grid = build_spectral_grid(
+            GridConfig(Nx=1, Ny=4, Nz=8, boundary="periodic", ky_layout="half")
+        )
+        params = LinearParams(kpar_scale=float(geom.gradpar()))
+        G0 = (
+            jnp.zeros((1, 2, 4, grid.ky.size, 1, 8), dtype=jnp.complex128)
+            .at[0, 0, 0, 1, 0, :]
+            .set(1.0e-5)
+        )
+        _, phi_fc_rk2 = eti.integrate_linear_explicit_from_config(
+            G0.copy(),
+            grid,
+            geom,
+            params,
+            TimeConfig(t_max=0.2, dt=0.1, method="rk2", fixed_dt=True),
+            Nl=2,
+            Nm=4,
+        )
+        _, phi_fc_rk4 = eti.integrate_linear_explicit_from_config(
+            G0.copy(),
+            grid,
+            geom,
+            params,
+            TimeConfig(t_max=0.2, dt=0.1, method="rk4", fixed_dt=True),
+            Nl=2,
+            Nm=4,
+        )
+        cache = build_linear_cache(grid, geom, params, Nl=2, Nm=4)
+        _, phi_dir_rk2, _, _ = eti.integrate_linear_explicit(
+            G0.copy(),
+            grid,
+            cache,
+            params,
+            geom,
+            eti.ExplicitTimeConfig(t_max=0.2, dt=0.1, method="rk2", fixed_dt=True),
+        )
+        np.testing.assert_allclose(phi_fc_rk2, phi_dir_rk2, rtol=1.0e-14, atol=1.0e-15)
+        assert float(np.max(np.abs(phi_fc_rk2 - phi_fc_rk4))) > 1.0e-11

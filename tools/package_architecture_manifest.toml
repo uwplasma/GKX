@@ -243,7 +243,8 @@ path = "solvers/nonlinear/diagnostics.py"
 # 2968 -> 3012: free-energy budget at diagnostic rows.
 # 3020 -> 3021: the collision-rate probe reuses its executable across runs.
 # 3021 -> 3042: the named species-Hermite RHS is built on the kept block (measured after merging main).
-baseline_lines = 3042
+# Reconstruct the compact collision damping on its own grid.
+baseline_lines = 3055
 target_lines = 1200
 reason = "The explicit and IMEX diagnostic drivers, the state integrators and the cached RHS share one set of kernels and options; the split modules only forwarded names to each other."
 
@@ -487,7 +488,8 @@ recursive = true
 # 75585 -> 75692: spline-refined fix-aspect cut, symmetric-endpoint validation (endpoint-max gds22 and odd-parity gds21) for linked/fix-aspect/continuous-drifts VMEC tubes, versioned eik cache key, and closed-interval eik detection (measured after merging main).
 # 75692 -> 75756: multi-seed dominant_eigenpair inverse iteration, C^2 non-negative monotone _smooth_positive, nodal mu_grid fixes (heat flux, nonlinear B_par bracket, Nm <= 2 Dougherty collisions, Lawson drift via shared mu_energy), and single free_energy_metric dealias guard.
 # 75756 -> 75883: Boozer and VMEC geometry, shear and finite-beta derivative checks (#732).
-baseline = 75883
+# 75883 -> 76197: Shear, damping, wall energy, time stepping and conservation checks (#733).
+baseline = 76197
 target = 45000
 
 [[line_budget_policy.counts]]
@@ -677,7 +679,8 @@ recursive = true
 # 74117 -> 74512: unit and VMEC integration tests for closed/open eik detection, versioned cache invalidation, and symmetric-endpoint (endpoint-max gds22 and odd-parity gds21) enforcement on linked/fix-aspect/continuous-drifts cuts (measured after merging main).
 # 74512 -> 74895: float64 regression tests for odd-parity/slab dominant_eigenpair, non-negative monotone _smooth_positive and weighted/neutral ky_weights propagator gradients, nodal mu_grid (heat flux, serial and single-device sharded B_par bracket, low-Nm collision leak and Laguerre parity, Lawson), and free_energy_metric dealias guard.
 # 74895 -> 75798: Boozer and VMEC geometry, shear and finite-beta derivative checks (#732).
-baseline = 75798
+# 75798 -> 76309: Shear, damping, wall energy, time stepping and conservation checks (#733).
+baseline = 76309
 target = 35000
 
 [[line_budget_policy.counts]]

@@ -1084,14 +1084,9 @@ def end_damping_contribution(
         damp = weight * damp_amp * linked_damp_profile[None, None, None, ...]
         return -(damp * G)
     damp = weight * damp_amp * damp_profile[None, None, None, None, None, :]
-    # ``ky > 0`` is the non-zonal set in both layouts, and the rule is written
-    # on the representatives: the zonal row carries no end damping, every other
-    # physical mode does. On the two-sided axis that leaves the stored ``ky < 0``
-    # rows undamped, which is invisible in every shipped route because they are
-    # the conjugates of the damped ones and are rewritten from them; on a
-    # half-spectrum state there are no such rows and the mask selects exactly
-    # the non-zonal modes.
-    ky_mask = (ky > 0.0).astype(damp.dtype)[None, None, None, :, None, None]
+    # Mask all non-zonal rows (ky != 0) in both half and full ky layouts so the
+    # zonal row carries no end damping while every non-zonal mode is damped.
+    ky_mask = (ky != 0.0).astype(damp.dtype)[None, None, None, :, None, None]
     return -(ky_mask * damp * G)
 
 

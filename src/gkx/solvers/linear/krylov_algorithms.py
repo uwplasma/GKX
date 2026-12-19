@@ -12,6 +12,7 @@ from solvax import gmres
 
 from gkx.operators.linear.cache_arrays import (
     collision_damping,
+    combine_spectral_damping,
     hypercollision_damping,
 )
 from gkx.operators.linear.cache_model import LinearCache
@@ -107,9 +108,10 @@ def _compute_damping(
     hyper_damp = hypercollision_damping(cache, params, real_dtype)
     if v.ndim == 5 and hyper_damp.ndim == 6:
         hyper_damp = hyper_damp[0]
+    hyper_w = 1.0 if term_cfg is None else term_cfg.hypercollisions
     damping = (1.0 if term_cfg is None else term_cfg.collisions) * collision_damping(
         cache, params, real_dtype, squeeze_species=v.ndim == 5
-    ) + (1.0 if term_cfg is None else term_cfg.hypercollisions) * hyper_damp
+    ) + hyper_w * hyper_damp
     return damping.astype(real_dtype)
 
 
@@ -120,7 +122,15 @@ def _advance_imex2(
     term_cfg: TermConfig,
     dt: jnp.ndarray,
 ) -> jnp.ndarray:
-    damping = _compute_damping(v, cache, params, term_cfg)
+    real_dtype = jnp.real(v).dtype
+    damping = combine_spectral_damping(
+        _compute_damping(v, cache, params, term_cfg),
+        cache,
+        params,
+        getattr(term_cfg, "hypercollisions", 1.0),
+        real_dtype,
+        squeeze_species=v.ndim == 5,
+    )
     return _linear_native_step(
         v,
         damping,

@@ -867,7 +867,7 @@ def _build_linked_damp_profile(
     linked_indices: tuple[np.ndarray, ...],
     real_dtype: Any,
 ) -> np.ndarray:
-    if boundary == "periodic":
+    if boundary in ("periodic", "exact periodic", "open"):
         return np.asarray([], dtype=real_dtype)
     return np.asarray(
         _build_linked_end_damping_profile(

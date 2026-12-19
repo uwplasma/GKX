@@ -212,7 +212,7 @@ def wall_fluxes(
     outgoing nodes are extrapolated quadratically to the wall, the incoming
     ones are the wall closure of them; with ``g = W - sqrt(w) chi``,
     ``particle = sum_k x_k sqrt(w_k) g_k`` (``l = 0``),
-    ``energy = sum_k x_k sqrt(w_k) [(x_k^2/2 + 1) g_{0k} - g_{1k}]``
+    ``energy = sum_k x_k sqrt(w_k) [(x_k^2/2 + 1) g_{0k} + g_{1k}]``
     (``m v_par^2/2 + mu B`` in the Laguerre basis) and
     ``free_energy = sum_{l,k} x_k |W_k|^2 / 2``, the wall term of
     ``dW/dt`` of stage 1. Electrostatic, ``H`` and ``G`` as in :func:`open_stream`.
@@ -239,7 +239,7 @@ def wall_fluxes(
         g = Ww - (root_w * chi_w)[..., 0]
         flux = (sign * kpar * x * root_w)[..., 0]
         g1 = g[:, 1] if g.shape[1] > 1 else 0.0
-        energy = (x[..., 0] ** 2 / 2.0 + 1.0) * g[:, 0] - g1
+        energy = (x[..., 0] ** 2 / 2.0 + 1.0) * g[:, 0] + g1
         rows["particle"].append(jnp.sum(flux * g[:, 0], axis=1))
         rows["energy"].append(jnp.sum(flux * energy, axis=1))
         rows["free_energy"].append(
@@ -314,4 +314,9 @@ def open_cache(cache: Any, boundary: str, grid: Any, geom: Any, params: Any) -> 
         problems.append("hypercollisions_kz = 0 (|k_z| hypercollisions)")
     if problems:
         raise NotImplementedError("boundary = 'open' needs " + "; ".join(problems))
-    return replace(cache, open_ends=True, sheath_lambda=lam)
+    return replace(
+        cache,
+        open_ends=True,
+        sheath_lambda=lam,
+        bgrad=jnp.asarray(geom.bgrad(grid.z), dtype=cache.bmag.dtype),
+    )
