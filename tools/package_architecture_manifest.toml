@@ -489,7 +489,8 @@ recursive = true
 # 75692 -> 75756: multi-seed dominant_eigenpair inverse iteration, C^2 non-negative monotone _smooth_positive, nodal mu_grid fixes (heat flux, nonlinear B_par bracket, Nm <= 2 Dougherty collisions, Lawson drift via shared mu_energy), and single free_energy_metric dealias guard.
 # 75756 -> 75883: Boozer and VMEC geometry, shear and finite-beta derivative checks (#732).
 # 75883 -> 76197: Shear, damping, wall energy, time stepping and conservation checks (#733).
-baseline = 76197
+# 76197 -> 76256: Species-weighted polarization with checked Bessel arguments and conjugate radial transport bins.
+baseline = 76256
 target = 45000
 
 [[line_budget_policy.counts]]
@@ -680,7 +681,8 @@ recursive = true
 # 74512 -> 74895: float64 regression tests for odd-parity/slab dominant_eigenpair, non-negative monotone _smooth_positive and weighted/neutral ky_weights propagator gradients, nodal mu_grid (heat flux, serial and single-device sharded B_par bracket, low-Nm collision leak and Laguerre parity, Lawson), and free_energy_metric dealias guard.
 # 74895 -> 75798: Boozer and VMEC geometry, shear and finite-beta derivative checks (#732).
 # 75798 -> 76309: Shear, damping, wall energy, time stepping and conservation checks (#733).
-baseline = 76309
+# 76309 -> 76494: Check finite Laguerre truncation, species weights, cache shapes and self-conjugate transport rows.
+baseline = 76494
 target = 35000
 
 [[line_budget_policy.counts]]
