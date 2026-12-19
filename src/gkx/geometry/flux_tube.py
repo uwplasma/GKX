@@ -425,7 +425,7 @@ def _imported_bgrad(
     bmag: np.ndarray,
     gradpar_val: float,
 ) -> np.ndarray:
-    if selection.is_grouped_output and "bgrad" in selection.geom_vars:
+    if "bgrad" in selection.geom_vars:
         return _read_imported_profile(selection.geom_vars, "bgrad")
     return _bgrad_from_bmag(
         np.asarray(selection.theta, dtype=float),
