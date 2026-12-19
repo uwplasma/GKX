@@ -52,11 +52,7 @@ the residual gates carry a precision floor: the overlap and gap gates compare
 normalized ``O(1)`` quantities, which resolve identically at either precision.
 
 For a supplied target or continuation shift, ``dominant_eigenpair`` can instead
-use right-preconditioned shift-invert Arnoldi.  Its ``"auto"`` preconditioner
-is ``"pr3-cm"``; the policy and its measurements are in :doc:`algorithms`.
-``"field-corrected"`` remains available by name: it adds the exact
-low-moment field map through a Woodbury capacitance solve, probing field
-columns sequentially so setup memory does not grow with velocity resolution.
+factor the sparse shifted operator (``method="sparse_shift_invert"``).
 
 This follows the established use of the stiff parallel kinetic block in
 gyrokinetic preconditioning [Merz12]_ and the sparse Laguerre--Hermite
@@ -206,9 +202,7 @@ For a supplied continuation shift, use the cold policy directly:
        cache,
        linear_params,
        terms=linear_terms,
-       method="shift_invert",
+       method="sparse_shift_invert",
        shift=previous_value,
-       shift_source="reference",
-       shift_preconditioner="auto",
        shift_outer_residual_tol=1e-7,
    )

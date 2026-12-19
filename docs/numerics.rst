@@ -20,7 +20,7 @@ JAX execution model
 -------------------
 
 ``jax.jit`` stages the integrators and ``jax.lax.scan`` drives the time loop.
-Implicit time steps and shift-invert inner solves use ``solvax.gmres``
+Implicit time steps use ``solvax.gmres``
 (right-preconditioned FGMRES); nonlinear IMEX reverse mode wraps it in
 ``solvax.linear_solve``, whose implicit-function VJP solves the transposed
 system instead of differentiating the iterations. On CPU the Hermite line
@@ -1086,7 +1086,7 @@ Linear solver options
   lines of :math:`N_m` = 32-128 on an A100, where a whole sequential apply
   took 300-1750 µs.
 - ``"pr3-cm"`` in the implicit step is :math:`-\tfrac{1}{dt}` times the
-  shift-invert ``pr3-cm`` at :math:`\sigma = 1/dt` (below): the line and the
+  ``pr3-cm`` solve of :math:`A - \sigma` at :math:`\sigma = 1/dt` (below): the line and the
   exact *z*-local block, so it inverts streaming and the *z*-dependent drift
   together. On an A100 one of its GMRES iterations costs 2-12 times a
   diagonal-preconditioned one, and it cuts the iterations 1.1-16x against the
@@ -1114,31 +1114,21 @@ Linear solver options
   the choice is a ``lax.cond`` and the ``pr3-cm`` factors are built inside it,
   so an untaken ``pr3-cm`` costs no setup; under ``vmap`` with a batched pick
   both branches run.
-- Shift-invert preconditioners (``KrylovConfig.shift_preconditioner``):
-  ``"damping"``; ``"hermite-line"`` (FFT in :math:`z` plus a tridiagonal
-  Hermite solve of the diagonal-plus-streaming symbol, :math:`O(n)`);
-  ``"field-corrected"`` (the line plus the exact field response by a Woodbury
-  capacitance solve); ``"pr3-cm"`` (below). ``"auto"`` is ``"pr3-cm"`` with the
-  inner FGMRES raised to restart 150 and maxiter 600 (:doc:`algorithms`).
-- Acceptance: every shift-invert pair is checked against the matrix-free
+- Shifted-system preconditioners (``build_shift_invert_preconditioner``, the
+  eigenpair tangent solve of the objectives): ``"damping"``; ``"hermite-line"``
+  (FFT in :math:`z` plus a tridiagonal Hermite solve of the
+  diagonal-plus-streaming symbol, :math:`O(n)`); ``"field-corrected"`` (the
+  line plus the exact field response by a Woodbury capacitance solve).
+- Acceptance: every eigenpair is checked against the matrix-free
   relative residual
   :math:`\lVert Av-\lambda v\rVert/\max(\lVert Av\rVert,|\lambda|\lVert v\rVert)`
-  with ``shift_outer_residual_tol`` (``1e-6``); rejected pairs raise. The
-  eigenvalue is refreshed as the physical Rayleigh quotient.
+  with ``shift_outer_residual_tol`` (``1e-6``); rejected pairs raise.
 - Branch selection: ``KrylovConfig.mode_family`` (``"cyclone"``, ``"etg"``,
-  ``"kbm"``) and ``shift_selection``; ``fallback_method`` defaults to
-  ``"propagator"``. Retained-Ritz thick restarts, projected Jacobi--Davidson
+  ``"kbm"``) and ``shift_selection``. Retained-Ritz thick restarts, projected Jacobi--Davidson
   and reduced Schur complements were tried for interior KBM eigenpairs, all
   chose the wrong branch, and none is shipped.
 - Reusable IMEX operators: ``build_nonlinear_imex_operator`` prebuilds the
   matrix-free operator for ``integrate_nonlinear_imex_cached``.
-
-The inner solves are right-preconditioned FGMRES started from zero. On the
-first right-hand side of the outer Arnoldi (Cyclone, ``(Nz, Nl, Nm) = (96, 4,
-8)``, float64) three GMRES(20) cycles from zero leave relative residuals of
-0.995 (``hermite-line``), 0.9995 (``field-corrected``), 0.86 (``damping``) and
-0.299 (``pr3-cm``); only ``pr3-cm`` converges unrestarted (9.9e-5 in 252
-iterations), so raise ``shift_restart`` and ``shift_maxiter`` together.
 
 ``pr3-cm`` (``solvers/linear/preconditioner.py``) splits the operator into two
 halves, each invertible in closed form, and sweeps between them. The Hermite
@@ -1147,7 +1137,7 @@ The rest (exact :math:`\omega_d(z)`, mirror, drive, end damping, collisions,
 local field response) is *z*-local: one :math:`(s, l, m)` block per
 ``(ky, kx, z)``. One Peaceman--Rachford double sweep costs one solve of each
 and no operator application; ``pr3-cm`` is three sweeps from zero, with
-:math:`\alpha = -\sqrt{s_1 d}` unless ``shift_precond_alpha`` is set
+:math:`\alpha = -\sqrt{s_1 d}`
 (:math:`s_1` the line's symbol at the smallest non-zero :math:`|k_z|`,
 :math:`d` the spectral radius of the blocks). Without collisions the
 field-free block is tridiagonal in the species-folded Laguerre index and the

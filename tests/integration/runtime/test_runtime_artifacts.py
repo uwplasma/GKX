@@ -2734,11 +2734,10 @@ def test_saved_linear_summary_carries_the_result_solver_status(
     result = _linear_result(
         eigen_status=EigenSolveStatus(
             method="adaptive",
-            route="shift_invert",
+            route="banded",
             residual=4.5e-9,
             tolerance=1.0e-7,
             certified=True,
-            inner={"converged": True},
         ),
         implicit_solve=ImplicitSolveSummary(
             max_relative_residual=2.5e-9,
@@ -2750,11 +2749,10 @@ def test_saved_linear_summary_carries_the_result_solver_status(
 
     summary = _summary(write_runtime_linear_artifacts(tmp_path / "linear_run", result))
 
-    assert summary["eigen_route"] == "shift_invert"
+    assert summary["eigen_route"] == "banded"
     assert summary["eigen_residual"] == pytest.approx(4.5e-9)
     assert summary["eigen_tolerance"] == pytest.approx(1.0e-7)
     assert summary["eigen_certified"] is True
-    assert summary["eigen_inner_converged"] is True
     assert summary["implicit_converged"] is True
     assert summary["implicit_max_relative_residual"] == pytest.approx(2.5e-9)
     assert summary["implicit_max_iterations"] == 4
