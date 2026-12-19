@@ -34,6 +34,7 @@ import gkx.solvers.linear.krylov_algorithms as ka
 import gkx.solvers.linear.adaptive_propagator as kp
 import gkx.solvers.linear.preconditioner as pr3
 import gc
+import os
 
 import jax
 import jax.numpy as jnp
@@ -2815,7 +2816,9 @@ def _generated_vmec_eik(runtime, tmp_path):
 
     The user cache ``vmec_eik`` holds whatever earlier runs generated, keyed on the wout's
     mtime and the whole request, so a cached fixture is some other deck's geometry
-    and the dominant eigenpair of some of them does not certify.
+    and the dominant eigenpair of some of them does not certify. A missing wout or
+    backend skips, or fails when ``GKX_REQUIRE_VMEC_GEOMETRY`` is set, as the
+    nightly slow job sets it.
     """
 
     from gkx.geometry.imported_vmec import internal_vmec_backend_available
@@ -2823,15 +2826,18 @@ def _generated_vmec_eik(runtime, tmp_path):
 
     if runtime.geometry.model != "vmec":
         return runtime
+    missing = None
     if (
         runtime.geometry.vmec_file is None
         or not Path(runtime.geometry.vmec_file).exists()
     ):
-        pytest.skip(
-            "VMEC integration needs its wout (vmex input.NAME in examples/vmec)"
-        )
-    if not internal_vmec_backend_available():
-        pytest.skip("VMEC integration needs booz_xform_jax")
+        missing = "VMEC integration needs its wout (vmex input.NAME in examples/vmec)"
+    elif not internal_vmec_backend_available():
+        missing = "VMEC integration needs booz_xform_jax"
+    if missing is not None:
+        if os.environ.get("GKX_REQUIRE_VMEC_GEOMETRY", "").strip() not in ("", "0"):
+            pytest.fail(f"GKX_REQUIRE_VMEC_GEOMETRY is set: {missing}")
+        pytest.skip(missing)
     out = generate_runtime_vmec_eik(runtime, output_path=tmp_path / "geometry.eik.nc")
     return replace(
         runtime,
@@ -2941,7 +2947,12 @@ def test_adaptive_observables_match_dense_across_physics(
 @pytest.mark.slow
 @_adaptive_eigen_marked
 def test_qi_sparse_shift_invert_matches_dense_dominant_mode(tmp_path: Path) -> None:
-    """Sparse shift-invert near the dense rightmost eigenvalue returns it exactly."""
+    """Sparse shift-invert agrees with the dense rightmost eigenvalue at each resolution.
+
+    Each (Nl, Nm) pair is checked on its own: the sparse and dense solvers must
+    return the same eigenvalue of the same operator. The test does not check
+    convergence of that eigenvalue in (Nl, Nm).
+    """
 
     from gkx.geometry import load_imported_geometry_netcdf
 
@@ -3014,6 +3025,7 @@ def test_qi_sparse_shift_invert_matches_dense_dominant_mode(tmp_path: Path) -> N
             / jnp.maximum(jnp.linalg.norm(image), abs(value) * jnp.linalg.norm(vector))
         )
         assert residual < 1.0e-10
+        # Solver agreement at this (Nl, Nm), not convergence across resolutions.
         # Measured |value - dense| / |dense|: 1.3e-12 at (8, 16), 6.5e-13 at (10, 20).
         assert abs(value - dense) < 1.0e-9 * abs(dense)
 

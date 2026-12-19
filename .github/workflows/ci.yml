@@ -661,7 +661,9 @@ jobs:
     # the tier runs in four groups balanced on the 12-02 durations: the three
     # collisional TEM operators (1890 s), the other physics gates (1800 s), the
     # four-device parallel tests, and the rest. The last group names ``tests``
-    # minus the others, so a new slow test cannot fall outside the matrix.
+    # minus the others, so a new slow test cannot fall outside the matrix. The
+    # ``serial`` test runs alone after the ``-n 2`` pass: its dense QI operator
+    # assembly peaks near 7 GB.
     if: github.event_name == 'workflow_dispatch' && inputs.run_nightly || github.event.schedule == '17 7 * * *'
     runs-on: ubuntu-latest
     timeout-minutes: 60
@@ -678,6 +680,7 @@ jobs:
             tests: tests/unit/parallel
           - group: rest
             tests: tests --ignore=tests/validation/physics_gates --ignore=tests/unit/parallel
+            serial: tests/unit/solvers/test_linear_krylov_core.py::test_qi_sparse_shift_invert_matches_dense_dominant_mode
 
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
@@ -688,14 +691,29 @@ jobs:
         with:
           jax-cache: slow-${{ matrix.group }}
 
-      # The QHS and QI wouts wide shard 5 solves and caches; on a miss the VMEC cases skip.
+      # The serial QI test reads its wout from examples/vmec. Restore it from
+      # the key wide shard 5 uses, or solve it with the same steps on a miss.
       - name: Restore the QHS and QI wouts
-        uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25  # v5
+        if: matrix.group == 'rest'
+        id: wouts
+        uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25  # v5
         with:
           path: |
             examples/vmec/wout_NuhrenbergZille_1988_QHS.nc
             examples/vmec/wout_nfp3_QI_fixed_resolution_final.nc
           key: wouts-vmex-0.15.0-${{ hashFiles('examples/vmec/input.NuhrenbergZille_1988_QHS', 'examples/vmec/input.nfp3_QI_fixed_resolution_final') }}
+
+      - name: Solve the QHS and QI wouts with vmex
+        if: matrix.group == 'rest' && steps.wouts.outputs.cache-hit != 'true'
+        timeout-minutes: 10
+        working-directory: examples/vmec
+        run: |
+          uv venv "$RUNNER_TEMP/vmex"
+          uv pip install --python "$RUNNER_TEMP/vmex" vmex==0.15.0
+          for name in NuhrenbergZille_1988_QHS nfp3_QI_fixed_resolution_final; do
+            "$RUNNER_TEMP/vmex/bin/vmex" "input.$name"
+          done
+          ls -l wout_*.nc
 
       - name: Tests marked slow (${{ matrix.group }})
         env:
@@ -703,7 +721,21 @@ jobs:
           JAX_ENABLE_X64: "true"
           GKX_X64: "1"
           XLA_FLAGS: ${{ matrix.logical-cpu-devices && format('--xla_force_host_platform_device_count={0}', matrix.logical-cpu-devices) || '' }}
-        run: pytest -q -n 2 -o addopts= -m slow --durations=0 ${{ matrix.tests }}
+        run: >-
+          pytest -q -n 2 -o addopts= -m slow --durations=0 ${{ matrix.tests }}
+          ${{ matrix.serial && format('--deselect {0}', matrix.serial) || '' }}
+
+      - name: Serial slow test (${{ matrix.group }})
+        if: matrix.serial
+        # Measured 6.2 to 6.6 min on two local CPU threads.
+        timeout-minutes: 15
+        env:
+          MPLBACKEND: Agg
+          JAX_ENABLE_X64: "true"
+          GKX_X64: "1"
+          # A missing wout or VMEC backend fails here instead of skipping.
+          GKX_REQUIRE_VMEC_GEOMETRY: "1"
+        run: pytest -q -o addopts= -m slow --durations=0 ${{ matrix.serial }}
 
   nightly-required:
     # A nightly group that hit its time limit reads "cancelled", which GitHub
