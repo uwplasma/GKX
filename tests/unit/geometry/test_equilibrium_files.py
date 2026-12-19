@@ -92,7 +92,7 @@ def _write(node, group: nc.Dataset) -> None:
     """DESC's HDF5 layout: one group per object, ``__class__`` naming it."""
 
     cls = f"desc.module.{type(node).__name__}"
-    group.createVariable("__class__", str)[0] = cls
+    group.createVariable("__class__", str)[...] = cls
     for name, value in vars(node).items():
         if isinstance(value, SimpleNamespace):
             _write(value, group.createGroup(name))
@@ -101,7 +101,7 @@ def _write(node, group: nc.Dataset) -> None:
             for i, member in enumerate(value):
                 _write(member, fam.createGroup(str(i)))
         elif value is None or isinstance(value, str):
-            group.createVariable(name, str)[0] = str(value)
+            group.createVariable(name, str)[...] = str(value)
         else:
             value = np.asarray(value)
             value = value.astype(np.int8) if value.dtype == bool else value

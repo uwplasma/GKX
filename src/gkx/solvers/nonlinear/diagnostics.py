@@ -1014,12 +1014,25 @@ def _build_explicit_scan_closures(
         )
         pad = partial(jax.tree.map, partial(pad_kept_block, rows=nyc, nx=nx))
         update_dt = policies.time_step_policy.update_dt
+        collision_policy = policies.collision_policy
+        if collision_policy.damping is not None:
+            collision_policy = replace(
+                collision_policy,
+                damping=_collision_damping(
+                    cache,
+                    params,
+                    prepared.term_cfg,
+                    prepared.real_dtype,
+                    squeeze_species=prepared.G0.ndim == 5,
+                ),
+            )
         policies = replace(
             policies,
             time_step_policy=replace(
                 policies.time_step_policy,
                 update_dt=lambda fields, dt: update_dt(pad(fields), dt),
             ),
+            collision_policy=collision_policy,
         )
     chain_terms = policies.collision_policy.rhs_terms
     # Chain IMEX: when explicit collisions would bound dt, the Landau operator is
