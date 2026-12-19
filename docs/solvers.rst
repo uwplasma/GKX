@@ -251,7 +251,7 @@ the banded pair is rejected.  ``power_iters`` defaults to 40 in both.  No method
 returns a pair above its original-operator residual gate
 :math:`\lVert Av-\lambda v\rVert/\max(\lVert Av\rVert,|\lambda|\lVert v\rVert)`:
 
-* ``adaptive``, ``banded``, ``shift_invert`` and ``sparse_shift_invert`` raise when their
+* ``adaptive``, ``banded`` and ``sparse_shift_invert`` raise when their
   gates reject the pair;
 * ``power``, ``propagator`` and ``arnoldi`` return a Rayleigh or Ritz pair
   without a convergence test of their own.  The pair is checked against
