@@ -139,7 +139,7 @@ group = "optional_extension"
 status = "validated_scoped"
 gkx_owner = "gkx.operators.linear.collision_tables linearized Landau, Sugama and improved-Sugama operators at any (Nl, Nm), multispecies, on every solver path"
 comparison_owner = "Sugama et al. (2009, 2019); Frei et al. (2021, 2022); Spitzer & Harm (1953)"
-evidence = "exact density/momentum/energy conservation and H-theorem at three resolutions, Sugama self-adjointness between unlike species and temperatures, Appendix C original/improved coefficients to 1e-11, Spitzer-Harm conductivity (landau 0.4%, sugama 12% low, improved sugama 3.5% high), Lorentz electron-ion relaxation rate, Krylov/time-integration agreement; scoped to the drift-kinetic limit (finite k_perp is coulomb_finite_kperp, one species)"
+evidence = "exact density/momentum/energy conservation and H-theorem at three resolutions, Sugama self-adjointness between unlike species and temperatures, Appendix C original/improved coefficients to 1e-11, Spitzer-Harm conductivity (landau 0.4%, sugama 12% low, improved sugama 3.5% high), Lorentz electron-ion relaxation rate, Krylov/time-integration agreement; scoped to the drift-kinetic limit; the finite-k_perp coulomb_finite_kperp (one species, fixed-step solver) matches independent velocity-space quadratures entry by entry to 1e-9 at k_perp v_th/Omega = 0.5, 1.5 and 4 and is symmetric negative semidefinite at every b"
 
 [[capabilities]]
 id = "independent_scan_and_ensemble_parallelism"

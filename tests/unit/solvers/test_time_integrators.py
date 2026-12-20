@@ -1465,12 +1465,8 @@ def test_integrate_linear_from_config_applies_selected_collision_operator():
     assert jnp.all(jnp.isfinite(evolve("sugama", 2, 4)))  # Appendix C basis too
 
 
-def test_integrate_linear_from_config_requires_the_table_moment_basis():
-    """Only the Coulomb table's (Nl, Nm) = (J+1, P+1) = (2, 4) may run.
-
-    The transposed (4, 2) has the right moment count, so without the check it
-    ran silently on the wrong moments (the state is packed m*Nl + l).
-    """
+def test_coulomb_finite_kperp_is_built_for_the_run_moment_basis():
+    """The gyrokinetic Coulomb operator follows the run's (Nl, Nm), transposed too."""
 
     cfg = CycloneBaseCase(
         grid=GridConfig(Nx=1, Ny=4, Nz=8, Lx=6.0, Ly=6.0, ky_layout="full"),
@@ -1482,34 +1478,16 @@ def test_integrate_linear_from_config_requires_the_table_moment_basis():
     geom = SAlphaGeometry.from_config(cfg.geometry)
     params = LinearParams(nu=0.05)
 
-    def run(nl, nm):
+    for nl, nm in ((2, 4), (4, 2), (3, 3)):
         G = jnp.zeros((nl, nm, cfg.grid.Ny, cfg.grid.Nx, cfg.grid.Nz), jnp.complex128)
+        operator = runners._resolve_config_collision_operator(cfg.time, params, G)
+        assert (operator.nl, operator.nm) == (nl, nm)
         G = G.at[0, 0, 1, 0, :].set(1.0e-3)
-        return integrate_linear_from_config(G, grid, geom, params, cfg.time)[0]
-
-    with pytest.raises(ValueError, match="no shipped finite-wavelength Coulomb table"):
-        run(3, 3)
-    with pytest.raises(ValueError, match=r"8-moment basis \(Nl, Nm\) = \(2, 4\)"):
-        run(4, 2)
-    with pytest.raises(ValueError, match="Set Nl=2, Nm=4"):
-        run(4, 2)
-    assert jnp.all(jnp.isfinite(run(2, 4)))
-
-
-def test_check_moment_basis_names_the_finite_wavelength_table_layout():
-    """Each shipped finite-Larmor table accepts only its own (J+1, P+1)."""
-
-    from gkx.operators.linear.collision_tables import collision_operator_from_config
-
-    species = {name: jnp.ones(1) for name in ("density", "mass", "temperature")}
-    check = runners._check_moment_basis_matches_operator
-    for (nl, nm), bad in (((2, 4), (4, 2)), ((3, 6), (6, 3))):
-        op = collision_operator_from_config(
-            "coulomb_finite_kperp", moments=nl * nm, **species
+        assert jnp.all(
+            jnp.isfinite(
+                integrate_linear_from_config(G, grid, geom, params, cfg.time)[0]
+            )
         )
-        check(op, "coulomb_finite_kperp", jnp.zeros((nl, nm, 1, 1, 1)))
-        with pytest.raises(ValueError, match=f"Set Nl={nl}, Nm={nm}"):
-            check(op, "coulomb_finite_kperp", jnp.zeros(bad + (1, 1, 1)))
 
 
 def test_krylov_and_explicit_runtime_refuse_a_moment_collision_operator():

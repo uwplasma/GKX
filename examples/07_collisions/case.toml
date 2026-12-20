@@ -1,7 +1,7 @@
 # Cyclone ITG with the gyrokinetic (finite-Larmor) Coulomb collision operator,
 # tutorial resolution. run.py compares the shipped collision operators on it;
-# only "coulomb_finite_kperp" is tabulated, at (Nl, Nm) = (2, 4) on the
-# fixed-step integrator (solver = "time"). case_full.toml runs the same physics
+# "coulomb_finite_kperp" has no eigensolver, so run.py solves it at
+# (Nl, Nm) = (2, 4) on the fixed-step integrator (solver = "time"). case_full.toml runs the same physics
 # to t_max = 120 for a converged growth rate.
 # Starts from examples/common_input.toml: the species, geometry, grid, resolution and horizon
 # below are the case; a departure from its stepper or end-damping choice has its own comment.

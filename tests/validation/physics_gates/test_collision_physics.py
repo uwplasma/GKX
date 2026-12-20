@@ -3,7 +3,7 @@
 Everything here is a statement about the Hermite-Laguerre collision operators
 themselves -- their exact invariants and published coefficients, their
 reduction limits, the transport coefficient they must reproduce, and the cost
-envelope of the finite-Larmor tables that carry them. Each block below keeps
+envelope of the finite-Larmor operator. Each block below keeps
 the module docstring of the file it came from, because those docstrings record
 the provenance of the reference values being asserted.
 """
@@ -23,7 +23,12 @@ from gkx.config import CycloneBaseCase, GridConfig
 from gkx.core_grid import build_spectral_grid
 from gkx.geometry import SAlphaGeometry
 from gkx.operators.linear.cache_builder import build_linear_cache
-from gkx.operators.linear.collision_tables import _finite_wavelength_coulomb_bundle
+from gkx.operators.collision import bind_collision_operator
+from gkx.operators.linear.collision_tables import (
+    finite_wavelength_coulomb_matrices,
+    finite_wavelength_test_kernel,
+    linearized_landau_pair_matrices,
+)
 from gkx.operators.linear.collisions import solve_driven_collision_response
 from support.helpers import by_precision
 from support.reference_physics import (
@@ -93,8 +98,9 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "scripts" / "artifa
 
 from support.reference_physics import (  # noqa: E402
     sw_gam_root,
-    build_finite_wavelength_coulomb_pair_tables,
     coulomb_drift_kinetic_moment_matrices,
+    gyrokinetic_coulomb_field_part_projection,
+    gyrokinetic_coulomb_test_part_quadrature,
 )
 
 
@@ -144,15 +150,6 @@ def drift_kinetic_matrices() -> dict[str, np.ndarray]:
         )[0, 0],
         "coulomb": np.asarray(load_collision_moment_matrix("coulomb")),
     }
-
-
-def finite_wavelength_matrix(index: int) -> np.ndarray:
-    """Return the like-species finite-Larmor matrix at one grid point."""
-
-    arrays, _ = _finite_wavelength_coulomb_bundle()
-    return np.asarray(arrays["test_matrix"][index]) + np.asarray(
-        arrays["field_matrix"][index]
-    )
 
 
 @pytest.mark.parametrize("model", ["sugama", "improved_sugama", "coulomb"])
@@ -278,81 +275,119 @@ def test_drift_kinetic_operators_are_self_adjoint(model: str) -> None:
     assert asymmetry < conservation_tolerance(), f"{model}: {asymmetry:.3e}"
 
 
-def test_finite_larmor_self_adjointness_breaks_at_first_order_in_b() -> None:
-    """Gyroaveraging breaks plain symmetry at first order in b, and no faster.
+FINITE_WAVELENGTH_POINTS = (0.5, 1.5, 4.0)  # B = k_perp v_th / Omega = sqrt(2 b)
 
-    At finite perpendicular wavelength the operator is self-adjoint with
-    respect to a gyroaveraging-weighted inner product rather than the plain
-    one, so the stored matrix acquires an antisymmetric part. That part must
-    vanish at b = 0 and grow as B^2, matching the conservation defect.
+
+@pytest.mark.parametrize("bessel_argument", FINITE_WAVELENGTH_POINTS)
+def test_finite_wavelength_coulomb_matches_independent_quadratures(
+    bessel_argument: float,
+) -> None:
+    """Every entry of C(b) at (Nl, Nm) = (2, 4) against two independent references.
+
+    The test part is a brute-force 3D quadrature of the gyroaveraged weak form
+    (converged to 2e-13 at B = 4); the field part is the spherical-harmonic
+    projection of exp(-i q.x) psi_j on an (x, xi) grid with scipy Bessel
+    functions, at degree 48 (converged to 4e-11 at B = 4). The previously
+    shipped tables missed these by up to 0.21, 1.0 and 4.0 at B = 0.5, 1.5, 4.
     """
 
-    _, metadata = _finite_wavelength_coulomb_bundle()
-    grid = np.asarray(metadata["bessel_argument_grid"], dtype=float)
+    b = bessel_argument**2 / 2
+    test = gyrokinetic_coulomb_test_part_quadrature(2, 4, bessel_argument)
+    field = gyrokinetic_coulomb_field_part_projection(2, 4, bessel_argument, 48)
+    assert np.abs(test.imag).max() < 1.0e-14
+    matrix = np.asarray(finite_wavelength_coulomb_matrices(jnp.asarray([b]), 2, 4))
+    np.testing.assert_allclose(matrix[..., 0], test.real + field, rtol=0, atol=1.0e-9)
 
-    zero = finite_wavelength_matrix(0)
-    assert (
-        np.abs(zero - zero.T).max() / np.abs(zero).max() < conservation_tolerance()
-    ), "the drift-kinetic limit must stay self-adjoint"
 
-    small = (grid > 0.0) & (grid <= 0.5)
-    asymmetry = np.array(
-        [
-            np.abs((matrix := finite_wavelength_matrix(index)) - matrix.T).max()
-            for index in np.flatnonzero(small)
-        ]
+def test_finite_wavelength_coulomb_matches_independent_quadratures_at_3_6() -> None:
+    """The construction holds at a second resolution, (Nl, Nm) = (3, 6)."""
+
+    test = gyrokinetic_coulomb_test_part_quadrature(3, 6, 1.5)
+    field = gyrokinetic_coulomb_field_part_projection(3, 6, 1.5, 32)
+    matrix = np.asarray(finite_wavelength_coulomb_matrices(jnp.asarray([1.125]), 3, 6))
+    np.testing.assert_allclose(matrix[..., 0], test.real + field, rtol=0, atol=1.0e-9)
+
+
+def test_finite_wavelength_coulomb_test_part_is_exactly_linear_in_b() -> None:
+    """The brute-force test part equals C_T(0) + b K at every b, not only to first order."""
+
+    test_0, _ = linearized_landau_pair_matrices(2, 4)
+    kernel = finite_wavelength_test_kernel(2, 4)
+    for bessel_argument in (0.25, 1.0, 2.0, 4.0):
+        brute = gyrokinetic_coulomb_test_part_quadrature(2, 4, bessel_argument).real
+        exact = test_0 + bessel_argument**2 / 2 * kernel
+        assert np.abs(brute - exact).max() < 1.0e-12 * max(1.0, np.abs(exact).max())
+
+
+@pytest.mark.parametrize(("nl", "nm"), [(2, 4), (3, 6), (4, 3)])
+def test_finite_wavelength_coulomb_is_symmetric_and_dissipative(
+    nl: int, nm: int
+) -> None:
+    """C(b) is symmetric negative semidefinite at every b.
+
+    Like-species linearized Landau is self-adjoint, and the reflection
+    x1 -> -x1 makes each matrix element of exp(-i q.x) psi_j real, so the
+    projected operator is symmetric in the plain inner product at every b.
+    """
+
+    b = jnp.asarray([0.0, 0.03, 0.5, 2.0, 8.0, 18.0])
+    matrices = np.moveaxis(
+        np.asarray(finite_wavelength_coulomb_matrices(b, nl, nm)), -1, 0
     )
-    assert np.all(asymmetry > 0.0)
-    exponent = float(np.polyfit(np.log(grid[small]), np.log(asymmetry), 1)[0])
-    assert 1.8 <= exponent <= 2.3, f"asymmetry scales as B^{exponent:.3f}, not B^2"
+    for value, matrix in zip(np.asarray(b), matrices):
+        scale = np.abs(matrix).max()
+        assert np.abs(matrix - matrix.T).max() < 1.0e-13 * scale, value
+        assert np.linalg.eigvalsh(matrix).max() < 1.0e-13 * scale, value
 
 
-def test_finite_larmor_coulomb_conserves_invariants_at_zero_wavelength() -> None:
-    """At b = 0 the gyrocenter and particle moments coincide, so conservation is exact."""
+def test_finite_wavelength_coulomb_reduces_to_landau_and_conserves_at_b0() -> None:
+    """At b = 0 the operator is the drift-kinetic Landau matrix and conserves n, u, E."""
 
-    _, metadata = _finite_wavelength_coulomb_bundle()
-    assert metadata["bessel_argument_grid"][0] == 0.0
-    matrix = finite_wavelength_matrix(0)
+    for nl, nm in ((2, 4), (3, 6)):
+        landau = sum(linearized_landau_pair_matrices(nl, nm))
+        matrix = np.asarray(finite_wavelength_coulomb_matrices(jnp.zeros(1), nl, nm))
+        np.testing.assert_allclose(matrix[..., 0], landau, rtol=0, atol=1.0e-13)
+    matrix = np.asarray(finite_wavelength_coulomb_matrices(jnp.zeros(1), 2, 4))[..., 0]
     for name, functional in collisional_invariants().items():
-        production = np.abs(functional @ matrix).max()
-        assert production < conservation_tolerance(), (
-            f"finite-Larmor b=0 breaks {name}: {production:.3e}"
+        assert np.abs(functional @ matrix).max() < 1.0e-13, name
+
+
+def test_finite_wavelength_coulomb_field_part_converges() -> None:
+    """The degree rule resolves the field part: raising it changes C(b) by < 1e-8."""
+
+    for bessel_argument in (2.0, 4.0):
+        b = jnp.asarray([bessel_argument**2 / 2])
+        default = np.asarray(finite_wavelength_coulomb_matrices(b, 2, 4))
+        refined = np.asarray(
+            finite_wavelength_coulomb_matrices(
+                b, 2, 4, maximum_bessel_argument=bessel_argument + 2.0
+            )
         )
+        assert np.abs(default - refined).max() < 1.0e-8, bessel_argument
 
 
-def test_finite_larmor_conservation_defect_is_first_order_in_b() -> None:
-    """The gyrocenter conservation defect must enter at first order in b = B^2/2.
+def test_finite_wavelength_coulomb_refuses_unresolved_b() -> None:
+    """Beyond the resolved range a concrete b raises and a traced b returns NaN."""
 
-    This is the sharpest available check that the finite-Larmor kernels carry
-    the right order: a defect scaling as B^2 is linear in b, while a wrong
-    kernel assembly would show B^1 or B^4.
-    """
+    with pytest.raises(ValueError, match="resolves k_perp"):
+        finite_wavelength_coulomb_matrices(jnp.asarray([40.0]), 2, 4)
+    traced = jax.jit(lambda b: finite_wavelength_coulomb_matrices(b, 2, 4))
+    values = np.asarray(traced(jnp.asarray([0.5, 40.0])))
+    assert np.all(np.isfinite(values[..., 0])) and np.all(np.isnan(values[..., 1]))
 
-    _, metadata = _finite_wavelength_coulomb_bundle()
-    grid = np.asarray(metadata["bessel_argument_grid"], dtype=float)
-    small = (grid > 0.0) & (grid <= 0.5)
-    assert small.sum() >= 3, "need several small-B points to fit an exponent"
 
-    for name, functional in collisional_invariants().items():
-        defect = np.array(
-            [
-                np.abs(functional @ finite_wavelength_matrix(index)).max()
-                for index in np.flatnonzero(small)
-            ]
-        )
-        assert np.all(defect > 0.0), f"{name} defect vanishes identically at finite b"
-        exponent = float(np.polyfit(np.log(grid[small]), np.log(defect), 1)[0])
-        assert 1.8 <= exponent <= 2.2, (
-            f"{name} defect scales as B^{exponent:.3f}, not B^2"
-        )
+def test_finite_wavelength_coulomb_is_differentiable_in_b() -> None:
+    """d C / d b from JAX matches a central difference."""
 
-    # Monotone growth with wavelength: FLR corrections do not fortuitously cancel.
-    density = collisional_invariants()["density"]
-    defects = [
-        np.abs(density @ finite_wavelength_matrix(index)).max()
-        for index in range(int(small.sum()) + 1)
-    ]
-    assert np.all(np.diff(defects) > 0.0)
+    def entry(b):
+        return finite_wavelength_coulomb_matrices(
+            jnp.reshape(b, (1,)), 2, 4, maximum_bessel_argument=2.0
+        )[7, 7, 0]
+
+    grad = float(jax.grad(entry)(0.5))
+    step = 1.0e-5
+    difference = float((entry(0.5 + step) - entry(0.5 - step)) / (2 * step))
+    assert grad == pytest.approx(difference, rel=1.0e-6)
 
 
 def test_laguerre_transform_is_well_conditioned_at_high_resolution() -> None:
@@ -382,83 +417,6 @@ def test_laguerre_transform_is_well_conditioned_at_high_resolution() -> None:
             f"nl={resolution} stores unweighted polynomials again: "
             f"max|to_grid| = {np.abs(to_grid).max():.3e}"
         )
-
-
-# ---- from test_multispecies_coulomb_reduction.py ----
-# Physics gate: the multispecies finite-Larmor Coulomb operator reduces to the
-# drift-kinetic multispecies Coulomb operator as the Bessel argument ``b -> 0``.
-#
-# This is the foundational reduction limit for the multispecies gyrokinetic
-# Coulomb collision operator. The finite-wavelength pair generation
-# (``build_finite_wavelength_coulomb_pair_tables``) accepts an arbitrary
-# mass ratio ``sigma`` and temperature ratio ``tau`` (Frei, Ball, Hoffmann,
-# Jorge, Ricci & Stenger 2021, arXiv:2104.11480, Eqs. 3.47-3.50). As
-# ``b_a = k_perp v_{th,a}/Omega_a -> 0`` it must recover the drift-kinetic
-# multispecies Coulomb operator of Jorge et al. (2018), which GKX generates via
-# ``coulomb_drift_kinetic_moment_matrices`` (arXiv:2104.11480, Eqs. 3.55-3.56).
-#
-# The finite-wavelength tables use the signed-Laguerre runtime convention, so the
-# comparison applies the ``(-1)^lag (x) (-1)^lag`` sign transform to the
-# finite-wavelength blocks before matching. Verified for like-species,
-# electron-ion, and arbitrary unequal pairs -- closing the "unequal-species
-# finite-wavelength Coulomb is unvalidated" gap.
-
-
-def _signed_laguerre_convention(hermite: int, laguerre: int) -> np.ndarray:
-    """Sign transform between the finite-wavelength and drift-kinetic bases."""
-
-    sign = np.asarray(
-        [(-1.0) ** lag for _h in range(hermite + 1) for lag in range(laguerre + 1)]
-    )
-    return sign[:, None] * sign[None, :]
-
-
-@pytest.mark.parametrize(
-    ("mass_ratio", "temperature_ratio", "label"),
-    [
-        (1.0, 1.0, "like-species"),
-        (1836.0, 1.0, "electron-ion"),
-        (0.5, 2.0, "arbitrary-unequal"),
-    ],
-)
-def test_finite_wavelength_coulomb_reduces_to_drift_kinetic_at_b0(
-    mass_ratio: float, temperature_ratio: float, label: str
-) -> None:
-    hermite, laguerre, digits = 1, 1, 40
-    convention = _signed_laguerre_convention(hermite, laguerre)
-
-    dk_test, dk_field = (
-        np.asarray(matrix, dtype=float)
-        for matrix in coulomb_drift_kinetic_moment_matrices(
-            hermite, laguerre, mass_ratio, temperature_ratio, digits=digits
-        )[:2]
-    )
-
-    # Two tiny, strictly increasing Bessel arguments; the (target=source=0)
-    # block is the b -> 0 endpoint of the finite-wavelength pair table.
-    tables = build_finite_wavelength_coulomb_pair_tables(
-        (1.0e-4, 2.0e-4),
-        hermite,
-        laguerre,
-        mass_ratio=mass_ratio,
-        temperature_ratio=temperature_ratio,
-        digits=digits,
-    )
-    fw_test = np.asarray(tables[0], dtype=float)[0, 0]
-    fw_field = np.asarray(tables[1], dtype=float)[0, 0]
-
-    # b -> 0 reduction to the drift-kinetic multispecies Coulomb operator, in
-    # the shared (unsigned-Laguerre) convention, for both test and field parts.
-    np.testing.assert_allclose(
-        fw_test * convention, dk_test, atol=1.0e-6, err_msg=f"{label}: test part"
-    )
-    np.testing.assert_allclose(
-        fw_field * convention, dk_field, atol=1.0e-6, err_msg=f"{label}: field part"
-    )
-
-    # Density (moment 0) is an exact collisional invariant: no production row.
-    np.testing.assert_allclose(dk_test[0, :], 0.0, atol=1.0e-9)
-    np.testing.assert_allclose(dk_field[0, :], 0.0, atol=1.0e-9)
 
 
 # ---- from test_spitzer_conductivity.py ----
@@ -622,26 +580,11 @@ def test_spitzer_ratio_converges_with_moment_number() -> None:
 # ---- from test_collision_operator_cost.py ----
 # Performance guard: cost of the collision operators in the linear RHS.
 #
-# The finite-Larmor Coulomb operator interpolates its tables at every grid point,
-# so the compiler sees a distinct moment matrix per ``(ky, kx, z)``. That storage
-# grows as ``n^2`` in the moment count while the state grows as ``n``, which is
-# what eventually bounds the reachable resolution:
-#
-# ===================  ==========  ==========================================
-# moments ``n``        grid        per-point matrix storage
-# ``(Nl, Nm)``
-# ===================  ==========  ==========================================
-# 8   ``(2, 4)``       32x64x32    0.07 GB
-# 18  ``(3, 6)``       32x64x32    0.34 GB
-# 128 ``(8, 16)``      32x64x32    17 GB, past a 16 GB card
-# 512 ``(16, 32)``     32x64x32    275 GB
-# ===================  ==========  ==========================================
-#
-# Published convergence studies ask for 16 Hermite by 8 Laguerre moments for
-# linear Cyclone-base-case ITG and 32 by 16 converged, so this is the mechanism that has to change
-# before those resolutions are reachable. It is comfortable at the resolutions
-# GKX ships today, which is why this file measures and bounds the cost rather
-# than asserting a target that the current implementation cannot meet.
+# The finite-Larmor Coulomb operator is evaluated once per run at every grid
+# point and the RHS applies one stored moment matrix per ``(ky, kx, z)``. That
+# storage grows as ``n^2`` in the moment count while the state grows as ``n``
+# (0.03 GB at 8 moments on a 32x64x32 grid, 8.6 GB at 128), which is what
+# eventually bounds the reachable resolution; docs/operators.rst lists it.
 #
 # The bounds are ratios against the built-in diagonal operator rather than
 # absolute byte counts, so they track the structural cost and tolerate compiler
@@ -666,7 +609,9 @@ def compiled_rhs_cost(collision_operator: str, nl: int, nm: int):
     time_config = dataclasses.replace(
         config.time, collision_operator=collision_operator
     )
-    operator = _resolve_config_collision_operator(time_config, parameters, state)
+    operator = bind_collision_operator(
+        _resolve_config_collision_operator(time_config, parameters, state), cache
+    )
 
     def rhs(value):
         return linear_rhs_cached(
@@ -684,18 +629,17 @@ def compiled_rhs_cost(collision_operator: str, nl: int, nm: int):
 
 @pytest.mark.parametrize(
     ("nl", "nm", "temp_ratio_bound"),
-    [(2, 4, 12.0), (3, 6, 24.0)],
+    [(2, 4, 2.5), (3, 6, 2.5)],
 )
 def test_finite_larmor_overhead_stays_within_its_measured_envelope(
     nl: int, nm: int, temp_ratio_bound: float
 ) -> None:
     """The finite-Larmor operator's extra temporary storage must not blow up.
 
-    Measured on this grid (jax 0.10.2, CPU): 4.6x the diagonal operator at
-    (Nl, Nm) = (2, 4) and 9.6x at (3, 6). The bounds are set at roughly two and
-    a half times those so ordinary compiler drift
-    passes while a structural regression, such as losing a fusion or
-    materializing the tables for every species pair, fails.
+    Measured on this grid (jax 0.12, CPU): 1.0x the diagonal operator at
+    (Nl, Nm) = (2, 4) and at (3, 6), since the matrices are evaluated before
+    stepping. The bounds are set at two and a half times that, so a regression
+    that re-evaluates the operator inside the RHS fails.
     """
 
     _, _, diagonal_temp = compiled_rhs_cost("lenard_bernstein", nl, nm)
@@ -714,7 +658,7 @@ def test_finite_larmor_cost_grows_no_faster_than_the_moment_count_squared() -> N
 
     Going from 8 to 18 moments raises n^2 by 5.06x. A growth rate materially
     above that would mean the implementation had acquired an extra factor, for
-    instance interpolating per species pair or per Runge-Kutta stage.
+    instance evaluating the operator per Runge-Kutta stage.
     """
 
     _, _, small = compiled_rhs_cost("coulomb_finite_kperp", 2, 4)
@@ -2012,7 +1956,6 @@ def _cyclone_reference(ky: float) -> tuple[float, float]:
 
 from gkx.operators.linear.collision_tables import (  # noqa: E402
     linearized_landau_blocks,
-    linearized_landau_pair_matrices,
     linearized_landau_species_matrices,
 )
 from gkx.operators.linear.collisions import (  # noqa: E402
@@ -2059,9 +2002,12 @@ def test_landau_matches_the_multiprecision_coulomb_tables() -> None:
     """Same operator as Frei et al.'s tables, which use twice GKX's nu."""
 
     test, field = linearized_landau_pair_matrices(3, 6)
-    arrays, _ = _finite_wavelength_coulomb_bundle(18)
-    table = arrays["test_matrix"][0] + arrays["field_matrix"][0]
-    assert np.abs(2.0 * (test + field) - table).max() < 1e-12
+    sign = np.tile((-1.0) ** np.arange(3), 6)  # paper's unsigned Laguerre convention
+    published = sum(
+        np.asarray(m, dtype=float)
+        for m in coulomb_drift_kinetic_moment_matrices(5, 2, 1.0, 1.0, digits=40)[:2]
+    )
+    assert np.abs(2.0 * (test + field) - np.outer(sign, sign) * published).max() < 1e-12
     eight = load_collision_moment_matrix("coulomb")
     small = 2.0 * sum(linearized_landau_pair_matrices(2, 4))
     kept = eight != 0.0  # the published six-moment truncation
