@@ -185,8 +185,8 @@ Limits and verification
 The ``ky`` nonlinear axis is a routing diagnostic. It does not establish
 distributed perpendicular FFT execution. A whole-state ``z`` split is
 unsupported because the production streaming operator uses a spectral FFT
-along that coordinate. Diagnostic split/reassemble and linear-slice helpers
-do not establish nonlinear transport accuracy or multi-device speedup.
+along that coordinate. Diagnostic split/reassemble helpers do not establish
+nonlinear transport accuracy or multi-device speedup.
 
 For each new mesh, compare the same initial state, timestep policy, precision,
 collision model and output sampling against serial execution. Check final
