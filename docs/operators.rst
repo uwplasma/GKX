@@ -503,9 +503,8 @@ Collision frequency
 The tabulated matrices carry only the dimensionless pair scaling
 :math:`\nu_{ab} = n_b / (\sqrt{m_a}\,T_a^{3/2})`. The common collisionality
 prefactor comes from the species ``nu``, so every model sits on the same
-collisionality axis as the built-in Lenard-Bernstein term, except
-``coulomb_finite_kperp``, which keeps the convention of the published moment
-tables: at :math:`b = 0` it is twice ``landau`` at the same ``nu``.
+collisionality axis as the built-in Lenard-Bernstein term; at :math:`b = 0`,
+``coulomb_finite_kperp`` is ``landau`` at the same ``nu``.
 
 .. warning::
 

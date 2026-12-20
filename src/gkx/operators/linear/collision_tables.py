@@ -57,9 +57,6 @@ from gkx.operators.linear.params import (
 #: Largest Bessel argument B = sqrt(2 b) the field-part expansion resolves.
 FINITE_WAVELENGTH_MAXIMUM_BESSEL_ARGUMENT = 8.0
 _FINITE_WAVELENGTH_CHUNK = 64  # spatial points per batched field evaluation
-# The operator keeps the frequency convention of the published moment tables,
-# whose matrix elements are twice GKX's (docs/operators.rst, "Collision frequency").
-_PUBLISHED_FREQUENCY_SCALE = 2.0
 
 
 def finite_wavelength_coulomb_degree(nl: int, nm: int, bessel_argument: float) -> int:
@@ -381,9 +378,8 @@ class FiniteWavelengthCoulombOperator:
         frequency = jnp.asarray(self.pair_frequency)
         if frequency.shape != (1, 1):
             raise ValueError("pair_frequency must have shape (1, 1)")
-        scale = _PUBLISHED_FREQUENCY_SCALE * frequency[0, 0]
         return apply_multispecies_collision_moment_matrix(
-            state, (scale * matrices)[None, None]
+            state, (frequency[0, 0] * matrices)[None, None]
         )
 
 

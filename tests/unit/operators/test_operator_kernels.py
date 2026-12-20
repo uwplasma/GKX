@@ -553,7 +553,7 @@ def _coulomb_cache(nl: int = 2, nm: int = 4):
 
 
 def test_finite_wavelength_coulomb_operator_acts_on_h_through_linear_rhs() -> None:
-    """The RHS adds weight * nu * 2 C(b) H, with B = sqrt(2 cache.b) at every point."""
+    """The RHS adds weight * nu * C(b) H, with B = sqrt(2 cache.b) at every point."""
 
     from gkx.operators.linear.collision_tables import (
         collision_operator_from_config,
@@ -597,7 +597,7 @@ def test_finite_wavelength_coulomb_operator_acts_on_h_through_linear_rhs() -> No
         hamiltonian = build_H(state, cache.Jl, phi, jnp.asarray(params.tz))
         matrices = finite_wavelength_coulomb_matrices(jnp.asarray(cache.b)[0], 2, 4)
         expected = apply_multispecies_collision_moment_matrix(
-            hamiltonian, (0.4 * 0.3 * 2.0 * matrices)[None, None]
+            hamiltonian, (0.4 * 0.3 * matrices)[None, None]
         )
         np.testing.assert_allclose(rhs, expected, rtol=1e-11, atol=1e-11)
         bound = operator.bind(cache)
@@ -610,6 +610,60 @@ def test_finite_wavelength_coulomb_operator_acts_on_h_through_linear_rhs() -> No
         assert jax.tree_util.tree_unflatten(tree, leaves).nl == 2
         jitted = jax.jit(lambda op, ctx: op.apply(ctx))(bound, context)
         np.testing.assert_allclose(jitted, bound.apply(context), rtol=1e-12)
+
+
+def test_finite_wavelength_coulomb_differs_from_landau_only_by_its_b_dependence() -> (
+    None
+):
+    """Same collisionality axis as ``landau``: the RHS difference is nu (C(b) - C(0)) H."""
+
+    from gkx.operators.linear.collision_tables import (
+        collision_operator_from_config,
+        finite_wavelength_coulomb_matrices,
+    )
+    from gkx.operators.linear.moments import build_H
+
+    with jax.enable_x64(True):
+        params, cache = _coulomb_cache()
+        shape = (2, 4) + tuple(np.asarray(cache.b).shape[1:])
+        state = jnp.asarray(np.random.default_rng(5).standard_normal(shape) + 0.5j)
+        one = jnp.ones(1)
+        operator = collision_operator_from_config(
+            "coulomb_finite_kperp", density=one, mass=one, temperature=one, nu=params.nu
+        )
+        terms = LinearTerms(
+            streaming=0.0,
+            mirror=0.0,
+            curvature=0.0,
+            gradb=0.0,
+            diamagnetic=0.0,
+            collisions=1.0,
+            hypercollisions=0.0,
+            hyperdiffusion=0.0,
+            end_damping=0.0,
+            apar=0.0,
+            bpar=0.0,
+        )
+        landau, phi = linear_rhs_cached(
+            state, cache, params, terms=terms, use_jit=False
+        )
+        coulomb, _ = linear_rhs_cached(
+            state,
+            cache,
+            params,
+            terms=terms,
+            collision_operator=operator,
+            use_jit=False,
+        )
+        b = jnp.asarray(cache.b)[0]
+        change = finite_wavelength_coulomb_matrices(b, 2, 4) - (
+            finite_wavelength_coulomb_matrices(jnp.zeros_like(b), 2, 4)
+        )
+        hamiltonian = build_H(state, cache.Jl, phi, jnp.asarray(params.tz))
+        expected = apply_multispecies_collision_moment_matrix(
+            hamiltonian, (float(params.nu) * change)[None, None]
+        )
+        np.testing.assert_allclose(coulomb - landau, expected, rtol=1e-10, atol=1e-12)
 
 
 def test_finite_wavelength_coulomb_operator_validates_inputs() -> None:
