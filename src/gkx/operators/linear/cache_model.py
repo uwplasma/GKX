@@ -289,7 +289,7 @@ def kept_block_chains(cache: LinearCache) -> tuple[tuple[Any, ...], Any, bool]:
     """Linked chains renumbered onto the kept block, flattened, and whether they cover it."""
 
     ny, nx = int(cache.ky.shape[0]), int(cache.kx.shape[0])
-    rows, nkx = kept_rows(cache.ny_full), 1 + 2 * ((nx - 1) // 3)
+    rows, nkx = kept_rows(cache.ny_full or 0), 1 + 2 * ((nx - 1) // 3)
     linked = tuple(
         jnp.mod(i, ny)
         + rows * jnp.where(i // ny >= (nkx + 1) // 2, i // ny - (nx - nkx), i // ny)
