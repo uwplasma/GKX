@@ -191,12 +191,11 @@ def _finite_wavelength_field_factors(
         cylinder = hermite[:, None] * radial[None]  # (p, n, t, y)
         for p in range(nm):
             cylinder[p, max(0, (degree - m - p) // 2 + 1) :] = 0.0
-        rows = [sonine[ell] * solid[ell, m] for ell in range(m, degree + 1)]
-        overlap = [np.einsum("kty,pnty,ty->kpn", row, cylinder, weight) for row in rows]
-        G[m] = sum(
-            np.einsum("kpn,kq,qro->pnro", o, nonlocal_blocks[ell], o)
-            for ell, o in zip(range(m, degree + 1), overlap)
-        )
+        weighted = cylinder * weight  # (p, n, t, y)
+        for ell in range(m, degree + 1):
+            # Overlap (k, p, n) and its contraction with the block, as BLAS products.
+            o = np.tensordot(sonine[ell] * solid[ell, m], weighted, ([1, 2], [2, 3]))
+            G[m] += np.tensordot(o, np.tensordot(nonlocal_blocks[ell], o, 1), (0, 0))
 
     # Box local term: the drift-kinetic local blocks in the box's Legendre-Sonine map.
     transform, box_labels = _hermite_laguerre_to_legendre_sonine(nl, nm)
