@@ -155,6 +155,42 @@ Runs use JAX's default float32 (``complex64`` states). Set
 precision and resolution convergence for the observable you report. See
 :doc:`inputs` for what float64 changes in the eigensolver certification.
 
+Environment variables
+---------------------
+
+``import gkx`` does two things to the environment before any computation. It
+turns on JAX's persistent compilation cache in
+``$XDG_CACHE_HOME/gkx/jax/jax-<version>`` (``~/.cache/gkx/jax/...``), unless
+a JAX cache directory is already set. On a machine with two or three
+schedulable CPUs it adds ``--xla_cpu_multi_thread_eigen=false`` to
+``XLA_FLAGS``, unless ``XLA_FLAGS`` already names that option.
+
+.. list-table::
+   :header-rows: 1
+   :widths: 34 66
+
+   * - Variable
+     - Effect
+   * - ``JAX_ENABLE_X64=true``
+     - float64 instead of float32; set it before Python starts
+   * - ``JAX_PLATFORMS=cpu`` (or ``cuda``)
+     - the JAX platform to run on
+   * - ``XLA_PYTHON_CLIENT_PREALLOCATE=false``
+     - stops JAX from reserving most of a GPU's memory; use it on a shared GPU
+   * - ``GKX_JAX_CACHE=0``
+     - no persistent compilation cache; ``=1`` keeps it in a multi-task
+       ``srun`` or ``mpirun`` step, where it is off by default
+   * - ``GKX_JAX_CACHE_DIR``
+     - the compilation cache directory
+   * - ``GKX_CACHE_DIR``
+     - the user cache of converted equilibria (:doc:`geometry`)
+   * - ``GKX_DISTRIBUTED=0``
+     - a multi-task step does not join ``jax.distributed``
+       (:doc:`parallelization`)
+
+On a GPU, install the accelerator JAX wheel for your CUDA version from the JAX
+installation guide; ``gkx doctor case.toml`` prints the devices JAX sees.
+
 Self-contained VMEC geometry
 ----------------------------
 
