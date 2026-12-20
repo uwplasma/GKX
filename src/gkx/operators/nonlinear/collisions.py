@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, replace
-from typing import Callable, NamedTuple
+from typing import Any, Callable, NamedTuple
 
 import jax
 import jax.numpy as jnp
@@ -11,7 +11,11 @@ import numpy as np
 
 from gkx.operators.linear.cache_model import LinearCache
 from gkx.operators.linear.cache_arrays import (
+    SpectralDamping,
+    combine_spectral_damping,
+    exp_damping_operator,
     hypercollision_damping,
+    solve_damping_operator,
 )
 from gkx.operators.linear.dissipation import _species_vector
 from gkx.operators.linear.params import LinearParams
@@ -141,7 +145,7 @@ class NonlinearCollisionSplitPolicy:
 
     active: bool
     rhs_terms: TermConfig
-    damping: jnp.ndarray | None
+    damping: jnp.ndarray | SpectralDamping | None
     # The collision operator alone (explicit steppers): applied once per step when
     # split; its rate bounds the step either way.
     collision_terms: TermConfig | None = None
@@ -155,6 +159,7 @@ def collision_rate_bound(
     *,
     iterations: int = 30,
     margin: float = 1.25,
+    compile: Callable[[Callable[..., Any]], Callable[..., Any]] = jax.jit,
 ) -> float:
     """Largest ``|eigenvalue|`` of the linear operator ``apply``, by power iteration.
 
@@ -162,13 +167,15 @@ def collision_rate_bound(
     eigenvalues (they grow with the Hermite and Laguerre index), so the norm ratio
     converges from below within a few tens of applications; ``margin`` covers the
     remainder. Forward Euler on ``apply`` is stable for ``dt * rate < 2``.
+    ``compile`` wraps ``apply``; a caller that builds a new closure per run
+    passes one that reuses the executable across equal closures.
     """
 
     key = jax.random.PRNGKey(0)
     v = jax.random.normal(key, like.shape, dtype=jnp.real(like).dtype).astype(
         like.dtype
     )
-    run = jax.jit(apply)
+    run = compile(apply)
     rate = 0.0
     for _ in range(iterations):
         v = v / jnp.linalg.norm(v)
@@ -187,7 +194,7 @@ def _collision_damping(
     real_dtype: jnp.dtype,
     *,
     squeeze_species: bool,
-) -> jnp.ndarray:
+) -> jnp.ndarray | SpectralDamping:
     """Assemble the diagonal hypercollision damping safe to split.
 
     The conserving collision operator includes non-diagonal field-particle
@@ -199,7 +206,15 @@ def _collision_damping(
     hyper_w = jnp.asarray(term_cfg.hypercollisions, dtype=real_dtype)
     if squeeze_species and hyper_damp.ndim == 6:
         hyper_damp = hyper_damp[0]
-    return (hyper_w * hyper_damp).astype(real_dtype)
+    local = (hyper_w * hyper_damp).astype(real_dtype)
+    return combine_spectral_damping(
+        local,
+        cache,
+        params,
+        term_cfg.hypercollisions,
+        real_dtype,
+        squeeze_species=squeeze_species,
+    )
 
 
 def build_nonlinear_collision_split_policy(
@@ -210,7 +225,9 @@ def build_nonlinear_collision_split_policy(
     *,
     squeeze_species: bool,
     collision_split: bool,
-    collision_damping_fn: Callable[..., jnp.ndarray] = _collision_damping,
+    collision_damping_fn: Callable[..., jnp.ndarray | SpectralDamping] = (
+        _collision_damping
+    ),
     split_collisions: bool = False,
 ) -> NonlinearCollisionSplitPolicy:
     """Build collision splitting weights and RHS terms for nonlinear scans.
@@ -253,19 +270,19 @@ def build_nonlinear_collision_split_policy(
 
 def _apply_collision_split(
     G: jnp.ndarray,
-    damping: jnp.ndarray,
+    damping: jnp.ndarray | SpectralDamping,
     dt_local: jnp.ndarray,
     scheme: str,
 ) -> jnp.ndarray:
-    """Apply a diagonal collision/hypercollision split update."""
+    """Apply a diagonal or spectral ``|k_z|`` hypercollision split update."""
 
     scheme_key = scheme.strip().lower()
     if scheme_key in {"implicit", "imex"}:
-        return G / (1.0 + dt_local * damping)
+        return solve_damping_operator(G, damping, dt_local)
     if scheme_key in {"exp", "sts", "rkc", "rkc2"}:
-        # For diagonal collision operators the exponential update is exact and
-        # behaves like a stabilized explicit (STS/RKC) limit.
-        return G * jnp.exp(-dt_local * damping)
+        # For diagonal/spectral collision operators the exponential update is
+        # exact and behaves like a stabilized explicit (STS/RKC) limit.
+        return exp_damping_operator(G, damping, dt_local)
     raise ValueError(
         "collision_scheme must be one of {'implicit', 'exp', 'sts', 'rkc'}"
     )

@@ -236,77 +236,6 @@ jobs:
             -m "integration or not integration" \
             -k "adaptive or biorthogonal or experimental_solvax_eigen_contract or banded"
 
-  fast-coverage:
-    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
-    # Heaviest fast lane. Hosted runner for every event: no pull-request or
-    # push job uses a self-hosted runner.
-    runs-on: ubuntu-latest
-    timeout-minutes: 20
-    permissions:
-      contents: read
-
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
-        with:
-          persist-credentials: false
-
-      - uses: ./.github/actions/setup
-        with:
-          jax-cache: fast-coverage
-
-      - name: Release-surface coverage (>=95% of lines)
-        env:
-          MPLBACKEND: Agg
-          JAX_ENABLE_X64: "true"
-          GKX_X64: "1"
-        run: |
-          pytest -q \
-            tests/integration/runtime/test_cli.py \
-            tests/integration/runtime/test_runtime_artifacts.py \
-            tests/unit/nonlinear/test_nonlinear_exb.py \
-            tests/unit/diagnostics/test_analysis.py \
-            tests/validation/benchmarks/test_benchmarking.py \
-            --maxfail=1 --disable-warnings \
-            --cov=gkx \
-            --cov-report=xml:coverage-fast.xml \
-            --cov-report=term
-          python - <<'PY'
-          import sys
-          import xml.etree.ElementTree as ET
-
-          thresholds = {
-              "cli.py": 95.0,
-              "plotting.py": 95.0,
-              "workflows/runtime/artifacts.py": 95.0,
-              "analysis.py": 95.0,
-          }
-
-          root = ET.parse("coverage-fast.xml").getroot()
-          found = {}
-          for cls in root.findall(".//class"):
-              filename = cls.attrib.get("filename", "")
-              for target in thresholds:
-                  if filename.endswith(target):
-                      found[target] = float(cls.attrib["line-rate"]) * 100.0
-
-          missing = [name for name in thresholds if name not in found]
-          if missing:
-              print(f"Missing coverage entries for: {missing}")
-              sys.exit(1)
-
-          failed = []
-          for target, threshold in thresholds.items():
-              cov = found[target]
-              print(f"{target}: {cov:.2f}% (required {threshold:.1f}%)")
-              if cov < threshold:
-                  failed.append((target, cov, threshold))
-
-          if failed:
-              for target, cov, threshold in failed:
-                  print(f"FAIL: {target}={cov:.2f}% < {threshold:.1f}%")
-              sys.exit(1)
-          PY
-
   wide-coverage-shards:
     # The test lane, on every non-draft pull request, push to main, nightly and
     # manual dispatch. Every test not marked ``slow`` runs here exactly once, at
@@ -512,6 +441,47 @@ jobs:
             --enforce-package-coverage \
             --out-json docs/_static/validation_coverage_manifest_summary.json
 
+      # The release-surface files keep a per-file line floor, read from the
+      # combined suite rather than a second run of the five files that cover them.
+      - name: Release-surface coverage (>=95% of lines)
+        run: |
+          python - <<'PY'
+          import sys
+          import xml.etree.ElementTree as ET
+
+          thresholds = {
+              "cli.py": 95.0,
+              "plotting.py": 95.0,
+              "workflows/runtime/artifacts.py": 95.0,
+              "analysis.py": 95.0,
+          }
+
+          root = ET.parse("coverage-wide.xml").getroot()
+          found = {}
+          for cls in root.findall(".//class"):
+              filename = cls.attrib.get("filename", "")
+              for target in thresholds:
+                  if filename.endswith(target):
+                      found[target] = float(cls.attrib["line-rate"]) * 100.0
+
+          missing = [name for name in thresholds if name not in found]
+          if missing:
+              print(f"Missing coverage entries for: {missing}")
+              sys.exit(1)
+
+          failed = []
+          for target, threshold in thresholds.items():
+              cov = found[target]
+              print(f"{target}: {cov:.2f}% (required {threshold:.1f}%)")
+              if cov < threshold:
+                  failed.append((target, cov, threshold))
+
+          if failed:
+              for target, cov, threshold in failed:
+                  print(f"FAIL: {target}={cov:.2f}% < {threshold:.1f}%")
+              sys.exit(1)
+          PY
+
       # On a pull request the checkout is the merge commit, so HEAD^1 is the
       # base the shards' line numbers were measured against.
       - name: Changed-line coverage (>=95% of added lines)
@@ -657,7 +627,6 @@ jobs:
       - python-floor
       - mypy
       - adaptive-eigensolver
-      - fast-coverage
       - wide-coverage-shards
       - wide-coverage
       - docs-and-packaging

@@ -15,8 +15,7 @@ certification gates and branch selection stay in GKX.
    * - ``gmres``
      - backward-Euler implicit linear stepping
        (``gkx.solvers.linear.implicit``); the nonlinear IMEX field solve
-       (``gkx.solvers.nonlinear.imex``); every shifted inner solve of
-       shift-invert Arnoldi (``gkx.solvers.linear.krylov_algorithms``); the
+       (``gkx.solvers.nonlinear.imex``); the
        propagator fixed-point solve of the adaptive eigenpair sensitivity
        (``gkx.objectives.core``)
    * - ``KrylovSolution``
@@ -30,7 +29,7 @@ certification gates and branch selection stay in GKX.
        once per preconditioner build and solved by the sequential sweeps on
        CPU (``lax.linalg.tridiagonal_solve`` elsewhere), used by
        the implicit time-step preconditioner and by the ``hermite-line`` and
-       ``field-corrected`` shift-invert preconditioners
+       ``field-corrected`` shifted-system preconditioners
    * - ``estimate_rk4_timestep``, ``adaptive_eigenpair``
      - stable-step estimate and residual-certified propagator eigensolve behind
        ``method="adaptive"`` (``gkx.solvers.linear.adaptive_propagator``)
@@ -54,8 +53,3 @@ certification gates and branch selection stay in GKX.
 
 The eigensolver and sparse functions are imported inside the function that
 uses them, so importing GKX does not load them.
-
-A shift-invert inner-solver comparison once published on this page is
-retired: it ran unpreconditioned, on a shifted system that was singular by
-construction, so its accuracy ranking of plain and recycled GMRES says nothing
-about the production solve.

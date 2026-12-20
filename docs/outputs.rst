@@ -198,12 +198,29 @@ publishes the pair sum, twice these values for ``ky > 0``), so their totals
 are the sum with weight 2 on every ``ky > 0`` row; the ``kx`` spectra, the
 flux spectra and every ``*_t``/``*_st`` total already include both partners.
 
-``Wg + Wphi`` (plus ``Wapar`` when electromagnetic) is not a conserved
-functional: ``Wphi`` weights :math:`|\phi|^2` by :math:`1-\Gamma_0` only and
-leaves out the Boltzmann-electron energy, so the drifts move free energy in and
-out of the sum (bounded excursions of 30--40 per cent with no secular
-production). A zero-drive configuration has exactly ``gamma = 0``. The
+GKX weights the electrostatic energy of species :math:`s` by
+:math:`n_s Z_s^2 [1-\Gamma_0(b_s)]/(2T_s)` times :math:`|\phi|^2`.
+The field solve supplies :math:`b_s`, including its magnetic-field
+scaling. GX omits the species factor in this diagnostic. For example,
+:math:`n_s=0.2, Z_s=3, T_s=0.5` gives a factor of 3.6 at fixed
+:math:`b_s`. The diagnostic evaluates :math:`\Gamma_0` exactly. The field
+solve uses the finite Laguerre sum :math:`\sum_\ell J_\ell^2`. At two
+Laguerre modes and :math:`b=2` or 5, the diagnostic gives about 5% or 14%
+less polarization energy, respectively. This difference persists even
+with kinetic electrons. The quasilinear ``field_energy`` normalization
+uses the same diagnostic.
+
+With Boltzmann electrons, ``Wg + Wphi`` (plus ``Wapar`` when electromagnetic)
+omits their response energy and is not conserved. The unit-species
+zero-drive benchmark has bounded excursions of 30--40 per cent with
+no secular production and exactly ``gamma = 0``. The
 :ref:`free-energy-budget` tracks the discrete balance.
+
+For radial transport spectra, GX places a conjugate pair in the bin of
+its positive-``ky`` representative. GKX assigns half of that pair to each
+of ``kx`` and ``-kx`` so the radial spectrum is symmetric for real fields.
+Self-conjugate rows keep their own contributions. Compare pair sums or total fluxes
+across codes. Individual signed radial bins can differ.
 
 ``*.big.nc``
 ^^^^^^^^^^^^

@@ -95,6 +95,13 @@ class ResolutionWarning(RuntimeWarning):
     """
 
 
+class MaskedHypercollisionWarning(RuntimeWarning):
+    """``|k_z|`` hypercollisions requested at ``n_hermite <= 3``, where they damp no moment.
+
+    Not a ``ResolutionWarning``: a run below the minimum still raises that one once.
+    """
+
+
 def resolution_shortfalls(
     *,
     Nl: int,

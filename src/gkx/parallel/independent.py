@@ -663,8 +663,10 @@ def jax_runs_on_cpu() -> bool:
 
 def scan_workers(args: Any, *, split: bool) -> dict[str, Any]:
     """Unset on an owned CPU host, a cold serial scan runs one pinned process per
-    L3 domain; else one. Processes are the default only where pinning exists."""
-    cpus = _affinity() if jax_runs_on_cpu() else None  # None: nothing to pin
+    L3 domain; else one. Workers are processes on a CPU (pinned where it can), else
+    threads: threads share one XLA:CPU pool."""
+    on_cpu = jax_runs_on_cpu()
+    cpus = _affinity() if on_cpu else None  # None: nothing to pin
     workers = getattr(args, "workers", None)
     if getattr(args, "cpu_threads", None) is not None:
         limit_cpu_threads(args.cpu_threads)
@@ -674,9 +676,7 @@ def scan_workers(args: Any, *, split: bool) -> dict[str, Any]:
             workers = n
         elif n > 1 and not getattr(args, "no_progress", False):
             print(f"gkx: one scan process; opt in: --workers {n}", file=sys.stderr)
-    executor = (
-        getattr(args, "parallel_executor", None) or ("thread", "process")[bool(cpus)]
-    )
+    executor = getattr(args, "parallel_executor", None) or ("thread", "process")[on_cpu]
     return {"workers": int(workers or 1), "parallel_executor": str(executor)}
 
 

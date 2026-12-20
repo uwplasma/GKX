@@ -189,14 +189,6 @@ def _spectral_bracket_half_core(
     mask = jnp.asarray(dealias_mask, dtype=real_dtype)
     kx = jnp.asarray(kx_grid, dtype=real_dtype)
     ky = jnp.asarray(ky_grid, dtype=real_dtype)
-    if radial_phase is not None:
-        phase = jnp.asarray(radial_phase, dtype=complex_dtype)
-        if tuple(phase.shape) != tuple(kx.shape):
-            raise ValueError("radial_phase must have shape (ky, x)")
-        # Both bracket operands carry the same residual radial phase. It
-        # cancels from their Poisson bracket, leaving the canonical shearing-
-        # coordinate derivatives represented by the row-relative kx mesh.
-        kx = kx - kx[:, :1]
     rows = int(ky.shape[0])
     ny = rows if ny_full is None else int(ny_full)
     nkx = int(kx.shape[1])
@@ -207,6 +199,64 @@ def _spectral_bracket_half_core(
         fft_norm=float(ny * nx) if fft_norm is None and nx_full else fft_norm,
         ny_full=ny,
     )
+    pairs = slice(1, paired_row_limit(ny))
+    kx_order = conjugate_kx_order(nx)
+
+    if radial_phase is not None:
+        phase = jnp.asarray(radial_phase, dtype=complex_dtype)
+        if tuple(phase.shape) != tuple(kx.shape):
+            raise ValueError("radial_phase must have shape (ky, x)")
+        if nx_full is not None:
+            raise ValueError("radial_phase is not supported with compact nx_full grids")
+        nyc = ny // 2 + 1
+        phase_half = phase[:nyc]
+        phase_full = (
+            phase
+            if int(phase.shape[0]) == ny
+            else jnp.concatenate(
+                [phase_half, jnp.conj(phase_half[pairs][::-1])], axis=0
+            )
+        )
+        kx_half = kx[:nyc]
+        ky_stored = ky[:nyc, :1]
+        ky_pos = jnp.abs(ky_stored)
+        kx_row0 = real_fft_ordered_kx(kx_half[:1])
+        own_kx = kx_half.at[0].set(kx_row0)
+        own_sheared = (imag * own_kx - ky_stored)[..., None]
+        mirror_row0 = (imag * kx_half[0])[..., None]
+        if int(kx.shape[0]) == ny:
+            neg_rows = jnp.asarray(
+                [ny - r for r in range(1, paired_row_limit(ny))], dtype=jnp.int32
+            )
+            kx_mirror_pairs = kx[neg_rows]
+        else:
+            kx_mirror_pairs = kx_half[:1] - (kx_half[pairs, :1] - kx_half[:1, :1])
+        mirror_pairs = (imag * kx_mirror_pairs + ky_pos[pairs])[..., None]
+
+        def sheared_gradient_fft(f: jnp.ndarray) -> jnp.ndarray:
+            f_half = to_half(f, ny_full=ny)
+            stored = own_sheared * f_half
+            mine0 = f_half[..., :1, :, :]
+            partner0 = mirror_row0 * jnp.conj(mine0[..., kx_order, :])
+            stored = stored.at[..., :1, :, :].add(
+                (partner0 - own_sheared[0] * mine0) / 2
+            )
+            reflected = mirror_pairs * jnp.conj(
+                f_half[..., pairs, :, :][..., kx_order, :]
+            )
+            spectrum = jnp.concatenate([stored, reflected[..., ::-1, :, :]], axis=-3)
+            return _ifft2_xy_with_radial_phase(spectrum, phase_full) * ifft_scale
+
+        z_G, z_chi = sheared_gradient_fft(G_hat), sheared_gradient_fft(chi_hat)
+        bracket = jnp.imag(jnp.conj(z_G[None, ...] if multiple_fields else z_G) * z_chi)
+        if combine is not None:
+            bracket = combine(bracket)
+        binormal = jnp.fft.rfft(bracket, axis=-3)
+        binormal = binormal * _broadcast_grid(jnp.conj(phase_half), binormal.ndim)
+        positive_ky = jnp.fft.fft(binormal, axis=-2) * fft_scale
+        mask = half_dealias_mask(mask, ny_full=ny)
+        positive_ky *= _broadcast_mask(mask, positive_ky.ndim)
+        return positive_ky, ny, nkx
 
     # Both gradient components of a real field come out of one complex FFT: with
     # ``Z = d_x f + i d_y f`` the two-sided spectrum is ``i (kx + i ky) F``, so
@@ -229,8 +279,6 @@ def _spectral_bracket_half_core(
         else partial(pad_kept_block, rows=ny // 2 + 1, nx=nx)
     )
     own, mirror = pad(own), pad(mirror)
-    pairs = slice(1, paired_row_limit(ny))
-    kx_order = conjugate_kx_order(nx)
 
     def gradient_fft(f: jnp.ndarray) -> jnp.ndarray:
         f = to_half(pad(f), ny_full=ny)

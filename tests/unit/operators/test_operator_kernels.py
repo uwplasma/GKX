@@ -2780,6 +2780,262 @@ def test_mu_grid_collisional_growth_rate_matches_laguerre():
     assert abs(mu.gamma - laguerre.gamma) < 0.03 * laguerre.gamma
 
 
+def test_mu_grid_heat_flux_bpar_bracket_low_nm_collisions_and_lawson() -> None:
+    """Nodal mu_grid matches Laguerre heat flux, B_par bracket, Nm<=2 collisions, and Lawson."""
+
+    if not bool(jax.config.read("jax_enable_x64")):
+        pytest.skip("float64 mu_grid physics regression gate")
+
+    from gkx.core_velocity import mu_grid_laguerre_modes, mu_grid_nodes
+    from gkx.operators.linear.dissipation import collisions_contribution
+    from gkx.operators.moments import (
+        _heat_flux_channel_contrib_species,
+        fieldline_quadrature_weights,
+    )
+    from gkx.operators.nonlinear.rhs import _bracket
+    from gkx.parallel.integrators import _prepare_species_hermite_rhs
+    from gkx.solvers.nonlinear.lawson import build_drift_factor
+    from gkx.terms.linear_terms import drift_contributions, mu_energy
+    from gkx.terms.nonlinear import nonlinear_em_contribution
+
+    grid = build_spectral_grid(GridConfig(Nx=4, Ny=4, Nz=8, Lx=6.0, Ly=12.0))
+    geom = SAlphaGeometry(q=1.4, s_hat=0.8, epsilon=0.3)
+    p_lag = LinearParams(
+        nu=0.2, beta=0.05, collision_model="dougherty", hypercollisions_const=0.0
+    )
+    p_mu = replace(p_lag, mu_vperp_max=float("inf"))
+    nl, nm = 12, 4
+    c_lag = build_linear_cache(grid, geom, p_lag, Nl=nl, Nm=nm)
+    c_mu = build_linear_cache(grid, geom, p_mu, Nl=nl, Nm=nm)
+
+    nodes, weights = mu_grid_nodes(nl, float("inf"))
+    modes = jnp.asarray(
+        mu_grid_laguerre_modes(nodes, weights, np.asarray(c_mu.bmag), nl),
+        dtype=jnp.float64,
+    )
+    rng = np.random.default_rng(7)
+    shape = (1, nl, nm, grid.ky.size, grid.kx.size, grid.z.size)
+    g_lag = jnp.zeros(shape, dtype=jnp.complex128)
+    low = rng.normal(size=(1, 2, nm, *shape[3:])) + 1j * rng.normal(
+        size=(1, 2, nm, *shape[3:])
+    )
+    g_lag = g_lag.at[:, :2].set(low)
+    g_mu = jnp.einsum("slmyxz,ljz->sjmyxz", g_lag, modes)
+
+    _, flux_fac = fieldline_quadrature_weights(geom, grid)
+    fshape = (grid.ky.size, grid.kx.size, grid.z.size)
+    phi = jnp.asarray(rng.normal(size=fshape) + 1j * rng.normal(size=fshape))
+    apar = jnp.asarray(rng.normal(size=fshape) + 1j * rng.normal(size=fshape))
+    bpar = jnp.asarray(rng.normal(size=fshape) + 1j * rng.normal(size=fshape))
+
+    # 1. Heat flux across ES, A_par, and B_par channels.
+    q_lag = _heat_flux_channel_contrib_species(
+        g_lag,
+        phi,
+        apar,
+        bpar,
+        c_lag,
+        grid,
+        p_lag,
+        flux_fac,
+        use_dealias=True,
+        flux_scale=1.0,
+    )
+    q_mu = _heat_flux_channel_contrib_species(
+        g_mu,
+        phi,
+        apar,
+        bpar,
+        c_mu,
+        grid,
+        p_mu,
+        flux_fac,
+        use_dealias=True,
+        flux_scale=1.0,
+    )
+    for chan_lag, chan_mu in zip(q_lag, q_mu):
+        a, b = float(jnp.sum(chan_lag)), float(jnp.sum(chan_mu))
+        assert abs(a - b) / max(abs(a), 1.0e-30) < 1.0e-6
+
+    # 2. Nonlinear B_par bracket includes B(z) in precomputed and on-the-fly paths.
+    br_lag = _bracket(
+        nonlinear_em_contribution,
+        g_lag,
+        c_lag,
+        p_lag,
+        phi=jnp.zeros_like(phi),
+        apar=None,
+        bpar=bpar,
+        weight=jnp.asarray(1.0),
+        apar_weight=0.0,
+        bpar_weight=1.0,
+    )
+    br_mu = _bracket(
+        nonlinear_em_contribution,
+        g_mu,
+        c_mu,
+        p_mu,
+        phi=jnp.zeros_like(phi),
+        apar=None,
+        bpar=bpar,
+        weight=jnp.asarray(1.0),
+        apar_weight=0.0,
+        bpar_weight=1.0,
+    )
+    br_mu_otf = _bracket(
+        nonlinear_em_contribution,
+        g_mu,
+        replace(c_mu, laguerre_j1_over_alpha=None),
+        p_mu,
+        phi=jnp.zeros_like(phi),
+        apar=None,
+        bpar=bpar,
+        weight=jnp.asarray(1.0),
+        apar_weight=0.0,
+        bpar_weight=1.0,
+    )
+    br_lag_as_mu = jnp.einsum("slmyxz,ljz->sjmyxz", br_lag, modes)
+    assert (
+        float(jnp.linalg.norm(br_mu - br_lag_as_mu) / jnp.linalg.norm(br_lag_as_mu))
+        < 1.0e-5
+    )
+    np.testing.assert_allclose(
+        np.asarray(br_mu), np.asarray(br_mu_otf), rtol=1.0e-13, atol=1.0e-14
+    )
+
+    # 2b. Single-device sharded species x Hermite RHS matches _bracket for mu_grid B_par.
+    sharded_bpar_terms = TermConfig(
+        streaming=0.0,
+        mirror=0.0,
+        curvature=0.0,
+        gradb=0.0,
+        diamagnetic=0.0,
+        collisions=0.0,
+        hypercollisions=0.0,
+        end_damping=0.0,
+        apar=0.0,
+        bpar=1.0,
+        nonlinear=1.0,
+    )
+    sharded_rhs, _ = _prepare_species_hermite_rhs(
+        g_mu,
+        c_mu,
+        p_mu,
+        terms=sharded_bpar_terms,
+        plan=None,
+        devices=[jax.devices()[0]],
+    )
+    dg_sharded, sharded_fields = sharded_rhs(g_mu)
+    assert sharded_fields.bpar is not None
+    assert float(jnp.linalg.norm(sharded_fields.bpar)) > 0.0
+    br_sharded_ref = _bracket(
+        nonlinear_em_contribution,
+        g_mu,
+        c_mu,
+        p_mu,
+        phi=sharded_fields.phi,
+        apar=None,
+        bpar=sharded_fields.bpar,
+        weight=jnp.asarray(1.0),
+        apar_weight=0.0,
+        bpar_weight=1.0,
+    )
+    np.testing.assert_allclose(
+        np.asarray(dg_sharded), np.asarray(br_sharded_ref), rtol=1.0e-13, atol=1.0e-14
+    )
+
+    # 3. Nodal Dougherty collisions at Nm = 1 and Nm = 2 do not leak and match Laguerre at Nm = 2.
+    for low_nm in (1, 2):
+        c_low = build_linear_cache(grid, geom, p_mu, Nl=4, Nm=low_nm)
+        h_low = jnp.zeros((1, 4, low_nm, *fshape), dtype=jnp.complex128)
+        if low_nm == 2:
+            h_low = h_low.at[0, :, 1, 1, 0, :].set(1.0)
+        else:
+            h_low = h_low.at[0, :, 0, 1, 0, :].set(1.0)
+        coll = collisions_contribution(
+            h_low,
+            G=h_low,
+            Jl=c_low.Jl,
+            JlB=c_low.JlB,
+            b=c_low.b,
+            nu=jnp.asarray([0.2]),
+            collision_lam=c_low.collision_lam,
+            lb_lam=c_low.lb_lam,
+            weight=jnp.asarray(1.0),
+            mu_grid=(c_low.mu_lb, mu_energy(c_low, 4)),
+        )
+        assert bool(jnp.all(jnp.isfinite(coll)))
+        if low_nm == 2:
+            assert float(jnp.max(jnp.abs(coll[0, :, 0]))) == 0.0
+    c_lag_nm2 = build_linear_cache(grid, geom, p_lag, Nl=nl, Nm=2)
+    c_mu_nm2 = build_linear_cache(grid, geom, p_mu, Nl=nl, Nm=2)
+    g_lag_nm2 = g_lag[:, :, :2]
+    g_mu_nm2 = g_mu[:, :, :2]
+    coll_lag_nm2 = collisions_contribution(
+        g_lag_nm2,
+        G=g_lag_nm2,
+        Jl=c_lag_nm2.Jl,
+        JlB=c_lag_nm2.JlB,
+        b=c_lag_nm2.b,
+        nu=jnp.asarray([0.2]),
+        collision_lam=c_lag_nm2.collision_lam,
+        lb_lam=c_lag_nm2.lb_lam,
+        weight=jnp.asarray(1.0),
+    )
+    coll_mu_nm2 = collisions_contribution(
+        g_mu_nm2,
+        G=g_mu_nm2,
+        Jl=c_mu_nm2.Jl,
+        JlB=c_mu_nm2.JlB,
+        b=c_mu_nm2.b,
+        nu=jnp.asarray([0.2]),
+        collision_lam=c_mu_nm2.collision_lam,
+        lb_lam=c_mu_nm2.lb_lam,
+        weight=jnp.asarray(1.0),
+        mu_grid=(c_mu_nm2.mu_lb, mu_energy(c_mu_nm2, 4)),
+    )
+    coll_lag_nm2_as_mu = jnp.einsum("slmyxz,ljz->sjmyxz", coll_lag_nm2, modes)
+    assert (
+        float(
+            jnp.linalg.norm(coll_mu_nm2 - coll_lag_nm2_as_mu)
+            / jnp.linalg.norm(coll_lag_nm2_as_mu)
+        )
+        < 5.0e-3
+    )
+
+    # 4. Lawson drift factor diagonalizes nodal mu_grid with vb = I and mu_j B(z).
+    drift_terms = TermConfig(
+        streaming=0.0,
+        mirror=0.0,
+        curvature=1.0,
+        gradb=1.0,
+        diamagnetic=0.0,
+        collisions=0.0,
+        hypercollisions=0.0,
+        end_damping=0.0,
+        apar=0.0,
+        bpar=0.0,
+        nonlinear=0.0,
+    )
+    df = build_drift_factor(c_mu, p_mu, drift_terms, 1, jnp.float64)
+    assert float(jnp.max(jnp.abs(df.vb - jnp.eye(nl)))) == 0.0
+    _, curv, gradb = drift_contributions(
+        g_mu,
+        c_mu,
+        vth=jnp.asarray([1.0]),
+        tz=jnp.asarray([1.0]),
+        omega_d_scale=jnp.asarray(1.0),
+        weights=(jnp.asarray(0.0), jnp.asarray(1.0), jnp.asarray(1.0)),
+        imag=jnp.asarray(1j),
+    )
+    ld_exact = curv + gradb
+    ld_lawson = df.inverse(-1j * (df.wc + df.wb) * df.forward(g_mu))
+    assert (
+        float(jnp.linalg.norm(ld_lawson - ld_exact) / jnp.linalg.norm(ld_exact))
+        < 1.0e-14
+    )
+
+
 # ---- edge cases of the Landau/Sugama block operators ----
 
 SUGAMA_MODELS = ("sugama", "improved_sugama")
@@ -3489,3 +3745,166 @@ def test_cfl_bound_covers_the_wall_discharge_of_kinetic_electrons() -> None:
         radius = measured_streaming_frequency(params, cache, nl=2, nm=8)
         assert radius < bound < 1.3 * radius or kys == 0.5, (radius, bound)
     assert np.isclose(bound, np.sqrt(4000.0) * 1.5 / (np.pi / 4) * np.sqrt(10) / 0.5)
+
+
+@pytest.mark.parametrize("nz", [16, 64])
+def test_streaming_and_mirror_preserve_maxwellian_on_mismatched_endpoints(
+    nz: int,
+) -> None:
+    """A shared discrete derivative cancels mirror and streaming at constant density."""
+    from gkx.geometry import FluxTubeGeometryData
+
+    with jax.enable_x64():
+        grid = build_spectral_grid(GridConfig(Nx=1, Ny=2, Nz=nz, boundary="periodic"))
+        theta = np.asarray(grid.z, dtype=np.float64)
+        bmag = 1.0 + 0.1 * np.cos(theta) + 0.1 * np.sin(0.65 * theta)
+        bgrad_exact = (-0.1 * np.sin(theta) + 0.065 * np.cos(0.65 * theta)) / bmag
+        ones = jnp.ones(nz, dtype=jnp.float64)
+        zeros = jnp.zeros(nz, dtype=jnp.float64)
+        geom = FluxTubeGeometryData(
+            theta=jnp.asarray(theta),
+            gradpar_value=1.0,
+            bmag_profile=jnp.asarray(bmag),
+            bgrad_profile=jnp.asarray(bgrad_exact),
+            gds2_profile=ones,
+            gds21_profile=zeros,
+            gds22_profile=ones,
+            cv_profile=zeros,
+            gb_profile=zeros,
+            cv0_profile=zeros,
+            gb0_profile=zeros,
+            jacobian_profile=ones,
+            grho_profile=ones,
+            q=1.4,
+            s_hat=0.0,
+            epsilon=0.1,
+            R0=2.0,
+            source_model="stellarator-test",
+        )
+        params = LinearParams(kpar_scale=1.0, tz=0.0)
+        cache = build_linear_cache(grid, geom, params, Nl=1, Nm=2)
+        state = jnp.zeros((1, 2, 2, 1, nz), dtype=jnp.complex128).at[0, 0, 0, 0].set(1)
+        terms = replace(STREAMING_ONLY, mirror=1.0)
+        rate, _ = linear_rhs_cached(state, cache, params, terms=terms, use_jit=False)
+        np.testing.assert_allclose(rate, 0, atol=1e-13)
+
+
+def test_wall_fluxes_perpendicular_energy_uses_alternating_laguerre_sign() -> None:
+    """In GKX alternating Laguerre basis x = Ltilde_0 + Ltilde_1, so g1 enters with +g1."""
+
+    with jax.enable_x64():
+        grid = build_spectral_grid(
+            GridConfig(Nx=1, Ny=2, Nz=8, boundary="open", ky_layout="half")
+        )
+        geom = SlabGeometry()
+        cache = build_linear_cache(
+            grid,
+            geom,
+            LinearParams(hypercollisions_kz=0.0, nu_hyper_m=0.0, kpar_scale=1.0),
+            Nl=2,
+            Nm=4,
+        )
+        G_tperp = (
+            jnp.zeros((1, 2, 4, grid.ky.size, 1, 8), dtype=jnp.complex128)
+            .at[0, 1, 1, 0, 0, :]
+            .set(1.0)
+        )
+        wf = wall_fluxes(
+            G_tperp,
+            G_tperp,
+            cache,
+            SimpleNamespace(charge=jnp.asarray([1.0])),
+            kpar=1.0,
+        )
+        np.testing.assert_allclose(
+            np.asarray(wf["particle"][:, 0, 0, 0]).real, [0.0, 0.0], atol=1.0e-14
+        )
+        np.testing.assert_allclose(
+            np.asarray(wf["energy"][:, 0, 0, 0]).real, [0.5, -0.5], atol=1.0e-14
+        )
+
+
+def test_coulomb_finite_kperp_config_uses_nu_directly_and_supports_charge_z4() -> None:
+    """collision_operator_from_config must not double-scale nu; direct builder scales by Z^4."""
+
+    from gkx.operators.linear.collision_tables import (
+        build_finite_wavelength_coulomb_operator,
+        collision_operator_from_config,
+    )
+
+    with jax.enable_x64():
+        op_cfg = collision_operator_from_config(
+            "coulomb_finite_kperp",
+            density=jnp.asarray([0.5]),
+            mass=jnp.asarray([4.0]),
+            temperature=jnp.asarray([2.0]),
+            nu=jnp.asarray([0.1]),
+            moments=8,
+        )
+        assert op_cfg is not None
+        np.testing.assert_allclose(
+            np.asarray(op_cfg.pair_frequency), np.asarray([[0.1]]), rtol=1.0e-14
+        )
+
+        op_z = build_finite_wavelength_coulomb_operator(
+            jnp.asarray([0.5]),
+            jnp.asarray([4.0]),
+            jnp.asarray([2.0]),
+            charge=jnp.asarray([2.0]),
+        )
+        expected_z = 0.5 * (2.0**4) / (np.sqrt(4.0) * (2.0**1.5))
+        np.testing.assert_allclose(
+            np.asarray(op_z.pair_frequency), np.asarray([[expected_z]]), rtol=1.0e-14
+        )
+
+
+def test_finite_wavelength_coulomb_rejects_invalid_species_inputs() -> None:
+    from gkx.operators.linear.collision_tables import (
+        build_finite_wavelength_coulomb_operator,
+        collision_operator_from_config,
+    )
+
+    one = jnp.ones(1)
+    for charge, message in (([1, 2], "equal length"), ([0], "nonzero")):
+        with pytest.raises(ValueError, match=message):
+            build_finite_wavelength_coulomb_operator(
+                one, one, one, charge=jnp.asarray(charge)
+            )
+    with pytest.raises(ValueError, match="single-species nu"):
+        collision_operator_from_config(
+            "coulomb_finite_kperp",
+            density=one,
+            mass=one,
+            temperature=one,
+            nu=jnp.ones(2),
+            moments=8,
+        )
+
+
+def test_open_line_uses_geometry_mirror_derivative() -> None:
+    from gkx.geometry import MirrorGeometry
+
+    with jax.enable_x64():
+        grid_open = build_spectral_grid(
+            GridConfig(
+                Nx=1,
+                Ny=2,
+                Nz=32,
+                boundary="open",
+                z_min=-1.25 * np.pi,
+                z_max=1.25 * np.pi,
+            )
+        )
+        mirror = MirrorGeometry(mirror_ratio=4.0, z0=2.0)
+        cache_open = build_linear_cache(
+            grid_open,
+            mirror,
+            LinearParams(hypercollisions_kz=0.0, nu_hyper_m=0.0, kpar_scale=1.0),
+            Nl=1,
+            Nm=4,
+        )
+        np.testing.assert_allclose(
+            np.asarray(cache_open.bgrad),
+            np.asarray(mirror.bgrad(grid_open.z)),
+            atol=1.0e-13,
+        )

@@ -107,7 +107,11 @@ def twist_shift_params(
     geom: FluxTubeGeometryLike,
     grid: GridConfig,
 ) -> tuple[int, float]:
-    """Return `(jtwist, x0)` for twist-and-shift grid defaults."""
+    """Return `(jtwist, x0)` for twist-and-shift grid defaults.
+
+    Preserves `sign(twist_shift_geo_fac)` when `jtwist == 0` (clamping weak
+    negative shear to `-1` rather than `+1` for unset-vs-zero consistency).
+    """
 
     y0 = float(grid.y0) if grid.y0 is not None else float(grid.Ly) / (2.0 * jnp.pi)
     if isinstance(geom, FluxTubeGeometryData):
@@ -150,11 +154,11 @@ def twist_shift_params(
     if grid.jtwist is None:
         jtwist = int(round(twist_shift_geo_fac))
         if jtwist == 0:
-            jtwist = 1
+            jtwist = -1 if twist_shift_geo_fac < 0.0 else 1
     else:
         jtwist = int(grid.jtwist)
         if jtwist == 0:
-            jtwist = 1
+            jtwist = -1 if twist_shift_geo_fac < 0.0 else 1
     if twist_shift_geo_fac == 0.0:
         x0 = y0
     else:

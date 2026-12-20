@@ -424,9 +424,8 @@ The ``[run]`` and ``[scan]`` sections accept ``solver`` and ``fit_signal`` keys:
   (``banded``) when its block arrays fit in memory, else ``adaptive``. Either
   returns an eigenpair only when its residual passes the certification gate (see
   `Runtime precision`_). Other ``KrylovConfig.method`` values are ``adaptive``,
-  ``power``, ``propagator``, ``arnoldi``, ``shift_invert`` (matrix-free GMRES
-  inner solves) and ``sparse_shift_invert`` (assembles the sparse operator and
-  factors it once on the host).
+  ``power``, ``propagator``, ``arnoldi`` and ``sparse_shift_invert`` (assembles
+  the sparse operator and factors it once on the host).
 
 * ``fit_signal = "auto"`` (default): pick ``phi`` vs density based on fit quality
 * ``fit_signal = "phi"``: use the electrostatic potential time trace
@@ -637,7 +636,7 @@ rates and departures from the stepper carry a comment (:ref:`common-deck`).
    "``epsilon``","float","``0.18``","Inverse aspect ratio of the ``s-alpha`` model."
    "``R0``","float","``1.0``","Major radius over ``a``."
    "``B0``","float","``1.0``","Magnetic field on axis."
-   "``alpha``","float","``0.0``","Field-line label of the VMEC flux tube."
+   "``alpha``","float","``0.0``","Field-line label of the VMEC flux tube. ``linked``, ``fix aspect``, and ``continuous drifts`` cuts with VMEC, DESC, or GVEC require a stellarator-symmetric field line (``alpha = 0`` or ``alpha = -iota * pi / nfp``)."
    "``drift_scale``","float","``1.0``","Magnetic-drift convention: 1 standard, 2 doubled."
    "``kperp2_bmag``","bool","``true``","Include the ``1/B^2`` factor in ``k_perp^2``."
    "``bessel_bmag_power``","float","``0.0``","Power of ``1/B`` in the Bessel argument."

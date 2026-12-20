@@ -165,16 +165,6 @@ def _tiny_krylov_setup(*, linked: bool = False, ky_layout: str | None = None):
     return grid, cache, params, v0, term_cfg, terms
 
 
-def _patch_shift_invert(monkeypatch: pytest.MonkeyPatch, fake) -> None:
-    """Route a faked ``(eig, vec)`` solve through the inner-statistics seam."""
-
-    def with_stats(*args, **kwargs):
-        eig, vec = fake(*args, **kwargs)
-        return eig, vec, ka._empty_inner_solve_stats(vec.dtype)
-
-    monkeypatch.setattr(lk, "_shift_invert_eigenpair_with_inner_stats", with_stats)
-
-
 def test_select_by_overlap_prefers_reference_branch() -> None:
     V = jnp.asarray([[1.0 + 0.0j, 0.0 + 0.0j], [0.0 + 0.0j, 1.0 + 0.0j]])
     eigvecs = jnp.eye(2, dtype=jnp.complex64)
@@ -258,21 +248,6 @@ def test_rayleigh_quotient_minimizes_fixed_vector_residual(monkeypatch) -> None:
 
     assert jnp.isfinite(eigenvalue)
     assert residual < perturbed_residual
-
-
-def test_shift_invert_spectrum_rejects_arnoldi_breakdown_values() -> None:
-    eigvals = jnp.asarray([0.0 + 0.0j, 0.5 - 0.25j], dtype=jnp.complex64)
-    sigma = jnp.asarray(0.1 - 0.2j, dtype=jnp.complex64)
-
-    transformed, real_part, imag_part, finite = ka._shift_invert_spectrum(
-        eigvals, sigma
-    )
-
-    assert not bool(finite[0])
-    assert not bool(jnp.isfinite(real_part[0]))
-    assert not bool(jnp.isfinite(imag_part[0]))
-    assert bool(finite[1])
-    assert jnp.allclose(transformed[1], sigma + 1.0 / eigvals[1])
 
 
 def test_normalize_handles_zero_and_tiny_vectors_without_nan() -> None:
@@ -701,108 +676,6 @@ def testbuild_shift_invert_preconditioneritioner_linked_branch() -> None:
     assert jnp.all(jnp.isfinite(jnp.real(y)))
 
 
-def test_shift_invert_uses_right_preconditioning_and_physical_fgmres_residual(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """The shifted solve must minimize the original, not transformed, residual.
-
-    It must also start from zero. Under right preconditioning the first Krylov
-    vector is ``M^-1 b``, so a cycle from zero already minimizes over a space
-    containing the old ``x0 = M^-1 b``; handing that point in as the guess can
-    only start the solve further from the answer, and with a weak ``M`` it does
-    -- on the shipped Cyclone deck it started 25x behind ``x = 0`` and the
-    reported inner residual said so. ``x0`` is therefore asserted *absent*.
-    """
-
-    _grid, cache, params, v0, term_cfg, _terms = _tiny_krylov_setup(linked=False)
-    calls: list[tuple[bool, object, int]] = []
-    monkeypatch.setattr(
-        ka,
-        "build_shift_invert_preconditioner",
-        lambda *_args: (jnp.ones_like(v0), lambda value: 0.1 * value),
-    )
-    monkeypatch.setattr(ka, "_apply_operator", lambda value, *_args: value)
-
-    def fake_gmres(_matvec, b, *, precond, max_restarts, **kwargs):
-        calls.append((precond is not None, kwargs.get("x0", "absent"), max_restarts))
-        return SimpleNamespace(
-            x=b,
-            residual_norm=jnp.asarray(0.5),
-            iterations=jnp.asarray(2, dtype=jnp.int32),
-            converged=jnp.asarray(False),
-        )
-
-    monkeypatch.setattr(ka, "gmres", fake_gmres)
-    apply_inverse = ka._shift_invert_apply_factory(
-        v0,
-        cache,
-        params,
-        term_cfg,
-        sigma_val=jnp.asarray(0.0, v0.dtype),
-        gmres_tol=1.0e-4,
-        gmres_maxiter=2,
-        gmres_restart=2,
-        shift_preconditioner="damping",
-    )
-
-    observed, stats = apply_inverse(v0, cache, params, term_cfg)
-
-    assert len(calls) == 1
-    assert calls[0][0]
-    assert calls[0][1] == "absent", (
-        "the shifted FGMRES must start from zero; passing M^-1 b as x0 begins "
-        "the solve outside the space the first cycle already searches"
-    )
-    assert calls[0][2] == 1
-    assert jnp.allclose(observed, v0)
-    # SOLVAX's true residual is kept relative to ||b||, with the budget outcome.
-    relative = 0.5 / float(jnp.linalg.norm(v0))
-    assert np.isclose(float(stats.max_relative_residual), relative, rtol=1.0e-6)
-    assert (int(stats.total_iterations), int(stats.solves)) == (2, 1)
-    assert int(stats.unconverged_solves) == 1
-
-
-def _shift_invert_options(tol: float, maxiter: int, restart: int) -> dict[str, object]:
-    return dict(
-        krylov_dim=3,
-        restarts=2,
-        sigma=0.5j,
-        omega_min_factor=0.0,
-        omega_target_factor=0.0,
-        omega_cap_factor=2.0,
-        omega_sign=0,
-        gmres_tol=tol,
-        gmres_maxiter=maxiter,
-        gmres_restart=restart,
-        shift_preconditioner="damping",
-        select_targeted=False,
-        select_growth=False,
-        select_overlap=False,
-    )
-
-
-@pytest.mark.parametrize(
-    ("maxiter", "tol", "converged"), [(1, 1.0e-10, False), (400, 1.0e-3, True)]
-)
-def test_shift_invert_inner_stats_cover_every_arnoldi_rhs(
-    maxiter: int, tol: float, converged: bool
-) -> None:
-    """Every inner solve of the build reports its true residual and budget."""
-
-    _grid, cache, params, v0, term_cfg, _terms = _tiny_krylov_setup(linked=False)
-    _eig, _vec, stats = ka._shift_invert_eigenpair_with_inner_stats(
-        v0, v0, cache, params, term_cfg, **_shift_invert_options(tol, maxiter, maxiter)
-    )
-    residual = float(stats.max_relative_residual)
-    assert int(stats.solves) == 6
-    assert (int(stats.unconverged_solves) == 0) is converged
-    assert (residual <= tol) is converged
-    assert 0 < int(stats.total_iterations) <= 6 * (maxiter + v0.size)
-    summary = lk._inner_solve_summary(stats, tol)
-    assert f"converged={converged}" in summary
-    assert f"max_relative_residual={residual:.3g} tol={tol:.3g}" in summary
-
-
 @pytest.mark.parametrize("method", ["power", "propagator", "arnoldi"])
 def test_raw_eigenpair_routes_fail_closed_unless_certify_is_false(method: str) -> None:
     """A four-vector raw solve is unconverged: it must raise, or be flagged."""
@@ -891,11 +764,7 @@ def test_krylov_config_and_wrapper_agree_on_every_shared_default() -> None:
         for field in dataclasses.fields(lk.KrylovConfig)
         if field.name in parameters
     }
-    # The wrapper exposes every knob the dataclass carries except the two
-    # continuation controls, which only the runtime's scan driver sets.
-    assert set(shared) == {
-        field.name for field in dataclasses.fields(lk.KrylovConfig)
-    } - {"continuation", "continuation_selection"}
+    assert set(shared) == {field.name for field in dataclasses.fields(lk.KrylovConfig)}
     disagreements = {
         name: (field.default, parameters[name].default)
         for name, field in shared.items()
@@ -903,37 +772,6 @@ def test_krylov_config_and_wrapper_agree_on_every_shared_default() -> None:
     }
     assert disagreements == {}
     assert lk.KrylovConfig().power_iters == 40
-
-
-def test_shift_invert_without_a_windowed_ritz_value_says_why_not_nan(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """Every shipped deck stalled its inner solves and reported ``residual=nan``."""
-
-    _grid, cache, params, v0, _term_cfg, terms = _tiny_krylov_setup(linked=False)
-    stalled = ka._empty_inner_solve_stats(v0.dtype)._replace(
-        solves=jnp.asarray(4), unconverged_solves=jnp.asarray(4)
-    )
-    nan = jnp.asarray(jnp.nan + 1j * jnp.nan, v0.dtype)
-    monkeypatch.setattr(
-        lk,
-        "_shift_invert_eigenpair_with_inner_stats",
-        lambda *args, **kwargs: (nan, jnp.ones_like(v0), stalled),
-    )
-    with pytest.raises(RuntimeError) as rejected:
-        lk.dominant_eigenpair(
-            v0,
-            cache,
-            params,
-            terms=terms,
-            method="shift_invert",
-            shift=0.4 + 0.2j,
-            shift_source="reference",
-            fallback_method="none",
-        )
-    text = str(rejected.value)
-    assert "no Ritz value inside the frequency window" in text
-    assert "inner FGMRES solves did not converge" in text and "nan" not in text
 
 
 def test_long_horizon_propagator_selects_growth_and_recovers_frequency(
@@ -1271,124 +1109,11 @@ def test_adaptive_propagator_biorthogonally_continues_subdominant_branch(
     )
 
 
-def test_dominant_eigenpair_shift_invert_rejects_unconverged_sources() -> None:
+def test_unknown_krylov_method_names_the_supported_routes() -> None:
     _grid, cache, params, v0, _term_cfg, terms = _tiny_krylov_setup(linked=False)
-    for source in ("propagator", "target", "power"):
-        with pytest.raises(RuntimeError, match="outer residual gate"):
-            lk.dominant_eigenpair(
-                v0,
-                cache,
-                params,
-                terms=terms,
-                method="shift_invert",
-                shift=None,
-                shift_source=source,
-                shift_preconditioner="damping",
-                krylov_dim=4,
-                restarts=1,
-                shift_maxiter=15,
-                shift_restart=10,
-                power_iters=4,
-                power_dt=0.05,
-            )
-    with pytest.raises(ValueError):
-        lk.dominant_eigenpair(v0, cache, params, terms=terms, method="bad")
-
-
-@pytest.mark.parametrize("shift_source", ["propagator", "power"])
-def test_dominant_eigenpair_explicit_shift_uses_requested_seed_source(
-    monkeypatch: pytest.MonkeyPatch,
-    shift_source: str,
-) -> None:
-    _grid, cache, params, v0, _term_cfg, terms = _tiny_krylov_setup(linked=False)
-    captured: dict[str, jnp.ndarray] = {}
-    seed = jnp.full_like(v0, 3.0 + 0.0j)
-
-    def _fake_shift(v_init, v_ref, *_args, sigma, **_kwargs):
-        captured["v_init"] = v_init
-        captured["v_ref"] = v_ref
-        captured["sigma"] = sigma
-        return jnp.asarray(0.4 + 0.2j, dtype=v0.dtype), jnp.full_like(v0, 5.0 + 0.0j)
-
-    _patch_shift_invert(monkeypatch, _fake_shift)
-    monkeypatch.setattr(
-        lk,
-        "_apply_operator",
-        lambda vector, *_args: jnp.asarray(0.4 + 0.2j, vector.dtype) * vector,
-    )
-    if shift_source == "propagator":
-        monkeypatch.setattr(
-            lk,
-            "dominant_eigenpair_propagator_cached",
-            lambda *args, **kwargs: (jnp.asarray(0.1 + 0.0j, dtype=v0.dtype), seed),
-        )
-    else:
-        monkeypatch.setattr(
-            lk,
-            "dominant_eigenpair_power",
-            lambda *args, **kwargs: (jnp.asarray(0.1 + 0.0j, dtype=v0.dtype), seed),
-        )
-
-    eig, vec = lk.dominant_eigenpair(
-        v0,
-        cache,
-        params,
-        terms=terms,
-        method="shift_invert",
-        shift=0.2 - 1.1j,
-        shift_source=shift_source,
-        shift_selection="shift",
-        krylov_dim=4,
-        restarts=1,
-        shift_maxiter=15,
-        shift_restart=10,
-        power_iters=4,
-        power_dt=0.05,
-    )
-
-    assert jnp.allclose(captured["sigma"], jnp.asarray(0.2 - 1.1j, dtype=v0.dtype))
-    assert jnp.allclose(captured["v_init"], seed)
-    assert jnp.allclose(eig, jnp.asarray(0.4 + 0.2j, dtype=v0.dtype))
-    assert jnp.allclose(vec, 5.0 + 0.0j)
-
-
-def test_dominant_eigenpair_target_shift_uses_physical_omega_sign(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    _grid, cache, params, v0, _term_cfg, terms = _tiny_krylov_setup(linked=False)
-    captured: dict[str, jnp.ndarray] = {}
-
-    def _fake_shift(v_init, v_ref_in, *_args, sigma, **_kwargs):
-        captured["sigma"] = sigma
-        return jnp.asarray(0.4 + 0.2j, dtype=v0.dtype), jnp.full_like(v0, 5.0 + 0.0j)
-
-    _patch_shift_invert(monkeypatch, _fake_shift)
-    monkeypatch.setattr(
-        lk,
-        "_apply_operator",
-        lambda vector, *_args: jnp.asarray(0.4 + 0.2j, vector.dtype) * vector,
-    )
-    monkeypatch.setattr(lk, "_omega_scale", lambda *_args, **_kwargs: jnp.asarray(2.0))
-
-    lk.dominant_eigenpair(
-        v0,
-        cache,
-        params,
-        terms=terms,
-        method="shift_invert",
-        shift_source="target",
-        shift_selection="shift",
-        omega_target_factor=0.5,
-        omega_sign=-1,
-        krylov_dim=4,
-        restarts=1,
-        shift_maxiter=15,
-        shift_restart=10,
-        power_iters=4,
-        power_dt=0.05,
-    )
-
-    assert jnp.allclose(captured["sigma"], jnp.asarray(0.0 + 1.0j, dtype=v0.dtype))
+    for method in ("shift_invert", "bad"):
+        with pytest.raises(ValueError, match=f"unknown Krylov method '{method}'"):
+            lk.dominant_eigenpair(v0, cache, params, terms=terms, method=method)
 
 
 def _selected_linked_case(nx: int = 8, nl: int = 2, nm: int = 4):
@@ -1561,7 +1286,7 @@ def test_banded_refinement_requests_no_dtype_jax_has_disabled() -> None:
     with jax.enable_x64(False), warnings.catch_warnings():
         warnings.filterwarnings("error", message="Explicitly requested dtype")
         cache, params, seed, terms = _selected_linked_case()
-        values, _vectors, _shift = ap.banded_ritz_pairs(
+        values, _vectors, _shift, _spectrum = ap.banded_ritz_pairs(
             seed,
             cache,
             params,
@@ -1618,20 +1343,22 @@ def test_dense_estimate_is_the_fastest_eigenvalue_of_the_leading_truncation(
         return values[np.argmax(values.real)]
 
     everything = [np.arange(size)] * nb
-    assert ap._dense_estimate(lower, diag, upper, laguerre, nl) == pytest.approx(
-        fastest(dense(everything, nb))
+    value, spectrum = ap._dense_estimate(lower, diag, upper, laguerre, nl)
+    assert value == pytest.approx(fastest(dense(everything, nb)))
+    assert np.sort_complex(spectrum.values) == pytest.approx(
+        np.sort_complex(np.linalg.eigvals(dense(everything, nb)))
     )
+    assert spectrum.norm == pytest.approx(np.linalg.norm(dense(everything, nb)))
     monkeypatch.setattr(ap, "_DENSE_N", 12)
     monkeypatch.setattr(ap, "_COARSE_NL", 2)
     kept = [
         np.flatnonzero(row < 2) for row in laguerre
     ]  # 4 unknowns a block: 3 pairs fit
-    assert ap._dense_estimate(lower, diag, upper, laguerre, nl) == pytest.approx(
-        fastest(dense(kept, 3))
-    )
+    value, spectrum = ap._dense_estimate(lower, diag, upper, laguerre, nl)
+    assert value == pytest.approx(fastest(dense(kept, 3))) and spectrum is None
 
 
-def _diagonal_auto(monkeypatch, spectrum, coupling=None):
+def _diagonal_auto(monkeypatch, spectrum, coupling=None, dense_n=320):
     """``auto`` on the linked test case with ``A = diag(spectrum)`` (+ ``coupling``)."""
 
     cache, params, seed, terms = _selected_linked_case(nm=8)
@@ -1643,13 +1370,18 @@ def _diagonal_auto(monkeypatch, spectrum, coupling=None):
 
     for module in (ap, lk, ka):
         monkeypatch.setattr(module, "_apply_operator", apply)
-    monkeypatch.setattr(ap, "_DENSE_N", 320)  # the first two Hermite pairs
+    monkeypatch.setattr(ap, "_DENSE_N", dense_n)  # 320: the first two Hermite pairs
     trail: list[str] = []
-    value, _ = lk.dominant_eigenpair(
-        seed, cache, params, terms=terms, status_callback=trail.append
+    value, _, status = lk.dominant_eigenpair(
+        seed,
+        cache,
+        params,
+        terms=terms,
+        status_callback=trail.append,
+        return_status=True,
     )
     assert not any("using adaptive" in m for m in trail), trail  # banded certified it
-    return complex(value) / unit, trail
+    return complex(value) / unit, trail, status
 
 
 def _tem_spectrum(shape):
@@ -1676,8 +1408,155 @@ def test_auto_does_not_certify_a_damped_pair_beside_a_growing_mode(monkeypatch) 
     Hermite pair, puts the same spectrum outside the truncation.
     """
 
-    value, _ = _diagonal_auto(monkeypatch, _tem_spectrum)
+    value, _, status = _diagonal_auto(monkeypatch, _tem_spectrum)
     assert abs(value - (0.6114 + 1.2020j)) < 1e-4
+    assert status.dominance_verified is False  # found past a truncated estimate
+
+
+def _damped_spectrum(shape):
+    """Damped only: the truncation's fastest mode is not the rightmost one (#638)."""
+
+    rng = np.random.default_rng(3)
+    spectrum = -0.06 - rng.random(shape) + 1j * rng.uniform(-2, 2, shape)
+    spectrum[0, 0, 0, 0, 0] = -0.010 + 0.5j  # inside the truncation
+    spectrum[1, -1, 0, 0, 4] = -0.007 + 10.0j  # rightmost, last Hermite pair
+    return spectrum
+
+
+def test_auto_does_not_claim_dominance_past_a_truncated_estimate(monkeypatch) -> None:
+    """The rightmost mode sits 0.003 right of the truncation's pick at frequency 10.
+
+    For any real Cayley pole it gains at most asinh(0.003 / 10) = 3e-4 per step,
+    under the 1% threshold, so the check passes the slower pair, as on the
+    damped Cyclone probe of #638 (pair -0.0104 or -0.0059 for -0.0039). The pair
+    is a true eigenpair; its status must not claim it is the rightmost. With the
+    whole operator in the dense estimate the rightmost is found and shown.
+    """
+
+    value, _, status = _diagonal_auto(monkeypatch, _damped_spectrum)
+    assert status.certified and status.residual < 1e-6
+    tol = by_precision(1.0e-6, 1.0e-4)
+    assert abs(value - (-0.010 + 0.5j)) < tol  # the slower pair, kept
+    assert status.dominance_verified is False
+    value, _, status = _diagonal_auto(monkeypatch, _damped_spectrum, dense_n=3072)
+    assert abs(value - (-0.007 + 10.0j)) < tol
+    assert status.dominance_verified is True
+
+
+def _pair_residual(matrix, value, vector) -> float:
+    image = matrix @ vector
+    scale = max(np.linalg.norm(image), abs(value) * np.linalg.norm(vector))
+    return float(np.linalg.norm(image - value * vector) / scale)
+
+
+def test_dominance_is_an_identification_in_the_dense_spectrum() -> None:
+    """A pair is the rightmost only if it is that dense eigenvalue, unambiguously.
+
+    A non-normal 6 x 6 matrix with eigenvalues 0.001 + i and 0.0005 + i: the exact
+    0.0005 pair lies 5e-4 from the rightmost, inside the old 1e-3 * scale search
+    offset, and is not the rightmost. Ambiguous, tied, uncertified, loosely
+    converged and non-finite cases are not shown; no dense spectrum makes no claim.
+    """
+
+    rng = np.random.default_rng(7)
+    eigenvalues = np.array([0.001 + 1j, 0.0005 + 1j, -0.2, -0.3 + 2j, -0.5 - 1j, -1.0])
+    basis = np.eye(6) + 0.3 * rng.standard_normal((6, 6))
+    matrix = basis @ np.diag(eigenvalues) @ np.linalg.inv(basis)
+    dense = ap.DenseSpectrum(np.linalg.eigvals(matrix), float(np.linalg.norm(matrix)))
+
+    def shown(k, certified=True, values=dense.values, norm=dense.norm):
+        value, vector = eigenvalues[k], basis[:, k]
+        residual = _pair_residual(matrix, value, vector)
+        spectrum = None if values is None else ap.DenseSpectrum(values, norm)
+        return ap.dominance_shown(value, residual, spectrum, certified)
+
+    assert shown(0) is True
+    assert shown(1) is False  # exact pair, 5e-4 left of the rightmost
+    assert shown(0, certified=False) is False
+    assert shown(0, values=np.zeros(0, complex)) is False  # a truncation
+    assert shown(0, values=None) is None  # an explicit shift
+    assert shown(0, values=np.append(dense.values, 0.001 + 1j + 1e-9)) is False  # twin
+    assert shown(0, values=np.append(dense.values, 0.001 - 1e-9 + 3j)) is False  # tied
+    assert shown(0, norm=-1.0) is False
+
+    def bare(value, residual, values, norm=1.0):
+        return ap.dominance_shown(value, residual, ap.DenseSpectrum(values, norm), True)
+
+    for bad in (np.nan, complex(0.0, np.nan), -np.inf):  # True before the guard
+        assert bare(0.001 + 1j, 0.0, [0.001 + 1j, bad]) is False
+    assert bare(complex(np.nan, 1.0), 0.0, [0.001 + 1j]) is False
+    assert bare(0.001 + 1j, 0.0, [0.001 + 1j], norm=np.inf) is False
+    assert bare(0.001 + 1j, -1e-12, [0.001 + 1j]) is False
+    assert bare(0.001 + 1j, np.nan, [0.001 + 1j]) is False
+    assert bare(0.001 + 1j, 0.0, [0.001 + 1j]) is True
+    # A value the dense rounding cannot place on the rightmost: e = 0.119 < 1.
+    assert bare(-1.0, 0.0, [0.0, -100.0, -1e6], norm=1e6) is False
+    # Residuals of no pair: 0.05 and 1 relative.
+    assert bare(50.0, 0.05, [1.0, -1000.0], norm=1e3) is False
+    assert bare(-1000.0, 1.0, [0.001 + 1j], norm=1e6) is False
+
+
+def test_explicit_shift_and_adaptive_make_no_dominance_claim(monkeypatch) -> None:
+    """None for a pair asked for near a shift; False for adaptive's Krylov pick.
+
+    The adaptive solve is replaced by one that returns the banded pair as
+    converged, so the test checks the status the adaptive route attaches.
+    """
+
+    cache, params, seed, terms = _selected_linked_case()
+    target = _dense_chain_target(
+        cache, params, linear_terms_to_term_config(terms), seed
+    )
+    value, vector, status = lk.dominant_eigenpair(
+        seed, cache, params, terms=terms, shift=target + 0.01, return_status=True
+    )
+    assert status.route == "banded" and status.dominance_verified is None
+    assert lk.eigen_status_payload(status)["eigen_dominance_verified"] is None
+    fields = ap.AdaptivePropagatorSolution._fields
+    solution = ap.AdaptivePropagatorSolution._make(
+        [value, vector, 0.0, True, True] + [0] * (len(fields) - 5)
+    )
+    monkeypatch.setattr(lk, "adaptive_propagator_eigenpair", lambda *a, **k: solution)
+    _value, _vector, status = lk.dominant_eigenpair(
+        seed, cache, params, terms=terms, method="adaptive", return_status=True
+    )
+    assert status.route == "adaptive" and status.dominance_verified is False
+    assert lk.eigen_status_payload(status)["eigen_dominance_verified"] is False
+    assert lk.eigen_status_payload(None)["eigen_dominance_verified"] is None
+
+
+def test_auto_pins_the_dense_rightmost_kinetic_electron_mode(tmp_path) -> None:
+    """Cyclone Miller with kinetic electrons at (Nl, Nm) = (2, 12), k_y = 0.3 alone.
+
+    The pin is the rightmost eigenvalue of the dense operator assembled column by
+    column from the solver's own action (1152 unknowns), 0.25482988 - 0.28188708i,
+    on the grid Ny = 4, y0 = 1/0.3 set here: at the deck's Ny = 24, y0 = 20 the
+    same k_y gives 0.25483549 - 0.28190678i, so the grid is part of the pin.
+    A time fit reaches it only once settled: at t_max = 2 it reads 3.6 times high.
+    """
+
+    import gkx
+    from gkx.workflows.runtime.toml import load
+
+    deck = (
+        Path(__file__).parents[3]
+        / "benchmarks/cases/cyclone_miller_kinetic_linear.toml"
+    )
+    text = deck.read_text()
+    for old, new in (
+        ("ntheta = 32", "ntheta = 8"),
+        ("Ny = 24", "Ny = 4"),
+        ("y0 = 20.0", "y0 = 3.3333333333333335"),
+    ):
+        assert old in text
+        text = text.replace(old, new)
+    (tmp_path / "deck.toml").write_text(text)
+    result = gkx.solve(
+        load(tmp_path / "deck.toml"), ky_target=0.3, solver="krylov", Nl=2, Nm=12
+    )
+    tol = by_precision(1.0e-6, 1.0e-4)  # float32: 2.0e-5 measured
+    assert result.gamma == pytest.approx(0.2548298757, rel=tol)
+    assert result.omega == pytest.approx(0.2818870822, rel=tol)
 
 
 def test_auto_accepts_a_defective_rightmost_pair(monkeypatch) -> None:
@@ -1696,7 +1575,7 @@ def test_auto_accepts_a_defective_rightmost_pair(monkeypatch) -> None:
         s[1, -1, 0, 0, 5] = s[1, -1, 0, 0, 4]
         return s
 
-    value, trail = _diagonal_auto(monkeypatch, spectrum, jordan)
+    value, trail, _ = _diagonal_auto(monkeypatch, spectrum, jordan)
     assert abs(value - (0.6114 + 1.2020j)) < 1e-3
     assert any("returns" in m and "accepted" in m for m in trail)
 
@@ -1705,7 +1584,7 @@ def test_auto_survives_a_zero_drift_frequency(monkeypatch) -> None:
     """k_y = 0 or no gradient gives omega_scale = 0; a real spectrum must not divide by it."""
 
     monkeypatch.setattr(ap, "_omega_scale", lambda *_a: jnp.asarray(0.0))
-    value, _ = _diagonal_auto(
+    value, _, _ = _diagonal_auto(
         monkeypatch, lambda shape: -0.1 - np.random.default_rng(5).random(shape) + 0j
     )
     assert -0.11 < value.real < -0.1 and abs(value.imag) < 1e-6
@@ -1765,27 +1644,6 @@ def test_banded_refuses_an_operator_with_long_range_hermite_coupling(
         lk.dominant_eigenpair(seed, cache, params, terms=terms, method="banded")
 
 
-def test_shift_invert_inner_solve_stays_on_linked_chain_modes() -> None:
-    cache, params, seed, terms = _selected_linked_case()
-    term_cfg = linear_terms_to_term_config(terms)
-    mask = ka._linked_covered_mode_mask(cache)
-    solve = ka._shift_invert_apply_factory(
-        seed,
-        cache,
-        params,
-        term_cfg,
-        sigma_val=jnp.asarray(0.05 - 0.1j, dtype=seed.dtype),
-        gmres_tol=1.0e-8,
-        gmres_maxiter=40,
-        gmres_restart=20,
-        shift_preconditioner="hermite-line",
-    )
-    x, stats = solve(ka._project_to_linked_cover(seed, mask), cache, params, term_cfg)
-    assert float(jnp.linalg.norm(x)) > 0.0
-    assert _off_chain_weight(x, np.asarray(mask)) == 0.0
-    assert np.isfinite(float(stats.max_relative_residual))
-
-
 def test_seed_without_linked_chain_component_is_refused() -> None:
     cache, params, seed, terms = _selected_linked_case()
     mask = ka._linked_covered_mode_mask(cache)
@@ -1794,48 +1652,6 @@ def test_seed_without_linked_chain_component_is_refused() -> None:
         lk.dominant_eigenpair(off_chain, cache, params, terms=terms)
     with pytest.raises(ValueError, match="linked-chain modes"):
         ap.adaptive_propagator_eigenpair(off_chain, cache, params, terms)
-
-
-def test_shift_invert_outer_residual_triggers_fallback(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    _grid, cache, params, v0, _term_cfg, terms = _tiny_krylov_setup(linked=False)
-    _patch_shift_invert(
-        monkeypatch,
-        lambda *args, **kwargs: (
-            jnp.asarray(0.4 + 0.2j, dtype=v0.dtype),
-            jnp.ones_like(v0),
-        ),
-    )
-    monkeypatch.setattr(
-        lk, "_apply_operator", lambda vector, *_args: jnp.zeros_like(vector)
-    )
-    monkeypatch.setattr(
-        lk,
-        "dominant_eigenpair_propagator_cached",
-        lambda *args, **kwargs: (
-            jnp.asarray(0.1 + 0.05j, dtype=v0.dtype),
-            jnp.full_like(v0, 2.0),
-        ),
-    )
-    monkeypatch.setattr(
-        lk,
-        "_eigenpair_relative_residual",
-        lambda eigenvalue, *_args: 1.0 if float(jnp.real(eigenvalue)) > 0.2 else 0.0,
-    )
-
-    eigenvalue, eigenvector = lk.dominant_eigenpair(
-        v0,
-        cache,
-        params,
-        terms=terms,
-        method="shift_invert",
-        fallback_method="propagator",
-        shift_outer_residual_tol=0.1,
-    )
-
-    assert jnp.allclose(eigenvalue, jnp.asarray(0.1 + 0.05j, dtype=v0.dtype))
-    assert jnp.allclose(eigenvector, 2.0)
 
 
 def testbuild_shift_invert_preconditioneritioner_rejects_unknown_mode() -> None:
@@ -1856,12 +1672,9 @@ def testbuild_shift_invert_preconditioneritioner_rejects_unknown_mode() -> None:
                 v0, cache, params, term_cfg, sigma, mode
             )
 
-    # "auto" is a real policy resolved by _automatic_shift_preconditioner one
-    # level up, so reaching this function with it means that layer was bypassed.
-    # The message has to say that rather than suggest a substitute: mapping it to
-    # "damping" would hand a damping diagonal to a caller that asked for a
-    # physics-aware line solve.
-    with pytest.raises(ValueError, match="was bypassed"):
+    # "auto" is a policy the caller resolves. Mapping it to "damping" here would
+    # hand a damping diagonal to a caller that asked for a physics-aware line solve.
+    with pytest.raises(ValueError, match="resolved by the caller"):
         ka.build_shift_invert_preconditioner(v0, cache, params, term_cfg, sigma, "auto")
 
 
@@ -1878,7 +1691,7 @@ def testbuild_shift_invert_preconditioneritioner_documented_names_resolve(
     as one that is silently dropped.
 
     ``pr3-cm`` is the one name whose builder needs host-built factors, so this
-    test supplies them the way ``_shift_invert_branch`` does. It must not be
+    test supplies them. It must not be
     exempted instead: the point of the parametrization is that every advertised
     spelling reaches a working operator.
     """
@@ -2446,35 +2259,6 @@ def test_pr3_collisions_take_the_dense_blocks_and_nonlocal_grids_are_refused() -
         pr3.build_pr3_factors(v0, cache, params, term_cfg, sigma)
 
 
-@pytest.mark.slow
-def test_pr3_shift_invert_certifies_the_cyclone_eigenpair() -> None:
-    """Shift-invert with pr3-cm passes the outer residual gate and returns the
-    eigenvalue the adaptive propagator route finds (Cyclone ITG, linked line,
-    one ky, (Nl, Nm) = (4, 8); measured agreement 1.2e-10)."""
-
-    cfg = CycloneBaseCase(
-        grid=GridConfig(Nx=1, Ny=4, Nz=16, Lx=6.0, Ly=12.0, boundary="linked")
-    )
-    grid = select_ky_grid(build_spectral_grid(cfg.grid), 1)
-    geom = SAlphaGeometry.from_config(cfg.geometry)
-    params = LinearParams(kpar_scale=float(geom.gradpar()))
-    cache = build_linear_cache(grid, geom, params, Nl=4, Nm=8)
-    shape = (4, 8, grid.ky.size, 1, grid.z.size)
-    seed = jnp.exp(1j * (jnp.arange(np.prod(shape)) + 1.0) * 0.618).reshape(shape)
-    reference, _ = dominant_eigenpair(
-        seed, cache, params, terms=LinearTerms(), method="adaptive"
-    )
-    messages: list[str] = []
-    value, _vector = dominant_eigenpair(
-        seed, cache, params, terms=LinearTerms(), method="shift_invert",
-        shift=complex(reference) + 0.01, shift_preconditioner="pr3-cm",
-        shift_maxiter=300, shift_restart=60, shift_tol=1e-7,
-        status_callback=messages.append,
-    )  # fmt: skip
-    assert any("block-thomas solve" in m for m in messages)
-    assert abs(complex(value) - complex(reference)) < 1e-8 * abs(complex(reference))
-
-
 def test_pr3_refuses_factors_above_the_memory_limit(monkeypatch) -> None:
     cache, params, v0, term_cfg = _pr3_setup()
     monkeypatch.setattr(pr3, "PR3_MAX_FACTOR_BYTES", 1024)
@@ -2579,7 +2363,7 @@ def test_pr3_parameter_follows_the_symbol_rule_and_is_overridable() -> None:
     assert forced["alpha_source"] == "explicit"
     assert forced["alpha"] == [-2.5, 0.0]
 
-    with pytest.raises(ValueError, match="shift_precond_block_solve must be one of"):
+    with pytest.raises(ValueError, match="block_solve must be one of"):
         pr3.build_pr3_factors(
             v0, cache, params, term_cfg, sigma, block_solve="tridiagonal"
         )

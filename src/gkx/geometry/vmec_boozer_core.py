@@ -7,15 +7,18 @@ from functools import lru_cache
 import importlib
 from importlib import resources as importlib_resources
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 import jax.numpy as jnp
 import numpy as np
 
+from gkx.geometry.analytic import _float_or_traced
 from gkx.geometry.core import FluxTubeGeometryData
 from gkx.geometry.flux_tube_contract import flux_tube_geometry_from_mapping
 from gkx.geometry.numerics import (
     _boozer_half_mesh_s_grid,
     _cumulative_trapezoid,
+    _effective_shat,
     _evaluate_boozer_cosine_series_on_field_line,
     _interp_equal_arc_profile,
     _interp_radial,
@@ -25,6 +28,7 @@ from gkx.geometry.numerics import (
 from gkx.geometry.vmec_boozer_derivatives import (
     boozer_cartesian_derivatives,
     boozer_coordinate_gradients,
+    boozer_pfirsch_schluter_beta,
     evaluate_boozer_field_line_derivatives,
     RawDriftProfiles,
     boozer_pressure_gradient,
@@ -178,13 +182,14 @@ class _BoozerCoreRequest:
     ns_full: int
     surface_index: int
     torflux: float
+    npol: int = 1
 
 
 @dataclass(frozen=True)
 class _ReferenceScales:
-    length: float
-    magnetic_field: float
-    edge_toroidal_flux_over_2pi: float
+    length: Any
+    magnetic_field: Any
+    edge_toroidal_flux_over_2pi: Any
 
 
 @dataclass(frozen=True)
@@ -204,6 +209,7 @@ class _BoozerRadialProfiles:
     boozer_i: jnp.ndarray
     boozer_g: jnp.ndarray
     d_pressure_ds: jnp.ndarray
+    gmnc_b: jnp.ndarray | None = None
 
 
 @dataclass(frozen=True)
@@ -244,6 +250,7 @@ class _MetricDifferentialState:
     shear_phase: jnp.ndarray
     local_shear_l1: jnp.ndarray
     metric_bmag_sq: jnp.ndarray
+    beta_b: jnp.ndarray | None = None
 
 
 @dataclass(frozen=True)
@@ -263,6 +270,7 @@ def _resolve_boozer_core_request(
     mboz: int,
     nboz: int,
     surface_stencil_width: int | None,
+    npol: int = 1,
 ) -> _BoozerCoreRequest:
     ntheta_int = int(ntheta)
     if ntheta_int < 4:
@@ -299,6 +307,8 @@ def _resolve_boozer_core_request(
         raise ValueError("torflux must lie inside (0, 1)")
     if surface_stencil_width is not None and int(surface_stencil_width) < 3:
         raise ValueError("surface_stencil_width must be >= 3 when provided")
+    if isinstance(npol, bool) or not isinstance(npol, (int, np.integer)) or npol < 1:
+        raise ValueError(f"npol must be a positive integer, got {npol!r}")
     return _BoozerCoreRequest(
         ntheta=ntheta_int,
         mboz=mboz_int,
@@ -307,6 +317,96 @@ def _resolve_boozer_core_request(
         ns_full=ns_full,
         surface_index=sidx,
         torflux=s_value,
+        npol=int(npol),
+    )
+
+
+def vmex_reference_wout_from_state(
+    state: Any,
+    runtime: Any,
+    indata: Any,
+    *,
+    fallback_signgs: int | None = None,
+) -> Any:
+    """Build differentiable WOUT scale metadata from a VMEX state and runtime.
+
+    Computes ``Aminor_p`` with VMEX's ``aspectratio.f`` boundary quadrature in
+    JAX (matching ``wout.Aminor_p`` to machine precision while keeping
+    reverse-mode AD intact through boundary shape), full-mesh toroidal flux
+    ``phi`` from ``runtime.setup.phips``, ``signgs`` from ``runtime.setup``,
+    and the half-mesh pressure profile ``pres`` in Pa. Raises ``ValueError``
+    when ``phi`` or ``Aminor_p`` cannot be derived from ``state`` and
+    ``runtime``.
+    """
+
+    setup = getattr(runtime, "setup", None)
+    trig = getattr(runtime, "trig", None)
+    phips_raw = getattr(setup, "phips", None)
+    if setup is None or phips_raw is None:
+        raise ValueError(
+            "Cannot derive toroidal flux phi from VMEX runtime: "
+            "runtime.setup.phips is required (or pass wout_reference explicitly)."
+        )
+    sqrts_raw = getattr(setup, "sqrts", None)
+    wint_raw = getattr(trig, "wint", None)
+    if (
+        state is None
+        or not hasattr(state, "R_cos")
+        or sqrts_raw is None
+        or wint_raw is None
+    ):
+        raise ValueError(
+            "Cannot derive Aminor_p from VMEX state and runtime: "
+            "state.R_cos, runtime.setup.sqrts, and runtime.trig.wint are required "
+            "(or pass wout_reference explicitly)."
+        )
+
+    raw_signgs = getattr(setup, "signgs", None)
+    if raw_signgs is None:
+        raw_signgs = fallback_signgs
+    signgs = int(-1 if raw_signgs is None else raw_signgs)
+
+    raw_nfp = getattr(indata, "nfp", None)
+    if raw_nfp is None:
+        raw_nfp = getattr(getattr(runtime, "resolution", None), "nfp", None)
+    if raw_nfp is None:
+        raw_nfp = getattr(getattr(runtime, "cfg", None), "nfp", None)
+    nfp = int(1 if raw_nfp is None else raw_nfp)
+
+    phips = jnp.asarray(phips_raw)
+    hs = 1.0 / float(max(int(phips.shape[0]) - 1, 1))
+    phi = jnp.concatenate(
+        [
+            jnp.zeros((1,), dtype=phips.dtype),
+            (2.0 * jnp.pi * float(signgs) * hs) * jnp.cumsum(phips[1:]),
+        ]
+    )
+
+    statephysics = importlib.import_module("vmex.core.statephysics")
+    geometry, _, _, fields, _ = statephysics._field_chain(state, runtime)
+    sqrts_edge = jnp.asarray(sqrts_raw)[-1]
+    rb = jnp.asarray(geometry.R_even)[-1] + sqrts_edge * jnp.asarray(geometry.R_odd)[-1]
+    zub = (
+        jnp.asarray(geometry.dZ_dtheta_even)[-1]
+        + sqrts_edge * jnp.asarray(geometry.dZ_dtheta_odd)[-1]
+    )
+    wint = jnp.asarray(wint_raw)
+    area = 2.0 * jnp.pi * jnp.abs(jnp.sum(rb * zub * wint))
+    area_safe = jnp.where(area != 0.0, area, 1.0)
+    aminor_p = jnp.sqrt(area_safe / jnp.pi)
+    pres_int = jnp.asarray(fields.pressure)
+    pres = (
+        pres_int.at[0].set(0.0) / (4.0e-7 * np.pi)
+        if pres_int.ndim == 1 and int(pres_int.shape[0]) >= 3
+        else None
+    )
+
+    return SimpleNamespace(
+        signgs=signgs,
+        nfp=nfp,
+        Aminor_p=aminor_p,
+        phi=phi,
+        pres=pres,
     )
 
 
@@ -315,31 +415,64 @@ def _resolve_reference_scales(
     *,
     reference_length: float | None,
     reference_b: float | None,
+    dtype: Any = None,
 ) -> _ReferenceScales:
-    raw_length = (
-        float(getattr(wout, "Aminor_p", 1.0))
+    raw_length_obj = (
+        getattr(wout, "Aminor_p", None)
         if reference_length is None
-        else float(reference_length)
+        else reference_length
     )
-    length = raw_length if np.isfinite(raw_length) and abs(raw_length) > 0.0 else 1.0
-    phi_profile = np.asarray(getattr(wout, "phi", [0.0, np.pi]), dtype=float)
+    if raw_length_obj is None or jnp.asarray(raw_length_obj).size == 0:
+        raise ValueError(
+            "Reference length requires a non-empty wout.Aminor_p "
+            "(or an explicit reference_length)."
+        )
+    raw_phi_obj = getattr(wout, "phi", None)
+    if (
+        raw_phi_obj is None
+        or jnp.asarray(raw_phi_obj).ndim == 0
+        or int(jnp.asarray(raw_phi_obj).shape[0]) == 0
+    ):
+        raise ValueError("Reference toroidal flux requires a non-empty wout.phi.")
+    raw_signgs_obj = getattr(wout, "signgs", -1)
+    scale_dtype = (
+        jnp.result_type(
+            jnp.asarray(raw_length_obj),
+            jnp.asarray(raw_phi_obj),
+            jnp.asarray(1.0 if reference_b is None else reference_b),
+        )
+        if dtype is None
+        else dtype
+    )
+    length_arr = jnp.asarray(raw_length_obj, dtype=scale_dtype)
+    length: Any = _float_or_traced(length_arr, "reference_length")
+    if isinstance(length, float) and (not np.isfinite(length) or length <= 0.0):
+        raise ValueError(
+            f"Reference length (wout.Aminor_p) must be positive and finite, got {length!r}."
+        )
+    phi_arr = jnp.asarray(raw_phi_obj, dtype=scale_dtype)
     # Right-handed edge flux signgs * phi / 2 pi; a wout without signgs reads as -1.
-    signgs = float(getattr(wout, "signgs", -1))
-    edge_toroidal_flux_over_2pi = signgs * float(phi_profile[-1]) / (2.0 * np.pi)
-    if reference_b is None:
-        raw_b = 2.0 * abs(edge_toroidal_flux_over_2pi) / (length * length)
-        magnetic_field = raw_b if np.isfinite(raw_b) and abs(raw_b) > 0.0 else 1.0
-    else:
-        magnetic_field = float(reference_b)
-    magnetic_field = (
-        magnetic_field
-        if np.isfinite(magnetic_field) and abs(magnetic_field) > 0.0
-        else 1.0
+    signgs_arr = jnp.asarray(raw_signgs_obj, dtype=scale_dtype)
+    edge_toroidal_flux_over_2pi: Any = signgs_arr * phi_arr[-1] / (2.0 * jnp.pi)
+    raw_b_arr = (
+        2.0 * jnp.abs(edge_toroidal_flux_over_2pi) / (length_arr * length_arr)
+        if reference_b is None
+        else jnp.asarray(reference_b, dtype=scale_dtype)
     )
+    magnetic_field: Any = _float_or_traced(raw_b_arr, "reference_b")
+    if isinstance(magnetic_field, float) and (
+        not np.isfinite(magnetic_field) or magnetic_field <= 0.0
+    ):
+        raise ValueError(
+            "Reference magnetic field must be positive and finite, "
+            f"got {magnetic_field!r}."
+        )
     return _ReferenceScales(
         length=length,
         magnetic_field=magnetic_field,
-        edge_toroidal_flux_over_2pi=edge_toroidal_flux_over_2pi,
+        edge_toroidal_flux_over_2pi=_float_or_traced(
+            edge_toroidal_flux_over_2pi, "edge_toroidal_flux_over_2pi"
+        ),
     )
 
 
@@ -527,6 +660,7 @@ def _interpolate_boozer_radial_profiles(
         boozer_i=boozer_i,
         boozer_g=boozer_g,
         d_pressure_ds=boozer_pressure_gradient(wout, s_value=s_value, dtype=dtype),
+        gmnc_b=interp_profile("gmnc_b") if "gmnc_b" in out else None,
     )
 
 
@@ -539,8 +673,9 @@ def _build_equal_arc_field_line(
     alpha: float,
 ) -> _EqualArcFieldLine:
     dtype = request.base_Rcos.dtype
-    theta_closed = jnp.linspace(-jnp.pi, jnp.pi, request.ntheta + 1, dtype=dtype)
-    mod_b, _dmod_b_dtheta = _evaluate_boozer_cosine_series_on_field_line(
+    half, nz = jnp.pi * request.npol, request.ntheta * request.npol
+    theta_closed = jnp.linspace(-half, half, nz + 1, dtype=dtype)
+    mod_b, dmod_b_dtheta = _evaluate_boozer_cosine_series_on_field_line(
         theta_closed,
         coeffs=profiles.bmnc_b,
         ixm_b=jnp.asarray(out["ixm_b"]),
@@ -554,31 +689,33 @@ def _build_equal_arc_field_line(
         mod_b_safe * mod_b_safe
     )
     gradpar_raw = jnp.abs(
-        jnp.asarray(float(scales.length), dtype=dtype)
+        jnp.asarray(scales.length, dtype=dtype)
         * profiles.iota_safe
         / jnp.maximum(jnp.abs(mod_b_safe * sqrt_g_booz), eps)
     )
     inv_gradpar_int = _cumulative_trapezoid(1.0 / gradpar_raw, theta_closed)
-    gradpar_eqarc = 2.0 * jnp.pi / jnp.maximum(inv_gradpar_int[-1], eps)
-    theta_eqarc = gradpar_eqarc * inv_gradpar_int - jnp.pi
-    theta_uniform_closed = jnp.linspace(
-        -jnp.pi, jnp.pi, request.ntheta + 1, dtype=dtype
-    )
+    gradpar_eqarc = 2.0 * half / jnp.maximum(inv_gradpar_int[-1], eps)
+    theta_eqarc = gradpar_eqarc * inv_gradpar_int - half
+    theta_uniform_closed = jnp.linspace(-half, half, nz + 1, dtype=dtype)
     bmag_closed = jnp.asarray(
         _interp_equal_arc_profile(
             theta_uniform_closed,
             theta_eqarc,
-            mod_b_safe / float(scales.magnetic_field),
+            mod_b_safe / jnp.asarray(scales.magnetic_field, dtype=dtype),
+        )
+    )
+    bgrad_closed = jnp.asarray(
+        _interp_equal_arc_profile(
+            theta_uniform_closed,
+            theta_eqarc,
+            gradpar_raw * dmod_b_dtheta / mod_b_safe,
         )
     )
     theta = theta_uniform_closed[:-1]
     bmag = bmag_closed[:-1]
     gradpar = gradpar_eqarc * jnp.ones_like(theta)
-    dtheta = 2.0 * jnp.pi / float(request.ntheta)
     bmag_safe = jnp.maximum(jnp.abs(bmag), eps)
-    wave_number = 2.0 * jnp.pi * jnp.fft.fftfreq(request.ntheta, d=float(dtheta))
-    dbmag_dtheta = jnp.real(jnp.fft.ifft(1j * wave_number * jnp.fft.fft(bmag)))
-    bgrad = gradpar_eqarc * dbmag_dtheta / bmag_safe
+    bgrad = bgrad_closed[:-1]
     dpsidrho = (
         2.0
         * jnp.sqrt(jnp.asarray(request.torflux, dtype=dtype))
@@ -670,6 +807,16 @@ def _metric_differential_state(
     )
     local_shear_l1 = grad_alpha_dot_grad_psi / g_sup_psi_psi_safe
     metric_bmag_sq = equal_arc.mod_b_safe * equal_arc.mod_b_safe
+    beta_b = boozer_pfirsch_schluter_beta(
+        out,
+        theta_closed=equal_arc.theta_closed,
+        alpha=alpha,
+        iota_safe=profiles.iota_safe,
+        gmnc_b=profiles.gmnc_b,
+        d_pressure_ds=profiles.d_pressure_ds,
+        etf_safe=etf_safe,
+        base_dtype=dtype,
+    )
     return _MetricDifferentialState(
         spectral=spectral,
         etf=etf,
@@ -679,6 +826,7 @@ def _metric_differential_state(
         shear_phase=shear_phase,
         local_shear_l1=local_shear_l1,
         metric_bmag_sq=metric_bmag_sq,
+        beta_b=beta_b,
     )
 
 
@@ -692,8 +840,8 @@ def _raw_metric_profiles(
 
     dtype = request.base_Rcos.dtype
     s_arr = jnp.asarray(request.torflux, dtype=dtype)
-    L = jnp.asarray(float(scales.length), dtype=dtype)
-    Bref = jnp.asarray(float(scales.magnetic_field), dtype=dtype)
+    L = jnp.asarray(scales.length, dtype=dtype)
+    Bref = jnp.asarray(scales.magnetic_field, dtype=dtype)
     gds2 = (
         (
             state.metric_bmag_sq / state.g_sup_psi_psi_safe
@@ -703,12 +851,10 @@ def _raw_metric_profiles(
         * L
         * s_arr
     )
-    gds21 = state.g_sup_psi_psi_safe * state.local_shear_l1 * profiles.s_hat / Bref
+    s_hat_eff = _effective_shat(profiles.s_hat)
+    gds21 = state.g_sup_psi_psi_safe * state.local_shear_l1 * s_hat_eff / Bref
     gds22 = (
-        state.g_sup_psi_psi_safe
-        * profiles.s_hat
-        * profiles.s_hat
-        / (L * L * Bref * Bref * s_arr)
+        state.g_sup_psi_psi_safe * s_hat_eff * s_hat_eff / (L * L * Bref * Bref * s_arr)
     )
     grho = jnp.sqrt(state.g_sup_psi_psi_safe / (L * L * Bref * Bref * s_arr))
     return _RawMetricProfiles(gds2=gds2, gds21=gds21, gds22=gds22, grho=grho)
@@ -809,8 +955,8 @@ def _assemble_core_mapping(
         "iota": profiles.iota,
         "torflux": float(request.torflux),
         "surface_index": int(request.surface_index),
-        "reference_length": float(scales.length),
-        "reference_b": float(scales.magnetic_field),
+        "reference_length": _float_or_traced(scales.length, "reference_length"),
+        "reference_b": _float_or_traced(scales.magnetic_field, "reference_b"),
         "mboz": int(request.mboz),
         "nboz": int(request.nboz),
         "surface_stencil_width": None
@@ -821,10 +967,10 @@ def _assemble_core_mapping(
         else [int(x) for x in np.asarray(surface_indices)],
         "field_line_convention": "Boozer theta, alpha=theta-iota*zeta, equal-arc remap",
         "scope": (
-            "Boozer equal-arc bmag/gradpar/Jacobian plus finite-beta metric/drift "
-            "parity: the equilibrium mu0 dp/ds enters the curvature drift and splits "
-            "gbdrift from cvdrift; Hegna-Nakajima local-equilibrium drift gates "
-            "(beta_b mode correction, D_HNGC shear term) remain open"
+            "Boozer equal-arc bmag/bgrad/gradpar/Jacobian plus finite-beta "
+            "metric/drift parity: the equilibrium mu0 dp/ds and Pfirsch-Schluter "
+            "beta_b enter the drifts; Hegna-Nakajima local-equilibrium "
+            "shear/pressure variation gates (D_HNGC) remain open"
         ),
     }
 
@@ -895,6 +1041,7 @@ def vmex_boozer_equal_arc_core_profiles_from_state(  # pragma: no cover
     surface_stencil_width: int | None = None,
     reference_length: float | None = None,
     reference_b: float | None = None,
+    npol: int = 1,
 ) -> dict[str, Any]:
     """Return Boozer equal-arc core profiles from a solved ``vmex`` state.
 
@@ -915,9 +1062,15 @@ def vmex_boozer_equal_arc_core_profiles_from_state(  # pragma: no cover
         mboz=mboz,
         nboz=nboz,
         surface_stencil_width=surface_stencil_width,
+        npol=npol,
     )
+    if wout is None:
+        wout = vmex_reference_wout_from_state(state, runtime, inp)
     scales = _resolve_reference_scales(
-        wout, reference_length=reference_length, reference_b=reference_b
+        wout,
+        reference_length=reference_length,
+        reference_b=reference_b,
+        dtype=request.base_Rcos.dtype,
     )
     out, surface_indices = _run_boozer_transform_from_state(
         state,
@@ -957,6 +1110,7 @@ def flux_tube_geometry_from_vmec_boozer_state(  # pragma: no cover
     reference_b: float | None = None,
     source_model: str = "mode21_vmec_boozer_state",
     validate_finite: bool = True,
+    npol: int = 1,
 ) -> FluxTubeGeometryData:
     """Build solver-ready geometry directly from an in-memory vmex/Boozer state.
 
@@ -964,7 +1118,8 @@ def flux_tube_geometry_from_vmec_boozer_state(  # pragma: no cover
     ``SpectralState -> Boozer tables -> booz_xform_jax -> FluxTubeGeometryData``.
     Runtime file generation can still use NetCDF/EIK, but differentiable
     optimization should use this function or a higher-level objective so its
-    gradient never passes through filesystem artifacts.
+    gradient never passes through filesystem artifacts. The tube spans
+    ``npol`` poloidal turns, ``ntheta`` points per turn.
     """
 
     mapping = vmex_boozer_equal_arc_core_profiles_from_state(
@@ -982,6 +1137,7 @@ def flux_tube_geometry_from_vmec_boozer_state(  # pragma: no cover
         surface_stencil_width=surface_stencil_width,
         reference_length=reference_length,
         reference_b=reference_b,
+        npol=npol,
     )
     return flux_tube_geometry_from_mapping(
         mapping,
@@ -995,6 +1151,7 @@ __all__ = [
     "load_solved_vmex_case",
     "resolve_vmex_case_input_path",
     "vmex_boozer_equal_arc_core_profiles_from_state",
+    "vmex_reference_wout_from_state",
     "_VMEC_BOOZER_PARITY_MIN_MODE_COUNT",
     "_cached_booz_xform_constants",
 ]

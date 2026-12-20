@@ -25,7 +25,10 @@ def _log_amp_phase(signal: np.ndarray) -> Tuple[np.ndarray, np.ndarray]:
     signal = np.where(finite, signal, 0.0) if not np.all(finite) else signal
     scale = scale if np.isfinite(scale) and scale > 0.0 else 1.0
     scaled = signal / scale
-    log_amp = np.log(np.maximum(np.abs(scaled), 1.0e-30)) + np.log(scale)
+    # Only exact zeros take the floor: a floor at 1e-30 of the peak flattened the
+    # early samples of any window spanning more than 69 e-folds and fitted it low.
+    amplitude = np.abs(scaled)
+    log_amp = np.log(np.where(amplitude > 0.0, amplitude, 1.0e-30)) + np.log(scale)
     return log_amp, np.unwrap(np.angle(scaled))
 
 
@@ -951,9 +954,9 @@ def fit_growth_rate_auto(
                 tmin, tmax = window
             else:
                 warnings.warn(
-                    "no stationary growth window found; falling back to "
-                    "log-linear auto window selection",
+                    "no stationary growth window. Check the late-time slope before trusting the log-linear fit",
                     RuntimeWarning,
+                    stacklevel=2,
                 )
                 window_method = "loglinear"
                 # A window of a few samples sits inside a transient and wins on

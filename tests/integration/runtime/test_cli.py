@@ -603,8 +603,12 @@ def test_cpu_scan_defaults_to_one_pinned_process_per_cache_domain(
     assert workers() == (1, "process") and pinned == [4]
     assert "opt in: --workers 8" in capsys.readouterr().err
     assert workers(no_progress=True) == (1, "process") and not capsys.readouterr().err
-    monkeypatch.setattr(parallel, "_affinity", lambda: None)  # macOS: never processes
-    assert workers() == (1, "thread") and workers(workers=4) == (4, "thread")
+    monkeypatch.setattr(
+        parallel, "_affinity", lambda: None
+    )  # macOS: unpinned processes
+    assert workers() == (1, "process") and workers(workers=4) == (4, "process")
+    monkeypatch.setattr(parallel, "jax_runs_on_cpu", lambda: False)  # one accelerator
+    assert workers(workers=4) == (4, "thread")
     # gkx run never places itself; --cpu-threads N does, 0 keeps every CPU.
     cfg = type("Cfg", (), {"physics": type("Phys", (), {"nonlinear": False})()})()
     patch_runtime(monkeypatch, "load_runtime_from_toml", lambda _path: (cfg, {}))
@@ -2692,6 +2696,8 @@ def test_cli_distributed_startup_and_rank0_output_guard(monkeypatch) -> None:
     monkeypatch.setenv("SLURM_STEP_NUM_TASKS", "4")  # srun -n 4
     monkeypatch.setenv("GKX_DISTRIBUTED", "0")
     _start_distributed()
+    monkeypatch.setenv("GKX_DISTRIBUTED", "false")  # read like GKX_JAX_CACHE
+    _start_distributed()
     assert calls == []
     monkeypatch.delenv("GKX_DISTRIBUTED")
     _start_distributed()  # every GPU visible: JAX binds task k to SLURM_LOCALID
@@ -2727,6 +2733,23 @@ from gkx.cli import main
 sys.argv = ["gkx", *sys.argv[1:]]
 sys.exit(main())
 """
+
+
+def test_multi_task_step_runs_without_the_persistent_cache() -> None:
+    from gkx.compilation_cache import compilation_cache_enabled as enabled
+
+    assert enabled({}) and enabled({"SLURM_STEP_NUM_TASKS": "1"})
+    assert not enabled({"SLURM_STEP_NUM_TASKS": "2"})
+    assert not enabled({"OMPI_COMM_WORLD_SIZE": "4"})
+    assert enabled({"SLURM_STEP_NUM_TASKS": "2", "GKX_JAX_CACHE": "1"})
+    assert enabled({"SLURM_STEP_NUM_TASKS": "2", "GKX_DISTRIBUTED": "0"})
+    assert enabled({"SLURM_STEP_NUM_TASKS": "2", "GKX_DISTRIBUTED": " False "})
+    assert not enabled(
+        {"SLURM_STEP_NUM_TASKS": "2", "GKX_DISTRIBUTED": "0", "GKX_JAX_CACHE": "0"}
+    )
+    assert enabled({"OMPI_COMM_WORLD_SIZE": "1"})
+    # any launcher that reports more than one task counts
+    assert not enabled({"SLURM_STEP_NUM_TASKS": "1", "OMPI_COMM_WORLD_SIZE": "4"})
 
 
 def test_species_hermite_mesh_across_two_processes_matches_serial(tmp_path) -> None:

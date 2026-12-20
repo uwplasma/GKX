@@ -265,10 +265,17 @@ newer than 2.10.0 installed in the environment the step runs in (the container
 form is in the docs). The first task writes the outputs. The tasks share the kinetic-electron
 IMEX chain solve: a whole step of the 48 x 48 x 48 Cyclone box runs 1.7 times
 faster on 4 A100s (40 GB) than on one, and 2.0 times faster on 16. The
-species-Hermite mesh of `[parallel]` lowers the memory per GPU of explicit
-runs; it does not speed up a case that fits on one GPU. `gkx scan --workers N`
-runs k_y points side by side on one machine, and every worker uses the default
-device. Limits, memory per GPU and measurements are in
+species-Hermite mesh of `[parallel]` divides the memory per GPU by the GPU
+count and speeds up explicit runs even when the state fits one GPU: for the
+192 x 64 x 24 Cyclone box in float64 on A100-80GB GPUs (December 2026), 2 GPUs
+are 1.45 times faster than one and 4 GPUs are 2.25 times faster at Nm = 16; at
+Nm = 64, 4 GPUs are 3.0 times faster and 8 GPUs on two nodes are 3.9 times
+faster. On a workstation CPU, logical devices slow the mesh down; on a 64-core
+EPYC 7763 node (float32, Nm = 16), 8 processes of 8 cores ran 1.7 times faster
+than one process. `gkx scan --workers N` runs k_y points side by side on one
+machine; on a CPU use worker processes: eight k_y ran 3.5 times faster in 8
+processes on an M3 Max, and 0.94 times in 8 threads. Limits, memory per GPU and
+measurements are in
 [parallelization](docs/parallelization.rst).
 
 `[parallel] auto = true` chooses the device route for one nonlinear run (auto
@@ -300,6 +307,11 @@ resolution, timestep policy, collisions and diagnostic definitions. The
 [validation guide](docs/validation.rst) explains convergence and uncertainty
 checks; [conventions](docs/conventions.rst) gives cross-code conversions.
 Agreement at one finite resolution supports that configuration and observable.
+
+For GX comparisons, GKX weights `Wphi` by each species’ `n Z²/T` and splits
+conjugate radial transport pairs equally between `kx` and `-kx`. GX omits that
+weight and assigns each pair to one bin. Compare pair sums or total fluxes.
+See [output conventions](docs/outputs.rst) for the quasilinear normalization.
 
 `benchmarks/cases/cyclone_nonlinear_t400.toml` (64x64x24, (Nl, Nm) = (4, 8)) is a
 speed benchmark, not a converged calculation: its saturated heat flux is

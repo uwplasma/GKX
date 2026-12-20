@@ -526,7 +526,7 @@ def build_pr3_factors(
 
     if block_solve not in PR3_BLOCK_SOLVE_CHOICES:
         raise ValueError(
-            f"shift_precond_block_solve must be one of "
+            f"block_solve must be one of "
             f"{', '.join(PR3_BLOCK_SOLVE_CHOICES)}, got {block_solve!r}"
         )
     if v0.ndim not in (5, 6):
@@ -588,7 +588,7 @@ def build_pr3_factors(
             break
         if block_solve == "block-thomas":
             raise ValueError(
-                "shift_precond_block_solve='block-thomas' was requested but the "
+                "block_solve='block-thomas' was requested but the "
                 "z-local block is not l-tridiagonal plus the field part: the model "
                 f"misses the operator by relative {float(defect):.3e}"
             )

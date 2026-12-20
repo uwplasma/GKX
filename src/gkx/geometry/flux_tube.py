@@ -20,6 +20,7 @@ from gkx.geometry.analytic import (
     SAlphaGeometry,
     SlabGeometry,
     _SpectralGeometryMixin,
+    _float_or_traced,
 )
 
 
@@ -168,7 +169,7 @@ class FluxTubeGeometryData(_SpectralGeometryMixin):
         )
 
     def gradpar(self) -> float:
-        return float(self.gradpar_value)
+        return _float_or_traced(self.gradpar_value, "gradpar")
 
     def bmag(self, theta: jnp.ndarray) -> jnp.ndarray:
         return self._broadcast_profile(theta, self.bmag_profile)
@@ -213,7 +214,7 @@ def sample_flux_tube_geometry(
     gds22_arr = gds22 if gds22.ndim else jnp.full_like(theta_arr, gds22)
     cv, gb, cv0, gb0 = geom.drift_coeffs(theta_arr)
     bmag = geom.bmag(theta_arr)
-    gradpar = float(geom.gradpar())
+    gradpar = _float_or_traced(geom.gradpar(), "gradpar")
     jacobian = 1.0 / (jnp.abs(jnp.asarray(gradpar)) * bmag)
     return FluxTubeGeometryData(
         theta=theta_arr,
@@ -229,18 +230,18 @@ def sample_flux_tube_geometry(
         gb0_profile=gb0,
         jacobian_profile=jacobian,
         grho_profile=jnp.ones_like(theta_arr),
-        q=float(geom.q),
-        s_hat=float(geom.s_hat),
-        epsilon=float(geom.epsilon),
-        R0=float(geom.R0),
-        B0=float(geom.B0),
-        alpha=float(geom.alpha),
-        drift_scale=float(geom.drift_scale),
+        q=_float_or_traced(geom.q, "q"),
+        s_hat=_float_or_traced(geom.s_hat, "s_hat"),
+        epsilon=_float_or_traced(geom.epsilon, "epsilon"),
+        R0=_float_or_traced(geom.R0, "R0"),
+        B0=_float_or_traced(geom.B0, "B0"),
+        alpha=_float_or_traced(geom.alpha, "alpha"),
+        drift_scale=_float_or_traced(geom.drift_scale, "drift_scale"),
         kxfac=1.0,
         theta_scale=1.0,
         nfp=1,
         kperp2_bmag=bool(geom.kperp2_bmag),
-        bessel_bmag_power=float(geom.bessel_bmag_power),
+        bessel_bmag_power=_float_or_traced(geom.bessel_bmag_power, "bessel_bmag_power"),
         source_model=getattr(
             geom,
             "source_model",
@@ -347,6 +348,29 @@ def _infer_root_theta_closed_interval(theta: np.ndarray, variables: Any) -> bool
 
     if theta.ndim != 1 or theta.size < 2:
         return False
+    if "theta_closed_interval" in variables:
+        return bool(
+            int(round(float(np.asarray(variables["theta_closed_interval"][:]))))
+        )
+    if theta.size >= 3:
+        diffs = np.diff(theta)
+        dz = float(diffs[0])
+        if dz > 0.0 and np.allclose(diffs, dz, rtol=1.0e-5, atol=1.0e-6):
+            span = float(theta[-1] - theta[0])
+            tol = min(1.0e-2 * dz, 1.0e-5 * max(span, 1.0))
+            if (
+                span > np.pi
+                and abs(span - 2.0 * np.pi * round(span / (2.0 * np.pi))) <= tol
+                and abs(float(theta[0] + theta[-1])) <= tol
+            ):
+                return True
+            open_span = span + dz
+            if (
+                open_span > np.pi
+                and abs(open_span - 2.0 * np.pi * round(open_span / (2.0 * np.pi)))
+                <= tol
+            ):
+                return False
     profile_names = (
         "bmag",
         "gds2",
@@ -401,7 +425,7 @@ def _imported_bgrad(
     bmag: np.ndarray,
     gradpar_val: float,
 ) -> np.ndarray:
-    if selection.is_grouped_output and "bgrad" in selection.geom_vars:
+    if "bgrad" in selection.geom_vars:
         return _read_imported_profile(selection.geom_vars, "bgrad")
     return _bgrad_from_bmag(
         np.asarray(selection.theta, dtype=float),

@@ -2,13 +2,16 @@
 
 from __future__ import annotations
 
+from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING, Any, Callable
+import warnings
 
+import jax
 import jax.numpy as jnp
 import numpy as np
 
-from dataclasses import replace
-
+from gkx.case_paths import MaskedHypercollisionWarning
+from gkx.core_ky_layout import kept_rows, nyc_from_ny
 from gkx.core_velocity import J_l_all, mu_grid_lb_rate, mu_grid_nodes
 from gkx.operators.linear.dissipation import hermite_closure_profile
 from gkx.operators.linear.params import LinearParams, _as_species_array, _is_tracer
@@ -44,6 +47,7 @@ def _build_low_rank_moment_cache_arrays(
         raise ValueError(
             "electron_ion requires ES Dougherty, Nl>=2, Nm>=3, uniform Laguerre"
         )
+    warn_masked_kz_hypercollisions(Nm, params)
     np_dtype: Any = _numpy_dtype_for_jax(real_dtype)
     ell: Any = np.arange(Nl, dtype=np_dtype).reshape(Nl, 1, 1, 1, 1)
     m: Any = np.arange(Nm, dtype=np_dtype).reshape(1, Nm, 1, 1, 1)
@@ -94,6 +98,28 @@ def _build_low_rank_moment_cache_arrays(
     }
 
 
+def warn_masked_kz_hypercollisions(Nm: int, params: LinearParams) -> None:
+    """Warn when ``|k_z|`` hypercollisions are requested but ``mask_kz`` removes every moment.
+
+    ``mask_kz`` keeps ``m > 2``, so at ``Nm <= 3`` only the ``k_y = 0`` row's
+    z-Nyquist sink acts. Traced amplitudes are not checked.
+    """
+
+    values = (params.hypercollisions_kz, params.nu_hyper_m, params.closure)
+    if Nm > 3 or any(_is_tracer(v) for v in values):
+        return
+    kz, nu, closure = (np.asarray(v) for v in values)
+    if np.any(kz * nu != 0.0) and np.any(closure != 1.0):
+        warnings.warn(
+            f"n_hermite = {Nm}: the |k_z| hypercollisions act on Hermite moments "
+            "m > 2 only, so they damp no moment below n_hermite = 4; on k_y > 0 the "
+            "operator equals the one with them off (only the k_y = 0 row's z-Nyquist "
+            "sink remains)",
+            MaskedHypercollisionWarning,
+            stacklevel=4,
+        )
+
+
 def _build_end_damping_profile_array(
     Nz: int,
     widthfrac: float,
@@ -119,7 +145,7 @@ def _build_end_damping_profile_array(
         right_mask, 1.0 - 2.0 * x_right * x_right / (1.0 + x_right**4), 0.0
     )
     damp_profile_np = np.maximum(nu_left, nu_right).astype(np_dtype)
-    if boundary in ("periodic", "open"):  # open ends are walls, not absorbers
+    if boundary in ("periodic", "exact periodic", "open"):  # no absorbing end layer
         damp_profile_np = np.zeros_like(damp_profile_np)
     return damp_profile_np.astype(real_dtype)
 
@@ -257,9 +283,212 @@ def hypercollision_damping(
 
     hyper = nu_hyper * cache.hyper_ratio.astype(real_dtype)
     hyper = hyper + w_const * jnp.where(mask_const, const_coeff, 0.0)
+    if hyper.ndim == 5:
+        hyper = hyper[None, ...]
+    return hyper
 
-    abs_kz = jnp.abs(cache.kz).astype(real_dtype)[None, None, None, None, None, :]
-    return hyper + hypercollision_kz_coefficient(cache, params, real_dtype) * abs_kz
+
+@jax.tree_util.register_pytree_node_class
+@dataclass(frozen=True)
+class SpectralDamping:
+    """Real-space diagonal damping combined with Fourier ``|k_z|`` hypercollisions."""
+
+    local: jnp.ndarray
+    rate: jnp.ndarray
+    top: jnp.ndarray
+    kz: jnp.ndarray
+    linked_kz: tuple[jnp.ndarray, ...]
+    linked_indices: tuple[jnp.ndarray, ...]
+    ny_full: int | None
+
+    def tree_flatten(self):
+        return (
+            (
+                self.local,
+                self.rate,
+                self.top,
+                self.kz,
+                self.linked_kz,
+                self.linked_indices,
+            ),
+            {"ny_full": self.ny_full},
+        )
+
+    @classmethod
+    def tree_unflatten(cls, aux_data, children):
+        return cls(*children, ny_full=aux_data["ny_full"])
+
+
+def _is_static_zero_scalar(value: Any) -> bool:
+    if _is_tracer(value):
+        return False
+    return bool(np.all(np.asarray(value) == 0.0))
+
+
+def combine_spectral_damping(
+    local_damping: jnp.ndarray,
+    cache: Any,
+    params: Any,
+    hyper_weight: Any,
+    real_dtype: jnp.dtype,
+    *,
+    squeeze_species: bool = False,
+) -> jnp.ndarray | SpectralDamping:
+    """Combine real-space diagonal damping with spectral ``|k_z|`` hypercollisions."""
+
+    required = ("kz", "mask_kz", "m_pow", "m_norm_kz_factor", "m")
+    if any(getattr(cache, attr, None) is None for attr in required):
+        return local_damping
+    if _is_static_zero_scalar(hyper_weight):
+        return local_damping
+    kz_on = getattr(params, "hypercollisions_kz", 0.0)
+    nu_m = getattr(params, "nu_hyper_m", 0.0)
+    closure = getattr(params, "closure", 0.0)
+    if (
+        _is_static_zero_scalar(kz_on) or _is_static_zero_scalar(nu_m)
+    ) and _is_static_zero_scalar(closure):
+        return local_damping
+
+    w = jnp.asarray(hyper_weight, dtype=real_dtype)
+    rate = (w * hypercollision_kz_coefficient(cache, params, real_dtype)).astype(
+        real_dtype
+    )
+    top = (
+        w * hypercollision_kz_coefficient(cache, params, real_dtype, nyquist=True)
+    ).astype(real_dtype)
+    if squeeze_species:
+        if rate.ndim == 6:
+            rate = rate[0]
+        if top.ndim == 6:
+            top = top[0]
+    use_linked = bool(
+        getattr(cache, "use_twist_shift", False)
+        and getattr(cache, "linked_indices", ())
+    )
+    linked_indices = (
+        tuple(jnp.asarray(idx, dtype=jnp.int32) for idx in cache.linked_indices)
+        if use_linked
+        else ()
+    )
+    linked_kz = (
+        tuple(jnp.asarray(kz_l, dtype=real_dtype) for kz_l in cache.linked_kz)
+        if use_linked
+        else ()
+    )
+    local = local_damping.astype(real_dtype)
+    if not use_linked and local.ndim >= 1 and local.shape[-1] > 1:
+        local = jnp.mean(local, axis=-1, keepdims=True)
+    return SpectralDamping(
+        local=local,
+        rate=rate,
+        top=top,
+        kz=jnp.asarray(cache.kz, dtype=real_dtype),
+        linked_kz=linked_kz,
+        linked_indices=linked_indices,
+        ny_full=getattr(cache, "ny_full", None),
+    )
+
+
+def _apply_spectral_damping_fn(
+    G: jnp.ndarray,
+    damping: SpectralDamping,
+    fn: Callable[[jnp.ndarray, jnp.ndarray], jnp.ndarray],
+) -> jnp.ndarray:
+    """Evaluate a diagonal spectral function ``fn(G_hat, lam)`` in ``k_z`` space."""
+
+    real_dtype = jnp.real(jnp.empty((), dtype=G.dtype)).dtype
+    ny, nx, nz = int(G.shape[-3]), int(G.shape[-2]), int(G.shape[-1])
+    ny_full = damping.ny_full
+    use_nyq = (
+        ny_full is not None
+        and nz % 2 == 0
+        and ny in (int(ny_full), nyc_from_ny(ny_full), kept_rows(ny_full))
+    )
+    if not damping.linked_indices:
+        abs_kz = jnp.abs(damping.kz).astype(real_dtype)
+        if use_nyq:
+            at_nyq = (jnp.arange(ny) == 0)[:, None, None] & (jnp.arange(nz) == nz // 2)[
+                None, None, :
+            ]
+            kz_lam = jnp.where(at_nyq, damping.top, damping.rate) * abs_kz
+        else:
+            kz_lam = damping.rate * abs_kz
+        total_lam = damping.local + kz_lam
+        g_hat = jnp.fft.fft(G, axis=-1)
+        return jnp.fft.ifft(fn(g_hat, total_lam), axis=-1).astype(G.dtype)
+
+    lead = G.shape[:-3]
+
+    def flat(arr: jnp.ndarray) -> jnp.ndarray:
+        return jnp.swapaxes(arr, -3, -2).reshape(
+            *arr.shape[:-3], nx * ny, arr.shape[-1]
+        )
+
+    g_flat = flat(G)
+    local_flat = flat(jnp.broadcast_to(damping.local, G.shape))
+    rate_c = damping.rate[..., 0, :, :]
+    top_c = damping.top[..., 0, :, :]
+    out_flat = jnp.zeros_like(g_flat)
+    for idx_map, kz_link in zip(damping.linked_indices, damping.linked_kz):
+        n_chains, n_links = idx_map.shape
+        idx = idx_map.reshape(-1)
+        g_chain = jnp.take(g_flat, idx, axis=-2).reshape(*lead, n_chains, n_links * nz)
+        l_chain = jnp.mean(
+            jnp.take(local_flat, idx, axis=-2).reshape(*lead, n_chains, n_links * nz),
+            axis=-1,
+            keepdims=True,
+        )
+        abs_kz_link = jnp.abs(kz_link).astype(real_dtype)
+        if use_nyq and n_links == 1:
+            is_ky0 = (idx_map[:, 0] % ny) == 0
+            at_nyq = is_ky0[:, None] & (jnp.arange(nz) == nz // 2)[None, :]
+            kz_lam = jnp.where(at_nyq, top_c, rate_c) * abs_kz_link
+        else:
+            kz_lam = rate_c * abs_kz_link
+        y_chain = jnp.fft.ifft(
+            fn(jnp.fft.fft(g_chain, axis=-1), l_chain + kz_lam), axis=-1
+        ).astype(G.dtype)
+        out_flat = out_flat.at[..., idx, :].add(
+            y_chain.reshape(*lead, n_chains * n_links, nz)
+        )
+    covered = jnp.concatenate([i.reshape(-1) for i in damping.linked_indices])
+    uncovered = jnp.ones(nx * ny, dtype=bool).at[covered].set(False)
+    out_flat = out_flat + jnp.where(uncovered[:, None], fn(g_flat, local_flat), 0.0)
+    return jnp.swapaxes(out_flat.reshape(*lead, nx, ny, nz), -3, -2).astype(G.dtype)
+
+
+def apply_damping_operator(
+    G: jnp.ndarray, damping: jnp.ndarray | SpectralDamping
+) -> jnp.ndarray:
+    """Apply real-space or spectral ``|k_z|`` damping ``D G``."""
+
+    if isinstance(damping, SpectralDamping):
+        return _apply_spectral_damping_fn(G, damping, lambda g_hat, lam: lam * g_hat)
+    return (damping * G).astype(G.dtype)
+
+
+def solve_damping_operator(
+    G: jnp.ndarray, damping: jnp.ndarray | SpectralDamping, alpha: jnp.ndarray
+) -> jnp.ndarray:
+    """Apply ``(I + alpha * D)^{-1} G`` for real-space or spectral damping."""
+
+    if isinstance(damping, SpectralDamping):
+        return _apply_spectral_damping_fn(
+            G, damping, lambda g_hat, lam: g_hat / (1.0 + alpha * lam)
+        )
+    return (G / (1.0 + alpha * damping)).astype(G.dtype)
+
+
+def exp_damping_operator(
+    G: jnp.ndarray, damping: jnp.ndarray | SpectralDamping, alpha: jnp.ndarray
+) -> jnp.ndarray:
+    """Apply ``exp(-alpha * D) G`` for real-space or spectral damping."""
+
+    if isinstance(damping, SpectralDamping):
+        return _apply_spectral_damping_fn(
+            G, damping, lambda g_hat, lam: g_hat * jnp.exp(-alpha * lam)
+        )
+    return (G * jnp.exp(-alpha * damping)).astype(G.dtype)
 
 
 def hypercollision_kz_coefficient(

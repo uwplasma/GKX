@@ -589,6 +589,7 @@ def test_vmex_boozer_equal_arc_core_profiles_supports_surface_stencil(
         ),
         ntheta=8,
         surface_stencil_width=3,
+        reference_b=1.0,
     )
     for key in ("gds2", "gds21", "gds22", "grho", "cvdrift", "gbdrift", "jacobian"):
         assert np.all(np.isfinite(np.asarray(zero_flux_mapping[key])))
@@ -629,6 +630,8 @@ def test_vmex_boozer_surface_stencil_indices_remain_static_under_ad() -> None:
         (dict(surface_index=5), (6, 4), ValueError, "interior"),
         (dict(torflux=1.0), (6, 4), ValueError, "torflux"),
         (dict(surface_stencil_width=2), (6, 4), ValueError, "stencil"),
+        (dict(npol=0), (6, 4), ValueError, "npol"),
+        (dict(npol=2.0), (6, 4), ValueError, "npol"),
     ],
 )
 def test_boozer_core_request_refuses_bad_resolution_and_surface(

@@ -609,6 +609,7 @@ def _species_hermite_local_rhs(
     )
     from gkx.terms.assembly import assemble_rhs_cached_with_fields
     from gkx.terms.fields import _solve_fields_impl
+    from gkx.terms.linear_terms import mu_energy
     from gkx.terms.nonlinear import nonlinear_em_contribution
 
     # ``index`` covers the *extended* slab; the head is built from the rows the
@@ -672,6 +673,7 @@ def _species_hermite_local_rhs(
         kx_grid=cache.kx_grid,
         ky_grid=cache.ky_grid,
         ny_full=getattr(cache, "ny_full", None),
+        nx_full=getattr(cache, "nx_full", None),
         dealias_mask=cache.dealias_mask,
         kxfac=cache.kxfac,
         weight=jnp.asarray(term_cfg.nonlinear, dtype=real_dtype),
@@ -679,7 +681,11 @@ def _species_hermite_local_rhs(
         bpar_weight=float(term_cfg.bpar),
         laguerre_to_grid=cache.laguerre_to_grid,
         laguerre_to_spectral=cache.laguerre_to_spectral,
-        laguerre_roots=cache.laguerre_roots,
+        laguerre_roots=(
+            mu_energy(cache, 2)
+            if getattr(cache, "mu_grid", False)
+            else cache.laguerre_roots
+        ),
         laguerre_j0=cache.laguerre_j0,
         laguerre_j1_over_alpha=cache.laguerre_j1_over_alpha,
         b=cache.b,
@@ -836,6 +842,8 @@ def _species_hermite_mapped(
     ns = int(G0.shape[0])
     hermite_count = int(G0.shape[2])
     real_dtype = jnp.real(jnp.empty((), dtype=G0.dtype)).dtype
+    rate = params.end_damping_rate(cache.dz * cache.damp_profile.shape[-1], real_dtype)
+    params = replace(params, damp_ends_rate=rate)  # fastest species, as in serial
     nm_chunks = int(plan.chunks.get("m", 1))
     ghost_depth = int(plan.hermite_ghost_depth)
     (
