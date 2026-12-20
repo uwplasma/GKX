@@ -169,9 +169,10 @@ Numerical realization
 - JAX-fused RHS with cache-backed geometry/gyroaverage tensors
 - explicit ``rk2``/``rk4`` time stepping, at a fixed step or under the CFL
   controller (:class:`gkx.config.TimeConfig`)
-- the matrix-free ``adaptive`` Krylov eigensolver, the
-  :class:`gkx.solvers.linear.krylov.KrylovConfig` default, with shift-invert
-  selectable
+- the ``auto`` eigensolver, the
+  :class:`gkx.solvers.linear.krylov.KrylovConfig` default (banded direct
+  shift-invert, else the matrix-free ``adaptive`` route), with sparse
+  shift-invert selectable
 
 Benchmark contract
 ------------------

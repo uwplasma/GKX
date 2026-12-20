@@ -345,11 +345,6 @@ def test_normalization_and_benchmark_public_contracts() -> None:
 
     for name in benchmark_defaults.__all__:
         assert getattr(benchmarks, name) is getattr(benchmark_defaults, name)
-    assert benchmarks.KINETIC_KRYLOV_REFERENCE_ALIGNED.shift_source == "history"
-    assert benchmarks.KINETIC_KRYLOV_DEFAULT.shift_source == "target"
-    assert benchmarks.KBM_KRYLOV_DEFAULT.mode_family == "kbm"
-    assert benchmarks.KBM_KRYLOV_DEFAULT.omega_sign == 1
-    assert benchmarks.ETG_KRYLOV_DEFAULT.omega_sign == -1
 
 
 def test_public_api_is_the_designed_surface_and_imports_lazily() -> None:

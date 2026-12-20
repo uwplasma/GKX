@@ -20,7 +20,7 @@ JAX execution model
 -------------------
 
 ``jax.jit`` stages the integrators and ``jax.lax.scan`` drives the time loop.
-Implicit time steps and shift-invert inner solves use ``solvax.gmres``
+Implicit time steps use ``solvax.gmres``
 (right-preconditioned FGMRES); nonlinear IMEX reverse mode wraps it in
 ``solvax.linear_solve``, whose implicit-function VJP solves the transposed
 system instead of differentiating the iterations. On CPU the Hermite line
@@ -1086,7 +1086,7 @@ Linear solver options
   lines of :math:`N_m` = 32-128 on an A100, where a whole sequential apply
   took 300-1750 µs.
 - ``"pr3-cm"`` in the implicit step is :math:`-\tfrac{1}{dt}` times the
-  shift-invert ``pr3-cm`` at :math:`\sigma = 1/dt` (below): the line and the
+  ``pr3-cm`` solve of :math:`A - \sigma` at :math:`\sigma = 1/dt` (below): the line and the
   exact *z*-local block, so it inverts streaming and the *z*-dependent drift
   together. On an A100 one of its GMRES iterations costs 2-12 times a
   diagonal-preconditioned one, and it cuts the iterations 1.1-16x against the
@@ -1114,31 +1114,21 @@ Linear solver options
   the choice is a ``lax.cond`` and the ``pr3-cm`` factors are built inside it,
   so an untaken ``pr3-cm`` costs no setup; under ``vmap`` with a batched pick
   both branches run.
-- Shift-invert preconditioners (``KrylovConfig.shift_preconditioner``):
-  ``"damping"``; ``"hermite-line"`` (FFT in :math:`z` plus a tridiagonal
-  Hermite solve of the diagonal-plus-streaming symbol, :math:`O(n)`);
-  ``"field-corrected"`` (the line plus the exact field response by a Woodbury
-  capacitance solve); ``"pr3-cm"`` (below). ``"auto"`` is ``"pr3-cm"`` with the
-  inner FGMRES raised to restart 150 and maxiter 600 (:doc:`algorithms`).
-- Acceptance: every shift-invert pair is checked against the matrix-free
+- Shifted-system preconditioners (``build_shift_invert_preconditioner``, the
+  eigenpair tangent solve of the objectives): ``"damping"``; ``"hermite-line"``
+  (FFT in :math:`z` plus a tridiagonal Hermite solve of the
+  diagonal-plus-streaming symbol, :math:`O(n)`); ``"field-corrected"`` (the
+  line plus the exact field response by a Woodbury capacitance solve).
+- Acceptance: every eigenpair is checked against the matrix-free
   relative residual
   :math:`\lVert Av-\lambda v\rVert/\max(\lVert Av\rVert,|\lambda|\lVert v\rVert)`
-  with ``shift_outer_residual_tol`` (``1e-6``); rejected pairs raise. The
-  eigenvalue is refreshed as the physical Rayleigh quotient.
+  with ``shift_outer_residual_tol`` (``1e-6``); rejected pairs raise.
 - Branch selection: ``KrylovConfig.mode_family`` (``"cyclone"``, ``"etg"``,
-  ``"kbm"``) and ``shift_selection``; ``fallback_method`` defaults to
-  ``"propagator"``. Retained-Ritz thick restarts, projected Jacobi--Davidson
+  ``"kbm"``) and ``shift_selection``. Retained-Ritz thick restarts, projected Jacobi--Davidson
   and reduced Schur complements were tried for interior KBM eigenpairs, all
   chose the wrong branch, and none is shipped.
 - Reusable IMEX operators: ``build_nonlinear_imex_operator`` prebuilds the
   matrix-free operator for ``integrate_nonlinear_imex_cached``.
-
-The inner solves are right-preconditioned FGMRES started from zero. On the
-first right-hand side of the outer Arnoldi (Cyclone, ``(Nz, Nl, Nm) = (96, 4,
-8)``, float64) three GMRES(20) cycles from zero leave relative residuals of
-0.995 (``hermite-line``), 0.9995 (``field-corrected``), 0.86 (``damping``) and
-0.299 (``pr3-cm``); only ``pr3-cm`` converges unrestarted (9.9e-5 in 252
-iterations), so raise ``shift_restart`` and ``shift_maxiter`` together.
 
 ``pr3-cm`` (``solvers/linear/preconditioner.py``) splits the operator into two
 halves, each invertible in closed form, and sweeps between them. The Hermite
@@ -1147,7 +1137,7 @@ The rest (exact :math:`\omega_d(z)`, mirror, drive, end damping, collisions,
 local field response) is *z*-local: one :math:`(s, l, m)` block per
 ``(ky, kx, z)``. One Peaceman--Rachford double sweep costs one solve of each
 and no operator application; ``pr3-cm`` is three sweeps from zero, with
-:math:`\alpha = -\sqrt{s_1 d}` unless ``shift_precond_alpha`` is set
+:math:`\alpha = -\sqrt{s_1 d}`
 (:math:`s_1` the line's symbol at the smallest non-zero :math:`|k_z|`,
 :math:`d` the spectral radius of the blocks). Without collisions the
 field-free block is tridiagonal in the species-folded Laguerre index and the
@@ -1191,6 +1181,22 @@ point is reported as ``NaN`` with a warning that names the damped eigenvalue
 traces with the same windowing rules and keeps the higher score. Set
 ``solver = "time"``, ``"explicit_time"`` or ``"krylov"`` and ``fit_signal =
 "phi"`` or ``"density"`` to override.
+
+A time fit is a growth rate only once ``fit_settled`` is true. With kinetic
+electrons the operator is far from normal (on Cyclone and TEM decks at
+``(Nl, Nm) = (2, 12)`` its free-energy numerical abscissa is 7 to 216 times the
+growth rate) and the trace overshoots before one mode leads. On
+``cyclone_miller_kinetic_linear.toml`` at ``k_y = 0.3``, ``ntheta = 6``,
+``(2, 12)``, the fitted rate is 8.7, 8.1, 1.48, 0.87, 1.02 and 1.002 times the
+rightmost eigenvalue of the dense operator at ``t_max`` = 1, 2, 4, 8, 16 and 30
+(1.0003 at the deck's 60); every fit up to ``t_max = 16`` is flagged unsettled.
+Exact propagation gives the same numbers, so this is the transient of the
+operator, not step error. A short run says little about the growth rate: extend
+it until the flag is set, or use ``solver = "krylov"``. Only amplitudes that
+are exactly zero take the :math:`10^{-30}` floor; a floor at that fraction of the
+peak read 0.977 of the rate over 76 e-folds. A sample still underflows to zero
+below the smallest float, about 740 e-folds under the peak in float64 and about
+100 in float32, so a window must stay within that range.
 
 Custom collision operators
 --------------------------

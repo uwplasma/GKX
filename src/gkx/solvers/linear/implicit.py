@@ -438,7 +438,7 @@ def _hermite_line_solver(
     # Average only real-space coefficients; |kz| belongs to each FFT.
     hyper = state.dt_val * data.hyper_kz
     local = jnp.reciprocal(data.precond_full)
-    diagonal = local - hyper * jnp.abs(cache.kz)
+    diagonal = local
     ns, nl, nm, ny, nx, nz = state.shape
     top = hypercollision_kz_coefficient(cache, params, state.real_dtype, nyquist=True)
     top = jnp.moveaxis(state.dt_val * state.terms.hypercollisions * top, -4, -1)

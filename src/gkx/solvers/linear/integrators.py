@@ -21,7 +21,9 @@ from gkx.operators.linear.moments import build_H
 from gkx.operators.linear.open_boundary import refuse_open, wall_fluxes
 from gkx.operators.linear.cache_builder import build_linear_cache
 from gkx.operators.linear.cache_arrays import (
+    SpectralDamping,
     collision_damping,
+    combine_spectral_damping,
     hypercollision_damping,
 )
 from gkx.operators.linear.params import (
@@ -199,23 +201,16 @@ def _prepared_linear_state_and_damping(
     *,
     include_collisions: bool = True,
     terms: LinearTerms | None = None,
-) -> tuple[jnp.ndarray, jnp.ndarray]:
-    base_dtype = jnp.complex128 if _x64_enabled() else jnp.complex64
-    state_dtype = jnp.result_type(G0, base_dtype)
-    G0 = jnp.asarray(G0, dtype=state_dtype)
-    real_dtype = jnp.real(jnp.empty((), dtype=state_dtype)).dtype
-    terms = LinearTerms() if terms is None else terms
-    hyper_damp = terms.hypercollisions * hypercollision_damping(
-        cache, params, real_dtype
+) -> tuple[jnp.ndarray, jnp.ndarray | SpectralDamping]:
+    G0, real_dtype = _initial_state(G0)
+    return G0, _linear_damping(
+        G0,
+        cache,
+        params,
+        real_dtype,
+        include_collisions=include_collisions,
+        terms=terms,
     )
-    if G0.ndim == 5 and hyper_damp.ndim == 6:
-        hyper_damp = hyper_damp[0]
-    damping = hyper_damp
-    if include_collisions:
-        damping = damping + terms.collisions * collision_damping(
-            cache, params, real_dtype, squeeze_species=G0.ndim == 5
-        )
-    return G0, damping.astype(real_dtype)
 
 
 def _linear_parallel_strategy(parallel: Any | None) -> str:
@@ -622,6 +617,8 @@ def _integrate_species_sharded_explicit(
         _as_species_array(getattr(params, name), ns, name).astype(real_dtype)
         for name in species_names
     )
+    rate = params.end_damping_rate(cache.dz * cache.damp_profile.shape[-1], real_dtype)
+    params = replace(params, damp_ends_rate=rate)  # fastest species, as in serial
     term_config = linear_terms_to_term_config(terms)
     electrostatic_fields = force_electrostatic_fields or _is_electrostatic_field_terms(
         terms
@@ -923,19 +920,24 @@ def _linear_damping(
     *,
     include_collisions: bool = True,
     terms: LinearTerms | None = None,
-) -> jnp.ndarray:
+) -> jnp.ndarray | SpectralDamping:
     terms = LinearTerms() if terms is None else terms
-    hyper_damp = terms.hypercollisions * hypercollision_damping(
-        cache, params, real_dtype
-    )
-    if G.ndim == 5 and hyper_damp.ndim == 6:
-        hyper_damp = hyper_damp[0]
-    damping = hyper_damp
+    squeeze = G.ndim == 5
+    damping = terms.hypercollisions * hypercollision_damping(cache, params, real_dtype)
+    if squeeze and damping.ndim == 6:
+        damping = damping[0]
     if include_collisions:
         damping = damping + terms.collisions * collision_damping(
-            cache, params, real_dtype, squeeze_species=G.ndim == 5
+            cache, params, real_dtype, squeeze_species=squeeze
         )
-    return damping.astype(real_dtype)
+    return combine_spectral_damping(
+        damping.astype(real_dtype),
+        cache,
+        params,
+        terms.hypercollisions,
+        real_dtype,
+        squeeze_species=squeeze,
+    )
 
 
 def _rhs(

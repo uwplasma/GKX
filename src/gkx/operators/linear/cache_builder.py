@@ -320,7 +320,7 @@ def _jtwist_and_x0_target(
         if jtwist_val is not None
         else int(np.round(twist_shift_geo_fac))
     )
-    jtwist = 1 if jtwist == 0 else jtwist
+    jtwist = (-1 if twist_shift_geo_fac < 0.0 else 1) if jtwist == 0 else jtwist
     return jtwist, float(y0) * abs(jtwist) / abs(twist_shift_geo_fac)
 
 
@@ -867,7 +867,7 @@ def _build_linked_damp_profile(
     linked_indices: tuple[np.ndarray, ...],
     real_dtype: Any,
 ) -> np.ndarray:
-    if boundary == "periodic":
+    if boundary in ("periodic", "exact periodic", "open"):
         return np.asarray([], dtype=real_dtype)
     return np.asarray(
         _build_linked_end_damping_profile(

@@ -3,8 +3,9 @@
 Compiled kernels are reused across processes, which cuts the first chunk of a
 nonlinear run several-fold. ``import gkx`` installs the cache. Set
 ``GKX_JAX_CACHE=0`` to disable it and ``GKX_JAX_CACHE_DIR`` to choose the
-directory. The default is ``$XDG_CACHE_HOME/gkx/jax`` (``~/.cache/gkx/jax``),
-separated by JAX version. A cache directory the user already configured, through
+directory. A multi-task ``srun`` or ``mpirun`` step runs without it unless
+``GKX_JAX_CACHE=1``. The default is ``$XDG_CACHE_HOME/gkx/jax``
+(``~/.cache/gkx/jax``), separated by JAX version. A cache directory the user already configured, through
 ``JAX_COMPILATION_CACHE_DIR`` or ``jax.config``, is left alone.
 
 JAX keys entries by the compiled program, compilation options and device.
@@ -26,12 +27,25 @@ DIRECTORY_ENV_VAR = "GKX_JAX_CACHE_DIR"
 _FALSEY = frozenset({"0", "off", "false", "no", "none", "disable", "disabled"})
 
 
+def switched_off(value: str | None) -> bool:
+    """Return whether an on/off environment value reads as off (``0``, ``false``, ...)."""
+
+    return str(value or "").strip().lower() in _FALSEY
+
+
 def compilation_cache_enabled(env: Mapping[str, str] | None = None) -> bool:
     """Return whether the persistent compilation cache should be installed."""
 
     environ = os.environ if env is None else env
     raw = str(environ.get(ENABLE_ENV_VAR, "")).strip().lower()
-    return raw not in _FALSEY
+    counts = (
+        environ.get(k, "") for k in ("SLURM_STEP_NUM_TASKS", "OMPI_COMM_WORLD_SIZE")
+    )
+    if not raw and any(c.strip().isdecimal() and int(c) > 1 for c in counts):
+        # Only the first task writes entries, so a warm replay mixes cached and
+        # fresh executables across tasks; on jax 0.12.1 that hung the collectives.
+        return switched_off(environ.get("GKX_DISTRIBUTED"))
+    return not switched_off(raw)
 
 
 def compilation_cache_directory(env: Mapping[str, str] | None = None) -> Path:
@@ -102,4 +116,5 @@ __all__ = [
     "compilation_cache_directory",
     "compilation_cache_enabled",
     "enable_persistent_compilation_cache",
+    "switched_off",
 ]

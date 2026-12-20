@@ -27,12 +27,34 @@ def _dominant_pair(
     eigvals = jnp.linalg.eigvals(matrix)
     eigenvalue = eigvals[jnp.argmax(jnp.real(eigvals))]
     # Two inverse-iteration steps at a slightly offset shift give the right
-    # vector; eigvals plus one LU costs about 60 % of a full ``eig``.
+    # vector; eigvals plus one LU costs about 60 % of a full ``eig``. Solve
+    # from a small deterministic seed basis (constant, alternating, and an
+    # aperiodic quadratic chirp) and pick the lowest-residual column so odd-
+    # parity and periodic k_z != 0 modes orthogonal to ``ones`` still converge.
+    real_dtype = jnp.real(jnp.zeros((), dtype)).dtype
     offset = jnp.finfo(dtype).eps ** 0.75 * jnp.max(jnp.abs(matrix))
     eye = jnp.eye(size, dtype=dtype)
     factor = jax.scipy.linalg.lu_factor(matrix - (eigenvalue + offset) * eye)
-    right = jax.scipy.linalg.lu_solve(factor, jnp.ones(size, dtype))
-    right = jax.scipy.linalg.lu_solve(factor, right / jnp.linalg.norm(right))
+    idx = jnp.arange(size, dtype=real_dtype)
+    chirp = jnp.cos(1.618033988749895 * (idx + 1.0) + 0.5) + jnp.sin(
+        2.718281828459045 * (idx + 1.0) ** 2
+    )
+    seeds = jnp.stack(
+        [
+            jnp.ones(size, dtype=dtype),
+            jnp.where(jnp.arange(size) % 2 == 0, 1.0, -1.0).astype(dtype),
+            chirp.astype(dtype),
+        ],
+        axis=1,
+    )
+    tiny = jnp.finfo(real_dtype).tiny
+    right = jax.scipy.linalg.lu_solve(factor, seeds)
+    right = right / jnp.maximum(jnp.linalg.norm(right, axis=0, keepdims=True), tiny)
+    right = jax.scipy.linalg.lu_solve(factor, right)
+    right = right / jnp.maximum(jnp.linalg.norm(right, axis=0, keepdims=True), tiny)
+    residuals = jnp.linalg.norm(matrix @ right - eigenvalue * right, axis=0)
+    residuals = jnp.where(jnp.isfinite(residuals), residuals, jnp.inf)
+    right = right[:, jnp.argmin(residuals)]
     pivot = jnp.argmax(jnp.abs(right))
     return eigenvalue, right / right[pivot], pivot, matrix
 

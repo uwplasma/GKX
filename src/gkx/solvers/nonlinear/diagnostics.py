@@ -539,6 +539,7 @@ def _build_explicit_runtime_policies(
         rate = collision_rate_bound(
             lambda G: nonlinear_rhs_cached(G, cache, params, terms)[0].astype(G.dtype),
             prepared.G0,
+            compile=cached_jit,
         )
         if not fixed_dt or rate * collision_interval * dt <= _COLLISION_EULER_LIMIT:
             collision_policy = replace(collision_policy, rate=rate)
@@ -1006,17 +1007,32 @@ def _build_explicit_scan_closures(
         prepared = replace(
             prepared,
             cache=cache,
-            G0=cut(prepared.G0),
+            # A named RHS is rebuilt inside the jitted run, where the state is a baked
+            # (possibly multi-process) constant: only its shape is read there.
+            G0=cut(prepared.G0) if rhs_fn is None else jax.eval_shape(cut, prepared.G0),
             project_state=lambda G: project(cut(G)),
         )
         pad = partial(jax.tree.map, partial(pad_kept_block, rows=nyc, nx=nx))
         update_dt = policies.time_step_policy.update_dt
+        collision_policy = policies.collision_policy
+        if collision_policy.damping is not None:
+            collision_policy = replace(
+                collision_policy,
+                damping=_collision_damping(
+                    cache,
+                    params,
+                    prepared.term_cfg,
+                    prepared.real_dtype,
+                    squeeze_species=prepared.G0.ndim == 5,
+                ),
+            )
         policies = replace(
             policies,
             time_step_policy=replace(
                 policies.time_step_policy,
                 update_dt=lambda fields, dt: update_dt(pad(fields), dt),
             ),
+            collision_policy=collision_policy,
         )
     chain_terms = policies.collision_policy.rhs_terms
     # Chain IMEX: when explicit collisions would bound dt, the Landau operator is
@@ -1247,6 +1263,15 @@ def _kept_block_holds_the_run(
     return bool(jnp.array_equal(pad_kept_block(block, rows=ny, nx=nx), G0))
 
 
+def _on_kept_block(prepared: Any, diagnose: Any) -> Any:
+    """``prepared`` cut to the kept block when the step runs there, for a named RHS."""
+
+    cut = getattr(diagnose, "kept_block", (None,))[0]
+    if cut is None:
+        return prepared
+    return replace(prepared, cache=compact_cache(prepared.cache), G0=cut(prepared.G0))
+
+
 def _run_explicit_scan_components(
     components: _ExplicitScanComponents,
     params: LinearParams,
@@ -1328,7 +1353,6 @@ def prepare_explicit_nonlinear_diagnostics_impl(
         or fixed_mode_kx_index is not None
     ):
         raise ValueError("named diagnostics require supported explicit policy")
-    compact_modes = compact_modes and _rhs_factory is None  # sharded: full grid
     options = _explicit_options_from_values(locals())
     components = _build_explicit_scan_components(
         G0,
@@ -1339,8 +1363,15 @@ def prepare_explicit_nonlinear_diagnostics_impl(
         terms=terms,
         options=options,
     )
+    # The components fell back to the full grid if the block does not hold the run.
+    kept = getattr(components.compute_diag_from_state, "kept_block", None) is not None
+    options = replace(options, compact_modes=kept)
     named_rhs, named_sharding = (
-        _rhs_factory(components.prepared, components.policies, params)
+        _rhs_factory(
+            _on_kept_block(components.prepared, components.compute_diag_from_state),
+            components.policies,
+            params,
+        )
         if _rhs_factory is not None
         else (None, None)
     )
@@ -1445,7 +1476,11 @@ def prepare_explicit_nonlinear_diagnostics_impl(
             collision_split=options.collision_split,
         )
         dynamic_rhs = (
-            _rhs_factory(dynamic_prepared, dynamic_policies, dynamic_params)[0]
+            _rhs_factory(
+                _on_kept_block(dynamic_prepared, components.compute_diag_from_state),
+                dynamic_policies,
+                dynamic_params,
+            )[0]
             if _rhs_factory is not None
             else None
         )

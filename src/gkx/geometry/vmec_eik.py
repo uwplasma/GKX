@@ -28,7 +28,17 @@ from gkx.compilation_cache import user_cache_directory
 from gkx.geometry.flux_tube import NETCDF_LOCK
 from gkx.config import RuntimeConfig
 
-_REQUIRED_EIK_VARIABLES = ("theta", "bmag", "gradpar", "q", "shat", "zeta_plot")
+_EIK_CACHE_VERSION = 2
+
+_REQUIRED_EIK_VARIABLES = (
+    "theta",
+    "bmag",
+    "gradpar",
+    "q",
+    "shat",
+    "zeta_plot",
+    "theta_closed_interval",
+)
 
 
 @dataclass(frozen=True)
@@ -168,6 +178,7 @@ def default_vmec_eik_output_path(
     stat = vmec_path.stat()
     payload = {
         **asdict(request),
+        "eik_cache_version": _EIK_CACHE_VERSION,
         "vmec_file": str(vmec_path),
         "vmec_size": stat.st_size,
         "vmec_mtime_ns": stat.st_mtime_ns,

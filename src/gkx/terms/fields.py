@@ -159,10 +159,12 @@ def _zonal_adiabatic_correction(
     jacobian: jnp.ndarray | None = None,
     ky: jnp.ndarray | None = None,
     charge: jnp.ndarray | None = None,
+    kx: jnp.ndarray | None = None,
 ) -> jnp.ndarray:
     """Return the zonal ``<phi>`` correction for Boltzmann electrons.
 
-    Pass the kinetic ``charge`` to zero it for Boltzmann ions.
+    Pass the kinetic ``charge`` to zero it for Boltzmann ions. It applies at
+    ``ky = 0`` and ``kx != 0``; without ``kx`` index 0 is taken as ``kx = 0``.
     """
 
     if jacobian is None or ky is None:
@@ -175,7 +177,8 @@ def _zonal_adiabatic_correction(
     weight = jnp.sum(jac * qneut / denom_safe, axis=-1)
     weight_safe = jnp.where(weight == 0.0, jnp.inf, weight)
     ky0_mask = (jnp.asarray(ky) == 0.0)[:, None]
-    kx_mask = (jnp.arange(numerator.shape[-1]) > 0)[None, :]
+    n_kx = numerator.shape[-1]
+    kx_mask = (jnp.arange(n_kx) > 0 if kx is None else jnp.asarray(kx) != 0.0)[None, :]
     if charge is not None:
         ky0_mask = ky0_mask & _boltzmann_electrons(charge)
     return jnp.where(ky0_mask & kx_mask, numerator / weight_safe, 0.0)
@@ -189,6 +192,7 @@ def _solve_electrostatic_from_moments(
     jacobian: jnp.ndarray | None = None,
     ky: jnp.ndarray | None = None,
     charge: jnp.ndarray | None = None,
+    kx: jnp.ndarray | None = None,
 ) -> jnp.ndarray:
     """Solve quasineutrality from canonical reduced field moments."""
 
@@ -198,7 +202,13 @@ def _solve_electrostatic_from_moments(
     else:
         tau = jnp.asarray(tau_e, dtype=jnp.real(moments.nbar).dtype)
         phi_avg = _zonal_adiabatic_correction(
-            moments.nbar, moments.qneut, tau, jacobian=jacobian, ky=ky, charge=charge
+            moments.nbar,
+            moments.qneut,
+            tau,
+            jacobian=jacobian,
+            ky=ky,
+            charge=charge,
+            kx=kx,
         )
         phi = (moments.nbar + tau * phi_avg[..., None]) / denom_safe
     return phi if mask0 is None else jnp.where(mask0, 0.0, phi)
@@ -220,6 +230,7 @@ def _electrostatic_phi(
             coeffs.tau_e,
             jacobian=jnp.asarray(cache.jacobian, dtype=coeffs.tau_e.dtype),
             ky=cache.ky,
+            kx=cache.kx,
         ),
         lambda _: moments.nbar / denom_safe,
         operand=None,
@@ -305,7 +316,7 @@ def _solve_phi_bpar(
         avg_denom_safe = jnp.where(avg_denom == 0.0, jnp.inf, avg_denom)
         ratio = numerator / avg_denom_safe
         ky0_mask = (cache.ky == 0.0)[:, None] & (not getattr(cache, "open_ends", False))
-        kx_mask = (jnp.arange(numerator.shape[-1]) > 0)[None, :]
+        kx_mask = (cache.kx != 0.0)[None, :]
         phi_avg = jnp.where(ky0_mask & kx_mask, ratio, 0.0)
 
         corrected = moments.nbar + tau_z * phi_avg[..., None]

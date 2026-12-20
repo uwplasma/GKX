@@ -469,7 +469,7 @@ Linear Eigenmode Solver Internals
 
 ``gkx.solvers.linear.krylov`` owns ``KrylovConfig`` and the public
 status-reporting wrapper; ``gkx.solvers.linear.krylov_algorithms`` owns operator
-application, branch selection, shift-invert preconditioning, and the Arnoldi
+application, branch selection, shifted-system preconditioning, and the Arnoldi
 iterations.
 
 .. automodule:: gkx.solvers.linear.krylov_algorithms
@@ -850,6 +850,19 @@ Solver Objective Core
 ---------------------
 
 .. automodule:: gkx.objectives.core
+   :members:
+
+Finite-Time Propagator Objectives
+---------------------------------
+
+.. automodule:: gkx.objectives.finite_time
+   :members:
+   :private-members:
+
+Multi-Tube Reductions
+---------------------
+
+.. automodule:: gkx.objectives.tube_reductions
    :members:
 
 VMEX Transport Objective
