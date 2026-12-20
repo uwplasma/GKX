@@ -256,21 +256,33 @@ def finite_wavelength_coulomb_matrices(
     Returns ``C(b)`` with shape ``(Nl*Nm, Nl*Nm) + b.shape`` in Hermite-major
     order, signed-Laguerre convention, and GKX's collision frequency (at
     ``b = 0`` it is the drift-kinetic Landau matrix). ``b = k_perp^2 rho^2``.
-    The expansion degree follows the largest ``B = sqrt(2 b)``; with a traced
-    ``b`` it follows ``maximum_bessel_argument`` (default
-    :data:`FINITE_WAVELENGTH_MAXIMUM_BESSEL_ARGUMENT`), and points beyond it
-    return NaN.
+
+    The field part is expanded to the degree that resolves the largest
+    ``B = sqrt(2 b)`` up to :data:`FINITE_WAVELENGTH_MAXIMUM_BESSEL_ARGUMENT`
+    (``B_c``); with a traced ``b`` the degree follows
+    ``maximum_bessel_argument`` (default ``B_c``). Beyond ``B_c`` the nonlocal
+    field part decays like ``1/B^2`` and is taken as its value at ``B_c``
+    times ``(B_c/B)^2``, next to the exact test part and local term. Points
+    between a smaller ``maximum_bessel_argument`` and ``B_c`` are unresolved
+    and return NaN, with a NaN derivative. Value and derivative in ``b`` are
+    exact at ``b = 0``.
     """
 
     values = jnp.asarray(b)
     real = jnp.result_type(values, float)
     values = values.astype(real)
+    cap = FINITE_WAVELENGTH_MAXIMUM_BESSEL_ARGUMENT
     if maximum_bessel_argument is None:
         if isinstance(values, jax.core.Tracer):
-            maximum_bessel_argument = FINITE_WAVELENGTH_MAXIMUM_BESSEL_ARGUMENT
+            maximum_bessel_argument = cap
+            resolved = 0.5 * cap**2
         else:
+            # Compare in b: sqrt(2 b)**2 / 2 can round below b.
             largest = float(np.max(np.asarray(values), initial=0.0))
-            maximum_bessel_argument = float(np.sqrt(2.0 * max(largest, 0.0)))
+            resolved = min(max(largest, 0.0), 0.5 * cap**2)
+            maximum_bessel_argument = float(np.sqrt(2.0 * resolved))
+    else:
+        resolved = 0.5 * maximum_bessel_argument**2
     degree = finite_wavelength_coulomb_degree(nl, nm, maximum_bessel_argument)
     test, field = linearized_landau_pair_matrices(nl, nm)
     kernel = finite_wavelength_test_kernel(nl, nm)
@@ -281,38 +293,77 @@ def finite_wavelength_coulomb_matrices(
     weights = jnp.asarray(np.where(np.arange(degree + 1) == 0, 1.0, 2.0), dtype=real)
     A_j, G_j = jnp.asarray(A, dtype=real), jnp.asarray(G, dtype=real)
     root_y = jnp.asarray(np.sqrt(y_nodes), dtype=real)
+    n = nl * nm
+    precision = jax.lax.Precision.HIGHEST
+
+    def contract(left: jnp.ndarray, right: jnp.ndarray) -> jnp.ndarray:
+        out = jnp.einsum(
+            "m,Pmnj,mpnqo,Pmok->Ppjqk", weights, left, G_j, right, precision=precision
+        )
+        return out.reshape(left.shape[0], n, n)
+
+    def nonlocal_chunk(argument: jnp.ndarray) -> jnp.ndarray:
+        j = _bessel_table(argument[:, None] * root_y, degree + 1, size)  # (P, g, m)
+        v = jnp.einsum("mnjg,Pgm->Pmnj", A_j, j, precision=precision)
+        return contract(v, v)
+
+    def nonlocal_of_bessel(argument: jnp.ndarray) -> jnp.ndarray:
+        chunks = argument.reshape(-1, _FINITE_WAVELENGTH_CHUNK)
+        return jax.lax.map(nonlocal_chunk, chunks).reshape(-1, n, n)
+
+    # d/db at b = 0: J_0(B r) = 1 - b r^2/2 and J_1(B r)^2 = b r^2/2 to first
+    # order (B^2 = 2 b, r^2 = y); m >= 2 enters at O(b^m).
+    v0 = A_j[0].sum(-1)
+    dv0 = -0.5 * (A_j[0] * jnp.asarray(y_nodes, dtype=real)).sum(-1)
+    a1 = (A_j[1] * root_y).sum(-1)
+
+    def pair(left, block, right):
+        return jnp.einsum("nj,pnqo,ok->pjqk", left, block, right, precision=precision)
+
+    slope = (
+        pair(dv0, G_j[0], v0) + pair(v0, G_j[0], dv0) + pair(a1, G_j[1], a1)
+    ).reshape(n, n)
+
+    @jax.custom_jvp
+    def nonlocal_of_b(flat_b: jnp.ndarray) -> jnp.ndarray:
+        return nonlocal_of_bessel(jnp.sqrt(2.0 * flat_b))
+
+    @nonlocal_of_b.defjvp
+    def _nonlocal_jvp(primals, tangents):
+        (flat_b,), (flat_db,) = primals, tangents
+        bessel = jnp.sqrt(2.0 * flat_b)
+        value, d_bessel = jax.jvp(
+            nonlocal_of_bessel, (bessel,), (jnp.ones_like(bessel),)
+        )
+        # dN/db = (dN/dB) / B, whose limit at B -> 0 is the analytic slope.
+        small = (bessel < 1.0e-5)[:, None, None]
+        per_b = jnp.where(
+            small, slope, d_bessel / jnp.where(small, 1.0, bessel[:, None, None])
+        )
+        return value, per_b * flat_db[:, None, None]
 
     flat = values.reshape(-1)
     count = int(flat.size)
     padded = -count % _FINITE_WAVELENGTH_CHUNK
     flat = jnp.concatenate([flat, jnp.zeros((padded,), dtype=real)])
-    positive = flat > 0.0
-    bessel = jnp.where(positive, jnp.sqrt(2.0 * jnp.where(positive, flat, 1.0)), 0.0)
-
-    def nonlocal_chunk(argument: jnp.ndarray) -> jnp.ndarray:
-        j = _bessel_table(argument[:, None] * root_y, degree + 1, size)  # (P, g, m)
-        v = jnp.einsum("mnjg,Pgm->Pmnj", A_j, j, precision=jax.lax.Precision.HIGHEST)
-        out = jnp.einsum(
-            "m,Pmnj,mpnqo,Pmok->Ppjqk",
-            weights,
-            v,
-            G_j,
-            v,
-            precision=jax.lax.Precision.HIGHEST,
+    inside = (flat >= 0.0) & (flat <= resolved)
+    beyond = (flat > 0.5 * cap**2) & (maximum_bessel_argument >= cap)
+    # Unresolved points get NaN times b, so their derivative is NaN too; where,
+    # not clip, keeps the derivative at the end points one-sided.
+    unresolved = jnp.where(inside | beyond, 0.0, jnp.nan)
+    scale = (
+        jnp.where(
+            inside, 1.0, jnp.where(beyond, resolved / jnp.where(beyond, flat, 1.0), 0.0)
         )
-        return out.reshape(argument.shape[0], nl * nm, nl * nm)
-
-    chunks = bessel.reshape(-1, _FINITE_WAVELENGTH_CHUNK)
-    nonlocal_part = jax.lax.map(nonlocal_chunk, chunks).reshape(-1, nl * nm, nl * nm)
+        + unresolved * flat
+    )
+    nonlocal_part = nonlocal_of_b(jnp.where(inside, flat, resolved))
     matrices = (
         jnp.asarray(test + local, dtype=real)
         + flat[:, None, None] * jnp.asarray(kernel, dtype=real)
-        + nonlocal_part
+        + scale[:, None, None] * nonlocal_part
     )[:count]
-    matrices = jnp.where(
-        (bessel[:count] <= maximum_bessel_argument)[:, None, None], matrices, jnp.nan
-    )
-    return jnp.moveaxis(matrices, 0, -1).reshape((nl * nm, nl * nm) + values.shape)
+    return jnp.moveaxis(matrices, 0, -1).reshape((n, n) + values.shape)
 
 
 @jax.tree_util.register_pytree_node_class

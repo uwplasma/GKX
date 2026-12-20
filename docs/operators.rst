@@ -682,8 +682,25 @@ The time integrators evaluate it once per run at every point of the cache
 (``bind``). The degree is :math:`D = (N_m-1) + 2(N_l-1) + 8 + \lceil 8B_{\max}\rceil`
 for the run's largest :math:`B`; raising it further changes the matrix by less
 than :math:`10^{-8}` at :math:`B \le 4` and :math:`10^{-6}` at :math:`B = 6`.
-The resolved range is :math:`B \le 8` (:math:`b \le 32`): beyond it a concrete
-:math:`b` raises and a traced one returns NaN.
+Value and derivative in :math:`b` are exact at :math:`b = 0`: the nonlocal part
+is analytic in :math:`b`, and its slope there is taken in closed form from the
+:math:`m = 0, 1` terms.
+
+The expansion covers :math:`B \le B_c = 8` (:math:`b \le 32`), where its
+setup is 11 s at ``(2, 4)`` and 16 s at ``(3, 6)``. Beyond :math:`B_c` the
+test part stays exact (:math:`C_T(0) + bK`), the local field term does not
+depend on :math:`b`, and the nonlocal field part, which decays like
+:math:`1/B^2`, is its value at :math:`B_c` times :math:`(B_c/B)^2`. Against an
+independent Fourier-space evaluation of the field part (the Landau kernel
+:math:`|v - v'|` as :math:`1/k^4`), this form is within
+:math:`7\times10^{-6}` and :math:`3\times10^{-6}` of the whole matrix (relative
+2-norm) at :math:`B = 12` and 16 at ``(2, 4)``, and
+:math:`1.4\times10^{-5}` and :math:`6\times10^{-6}` at ``(3, 6)``; the
+expansion itself agrees with that reference to :math:`4\times10^{-8}` at
+:math:`B = 8`. With a traced :math:`b` the degree follows
+``maximum_bessel_argument`` (default :math:`B_c`); a smaller value leaves
+:math:`B` between it and :math:`B_c` unresolved, which returns NaN with a NaN
+derivative.
 
 The physics gates check every entry against two independent references at
 :math:`B = 0.5, 1.5, 4`: a brute-force 3D quadrature of the gyroaveraged weak
@@ -692,21 +709,23 @@ spherical-harmonic projection with library Bessel functions for the field part,
 to :math:`10^{-9}`. They also check that the test part is exactly linear in
 :math:`b`, symmetry and negative semidefiniteness at
 :math:`b \in [0, 18]` for three resolutions, and the drift-kinetic limit and
-its invariants at :math:`b = 0`. At finite :math:`b` the plain density,
-momentum and energy rows are not zero: that is classical gyro-diffusion, not a
-conservation failure.
-
-Earlier versions interpolated tables generated from truncated closed-form sums.
-Those were exact at :math:`b = 0` but missed the highest retained moments at
-first order in :math:`b` and the others at order :math:`b^3`: at
-:math:`B = 4` (unit ``nu``) the ``(p, j) = (3, 1)`` diagonal of the test part was
-:math:`-0.22` against the exact :math:`-3.82`, and the least-damped eigenvalue
-of the whole matrix :math:`-0.03` against :math:`-2.85`.
+its invariants at :math:`b = 0`. At finite :math:`b` the density, momentum and
+energy moments are not conserved by :math:`C(b)` alone: expanding
+:math:`e^{-iq\cdot x}` and using :math:`C_0[1] = C_0[v] = C_0[v^2] = 0` gives,
+to leading order, the density row :math:`-b\,(C_0 x_\perp^2/2)^T`, the
+density diagonal :math:`b^2\lambda_2/3` (no like-species particle flux at
+:math:`O(b)`), the parallel-momentum diagonal :math:`b\lambda_2`
+(perpendicular viscosity) and the energy diagonal :math:`5bQ/2` for
+:math:`x^2 - 3/2` (heat conduction), with :math:`\lambda_2` and :math:`Q` the
+Rayleigh quotients of :math:`C_0` on :math:`l = 2` and on
+:math:`x_\parallel(x^2 - 5/2)`. The gates check these to :math:`3b` relative at
+:math:`b = 10^{-3}` and :math:`10^{-2}`, and the slopes of ``jax.jvp`` and
+``jax.grad`` at :math:`b = 0` to :math:`10^{-10}`.
 
 Cost
 ^^^^
 
-Setup on a 336-point line (example 07): 1.5 s at ``(2, 4)`` and :math:`B\le2.75`,
+Setup on example 07's line (7 ky x 48 points): 1.5 s at ``(2, 4)`` and :math:`B\le2.75`,
 3.0 s at :math:`B\le4`, 5.7 s at ``(3, 6)`` and 10.7 s at ``(4, 8)``; 10 s at
 ``(2, 4)`` and :math:`B \le 6`. The transient host memory is that of the
 drift-kinetic field blocks at degree :math:`D`, about 1 GB at :math:`D = 45`.

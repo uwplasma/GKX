@@ -99,6 +99,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "scripts" / "artifa
 from support.reference_physics import (  # noqa: E402
     sw_gam_root,
     coulomb_drift_kinetic_moment_matrices,
+    gyrokinetic_coulomb_field_part_fourier,
     gyrokinetic_coulomb_field_part_projection,
     gyrokinetic_coulomb_test_part_quadrature,
 )
@@ -287,8 +288,7 @@ def test_finite_wavelength_coulomb_matches_independent_quadratures(
     The test part is a brute-force 3D quadrature of the gyroaveraged weak form
     (converged to 2e-13 at B = 4); the field part is the spherical-harmonic
     projection of exp(-i q.x) psi_j on an (x, xi) grid with scipy Bessel
-    functions, at degree 48 (converged to 4e-11 at B = 4). The previously
-    shipped tables missed these by up to 0.21, 1.0 and 4.0 at B = 0.5, 1.5, 4.
+    functions, at degree 48 (converged to 4e-11 at B = 4).
     """
 
     b = bessel_argument**2 / 2
@@ -366,28 +366,164 @@ def test_finite_wavelength_coulomb_field_part_converges() -> None:
         assert np.abs(default - refined).max() < 1.0e-8, bessel_argument
 
 
-def test_finite_wavelength_coulomb_refuses_unresolved_b() -> None:
-    """Beyond the resolved range a concrete b raises and a traced b returns NaN."""
+def test_finite_wavelength_coulomb_unresolved_b_gives_nan_and_nan_gradient() -> None:
+    """Between a smaller expansion limit and B_c a traced b gives NaN and a NaN gradient."""
 
-    with pytest.raises(ValueError, match="resolves k_perp"):
-        finite_wavelength_coulomb_matrices(jnp.asarray([40.0]), 2, 4)
-    traced = jax.jit(lambda b: finite_wavelength_coulomb_matrices(b, 2, 4))
-    values = np.asarray(traced(jnp.asarray([0.5, 40.0])))
-    assert np.all(np.isfinite(values[..., 0])) and np.all(np.isnan(values[..., 1]))
+    def total(b):
+        matrices = finite_wavelength_coulomb_matrices(
+            b, 2, 4, maximum_bessel_argument=2.0
+        )
+        return jnp.sum(matrices, axis=(0, 1))
+
+    b = jnp.asarray([0.5, 4.5])  # B = 1 and 3
+    values = np.asarray(jax.jit(total)(b))
+    gradient = np.asarray(jax.grad(lambda x: jnp.sum(total(x)))(b))
+    assert np.isfinite(values[0]) and np.isnan(values[1])
+    assert np.isfinite(gradient[0]) and np.isnan(gradient[1])
+    # A concrete b sets the limit to its own largest point, compared in b:
+    # 0.5 sqrt(2 b)^2 rounds below b = 5.21.
+    largest = finite_wavelength_coulomb_matrices(jnp.asarray([0.5, 5.21]), 2, 4)
+    assert np.all(np.isfinite(np.asarray(largest)))
 
 
-def test_finite_wavelength_coulomb_is_differentiable_in_b() -> None:
-    """d C / d b from JAX matches a central difference."""
+def test_finite_wavelength_coulomb_large_b_form_matches_an_independent_reference() -> (
+    None
+):
+    """Beyond B_c = 8 the nonlocal field part is (B_c/B)^2 of its value at B_c.
 
-    def entry(b):
+    Checked against the Fourier-space field part at B = 12 (the expansion
+    agrees with it to 1e-8 at B_c); the large-b form is continuous at B_c,
+    symmetric negative semidefinite, and differentiable with a finite slope.
+    """
+
+    test, _ = linearized_landau_pair_matrices(2, 4)
+    kernel = finite_wavelength_test_kernel(2, 4)
+    b = jnp.asarray([32.0, 72.0])  # B = 8 and 12
+    matrices = np.moveaxis(
+        np.asarray(finite_wavelength_coulomb_matrices(b, 2, 4)), -1, 0
+    )
+    for bessel_argument, matrix in zip((8.0, 12.0), matrices):
+        exact = (
+            test
+            + bessel_argument**2 / 2 * kernel
+            + gyrokinetic_coulomb_field_part_fourier(2, 4, bessel_argument)
+        )
+        error = np.linalg.norm(matrix - exact, 2) / np.linalg.norm(exact, 2)
+        assert error < (1.0e-7 if bessel_argument == 8.0 else 2.0e-5), bessel_argument
+        assert np.abs(matrix - matrix.T).max() < 1.0e-13 * np.abs(matrix).max()
+        assert np.linalg.eigvalsh(matrix).max() < 0.0
+
+    def total(value):
+        return jnp.sum(
+            finite_wavelength_coulomb_matrices(jnp.reshape(value, (1,)), 2, 4)
+        )
+
+    slope = float(jax.grad(total)(72.0))
+    difference = float((total(72.0 + 1.0e-3) - total(72.0 - 1.0e-3)) / 2.0e-3)
+    assert np.isfinite(slope) and slope == pytest.approx(difference, rel=1.0e-6)
+
+
+def _flr_moment_vectors() -> dict[str, np.ndarray]:
+    """Moment vectors at (Nl, Nm) = (2, 4), index p Nl + j, signed Laguerre.
+
+    ``l2`` is x_par^2 - x^2/3 and ``heat`` is x_par (x^2 - 5/2).
+    """
+
+    e = np.eye(8)
+    return {
+        "density": e[0],
+        "perpendicular_energy": e[1],  # x_perp^2 - 1
+        "momentum": e[2],  # sqrt(2) x_par
+        "energy": e[1] + e[4] / np.sqrt(2.0),  # x^2 - 3/2
+        "l2": (np.sqrt(2.0) * e[4] - e[1]) / 3.0,
+        "heat": np.sqrt(3.0) / 2.0 * e[6] + e[3] / np.sqrt(2.0),
+    }
+
+
+def _classical_transport_terms() -> tuple[np.ndarray, dict[str, float]]:
+    """Drift-kinetic matrix and the closed-form O(b) and O(b^2) coefficients.
+
+    Expanding exp(-i q.x) in C_ij(b) and using C0[1] = C0[v] = C0[v^2] = 0
+    gives, to leading order in b, the density row -b (C0 x_perp^2/2), the
+    density diagonal b^2 lam2/3, the parallel-momentum diagonal b lam2 and the
+    energy diagonal 5 b Q/2, with lam2 and Q the Rayleigh quotients of C0 on
+    l = 2 and on x_par (x^2 - 5/2): perpendicular viscosity, heat conduction,
+    and no like-species particle flux at O(b).
+    """
+
+    c0 = sum(linearized_landau_pair_matrices(2, 4))
+    v = _flr_moment_vectors()
+    lam2 = v["l2"] @ c0 @ v["l2"] / (v["l2"] @ v["l2"])
+    heat = v["heat"] @ c0 @ v["heat"] / (v["heat"] @ v["heat"])
+    return c0, {"lam2": float(lam2), "Q": float(heat)}
+
+
+def test_finite_wavelength_coulomb_derivative_in_b_is_exact_at_and_near_zero() -> None:
+    """jax.grad and jax.jvp in b match finite differences and the closed-form slopes.
+
+    At b = 0, dC/db has the density row -(C0 x_perp^2)/2, a zero density
+    diagonal, the momentum diagonal lam2 and the energy diagonal 5 Q/2.
+    """
+
+    def matrix(b):
         return finite_wavelength_coulomb_matrices(
-            jnp.reshape(b, (1,)), 2, 4, maximum_bessel_argument=2.0
-        )[7, 7, 0]
+            jnp.reshape(b, (1,)), 2, 4, maximum_bessel_argument=1.0
+        )[..., 0]
 
-    grad = float(jax.grad(entry)(0.5))
-    step = 1.0e-5
-    difference = float((entry(0.5 + step) - entry(0.5 - step)) / (2 * step))
-    assert grad == pytest.approx(difference, rel=1.0e-6)
+    step = 1.0e-4
+    for b0 in (0.0, 1.0e-8, 1.0e-3, 0.1):
+        # Second-order one-sided difference: it needs no b < 0.
+        difference = (
+            -3 * np.asarray(matrix(b0))
+            + 4 * np.asarray(matrix(b0 + step))
+            - np.asarray(matrix(b0 + 2 * step))
+        ) / (2 * step)
+        tangent = np.asarray(jax.jvp(matrix, (b0,), (1.0,))[1])
+        gradient = float(jax.grad(lambda b: jnp.sum(matrix(b)))(b0))
+        assert np.abs(tangent - difference).max() < 1.0e-6, b0
+        assert abs(gradient - difference.sum()) < 1.0e-6, b0
+        if b0 == 0.0:
+            slope = tangent
+    c0, coefficient = _classical_transport_terms()
+    v = _flr_moment_vectors()
+    np.testing.assert_allclose(
+        v["density"] @ slope, -0.5 * c0 @ v["perpendicular_energy"], atol=1.0e-12
+    )
+    assert abs(v["density"] @ slope @ v["density"]) < 1.0e-12
+    assert v["momentum"] @ slope @ v["momentum"] == pytest.approx(
+        coefficient["lam2"], rel=1.0e-10
+    )
+    assert v["energy"] @ slope @ v["energy"] == pytest.approx(
+        2.5 * coefficient["Q"], rel=1.0e-10
+    )
+
+
+@pytest.mark.parametrize("b", [1.0e-3, 1.0e-2])
+def test_finite_wavelength_coulomb_conservation_defect_is_classical_transport(
+    b: float,
+) -> None:
+    """At finite b the invariants' moments are the classical FLR transport terms.
+
+    Density, parallel momentum and energy are not conserved by C(b) alone: the
+    defect is the gyrocentre transport of the closed forms in
+    :func:`_classical_transport_terms`, which C(b) must match to O(b)
+    relative (measured 0.1 b to 1.4 b; asserted below 3 b).
+    """
+
+    matrix = np.asarray(finite_wavelength_coulomb_matrices(jnp.asarray([b]), 2, 4))
+    matrix = matrix[..., 0]
+    c0, coefficient = _classical_transport_terms()
+    v = _flr_moment_vectors()
+    row = -0.5 * b * c0 @ v["perpendicular_energy"]
+    assert np.abs(v["density"] @ matrix - row).max() < 3 * b * np.abs(row).max()
+    pairs = {
+        "density": b * b * coefficient["lam2"] / 3,
+        "momentum": b * coefficient["lam2"],
+        "energy": 2.5 * b * coefficient["Q"],
+    }
+    for name, expected in pairs.items():
+        value = v[name] @ matrix @ v[name]
+        assert value == pytest.approx(expected, rel=3 * b), name
 
 
 def test_laguerre_transform_is_well_conditioned_at_high_resolution() -> None:
