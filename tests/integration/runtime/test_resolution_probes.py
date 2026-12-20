@@ -166,7 +166,7 @@ def test_the_warning_class_is_filterable_and_one_warning_names_every_key() -> No
 
 
 def test_status_payload_carries_the_flag_and_none_without_a_solve() -> None:
-    status = EigenSolveStatus("m", "r", 0.0, 1.0, True, None, True)
+    status = EigenSolveStatus("m", "r", 0.0, 1.0, True, resolution_below_minimum=True)
     assert eigen_status_payload(status)["resolution_below_minimum"] is True
     assert (
         eigen_status_payload(replace(status, resolution_below_minimum=False))[

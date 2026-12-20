@@ -47,8 +47,8 @@ enters it (:ref:`end-damping`).
 
 Eigensolver. The default is ``auto``: a Hermite-banded direct shift-invert where its
 blocks fit in memory, else the residual-certified Arnoldi on the time-advance
-map (``adaptive``). Matrix-free shift-invert is opt-in for a chosen branch
-(:doc:`solvers`, :doc:`algorithms`).
+map (``adaptive``). ``sparse_shift_invert`` finds the branch nearest a
+supplied shift (:doc:`solvers`).
 
 Certify, do not trust. Every eigenpair is checked against the unprojected
 operator, and a failed check is an error. Under-resolved or unsaturated runs

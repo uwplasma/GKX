@@ -36,7 +36,6 @@ from gkx.operators.linear.linked import _build_linked_fft_maps
 from gkx.operators.linear.params import _x64_enabled
 from gkx.operators.linear.streaming import grad_z_linked_fft
 from gkx.core_velocity import J_l_all
-from gkx.solvers.linear.krylov import dominant_eigenpair
 from solvax import KrylovSolution
 from gkx.solvers.linear.implicit import (
     _build_implicit_operator,
@@ -1964,98 +1963,6 @@ def test_implicit_preconditioner_linked_hermite_line_coarse_shape_and_finite(
     assert jnp.all(jnp.isfinite(jnp.real(y)))
     assert jnp.all(jnp.isfinite(jnp.imag(y)))
     assert jnp.all(jnp.isfinite(jnp.real(z)))
-
-
-@pytest.fixture
-def streaming_shift_invert_setup(cyclone_world, only_terms):
-    """The streaming-only eigenproblem both shift-invert cases start from.
-
-    Returns ``(v0, cache, params, terms)`` for a 2x4x16 Cyclone flux tube with
-    every drive, collision and damping term switched off, ``Nl, Nm = 4, 8``, and
-    a ones vector in the solver's working complex dtype.
-    """
-
-    cfg, grid, geom = cyclone_world(Nx=2, Ny=4, Nz=16, Lx=6.28, Ly=6.28)
-    params = LinearParams(
-        omega_d_scale=0.0,
-        omega_star_scale=0.0,
-        nu=0.0,
-        nu_hyper=0.0,
-        damp_ends_rate=0.0,
-        damp_ends_widthfrac=0.0,
-        kpar_scale=float(geom.gradpar()),
-    )
-    Nl, Nm = 4, 8
-    cache = build_linear_cache(grid, geom, params, Nl, Nm)
-    base_dtype = jnp.complex128 if _x64_enabled() else jnp.complex64
-    v0 = jnp.ones((Nl, Nm, grid.ky.size, grid.kx.size, grid.z.size), dtype=base_dtype)
-    terms = only_terms(streaming=1.0)
-    return v0, cache, params, terms
-
-
-@pytest.mark.parametrize("kz_damping", [False, True])
-def test_shift_invert_nearest_pair_passes_physical_outer_residual(
-    streaming_shift_invert_setup,
-    kz_damping,
-):
-    """Nearest-shift selection should admit a converged streaming Ritz pair."""
-
-    v0, cache, params, terms = streaming_shift_invert_setup
-    params = replace(
-        params,
-        hypercollisions_const=float(not kz_damping),
-        hypercollisions_kz=float(kz_damping),
-    )
-    eigenvalue, eigenvector = dominant_eigenpair(
-        v0,
-        cache,
-        params,
-        terms,
-        method="shift_invert",
-        krylov_dim=4,
-        restarts=1,
-        shift=0.5j,
-        shift_source="reference",
-        shift_tol=1.0e-4,
-        # The right-preconditioned solve is certified in the physical residual,
-        # not the smaller transformed norm. This streaming case needs the
-        # larger inner space to make that stronger contract portable.
-        shift_maxiter=120,
-        shift_restart=60,
-        # The streaming line solve converges the inner FGMRES (44 iterations);
-        # the damping diagonal leaves it at 0.19 after 480 on this undamped case.
-        shift_preconditioner="hermite-line",
-        shift_selection="nearest",
-        shift_outer_residual_tol=0.06,
-        mode_family="none",
-        fallback_method="none",
-    )
-    assert jnp.isfinite(eigenvalue)
-    assert jnp.all(jnp.isfinite(eigenvector))
-
-
-def test_shift_invert_preconditioner_rejects_unconverged_outer_pair(
-    streaming_shift_invert_setup,
-):
-    """A completed inner solve must not promote a large-residual Ritz pair."""
-
-    v0, cache, params, terms = streaming_shift_invert_setup
-    with pytest.raises(RuntimeError, match="failed the outer residual gate"):
-        dominant_eigenpair(
-            v0,
-            cache,
-            params,
-            terms,
-            method="shift_invert",
-            krylov_dim=4,
-            restarts=1,
-            shift=0.5j,
-            shift_tol=1.0e-2,
-            shift_maxiter=20,
-            shift_restart=10,
-            shift_preconditioner="hermite-line",
-            fallback_method="none",
-        )
 
 
 def test_linear_cache_rho_star_scales_ky(cyclone_world):

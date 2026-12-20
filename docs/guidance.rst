@@ -1023,8 +1023,8 @@ Electromagnetic and KBM
 - The end layer damps :math:`g`, so it adds its own rate to the explicit
   spectrum and no more; the adaptive explicit steppers measure streaming plus
   the layer and stay inside it (:ref:`end-damping`).
-- Eigenvalues: ``auto`` (banded, else ``adaptive``) certifies KBM; a shift-invert
-  with a poor shift can certify a non-dominant branch.
+- Eigenvalues: ``auto`` (banded, else ``adaptive``) certifies KBM; a
+  ``sparse_shift_invert`` solve with a poor shift can certify a non-dominant branch.
 
 End damping
 -----------
@@ -1396,5 +1396,5 @@ Eigensolver
 ``auto`` (default) runs the Hermite-banded direct shift-invert where its blocks
 fit in memory and ``adaptive`` otherwise; ``adaptive`` is Arnoldi on the
 time-advance map, as GS2 does with SLEPc. Both certify the pair against the full
-operator. Use matrix-free shift-invert only for a chosen interior branch
-(:doc:`algorithms`).
+operator. Use ``sparse_shift_invert`` with a ``shift`` for a chosen interior
+branch (:doc:`solvers`).

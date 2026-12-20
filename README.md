@@ -308,6 +308,11 @@ resolution, timestep policy, collisions and diagnostic definitions. The
 checks; [conventions](docs/conventions.rst) gives cross-code conversions.
 Agreement at one finite resolution supports that configuration and observable.
 
+For GX comparisons, GKX weights `Wphi` by each species’ `n Z²/T` and splits
+conjugate radial transport pairs equally between `kx` and `-kx`. GX omits that
+weight and assigns each pair to one bin. Compare pair sums or total fluxes.
+See [output conventions](docs/outputs.rst) for the quasilinear normalization.
+
 `benchmarks/cases/cyclone_nonlinear_t400.toml` (64x64x24, (Nl, Nm) = (4, 8)) is a
 speed benchmark, not a converged calculation: its saturated heat flux is
 Q = 7.3 at Nx = 64 and 5.2 at Nx = 192.

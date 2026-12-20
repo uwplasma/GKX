@@ -334,9 +334,7 @@ def _runtime_default_krylov_config(cfg: RuntimeConfig) -> KrylovConfig:
     ``auto`` runs the banded direct route when its block bands fit in memory and
     falls back to the residual-certified ``adaptive`` route if the operator is
     not Hermite-banded or the pair misses the original-operator gate. Both gate
-    on the original operator, so no contract returns an uncertified pair. The
-    pr3-cm shift-invert defaults of ETG and KBM never converged their inner
-    solves (2026-10-15), which is why neither is the default.
+    on the original operator, so no contract returns an uncertified pair.
     """
 
     del cfg
