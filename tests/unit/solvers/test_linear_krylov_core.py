@@ -1579,7 +1579,7 @@ def test_banded_explicit_shift_is_not_recentred(monkeypatch) -> None:
         monkeypatch.setattr(module, "_apply_operator", lambda g, *_a: lam * g)
     shift = (-0.45 + 5j) * unit  # beside the mode: a shift on it is singular
     trail: list[str] = []
-    _values, _vectors, sigma = ap.banded_ritz_pairs(
+    _values, _vectors, sigma, _spectrum = ap.banded_ritz_pairs(
         seed, cache, params, linear_terms_to_term_config(terms), shift, trail.append
     )
     assert complex(sigma) == pytest.approx(shift), trail
