@@ -2166,3 +2166,122 @@ def test_integrate_linear_explicit_from_config_honors_time_cfg_method() -> None:
         )
         np.testing.assert_allclose(phi_fc_rk2, phi_dir_rk2, rtol=1.0e-14, atol=1.0e-15)
         assert float(np.max(np.abs(phi_fc_rk2 - phi_fc_rk4))) > 1.0e-11
+
+
+def test_coulomb_finite_kperp_is_evaluated_once_per_run_on_every_integrator(
+    monkeypatch,
+):
+    """Each integrator evaluates the operator's matrices once per run.
+
+    A second nonlinear run reuses the compiled scan (the matrices are operands),
+    and the sheared integrator, whose k_perp changes every stage, refuses it.
+    """
+
+    from gkx.operators.linear import collision_tables
+    from gkx.operators.linear.collision_tables import collision_operator_from_config
+    from gkx.solvers.linear.integrators import (
+        integrate_linear,
+        integrate_linear_diagnostics,
+    )
+    from gkx.solvers.nonlinear.diagnostics import integrate_nonlinear
+    from gkx.solvers.nonlinear.explicit import integrate_nonlinear_scan
+    from gkx.solvers.nonlinear.transport_window import (
+        integrate_nonlinear_sheared,
+        nonlinear_heat_flux_window,
+    )
+    from gkx.terms.config import TermConfig
+
+    builds = []
+    evaluate = collision_tables.finite_wavelength_coulomb_matrices
+    monkeypatch.setattr(
+        collision_tables,
+        "finite_wavelength_coulomb_matrices",
+        lambda *args, **kwargs: builds.append(1) or evaluate(*args, **kwargs),
+    )
+    grid = build_spectral_grid(GridConfig(Nx=4, Ny=4, Nz=8, Lx=6.0, Ly=6.0))
+    geom = SAlphaGeometry.from_config(CycloneBaseCase().geometry)
+    params = LinearParams(nu=0.05)
+    operator = collision_operator_from_config(
+        "coulomb_finite_kperp",
+        density=jnp.ones(1),
+        mass=jnp.ones(1),
+        temperature=jnp.ones(1),
+        nu=0.05,
+    )
+    shape = (2, 4, grid.ky.size, grid.kx.size, grid.z.size)
+    state = np.zeros(shape, np.complex128)
+    state[0, 0, 1, 1, :] = 1.0e-3
+    # The nonlinear scan donates its state, so every run gets a fresh buffer.
+    runs = {
+        "integrate_linear": lambda: integrate_linear(
+            jnp.asarray(state),
+            grid,
+            geom,
+            params,
+            0.05,
+            3,
+            method="rk2",
+            collision_operator=operator,
+        ),
+        "integrate_linear_diagnostics": lambda: integrate_linear_diagnostics(
+            jnp.asarray(state),
+            grid,
+            geom,
+            params,
+            0.05,
+            3,
+            method="rk2",
+            collision_operator=operator,
+        ),
+        "integrate_nonlinear": lambda: integrate_nonlinear(
+            jnp.asarray(state),
+            grid,
+            geom,
+            params,
+            0.05,
+            3,
+            method="rk2",
+            collision_operator=operator,
+        ),
+        "nonlinear_heat_flux_window": lambda: nonlinear_heat_flux_window(
+            jnp.asarray(state), grid, geom, params, 0.05, 3, collision_operator=operator
+        ),
+    }
+    for name, run in runs.items():
+        for _ in range(2):
+            builds.clear()
+            jax.block_until_ready(run())
+            assert len(builds) == 1, name
+        if name == "integrate_nonlinear":
+            compiled = integrate_nonlinear_scan._cache_size()
+            jax.block_until_ready(run())
+            assert integrate_nonlinear_scan._cache_size() == compiled
+    with pytest.raises(NotImplementedError, match="flow shear"):
+        integrate_nonlinear_sheared(
+            jnp.asarray(state),
+            grid,
+            geom,
+            params,
+            0.05,
+            2,
+            shear_rate=0.1,
+            terms=TermConfig(),
+            collision_operator=operator,
+        )
+
+
+def test_nonlinear_runtime_refuses_a_moment_operator_it_cannot_apply():
+    """The diagnostic nonlinear path has no moment operator: refuse, not run as LB."""
+
+    from gkx.config import RuntimeConfig, RuntimeSpeciesConfig
+    from gkx.runtime import run_runtime_nonlinear
+
+    base = RuntimeConfig()
+    cfg = dataclasses.replace(
+        base,
+        grid=dataclasses.replace(base.grid, Nx=4, Ny=4, Nz=8, boundary="periodic"),
+        time=dataclasses.replace(base.time, collision_operator="coulomb_finite_kperp"),
+        species=(RuntimeSpeciesConfig(name="ion"),),
+    )
+    with pytest.raises(NotImplementedError, match="nonlinear diagnostic"):
+        run_runtime_nonlinear(cfg, Nl=2, Nm=4, steps=2, diagnostics=True)

@@ -2795,12 +2795,17 @@ def _nonlinear_rhs_scan(
     G: jnp.ndarray,
     cache: LinearCache,
     params: LinearParams,
+    bound_operator: CollisionOperator | None,
     term_cfg: TermConfig,
     compressed_real_fft: bool,
     laguerre_mode: str,
     collision_operator: CollisionOperator | None,
 ) -> tuple[jnp.ndarray, FieldState]:
-    """Stable scan callable; arrays are dynamic while model switches are static."""
+    """Stable scan callable; arrays are dynamic while model switches are static.
+
+    ``bound_operator`` is a collision operator bound to ``cache``: its matrices
+    are operands, so a second run reuses the executable.
+    """
 
     return nonlinear_rhs_cached(
         G,
@@ -2809,7 +2814,9 @@ def _nonlinear_rhs_scan(
         term_cfg,
         compressed_real_fft=compressed_real_fft,
         laguerre_mode=laguerre_mode,
-        collision_operator=collision_operator,
+        collision_operator=(
+            collision_operator if bound_operator is None else bound_operator
+        ),
     )
 
 
@@ -2872,7 +2879,10 @@ def integrate_nonlinear_cached(
             return (*head, solve_stats)
         return head if return_fields else G_out
 
-    collision_operator = bind_collision_operator(collision_operator, cache)
+    bound = None
+    if hasattr(collision_operator, "bind"):
+        bound = bind_collision_operator(collision_operator, cache)
+        collision_operator = None
     project_state = None
     if compressed_real_fft:
         project_state = _make_compressed_real_fft_projector(
@@ -2887,7 +2897,7 @@ def integrate_nonlinear_cached(
         dt,
         steps,
         method=method,
-        rhs_args=(cache, params),
+        rhs_args=(cache, params, bound),
         rhs_static_args=(
             term_cfg,
             compressed_real_fft,

@@ -280,11 +280,13 @@ term described in this section; ``none`` applies no collision term on any path.
 matrix at every :math:`(k_y, k_x, z)`; the solver switches the diagonal
 contribution off exactly when it is active, so collisions are never counted
 twice. The operator is built for the run's ``(Nl, Nm)``, any resolution, and
-resolves :math:`B = k_\perp v_{\mathrm{th}}/\Omega = \sqrt{2b} \le 8`; a run
-whose largest :math:`B` is beyond that is refused (see "Gyrokinetic Coulomb
-operator" below). It runs on the fixed-step cached integrator; the sharded,
-Krylov eigenvalue, and CFL-controlled ``explicit_time`` paths raise rather than
-silently substituting the diagonal term. It is a like-species operator, so a
+any :math:`B = k_\perp v_{\mathrm{th}}/\Omega = \sqrt{2b}`: the field-part
+expansion covers :math:`B \le 8` and a large-:math:`b` form the rest (see
+"Gyrokinetic Coulomb operator" below). It runs on the fixed-step cached
+integrator, for a nonlinear deck with ``[time] diagnostics = false``; the
+sharded, Krylov eigenvalue, CFL-controlled ``explicit_time``, flow-shear and
+nonlinear diagnostic paths raise rather than silently substituting the
+diagonal term. It is a like-species operator, so a
 multispecies request is refused; use ``sugama``, ``improved_sugama`` or
 ``landau`` for multispecies runs.
 
