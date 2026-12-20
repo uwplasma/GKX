@@ -900,3 +900,18 @@ def test_species_hermite_mesh_end_damping_uses_the_fastest_species_rate(order):
     serial = nonlinear_rhs_cached(state, cache, params, terms)[0]
     assert float(jnp.max(jnp.abs(serial[order.index(0)]))) > 0.0
     np.testing.assert_allclose(jax.jit(lambda v: rhs(v)[0])(state), serial, rtol=1e-5)
+
+
+@pytest.mark.parametrize(
+    ("strategy", "axis"),
+    [("velocity", "hermite"), ("velocity", "species_hermite"), ("state", "ky")],
+)
+def test_linear_solve_refuses_a_removed_route_by_name(strategy, axis) -> None:
+    from gkx.solvers.linear.integrators import integrate_linear
+
+    state, cache, params, grid, geom = _small_kinetic_electron_problem()
+    parallel = SimpleNamespace(strategy=strategy, axis=axis, num_devices=2)
+    with pytest.raises(NotImplementedError, match="no linear route.*scan --workers"):
+        integrate_linear(
+            state, grid, geom, params, dt=1e-3, steps=1, cache=cache, parallel=parallel
+        )
