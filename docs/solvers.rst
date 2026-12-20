@@ -104,24 +104,15 @@ cores at 32x32x16).  With 2 or 3 schedulable CPUs, ``import gkx`` sets
 ``--xla_cpu_multi_thread_eigen=false`` unless ``XLA_FLAGS`` already names
 that flag: on 2 and 3 CPUs XLA:CPU deadlocked on nonlinear runs (jax 0.11.2).
 
-Shift-invert preconditioners
-----------------------------
+Shifted-system preconditioners
+------------------------------
 
-Shift-invert Arnoldi solves each shifted system with complex FGMRES (unitary
-Givens rotations), starting from zero.  It reports the physical residual
-``||b - A x||``; tolerance, restart length, iteration limit and preconditioner
-are user settings, and a failed residual gate is never turned into a finite
-success value.
+The implicit time step and the eigenpair tangent solve of the objectives
+precondition shifted systems with complex FGMRES started from zero:
 
-``shift_preconditioner`` selects the right preconditioner:
-
-* ``"auto"`` (default) is ``"pr3-cm"``, with the inner cycle raised to at
-  least restart 150 and maxiter 600. See "Eigensolver policy" in
-  :doc:`algorithms` for why;
-* ``"hermite-line"`` and ``"field-corrected"`` can be named directly;
+* ``"damping"``, ``"hermite-line"`` and ``"field-corrected"`` serve both;
 * ``"pr3-cm"`` is the structured Peaceman--Rachford splitting described in
-  :doc:`numerics`; it is also an ``implicit_preconditioner`` for the implicit
-  time step.
+  :doc:`numerics`, an ``implicit_preconditioner`` for the implicit time step.
 
 ``pr3-cm``
 ~~~~~~~~~~
@@ -134,39 +125,18 @@ dense blocks), the field response and the transposed field solve, and a
 factorization that is the only step depending on the shift; the factors enter
 the jitted solve as an operand.
 
-``shift_precond_block_solve`` chooses how the z-local block is inverted:
-
-``"auto"`` (default)
-   block-Thomas elimination in the Laguerre index (species folded in), with
-   the Schur inverses stored,
-   plus a Woodbury correction of rank one per active field; the dense batched
-   inverse when collisions are on or the perpendicular velocity is the nodal
-   mu grid, whose operators couple every Laguerre index. The choice and its
-   reason are in ``EigenSolveStatus.inner["preconditioner_setup"]``.
-``"block-thomas"``
-   the structured solve, or an error when it does not reproduce the operator.
-``"dense"``
-   the dense batched inverse.
+The z-local block is inverted by block-Thomas elimination in the Laguerre
+index (species folded in), with the Schur inverses stored, plus a Woodbury
+correction of rank one per active field; collisions or the nodal mu grid,
+whose operators couple every Laguerre index, take the dense batched inverse.
 
 An eager build checks the block model against the z-local operator on a random
 vector: a structured model is held to 10 times the dense model's defect at the
 working precision, a structure the rule misjudged falls back to the dense
-blocks under ``"auto"``, and an operator the dense blocks do not reproduce
+blocks, and an operator the dense blocks do not reproduce
 (zonal rows under adiabatic electrons) is refused. A traced build refuses a
 state with several ``ky`` and ``kx`` by shape. Factors above
 ``PR3_MAX_FACTOR_BYTES`` (4 GiB) are refused.
-
-Measured on the shipped Cyclone deck (``examples/01_linear_tokamak/case_full.toml``)
-at ``Nz=96``:
-
-* ``pr3-cm`` reaches the ``1e-4`` inner tolerance in 252 unrestarted
-  iterations; ``hermite-line`` leaves 0.549 after 600;
-* with ``pr3-cm`` the shift-invert pair certifies (residual ``3.25e-07`` at
-  ``Nl=4, Nm=8``, ``1.67e-07`` at ``Nl=8, Nm=24``) and agrees with
-  ``adaptive`` to eight significant figures in the growth rate;
-* at the default ``shift_restart=20`` even ``pr3-cm`` stalls (GMRES(20) x 15
-  leaves 0.177).  Raise ``shift_restart`` and ``shift_maxiter`` together with
-  it.
 
 Linked boundaries
 ~~~~~~~~~~~~~~~~~
@@ -175,8 +145,8 @@ On a linked boundary the eigen routes solve on the modes the linked chains
 couple.  Only the linked parallel derivative, its kz hypercollisions and the
 chain end damping couple ``(ky, kx)`` modes, so a kx row outside the dealiased
 ``Nakx`` set has no coupling to the chains and contributes only undamped drift
-eigenvalues next to a physical shift.  Seeds and every Krylov, power-iteration
-and inner GMRES vector are projected onto the chain modes, and
+eigenvalues next to a physical shift.  Seeds and every Krylov and power-iteration
+vector are projected onto the chain modes, and
 ``sparse_shift_invert`` assembles only their columns (2560 of 4096 unknowns on
 the Nx=8 linked Cyclone pilot).  Returned eigenvectors keep the full state
 shape with exact zeros on the other rows, and certification applies the
@@ -281,12 +251,12 @@ the banded pair is rejected.  ``power_iters`` defaults to 40 in both.  No method
 returns a pair above its original-operator residual gate
 :math:`\lVert Av-\lambda v\rVert/\max(\lVert Av\rVert,|\lambda|\lVert v\rVert)`:
 
-* ``adaptive``, ``banded``, ``shift_invert`` and ``sparse_shift_invert`` raise when their
+* ``adaptive``, ``banded`` and ``sparse_shift_invert`` raise when their
   gates reject the pair;
 * ``power``, ``propagator`` and ``arnoldi`` return a Rayleigh or Ritz pair
   without a convergence test of their own.  The pair is checked against
   ``certifiable_residual_tolerance(shift_outer_residual_tol, dtype)``, the same
-  gate as shift-invert, and a failing pair raises ``RuntimeError`` with the
+  gate as the other routes, and a failing pair raises ``RuntimeError`` with the
   residual and tolerance;
 * ``certify=False`` (on ``KrylovConfig`` or ``dominant_eigenpair``) is the
   explicit opt-out for these three raw routes only.  The pair is returned and
@@ -366,37 +336,6 @@ linked Cyclone deck the propagator route lands on the wrong branch with
 relative residual 0.98--1.00. Code that relies on the raw routes must name the
 method, and pass ``certify=False`` if it knowingly accepts an unconverged pair.
 
-Why the default is not ``pr3-cm`` shift-invert
-~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-
-Matrix-free shift-invert with ``pr3-cm`` certifies on the shipped Cyclone deck but is not
-cheaper.  Against a same-session ``adaptive`` control, every arm certified
-against the original operator, in matvec-equivalents to a certified pair:
-
-.. list-table::
-   :header-rows: 1
-
-   * - ``(Nz, Nl, Nm)``
-     - ``adaptive``
-     - best certified ``pr3-cm``
-     - ratio
-   * - ``(96, 4, 8)``
-     - 33,916
-     - about 57,000 (dense block solve)
-     - 1.7x more
-   * - ``(96, 8, 24)``
-     - 96,700
-     - about 220,000 (block-Thomas)
-     - 2.3x more
-
-Shift-invert costs more at every preconditioner apply cost observed over
-eighteen interleaved timing rounds.  The gap is the preconditioner apply: the
-inner-iteration counts alone, 13,996 and 24,188, are *below* the control's
-operator applications, so the route is apply-bound, not iteration-bound.  An
-inexact-Krylov tolerance schedule is not implemented; it needs a
-per-Arnoldi-step original-operator residual, which the restarted loop does not
-compute.
-
 Solver status on results
 ------------------------
 
@@ -405,11 +344,7 @@ Runtime results carry the status of the solve that produced them:
 * ``RuntimeLinearResult.eigen_status`` (``EigenSolveStatus``) is set on Krylov
   runs.  ``residual`` is the original-operator relative residual of the
   returned pair, ``tolerance`` the gate its route applied, ``certified``
-  whether it passed and ``route`` the method that produced the pair; a
-  shift-invert fallback names its fallback method.  ``inner`` summarizes the
-  inner FGMRES solves of the shift-invert build that produced the pair
-  (converged, unconverged and total solves, maximum relative residual,
-  iterations, tolerance and preconditioner) and is ``None`` for other routes.
+  whether it passed and ``route`` the method that produced the pair.
   ``dominant_eigenpair(..., return_status=True)`` returns it as a third
   element.  Every gate raises, so ``certified`` is ``False`` only for a raw
   route called with ``certify=False``.  ``resolution_below_minimum`` is

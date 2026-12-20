@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
 from importlib import resources
 
 import numpy as np
@@ -16,7 +16,6 @@ from gkx.diagnostics.normalization import (
     KINETIC_NORMALIZATION,
     TEM_NORMALIZATION,
 )
-from gkx.solvers.linear.krylov import KrylovConfig
 
 CYCLONE_OMEGA_D_SCALE = CYCLONE_NORMALIZATION.omega_d_scale
 
@@ -59,106 +58,6 @@ def _midplane_index(grid: SpectralGrid) -> int:
         return 0
     idx = int(grid.z.size // 2 + 1)
     return min(idx, int(grid.z.size) - 1)
-
-
-CYCLONE_KRYLOV_DEFAULT = KrylovConfig(
-    method="shift_invert",
-    krylov_dim=16,
-    restarts=1,
-    omega_target_factor=0.3,
-    power_iters=60,
-    power_dt=0.001,
-    shift_maxiter=30,
-    shift_restart=10,
-    shift_tol=1.0e-3,
-    shift_preconditioner="auto",
-    omega_sign=1,
-    mode_family="cyclone",
-    fallback_method="propagator",
-)
-
-KINETIC_KRYLOV_DEFAULT = KrylovConfig(
-    method="shift_invert",
-    krylov_dim=16,
-    restarts=1,
-    omega_min_factor=0.05,
-    omega_cap_factor=0.8,
-    omega_target_factor=0.3,
-    omega_sign=1,
-    power_iters=60,
-    power_dt=0.001,
-    shift_source="target",
-    shift_maxiter=40,
-    shift_restart=12,
-    shift_tol=5.0e-4,
-    shift_preconditioner="auto",
-    mode_family="cyclone",
-    fallback_method="propagator",
-)
-
-KINETIC_KRYLOV_REFERENCE_ALIGNED = replace(
-    KINETIC_KRYLOV_DEFAULT, shift_source="history"
-)
-
-# Propagator candidates must satisfy the eigenpair residual certification gate.
-ETG_KRYLOV_DEFAULT = KrylovConfig(
-    method="propagator",
-    krylov_dim=16,
-    restarts=1,
-    omega_min_factor=0.0,
-    omega_target_factor=0.3,
-    omega_cap_factor=0.6,
-    omega_sign=-1,
-    power_iters=80,
-    power_dt=0.002,
-    shift_maxiter=40,
-    shift_restart=12,
-    shift_tol=2.0e-3,
-    mode_family="etg",
-    fallback_method="arnoldi",
-    continuation=True,
-    continuation_selection="overlap",
-)
-
-KBM_KRYLOV_DEFAULT = KrylovConfig(
-    method="shift_invert",
-    krylov_dim=16,
-    restarts=1,
-    omega_min_factor=0.0,
-    omega_cap_factor=2.0,
-    omega_target_factor=1.5,
-    omega_sign=1,
-    power_iters=60,
-    power_dt=0.005,
-    shift_source="target",
-    shift_maxiter=40,
-    shift_restart=12,
-    shift_tol=5.0e-4,
-    shift_preconditioner="auto",
-    shift_selection="targeted",
-    mode_family="kbm",
-    fallback_method="propagator",
-    continuation=False,
-)
-
-TEM_KRYLOV_DEFAULT = KrylovConfig(
-    method="shift_invert",
-    krylov_dim=16,
-    restarts=1,
-    omega_min_factor=0.05,
-    omega_cap_factor=0.6,
-    omega_target_factor=0.25,
-    omega_sign=-1,
-    power_iters=60,
-    power_dt=0.005,
-    shift_source="target",
-    shift_maxiter=40,
-    shift_restart=12,
-    shift_tol=5.0e-4,
-    shift_preconditioner="auto",
-    mode_family="tem",
-    fallback_method="propagator",
-)
 
 
 @dataclass(frozen=True)
@@ -239,12 +138,6 @@ __all__ = [
     "KBM_RHO_STAR",
     "REFERENCE_DAMP_ENDS_WIDTHFRAC",
     "_midplane_index",
-    "CYCLONE_KRYLOV_DEFAULT",
-    "KINETIC_KRYLOV_DEFAULT",
-    "KINETIC_KRYLOV_REFERENCE_ALIGNED",
-    "ETG_KRYLOV_DEFAULT",
-    "KBM_KRYLOV_DEFAULT",
-    "TEM_KRYLOV_DEFAULT",
     "CycloneReference",
     "CycloneScanResult",
     "LinearRunResult",

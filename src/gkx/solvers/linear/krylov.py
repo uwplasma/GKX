@@ -13,7 +13,6 @@ from gkx.operators.linear.params import (
     LinearParams,
     LinearTerms,
     linear_terms_to_term_config,
-    term_config_to_linear_terms,
 )
 from gkx.solvers.linear.adaptive_propagator import (
     AdaptivePropagatorSolution as AdaptivePropagatorSolution,
@@ -34,9 +33,7 @@ from gkx.solvers.linear.krylov_algorithms import (
     _require_linked_cover_seed,
 )
 from gkx.solvers.linear.krylov_algorithms import (
-    InnerSolveStats,
     _arnoldi,
-    _shift_invert_eigenpair_with_inner_stats,
     build_shift_invert_preconditioner,
     _mode_family_sign,
     _omega_scale,
@@ -47,7 +44,6 @@ from gkx.solvers.linear.krylov_algorithms import (
     dominant_eigenpair_power,
     dominant_eigenpair_propagator_cached,
 )
-from gkx.solvers.linear.preconditioner import PR3_PRECOND_NAMES, build_pr3_factors
 
 
 @dataclass(frozen=True)
@@ -72,34 +68,17 @@ class KrylovConfig:
     power_dt: float = 0.01
     propagator_steps: int = 1
     shift: complex | None = None
-    shift_source: str = "propagator"
     shift_tol: float = 1.0e-4
     shift_maxiter: int = 50
-    shift_restart: int = 20
-    shift_preconditioner: str | None = "auto"
-    # Only ``pr3-cm`` reads the two fields below. ``shift_precond_alpha`` is its
-    # Peaceman-Rachford parameter; None takes the scalar symbol-bound rule
-    # ``alpha = -sqrt(s1 d)``, which that row measured as good as a per-rung scan
-    # at Nz=96. ``shift_precond_block_solve`` picks how its z-local block is
-    # inverted: "auto" takes block-Thomas plus a Woodbury correction of rank one
-    # per active field unless collisions or the mu grid couple the Laguerre
-    # index (then the dense batched inverse), "block-thomas" refuses instead of
-    # falling back, and "dense" is the control the fallback measures against.
-    shift_precond_alpha: float | complex | None = None
-    shift_precond_block_solve: str = "auto"
     shift_selection: str = "targeted"
     # Certified against the original operator in the working dtype, so this is
     # raised to that dtype's noise floor; the default is a float64 gate.
     shift_outer_residual_tol: float = 1.0e-6
     mode_family: str = "auto"
-    fallback_method: str = "propagator"
-    fallback_real_floor: float = -1.0e-6
-    continuation: bool = False
-    continuation_selection: str = "overlap"
     # Raw propagator, power and Arnoldi pairs have no convergence test of their
     # own; they are gated at the shift_outer_residual_tol outer gate and raise
     # on failure. False is the explicit opt-out that returns such a pair and
-    # reports it as uncertified. Shift-invert, sparse and adaptive always gate.
+    # reports it as uncertified. Sparse, banded and adaptive always gate.
     certify: bool = True
 
 
@@ -112,9 +91,7 @@ class EigenSolveStatus:
     ``tolerance`` the gate its route applied and ``certified`` whether it passed.
     Every gate raises on failure, so ``certified`` is false only for a raw
     route called with ``certify=False``. ``route`` names the method that
-    produced the pair: a shift-invert fallback reports its fallback method.
-    ``inner`` summarizes the inner FGMRES solves of the shift-invert build that
-    produced the pair and is ``None`` for every other route.
+    produced the pair.
     ``dominance_verified`` says whether the pair is shown to be the rightmost
     eigenvalue: true only when ``banded`` without a shift had the dense spectrum
     of the whole operator and the pair is its rightmost (``dominance_shown``);
@@ -128,7 +105,6 @@ class EigenSolveStatus:
     residual: float
     tolerance: float
     certified: bool
-    inner: dict[str, Any] | None = None
     #: True when the run's (Nl, Nm) or Nz is below the minimum named by
     #: ``gkx.case_paths.resolution_shortfalls``; set by the caller that knows them.
     resolution_below_minimum: bool = False
@@ -144,13 +120,11 @@ def eigen_status_payload(status: EigenSolveStatus | None) -> dict[str, Any]:
     names.
     """
 
-    inner = None if status is None else status.inner
     return {
         "eigen_route": None if status is None else status.route,
         "eigen_residual": None if status is None else status.residual,
         "eigen_tolerance": None if status is None else status.tolerance,
         "eigen_certified": None if status is None else status.certified,
-        "eigen_inner_converged": None if inner is None else inner["converged"],
         "eigen_dominance_verified": None
         if status is None
         else status.dominance_verified,
@@ -193,18 +167,11 @@ def _normalized_config(options: Mapping[str, Any]) -> KrylovConfig:
         power_dt=float(value("power_dt")),
         propagator_steps=max(int(value("propagator_steps")), 1),
         shift=value("shift"),
-        shift_source=str(value("shift_source")),
         shift_tol=float(value("shift_tol")),
         shift_maxiter=max(int(value("shift_maxiter")), 1),
-        shift_restart=max(int(value("shift_restart")), 1),
-        shift_preconditioner=value("shift_preconditioner"),
-        shift_precond_alpha=value("shift_precond_alpha"),
-        shift_precond_block_solve=str(value("shift_precond_block_solve")),
         shift_selection=str(value("shift_selection")),
         shift_outer_residual_tol=float(value("shift_outer_residual_tol")),
         mode_family=mode_family,
-        fallback_method=str(value("fallback_method")),
-        fallback_real_floor=float(value("fallback_real_floor")),
         certify=bool(value("certify")),
     )
 
@@ -296,95 +263,11 @@ def _arnoldi_branch(
     )
 
 
-def _target_shift(
-    v0: jnp.ndarray,
-    cache: LinearCache,
-    params: LinearParams,
-    cfg: KrylovConfig,
-) -> jnp.ndarray:
-    omega_target = cfg.omega_target_factor * _omega_scale(cache, params)
-    if cfg.omega_sign != 0:
-        omega_target = float(jnp.sign(cfg.omega_sign)) * jnp.abs(omega_target)
-    return jnp.asarray(-1j * omega_target, dtype=v0.dtype)
-
-
-def _shift_seed(
-    v0: jnp.ndarray,
-    v_ref: jnp.ndarray,
-    cache: LinearCache,
-    params: LinearParams,
-    term_cfg,
-    cfg: KrylovConfig,
-    status_callback: _StatusCallback,
-    *,
-    select_overlap: bool,
-) -> tuple[jnp.ndarray, jnp.ndarray]:
-    shift_source_key = cfg.shift_source.strip().lower()
-    if cfg.shift is None:
-        if shift_source_key == "propagator":
-            # A one-restart propagator over power_dt landed 0.0076 from a damped
-            # mode on Cyclone; the certified adaptive pair is the dominant mode.
-            _status(status_callback, "estimating shift from the adaptive eigenpair")
-            terms = term_config_to_linear_terms(term_cfg)
-            try:
-                eig, vec, _ = _adaptive_branch(v0, cache, params, terms, cfg, None)
-                return eig, vec
-            except RuntimeError:  # uncertified: the propagator seed is the fallback
-                _status(status_callback, "adaptive seed rejected; propagator seed")
-            return _propagator_branch(
-                v0, v_ref, cache, params, term_cfg, cfg, None, restarts=1,
-                select_overlap=False,
-            )  # fmt: skip
-        if shift_source_key == "target":
-            _status(status_callback, "building target-frequency shift")
-            return _target_shift(v0, cache, params, cfg), v0
-        _status(status_callback, "estimating shift from power iteration seed")
-        return _power_branch(v0, cache, params, term_cfg, cfg, None)
-
-    sigma = jnp.asarray(cfg.shift, dtype=v0.dtype)
-    if shift_source_key == "propagator":
-        _status(status_callback, "using explicit shift with propagator seed vector")
-        _shift_seed, v_seed = _propagator_branch(
-            v0,
-            v_ref,
-            cache,
-            params,
-            term_cfg,
-            cfg,
-            None,
-            restarts=1,
-            select_overlap=select_overlap,
-        )
-        return sigma, v_seed
-    if shift_source_key == "power":
-        _status(
-            status_callback, "using explicit shift with power-iteration seed vector"
-        )
-        _shift_seed, v_seed = _power_branch(v0, cache, params, term_cfg, cfg, None)
-        return sigma, v_seed
-    _status(status_callback, "using explicit shift with reference seed vector")
-    return sigma, v_ref
-
-
 def _shift_selection_flags(shift_selection: str) -> tuple[bool, bool]:
     selection_key = shift_selection.strip().lower()
     select_targeted = selection_key in {"targeted", "target", "auto", "default"}
     select_growth = selection_key in {"targeted", "growth", "auto", "default"}
     return select_targeted, select_growth
-
-
-def _automatic_shift_preconditioner(params: LinearParams, term_cfg: Any) -> str:
-    """Return ``pr3-cm``, the one preconditioner that treats the drift exactly.
-
-    hermite-line and field-corrected replace the z-dependent drift with its
-    z-mean. On Cyclone case_full at (4,8) that made ||(A - sigma) M x - x||
-    11.6 (0.14 with streaming alone): worse than no preconditioner, and the
-    inner FGMRES never converged on any shipped deck. They stay available by
-    name. ``params`` and ``term_cfg`` are unused and kept for the call site.
-    """
-
-    del params, term_cfg
-    return "pr3-cm"
 
 
 def _eigenpair_relative_residual(
@@ -415,48 +298,6 @@ def _eigenpair_relative_residual(
     return float(np.asarray(numerator / denominator))
 
 
-def _inner_solve_summary(stats: InnerSolveStats, tol: float) -> str:
-    """Describe every inner GMRES solve of one shift-invert build on the host."""
-
-    solves = int(np.asarray(stats.solves))
-    unconverged = int(np.asarray(stats.unconverged_solves))
-    residual = float(np.asarray(stats.max_relative_residual))
-    return (
-        f"inner converged={unconverged == 0} unconverged={unconverged}/{solves} "
-        f"max_relative_residual={residual:.3g} tol={tol:.3g} "
-        f"iterations={int(np.asarray(stats.total_iterations))}"
-    )
-
-
-def _inner_solve_status(
-    stats: InnerSolveStats,
-    tol: float,
-    preconditioner: str,
-    preconditioner_setup: dict[str, Any] | None = None,
-) -> dict[str, Any]:
-    """Return one shift-invert build's inner FGMRES solves as host scalars.
-
-    ``preconditioner_setup`` carries what a preconditioner with host-side setup
-    measured while building itself -- for ``pr3-cm``, which z-block solve its
-    structural check selected and why, its parameter and the factors' size. It
-    is ``None`` for every preconditioner that has no setup to report.
-    """
-
-    unconverged = int(np.asarray(stats.unconverged_solves))
-    return {
-        "converged": unconverged == 0,
-        "unconverged_solves": unconverged,
-        "solves": int(np.asarray(stats.solves)),
-        "max_relative_residual": float(np.asarray(stats.max_relative_residual)),
-        "total_iterations": int(np.asarray(stats.total_iterations)),
-        "tolerance": float(tol),
-        "preconditioner": str(preconditioner),
-        "preconditioner_setup": (
-            None if preconditioner_setup is None else dict(preconditioner_setup)
-        ),
-    }
-
-
 def _certify_raw_eigenpair(
     pair: tuple[jnp.ndarray, jnp.ndarray],
     cache: LinearCache,
@@ -469,7 +310,7 @@ def _certify_raw_eigenpair(
 
     These branches return a Rayleigh or Ritz pair without a convergence test, so
     a short subspace or horizon can return the wrong branch with a plausible
-    growth rate. The pair is checked with the shift-invert outer gate's relative
+    growth rate. The pair is checked with the outer gate's relative
     residual and dtype-floored tolerance. A failing pair raises unless
     ``cfg.certify`` is false, in which case it is returned and reported as
     uncertified.
@@ -512,225 +353,6 @@ def _certify_raw_eigenpair(
         "method='adaptive' for a certified solve or pass certify=False to accept "
         "an uncertified pair"
     )
-
-
-def _shift_invert_fallback(
-    v0: jnp.ndarray,
-    v_ref: jnp.ndarray,
-    cache: LinearCache,
-    params: LinearParams,
-    term_cfg,
-    cfg: KrylovConfig,
-    status_callback: _StatusCallback,
-    *,
-    select_overlap: bool,
-) -> tuple[jnp.ndarray, jnp.ndarray, EigenSolveStatus] | None:
-    fallback_key = cfg.fallback_method.strip().lower()
-    _status(
-        status_callback, f"shift-invert result rejected; falling back to {fallback_key}"
-    )
-    result: tuple[jnp.ndarray, jnp.ndarray] | None = None
-    if fallback_key == "propagator":
-        result = _propagator_branch(
-            v0, v_ref, cache, params, term_cfg, cfg, None, select_overlap=False
-        )
-    elif fallback_key == "arnoldi":
-        result = _arnoldi_branch(
-            v0,
-            v_ref,
-            cache,
-            params,
-            term_cfg,
-            cfg,
-            None,
-            select_overlap=select_overlap,
-        )
-    elif fallback_key == "power":
-        result = _power_branch(v0, cache, params, term_cfg, cfg, None)
-    if result is None:
-        return None
-    residual = _eigenpair_relative_residual(*result, cache, params, term_cfg)
-    _status(status_callback, f"{fallback_key} fallback residual={residual:.3g}")
-    residual_tol = certifiable_residual_tolerance(
-        cfg.shift_outer_residual_tol, v0.dtype
-    )
-    if not np.isfinite(residual) or residual > residual_tol:
-        return None
-    status = EigenSolveStatus(
-        method=cfg.method,
-        route=fallback_key,
-        residual=residual,
-        tolerance=residual_tol,
-        certified=True,
-    )
-    return result[0], result[1], status
-
-
-def _shift_invert_branch(
-    v0: jnp.ndarray,
-    v_ref: jnp.ndarray,
-    cache: LinearCache,
-    params: LinearParams,
-    term_cfg,
-    cfg: KrylovConfig,
-    status_callback: _StatusCallback,
-    *,
-    select_overlap: bool,
-) -> tuple[jnp.ndarray, jnp.ndarray, EigenSolveStatus]:
-    residual_tol = certifiable_residual_tolerance(
-        cfg.shift_outer_residual_tol, v0.dtype
-    )
-    _status(
-        status_callback,
-        "preparing shift-invert solve with "
-        f"dim={cfg.krylov_dim} restarts={cfg.restarts} "
-        f"gmres_maxiter={cfg.shift_maxiter} restart={cfg.shift_restart} "
-        f"tol={cfg.shift_tol:.3g}",
-    )
-    sigma, v_init = _shift_seed(
-        v0,
-        v_ref,
-        cache,
-        params,
-        term_cfg,
-        cfg,
-        status_callback,
-        select_overlap=select_overlap,
-    )
-    sigma_host = complex(np.asarray(sigma))
-    _status(
-        status_callback,
-        f"shift-invert sigma={sigma_host.real:.6g}{sigma_host.imag:+.6g}j",
-    )
-    select_targeted, select_growth = _shift_selection_flags(cfg.shift_selection)
-    requested = str(cfg.shift_preconditioner).strip().lower()
-    automatic = requested in {"auto", "physics-auto", "physics_auto"}
-    preconditioner = (
-        _automatic_shift_preconditioner(params, term_cfg)
-        if automatic
-        else cfg.shift_preconditioner
-    )
-    preconditioners = (preconditioner,)
-    precond_meta: dict[str, Any] | None = None
-    for attempt, mode in enumerate(preconditioners):
-        precond_factors = None
-        if str(mode).strip().lower() in PR3_PRECOND_NAMES:
-            # pr3-cm is built once per shift, on the device, and handed to the
-            # jitted Arnoldi as an operand.
-            _status(status_callback, "building pr3-cm factors")
-            precond_factors, precond_meta = build_pr3_factors(
-                v_init,
-                cache,
-                params,
-                term_cfg,
-                sigma,
-                alpha=cfg.shift_precond_alpha,
-                block_solve=cfg.shift_precond_block_solve,
-            )
-            _status(
-                status_callback,
-                "pr3-cm factors: "
-                f"{precond_meta['block_solve']} solve, "
-                f"alpha={precond_meta['alpha'][0]:.6g}"
-                f"{precond_meta['alpha'][1]:+.6g}j "
-                f"({precond_meta['alpha_source']}), "
-                f"{precond_meta['factor_bytes'] / 1e6:.1f} MB; "
-                f"{precond_meta['block_solve_reason']}",
-            )
-        _status(status_callback, f"running shift-invert Arnoldi ({mode})")
-        eig_si, vec_si, inner_stats = _shift_invert_eigenpair_with_inner_stats(
-            v_init,
-            v_ref,
-            cache,
-            params,
-            term_cfg,
-            krylov_dim=cfg.krylov_dim,
-            restarts=cfg.restarts,
-            sigma=sigma,
-            omega_min_factor=cfg.omega_min_factor,
-            omega_target_factor=cfg.omega_target_factor,
-            omega_cap_factor=cfg.omega_cap_factor,
-            omega_sign=cfg.omega_sign,
-            gmres_tol=cfg.shift_tol,
-            gmres_maxiter=max(cfg.shift_maxiter, 600)
-            if automatic
-            else cfg.shift_maxiter,
-            gmres_restart=max(cfg.shift_restart, 150)
-            if automatic
-            else cfg.shift_restart,
-            shift_preconditioner=mode,
-            select_targeted=select_targeted,
-            select_growth=select_growth,
-            select_overlap=bool(select_overlap),
-            precond_factors=precond_factors,
-        )
-        eig_host = complex(np.asarray(eig_si))
-        residual = _eigenpair_relative_residual(eig_si, vec_si, cache, params, term_cfg)
-        inner = _inner_solve_summary(inner_stats, cfg.shift_tol)
-        _status(
-            status_callback,
-            "shift-invert solve finished with "
-            f"eig={eig_host.real:.6g}{eig_host.imag:+.6g}j residual={residual:.3g}; "
-            f"{inner}",
-        )
-        nonfinite_pair = not np.isfinite(eig_host.real) or not np.isfinite(
-            eig_host.imag
-        )
-        growth_floor_failed = select_growth and eig_host.real < cfg.fallback_real_floor
-        residual_failed = not np.isfinite(residual) or residual > residual_tol
-        need_fallback = nonfinite_pair or growth_floor_failed or residual_failed
-        if not need_fallback or attempt + 1 == len(preconditioners):
-            break
-        _status(
-            status_callback,
-            "line solve rejected; retrying with exact low-moment field correction",
-        )
-    if need_fallback and cfg.fallback_method.strip().lower() != "none":
-        fallback = _shift_invert_fallback(
-            v0,
-            v_ref,
-            cache,
-            params,
-            term_cfg,
-            cfg,
-            status_callback,
-            select_overlap=select_overlap,
-        )
-        if fallback is not None:
-            return fallback
-    if need_fallback:
-        # Ritz values of an inexact inverse are not eigenvalues of A: say so,
-        # rather than leaving a NaN residual as the only clue.
-        if int(np.asarray(inner_stats.unconverged_solves)):
-            inner += (
-                "; the inner FGMRES solves did not converge, so no Ritz pair "
-                "approximates an eigenpair of A: raise shift_restart and "
-                "shift_maxiter, or use method='adaptive'"
-            )
-        if nonfinite_pair:
-            raise RuntimeError(
-                "shift-invert found no Ritz value inside the frequency window "
-                f"(omega_cap_factor={cfg.omega_cap_factor:g}); {inner}"
-            )
-        if residual_failed:
-            raise RuntimeError(
-                "shift-invert eigenpair failed the outer residual gate: "
-                f"residual={residual:.6g}, tolerance={residual_tol:.6g}; {inner}"
-            )
-        raise RuntimeError(
-            "shift-invert eigenpair failed the growth-selection floor: "
-            f"growth={eig_host.real:.6g}, floor={cfg.fallback_real_floor:.6g}; "
-            f"{inner}"
-        )
-    status = EigenSolveStatus(
-        method=cfg.method,
-        route="shift_invert",
-        residual=residual,
-        tolerance=residual_tol,
-        certified=True,
-        inner=_inner_solve_status(inner_stats, cfg.shift_tol, str(mode), precond_meta),
-    )
-    return eig_si, vec_si, status
 
 
 def _sparse_shift_invert_branch(
@@ -992,17 +614,6 @@ def _dispatch_dominant_eigenpair(
     *,
     select_overlap: bool,
 ) -> tuple[jnp.ndarray, jnp.ndarray, EigenSolveStatus]:
-    if cfg.method == "shift_invert":
-        return _shift_invert_branch(
-            v0,
-            v_ref,
-            cache,
-            params,
-            term_cfg,
-            cfg,
-            status_callback,
-            select_overlap=select_overlap,
-        )
     if cfg.method == "sparse_shift_invert":
         return _sparse_shift_invert_branch(
             v0,
@@ -1059,8 +670,8 @@ def _dispatch_dominant_eigenpair(
         )
     else:
         raise ValueError(
-            "Krylov method must be adaptive, banded, power, propagator, shift_invert, "
-            "sparse_shift_invert, or arnoldi"
+            f"unknown Krylov method {cfg.method!r}; choose auto, adaptive, banded, "
+            "sparse_shift_invert (with shift=), propagator, power or arnoldi"
         )
     return _certify_raw_eigenpair(pair, cache, params, term_cfg, cfg, status_callback)
 
@@ -1084,18 +695,11 @@ def dominant_eigenpair(
     power_dt: float = 0.01,
     propagator_steps: int = 1,
     shift: complex | None = None,
-    shift_source: str = "propagator",
     shift_tol: float = 1.0e-4,
     shift_maxiter: int = 50,
-    shift_restart: int = 20,
-    shift_preconditioner: str | None = "auto",
-    shift_precond_alpha: float | complex | None = None,
-    shift_precond_block_solve: str = "auto",
     shift_selection: str = "targeted",
     shift_outer_residual_tol: float = 1.0e-6,
     mode_family: str = "auto",
-    fallback_method: str = "propagator",
-    fallback_real_floor: float = -1.0e-6,
     certify: bool = True,
     status_callback: Callable[[str], None] | None = None,
     return_status: bool = False,
@@ -1103,13 +707,13 @@ def dominant_eigenpair(
     """Python wrapper for cached matrix-free and sparse eigen solvers.
 
     No method returns a pair above its original-operator residual gate: the
-    adaptive, shift-invert and sparse routes raise on rejection, and the raw
+    adaptive, banded and sparse routes raise on rejection, and the raw
     ``power``, ``propagator`` and ``arnoldi`` routes raise above
     ``certifiable_residual_tolerance(shift_outer_residual_tol, dtype)`` unless
     ``certify=False`` explicitly accepts an uncertified pair.
 
     Returns ``(eigenvalue, eigenvector)``; ``return_status=True`` appends the
-    pair's :class:`EigenSolveStatus` (residual, gate, route, inner solves).
+    pair's :class:`EigenSolveStatus` (residual, gate and route).
     """
     cfg = _normalized_config(locals())
     term_cfg = linear_terms_to_term_config(terms)
