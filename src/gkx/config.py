@@ -110,14 +110,7 @@ DECK_CHOICES: dict[tuple[str, str], tuple[tuple[str, ...], str | None]] = {
     ("parallel", "axis"): _one_of(
         "ky species_hermite velocity s_m species m hermite s mixed z", "_"
     ),
-    ("parallel", "backend"): _one_of(
-        "'' auto thread threads process processes electrostatic_species_hermite "
-        "electrostatic_species linear_electrostatic_species streaming_only "
-        "linear_streaming_only streaming_electrostatic "
-        "linear_streaming_electrostatic electrostatic_linear_slices "
-        "linear_electrostatic_slices",
-        "_",
-    ),
+    ("parallel", "backend"): _one_of("'' auto thread threads process processes", "_"),
     **{(s, "solver"): (LINEAR_SOLVERS, "_") for s in ("run", "scan")},
     **{(s, "fit_signal"): _one_of("auto phi density") for s in ("run", "scan", "fit")},
     ("fit", "mode_method"): _one_of("z_index max project svd"),
@@ -906,7 +899,6 @@ PARALLEL_STRATEGIES = frozenset(
         "batch",
         "combined_ky",
         "shard_map",
-        "state",
         "velocity",
     }
 )
@@ -933,10 +925,18 @@ class RuntimeParallelConfig:
             "combinedky": "combined_ky",
         }
         strategy = strategy_aliases.get(strategy, strategy)
+        axis = str(self.axis).strip().lower().replace("-", "_")
+        if (
+            strategy == "state"
+            or strategy == "velocity"
+            and axis not in {"s", "species"}
+        ):
+            raise ValueError(  # removed linear routes: no gain over a serial solve
+                f"[parallel] strategy='{strategy}', axis='{axis}' was removed; use axis="
+                "'species', `gkx scan --workers N`, or (nonlinear) strategy='shard_map'"
+            )
         if strategy not in PARALLEL_STRATEGIES:
             raise ValueError(f"Unknown parallel strategy '{self.strategy}'")
-
-        axis = str(self.axis).strip().lower().replace("-", "_")
         if not axis:
             raise ValueError("parallel axis must be nonempty")
         if bool(self.auto):
