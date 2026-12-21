@@ -2403,7 +2403,7 @@ def test_run_command_uses_toml_output_path_for_a_linear_case(
 
 @pytest.mark.parametrize(
     ("strategy", "axis"),
-    [("velocity", "hermite"), ("velocity", "species_hermite"), ("state", "hermite")],
+    [("velocity", "hermite"), ("velocity", "species_hermite"), ("state", "ky")],
 )
 def test_removed_linear_routes_are_refused_by_name(
     tmp_path: Path, strategy: str, axis: str
@@ -2475,8 +2475,19 @@ fit_signal = "phi"
     )
     import gkx
 
-    with pytest.raises(NotImplementedError, match="no linear route.*scan --workers"):
-        gkx.solve(gkx.load(cfg_path), fit_signal="phi")
+    with pytest.raises(ValueError, match="was removed.*scan --workers"):
+        gkx.load(cfg_path)
+    with pytest.raises(ValueError, match="was removed.*axis='species'"):
+        RuntimeParallelConfig(strategy=strategy, axis=axis)
+    deck = cfg_path.read_text(encoding="utf-8")
+    cfg_path.write_text(
+        deck.replace(f'strategy = "{strategy}"', 'strategy = "velocity"')
+        .replace(f'axis = "{axis}"', 'axis = "species"')
+        .replace('backend = "auto"', 'backend = "streaming_only"'),
+        encoding="utf-8",
+    )
+    with pytest.raises(ValueError, match="removed deck key.*backend = .*thread"):
+        gkx.load(cfg_path)
 
 
 def test_run_command_uses_toml_output_path_for_a_nonlinear_case(
@@ -2550,14 +2561,14 @@ def test_run_runtime_scan_batch_ky_rejects_krylov() -> None:
 
 # ---- which [parallel] strategies a per-ky worker may inherit ----
 # strategy="batch" once reached the worker's own solve and killed the shipped
-# examples/11_parallel_scan deck with NotImplementedError, because the sharded
-# linear RHS implements only strategy="velocity". combined_ky (on the axes where
+# examples/11_parallel_scan deck with NotImplementedError, because a linear
+# solve splits only with strategy="velocity". combined_ky (on the axes where
 # it does not route to the combined-ky solver) was then measured failing in that
 # worker with the identical error. These pin the classification that keeps both
 # out of the inner solve, and that keeps the solver-level strategies in it.
 
 _SCAN_LEVEL_STRATEGIES = ("batch", "combined_ky")
-_SOLVER_LEVEL_STRATEGIES = ("serial", "shard_map", "state", "velocity")
+_SOLVER_LEVEL_STRATEGIES = ("serial", "shard_map", "velocity")
 
 
 def _scan_worker_strategies(cfg: RuntimeConfig, ky_values: list[float]) -> list[str]:
@@ -2604,7 +2615,7 @@ def test_solver_level_strategy_reaches_the_per_ky_worker_untouched(
     """
 
     cfg = replace(
-        _ion_cfg(), parallel=RuntimeParallelConfig(strategy=strategy, axis="hermite")
+        _ion_cfg(), parallel=RuntimeParallelConfig(strategy=strategy, axis="species")
     )
 
     assert _scan_worker_strategies(cfg, [0.15, 0.35]) == [strategy, strategy]
@@ -2612,7 +2623,7 @@ def test_solver_level_strategy_reaches_the_per_ky_worker_untouched(
 
 @pytest.mark.parametrize(
     ("strategy", "axis"),
-    [("velocity", "species"), ("state", "hermite"), ("shard_map", "species_hermite")],
+    [("velocity", "species"), ("shard_map", "species_hermite")],
 )
 def test_explicit_time_refuses_a_sharded_linear_request(strategy, axis) -> None:
     """The CFL-controlled integrator has no sharded route; it must not run serial."""

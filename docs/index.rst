@@ -19,6 +19,7 @@ way; :doc:`validation` holds the evidence.
    quickstart
    tutorials
    guidance
+   choosing
 
 .. toctree::
    :maxdepth: 1

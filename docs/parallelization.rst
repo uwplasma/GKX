@@ -30,6 +30,15 @@ Spawned workers re-import the calling script, so guard its entry point with
 (for example one ``srun`` task per GPU). Choose worker counts that fit both
 device memory and host resources.
 
+One linear solve
+----------------
+
+A linear solve runs on one device, or with one species per device:
+``strategy = "velocity"``, ``axis = "species"``, ``solver = "time"``. The
+linear Hermite and species--Hermite routes and ``strategy = "state"`` were
+removed; a deck that asks for them is refused at load with the alternatives.
+Independent ``k_y`` points run in parallel with ``gkx scan --workers N``.
+
 Nonlinear species--Hermite mesh
 -------------------------------
 

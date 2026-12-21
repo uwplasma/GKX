@@ -1177,7 +1177,11 @@ Automatic solver and fit-signal selection
 eigensolve when the fitted ``(gamma, omega)`` is non-finite or violates
 ``require_positive``. If the eigensolve then finds no growing mode either, the
 point is reported as ``NaN`` with a warning that names the damped eigenvalue
-(``require_positive = false`` keeps it). ``fit_signal = "auto"`` fits both the ``phi`` and density
+(``require_positive = false`` keeps it). An implicit time step that fails
+also hands over to the eigensolve. After a fallback the result is an
+eigenpair: ``t``, ``z`` and ``field_history`` are ``None``, so a run whose
+observable is the time history sets ``solver = "time"``
+(:doc:`choosing`). ``fit_signal = "auto"`` fits both the ``phi`` and density
 traces with the same windowing rules and keeps the higher score. Set
 ``solver = "time"``, ``"explicit_time"`` or ``"krylov"`` and ``fit_signal =
 "phi"`` or ``"density"`` to override.

@@ -270,8 +270,9 @@ resolves the same name from Python:
 ``landau``, ``sugama``, ``improved_sugama`` and ``lenard_bernstein``
 are applied inside the linear RHS from the cache, so every solver path
 (fixed-step, CFL-controlled, Krylov, IMEX, nonlinear) uses them at any
-``(Nl, Nm)``; Hermite-sharded runs refuse the first three, which couple all
-Hermite moments. Python callers that pass ``LinearParams`` and a ``TimeConfig``
+``(Nl, Nm)``. A nonlinear multi-device run with active collisions runs on
+whole-state placement, because the conserving terms need moments that a split
+Hermite axis does not hold (:doc:`parallelization`). Python callers that pass ``LinearParams`` and a ``TimeConfig``
 to an ``integrate_*_from_config`` function get the model the
 ``collision_operator`` names. ``lenard_bernstein`` keeps the built-in diagonal
 term described in this section; ``none`` applies no collision term on any path.
