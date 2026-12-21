@@ -176,7 +176,8 @@ model.
      - no collision term; hypercollisions stay
      - every path
 
-``nu`` follows one convention for every model, and the literature uses three
+``nu`` follows one convention for the four drift-kinetic models, and the
+literature uses three
 different ones: fix it before comparing with a published value
 (:doc:`operators`). A nonlinear multi-device run with active collisions runs on
 whole-state placement.
