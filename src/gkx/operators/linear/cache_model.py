@@ -285,6 +285,25 @@ _KYKX_FIELDS = (
 )  # fmt: skip
 
 
+def kept_block_chains(cache: LinearCache) -> tuple[tuple[Any, ...], Any, bool]:
+    """Linked chains renumbered onto the kept block, flattened, and whether they cover it."""
+
+    ny, nx = int(cache.ky.shape[0]), int(cache.kx.shape[0])
+    rows, nkx = kept_rows(cache.ny_full or 0), 1 + 2 * ((nx - 1) // 3)
+    linked = tuple(
+        jnp.mod(i, ny)
+        + rows * jnp.where(i // ny >= (nkx + 1) // 2, i // ny - (nx - nkx), i // ny)
+        for i in (jnp.asarray(i, dtype=jnp.int32) for i in cache.linked_indices)
+    )
+    flat = jnp.concatenate([i.reshape(-1) for i in linked])
+    traced = isinstance(flat, jax.core.Tracer)  # a jitted step: checked when built
+    return (
+        linked,
+        flat,
+        traced or bool(jnp.array_equal(jnp.sort(flat), jnp.arange(rows * nkx))),
+    )
+
+
 def compact_cache(cache: LinearCache) -> LinearCache:
     """The cache restricted to the kept 2/3 block of a half-``ky`` linked grid.
 
@@ -308,20 +327,12 @@ def compact_cache(cache: LinearCache) -> LinearCache:
             raise ValueError(f"cache field of shape {x.shape} is not on the grid")
         return kept_block(x, rows=rows, nkx=nkx, axis=axis)
 
-    def renumber(idx: Any) -> Any:
-        ky, kx = jnp.mod(idx, ny), idx // ny
-        return ky + rows * jnp.where(kx >= (nkx + 1) // 2, kx - (nx - nkx), kx)
-
     fields = {name: block(getattr(cache, name)) for name in _KYKX_FIELDS}
     if cache.groups is not None:  # per-species moment counts: one cache per group
         fields["groups"] = tuple(compact_cache(g) for g in cache.groups)
     if cache.linked_indices:  # a periodic boundary has no chains to renumber
-        linked = tuple(
-            renumber(jnp.asarray(i, dtype=jnp.int32)) for i in cache.linked_indices
-        )
-        flat = jnp.concatenate([i.reshape(-1) for i in linked])
-        traced = isinstance(flat, jax.core.Tracer)  # a jitted step: checked when built
-        if not traced and not jnp.array_equal(jnp.sort(flat), jnp.arange(rows * nkx)):
+        linked, flat, covers = kept_block_chains(cache)
+        if not covers:
             raise ValueError(
                 "compact_modes: the linked chains do not cover the kept block"
             )

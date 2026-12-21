@@ -2509,6 +2509,37 @@ def test_set_overrides_replace_deck_values(tmp_path):
     assert load_toml(deck)["run"]["Nl"] == 4
 
 
+def test_set_overrides_end_with_the_command(tmp_path, monkeypatch):
+    """An in-process command neither leaves its ``--set`` values nor drops the caller's."""
+
+    from gkx.workflows.runtime.toml import extract_set_overrides, load_toml
+
+    deck = tmp_path / "case.toml"
+    deck.write_text("[run]\nNl = 4\n", encoding="utf-8")
+    monkeypatch.setattr(sys, "argv", ["gkx", "no-such-command", "--set", "run.Nl=2"])
+    assert main() == 2
+    assert load_toml(deck)["run"]["Nl"] == 4
+    extract_set_overrides(["--set", "run.Nl=8"])
+    try:
+        assert main() == 2
+        assert load_toml(deck)["run"]["Nl"] == 8
+    finally:
+        extract_set_overrides([])
+
+
+def test_a_command_with_set_leaves_a_later_load_of_another_deck_alone(monkeypatch):
+    import gkx
+
+    deck = "examples/03_nonlinear_tokamak/case.toml"
+    before = gkx.load(deck)
+    argv = ["gkx", "run", "missing.toml", "--set", "physics.adiabatic_electrons=false"]
+    monkeypatch.setattr(sys, "argv", [*argv, "--set", "time.method=rk3"])
+    assert main() == 2
+    after = gkx.load(deck)
+    assert (after.physics, after.time) == (before.physics, before.time)
+    assert after.physics.adiabatic_electrons and after.time.method != "rk3"
+
+
 def _physics_values(summary: dict) -> dict:
     """Summary minus what differs between two runs: wall time, load, command."""
 

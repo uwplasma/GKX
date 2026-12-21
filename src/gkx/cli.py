@@ -14,6 +14,7 @@ from gkx.workflows.runtime import (
     wout as runtime_wout,
 )
 from gkx.workflows.runtime.toml import (
+    _SET_OVERRIDES,
     extract_set_overrides,
     load_runtime_from_toml,
     load_toml,
@@ -701,6 +702,17 @@ def _refuse_removed_or_missing(argv: list[str], commands: Sequence[str]) -> int 
 
 
 def main() -> int:
+    """Run one command. Its ``--set`` overrides end with it: an in-process call
+    (a script, a notebook, a test) leaves later deck loads the caller's."""
+
+    outer = _SET_OVERRIDES[:]
+    try:
+        return _main()
+    finally:
+        _SET_OVERRIDES[:] = outer
+
+
+def _main() -> int:
     _start_distributed()  # before any JAX computation
     argv = extract_set_overrides(sys.argv[1:])
     if not argv or argv == ["--plot"]:
