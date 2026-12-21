@@ -152,7 +152,7 @@ artifact_paths = ["docs/_static/w7x_eigenfunction_reference_overlay_ky0p3000.png
 [[modules]]
 module = "gkx.operators.linear.collisions"
 path = "src/gkx/operators/linear/collisions.py"
-owner_lane = "linearized collision matrices, finite-wavelength pair interpolation, and runtime application"
+owner_lane = "linearized collision matrices, table interpolation, and runtime application"
 status = "active"
 coverage_priority = "high"
 coverage_target_percent = 95.0
@@ -164,12 +164,13 @@ artifact_paths = ["docs/_static/collision_response_convergence.png", "docs/_stat
 [[modules]]
 module = "gkx.operators.linear.collision_tables"
 path = "src/gkx/operators/linear/collision_tables.py"
-owner_lane = "generic tabulated multispecies collision matrices and interpolation"
+owner_lane = "linearized Landau and Sugama builders, the gyrokinetic like-species Coulomb operator, and tabulated multispecies matrices"
 status = "active"
 coverage_priority = "high"
 coverage_target_percent = 95.0
 fast_tests = [
   "tests/unit/operators/test_operator_kernels.py",
+  "tests/validation/physics_gates/test_collision_physics.py",
 ]
 artifact_paths = []
 

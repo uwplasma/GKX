@@ -10,7 +10,7 @@ import jax
 import jax.numpy as jnp
 import numpy as np
 
-from gkx.operators.collision import CollisionOperator
+from gkx.operators.collision import CollisionOperator, bind_collision_operator
 from gkx.geometry import FluxTubeGeometryLike
 from gkx.core_grid import (
     SpectralGrid,
@@ -777,6 +777,7 @@ def integrate_linear(
             raise NotImplementedError(
                 "custom collision operators currently do not support donated state buffers"
             )
+        collision_operator = bind_collision_operator(collision_operator, cache)
         return _integrate_linear_cached_impl(
             G0,
             cache,
@@ -1138,6 +1139,7 @@ def integrate_linear_diagnostics(
     cache_use = _linear_cache_or_build(
         G0, grid, geom, params, cache, cache_builder=build_linear_cache
     )
+    collision_operator = bind_collision_operator(collision_operator, cache_use)
     G, real_dtype = _initial_state(G0)
     dt_val = jnp.asarray(dt, dtype=real_dtype)
     squeeze_species = False

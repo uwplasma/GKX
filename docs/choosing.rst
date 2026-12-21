@@ -169,9 +169,11 @@ model.
      - density, momentum, energy per species; cheapest, not a Landau operator
      - every serial path, linear and nonlinear
    * - ``coulomb_finite_kperp``
-     - one species; ``(Nl, Nm) = (2, 4)`` or ``(3, 6)`` only
-     - the fixed-step cached integrator; the Krylov, ``explicit_time`` and
-       sharded paths raise
+     - density, momentum, energy at :math:`k_\perp = 0`; one species, any
+       ``(Nl, Nm)``
+     - the fixed-step cached integrator, linear and nonlinear (nonlinear with
+       diagnostics off, an explicit method and no flow shear); the other
+       paths raise
    * - ``none``
      - no collision term; hypercollisions stay
      - every path

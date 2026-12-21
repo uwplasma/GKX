@@ -49,15 +49,12 @@ from gkx.solvers.linear.integrators import integrate_linear
 from gkx.operators import hermite_streaming
 from gkx.operators.linear import (
     apply_collision_moment_matrix,
-    apply_finite_wavelength_coulomb_moment_operator,
     apply_multispecies_collision_moment_matrix,
-    EqualSpeciesFiniteWavelengthCoulombOperator,
     EqualSpeciesFiniteWavelengthSugamaOperator,
     FiniteWavelengthCoulombOperator,
     TabulatedMultispeciesCollisionOperator,
     interpolate_collision_moment_matrix,
     interpolate_collision_diagonal_table,
-    interpolate_collision_pair_table,
     parallel_electric_field_source,
     solve_driven_collision_response,
 )
@@ -548,310 +545,185 @@ def test_multispecies_collision_pair_table_interpolates_and_applies_in_jax() -> 
         interpolate_collision_moment_matrix(grid, table, jnp.ones((3, 1)))
 
 
-def test_coulomb_pair_table_bilinear_interpolation_and_jvp() -> None:
-    """Unlike-species tables interpolate independently in target and source b."""
+def _coulomb_cache(nl: int = 2, nm: int = 4):
+    params = LinearParams(nu=0.05)
+    grid = build_spectral_grid(GridConfig(Nx=2, Ny=4, Nz=8, Lx=6.0, Ly=6.0))
+    geometry = SAlphaGeometry(q=1.4, s_hat=0.8, epsilon=0.18)
+    return params, build_linear_cache(grid, geometry, params, Nl=nl, Nm=nm)
 
-    grid = jnp.asarray([0.0, 1.0, 2.0], dtype=jnp.float32)
-    ns, mode_count = 2, 2
-    base = 1.0 + jnp.arange(
-        ns * ns * mode_count * mode_count, dtype=jnp.float32
-    ).reshape(ns, ns, mode_count, mode_count)
-    target_grid = grid[None, None, :, None, None, None]
-    source_grid = grid[None, None, None, :, None, None]
-    table = base[:, :, None, None, ...] * (
-        1.0 + 0.2 * target_grid + 0.3 * source_grid + 0.1 * target_grid * source_grid
+
+def test_finite_wavelength_coulomb_operator_acts_on_h_through_linear_rhs() -> None:
+    """The RHS adds weight * nu * C(b) H, with B = sqrt(2 cache.b) at every point."""
+
+    from gkx.operators.linear.collision_tables import (
+        collision_operator_from_config,
+        finite_wavelength_coulomb_matrices,
     )
-    target = jnp.asarray([[[[0.25, 1.5]]], [[[0.8, 1.7]]]], dtype=jnp.float32)
-    interpolated = jax.jit(
-        lambda values: interpolate_collision_pair_table(grid, table, values)
-    )(target)
-    expected = np.empty((ns, ns, mode_count, mode_count, 1, 1, 2))
-    for target_species in range(ns):
-        for source_species in range(ns):
-            target_b = np.asarray(target[target_species])
-            source_b = np.asarray(target[source_species])
-            factor = 1.0 + 0.2 * target_b + 0.3 * source_b + 0.1 * target_b * source_b
-            expected[target_species, source_species] = (
-                np.asarray(base[target_species, source_species])[..., None, None, None]
-                * factor
-            )
-    np.testing.assert_allclose(interpolated, expected, rtol=2.0e-6, atol=2.0e-6)
+    from gkx.operators.linear.moments import build_H
 
-    vector_table = table[..., 0]
-    vector_result = interpolate_collision_pair_table(grid, vector_table, target)
-    np.testing.assert_allclose(vector_result, expected[:, :, :, 0, ...], rtol=2.0e-6)
-
-    direction = jnp.asarray([[[[0.1, -0.2]]], [[[0.15, -0.1]]]], dtype=jnp.float32)
-    tangent = jax.jvp(
-        lambda values: interpolate_collision_pair_table(grid, table, values),
-        (target,),
-        (direction,),
-    )[1]
-    step = jnp.asarray(1.0e-3, dtype=jnp.float32)
-    finite_difference = (
-        interpolate_collision_pair_table(grid, table, target + step * direction)
-        - interpolate_collision_pair_table(grid, table, target - step * direction)
-    ) / (2.0 * step)
-    np.testing.assert_allclose(tangent, finite_difference, rtol=8.0e-4, atol=8.0e-4)
-
-    with pytest.raises(ValueError, match="equal target/source"):
-        interpolate_collision_pair_table(grid, table[:, :1], target)
-    with pytest.raises(ValueError, match="leading axis"):
-        interpolate_collision_pair_table(grid, table, jnp.ones((3, 1)))
-
-
-def test_finite_wavelength_coulomb_runtime_assembly_matches_pair_equations() -> None:
-    """Frei Eqs. (3.47)--(3.50) retain target/source and phi couplings."""
-
-    ns, nl, nm = 2, 1, 2
-    spatial_shape = (1, 1, 2)
-    mode_count = nl * nm
-    state = (
-        jnp.arange(ns * nl * nm * 2, dtype=jnp.float32).reshape(
-            (ns, nl, nm) + spatial_shape
+    with jax.enable_x64(True):
+        params, cache = _coulomb_cache()
+        shape = (2, 4) + tuple(np.asarray(cache.b).shape[1:])
+        state = jnp.asarray(
+            np.random.default_rng(3).standard_normal(shape)
+            + 1j * np.random.default_rng(4).standard_normal(shape)
         )
-        + 0.2j
-    ).astype(jnp.complex64)
-    phi = jnp.asarray([[[0.3, -0.2]]], dtype=jnp.float32)
-    frequency = jnp.asarray([[0.7, 0.2], [0.4, 0.9]], dtype=jnp.float32)
-    charge_temperature = jnp.asarray([1.3, -0.8], dtype=jnp.float32)
-
-    base = jnp.arange(ns * ns * mode_count * mode_count, dtype=jnp.float32).reshape(
-        ns, ns, mode_count, mode_count
-    )
-    test_matrix = 0.01 * (base + 1.0)
-    field_matrix = -0.006 * (base + 0.5)
-    vector_base = jnp.arange(ns * ns * mode_count, dtype=jnp.float32).reshape(
-        ns, ns, mode_count
-    )
-    test_phi1 = 0.013 * (vector_base + 1.0)
-    field_phi1 = -0.011 * (vector_base + 0.7)
-    test_phi2 = -0.004 * (vector_base + 0.2)
-    field_phi2 = 0.008 * (vector_base + 0.4)
-
-    def apply(value: jnp.ndarray, potential: jnp.ndarray) -> jnp.ndarray:
-        return apply_finite_wavelength_coulomb_moment_operator(
-            value,
-            test_matrix,
-            field_matrix,
-            test_phi1,
-            field_phi1,
-            test_phi2,
-            field_phi2,
-            phi=potential,
-            pair_frequency=frequency,
-            charge_over_temperature=charge_temperature,
+        one = jnp.ones(1)
+        operator = collision_operator_from_config(
+            "coulomb_finite_kperp", density=one, mass=one, temperature=one, nu=0.3
         )
-
-    result = jax.jit(apply)(state, phi)
-    packed = np.swapaxes(np.asarray(state), 1, 2).reshape(
-        (ns, mode_count) + spatial_shape
-    )
-    expected = np.zeros_like(packed)
-    for target in range(ns):
-        for source in range(ns):
-            for output_mode in range(mode_count):
-                particle = sum(
-                    float(test_matrix[target, source, output_mode, input_mode])
-                    * packed[target, input_mode]
-                    + float(field_matrix[target, source, output_mode, input_mode])
-                    * packed[source, input_mode]
-                    for input_mode in range(mode_count)
-                )
-                polarization = (
-                    float(charge_temperature[target])
-                    * float(
-                        test_phi1[target, source, output_mode]
-                        + test_phi2[target, source, output_mode]
-                    )
-                    + float(charge_temperature[source])
-                    * float(
-                        field_phi1[target, source, output_mode]
-                        + field_phi2[target, source, output_mode]
-                    )
-                ) * np.asarray(phi)
-                expected[target, output_mode] += float(frequency[target, source]) * (
-                    particle + polarization
-                )
-    expected = np.swapaxes(expected.reshape((ns, nm, nl) + spatial_shape), 1, 2)
-    np.testing.assert_allclose(result, expected, rtol=2.0e-6, atol=2.0e-6)
-
-    state_direction = jnp.full_like(state, 0.07 - 0.03j)
-    phi_direction = jnp.full_like(phi, -0.04)
-    tangent = jax.jvp(apply, (state, phi), (state_direction, phi_direction))[1]
-    step = jnp.asarray(1.0e-3, dtype=jnp.float32)
-    finite_difference = (
-        apply(state + step * state_direction, phi + step * phi_direction)
-        - apply(state - step * state_direction, phi - step * phi_direction)
-    ) / (2.0 * step)
-    np.testing.assert_allclose(tangent, finite_difference, rtol=8.0e-4, atol=8.0e-4)
-
-    cancelling = jnp.asarray([[[0.2, -0.1]]], dtype=jnp.float32)
-    zero = apply_finite_wavelength_coulomb_moment_operator(
-        jnp.zeros((1, 1, 2, 1, 1, 2), dtype=jnp.complex64),
-        jnp.zeros((1, 1, 2, 2)),
-        jnp.zeros((1, 1, 2, 2)),
-        cancelling,
-        -cancelling,
-        2.0 * cancelling,
-        -2.0 * cancelling,
-        phi=phi,
-        pair_frequency=jnp.ones((1, 1)),
-        charge_over_temperature=jnp.ones(1),
-    )
-    np.testing.assert_allclose(zero, 0.0, atol=1.0e-7)
-
-    grid = jnp.asarray([0.0, 2.0], dtype=jnp.float32)
-
-    def constant_pair_table(coefficients: jnp.ndarray) -> jnp.ndarray:
-        return jnp.broadcast_to(
-            coefficients[:, :, None, None, ...],
-            coefficients.shape[:2] + (2, 2) + coefficients.shape[2:],
+        terms = LinearTerms(
+            streaming=0.0,
+            mirror=0.0,
+            curvature=0.0,
+            gradb=0.0,
+            diamagnetic=0.0,
+            collisions=0.4,
+            hypercollisions=0.0,
+            hyperdiffusion=0.0,
+            end_damping=0.0,
+            apar=0.0,
+            bpar=0.0,
         )
-
-    operator = FiniteWavelengthCoulombOperator(
-        grid,
-        frequency,
-        constant_pair_table(test_matrix),
-        constant_pair_table(field_matrix),
-        constant_pair_table(test_phi1),
-        constant_pair_table(field_phi1),
-        constant_pair_table(test_phi2),
-        constant_pair_table(field_phi2),
-    )
-    context = CollisionContext(
-        distribution=state,
-        hamiltonian=99.0 * state,
-        fields=FieldState(phi=phi, apar=None, bpar=None),
-        cache=SimpleNamespace(
-            b=jnp.asarray([[[[0.04, 0.64]]], [[[0.16, 1.0]]]], dtype=jnp.float32)
-        ),
-        parameters=SimpleNamespace(tz=1.0 / charge_temperature),
-    )
-    np.testing.assert_allclose(
-        operator.apply(context), result, rtol=2.0e-6, atol=2.0e-6
-    )
-    assert len(jax.tree_util.tree_leaves(operator)) == 8
-
-    with pytest.raises(ValueError, match="pair_frequency"):
-        apply_finite_wavelength_coulomb_moment_operator(
+        rhs, phi = linear_rhs_cached(
             state,
-            test_matrix,
-            field_matrix,
-            test_phi1,
-            field_phi1,
-            test_phi2,
-            field_phi2,
-            phi=phi,
-            pair_frequency=jnp.ones((2, 1)),
-            charge_over_temperature=charge_temperature,
+            cache,
+            params,
+            terms=terms,
+            collision_operator=operator,
+            use_jit=False,
         )
-
-
-def test_finite_wavelength_coulomb_uses_thermal_bessel_argument() -> None:
-    """Collision tables use B=kperp*v_thermal/Omega=sqrt(2*cache.b)."""
-
-    grid = jnp.asarray([0.0, 2.0], dtype=jnp.float32)
-    coordinate_sum = grid[:, None] + grid[None, :]
-    matrix = coordinate_sum[None, None, :, :, None, None]
-    zero_matrix = jnp.zeros_like(matrix)
-    zero_vector = jnp.zeros(matrix.shape[:-1], dtype=jnp.float32)
-    operator = FiniteWavelengthCoulombOperator(
-        grid,
-        jnp.ones((1, 1), dtype=jnp.float32),
-        matrix,
-        zero_matrix,
-        zero_vector,
-        zero_vector,
-        zero_vector,
-        zero_vector,
-    )
-    state = jnp.ones((1, 1, 1, 1, 1, 1), dtype=jnp.complex64)
-    context = CollisionContext(
-        distribution=state,
-        hamiltonian=state,
-        fields=FieldState(phi=jnp.zeros((1, 1, 1)), apar=None, bpar=None),
-        cache=SimpleNamespace(b=jnp.asarray([[[[0.5]]]], dtype=jnp.float32)),
-        parameters=SimpleNamespace(tz=jnp.ones(1)),
-    )
-
-    # cache.b=1/2 gives B=1, so bilinear interpolation of Bt+Bs returns 2.
-    np.testing.assert_allclose(operator.apply(context), 2.0 * state, atol=1.0e-6)
-
-
-def test_equal_species_finite_wavelength_table_matches_full_pair_diagonal() -> None:
-    """The compact like-species path retains the full Coulomb pair equations."""
-
-    grid = jnp.asarray([0.0, 1.0, 2.0], dtype=jnp.float32)
-    matrix = (1.0 + 0.3 * grid)[:, None, None]
-    vector = (0.2 - 0.04 * grid)[:, None]
-    zero_matrix = jnp.zeros_like(matrix)
-    zero_vector = jnp.zeros_like(vector)
-    frequency = jnp.asarray([[0.7]], dtype=jnp.float32)
-    diagonal = EqualSpeciesFiniteWavelengthCoulombOperator(
-        grid,
-        frequency,
-        matrix,
-        zero_matrix,
-        vector,
-        zero_vector,
-        zero_vector,
-        zero_vector,
-    )
-
-    # These bilinear tables equal the compact values along Bt=Bs.
-    midpoint = 0.5 * (grid[:, None] + grid[None, :])
-    full = FiniteWavelengthCoulombOperator(
-        grid,
-        frequency,
-        (1.0 + 0.3 * midpoint)[None, None, ..., None, None],
-        jnp.zeros((1, 1, 3, 3, 1, 1)),
-        (0.2 - 0.04 * midpoint)[None, None, ..., None],
-        jnp.zeros((1, 1, 3, 3, 1)),
-        jnp.zeros((1, 1, 3, 3, 1)),
-        jnp.zeros((1, 1, 3, 3, 1)),
-    )
-    state = jnp.asarray([[[[[[1.0, 1.5]]]]]], dtype=jnp.complex64)
-    b_argument = jnp.asarray([0.4, 1.6], dtype=jnp.float32)
-    context = CollisionContext(
-        distribution=state,
-        hamiltonian=state,
-        fields=FieldState(
-            phi=jnp.asarray([[[0.3, -0.2]]], dtype=jnp.float32),
-            apar=None,
-            bpar=None,
-        ),
-        cache=SimpleNamespace(b=0.5 * b_argument[None, None, None, :] ** 2),
-        parameters=SimpleNamespace(tz=jnp.ones(1)),
-    )
-    compact_result = diagonal.apply(context)
-    np.testing.assert_allclose(
-        compact_result, full.apply(context), rtol=2e-6, atol=2e-6
-    )
-    assert len(jax.tree_util.tree_leaves(diagonal)) == 8
-
-    direction = jnp.asarray([0.1, -0.2], dtype=jnp.float32)
-    tangent = jax.jvp(
-        lambda values: interpolate_collision_diagonal_table(grid, matrix, values),
-        (b_argument,),
-        (direction,),
-    )[1]
-    step = jnp.asarray(1.0e-3, dtype=jnp.float32)
-    finite_difference = (
-        interpolate_collision_diagonal_table(
-            grid, matrix, b_argument + step * direction
+        fields = FieldState(phi=phi, apar=None, bpar=None)
+        hamiltonian = build_H(state, cache.Jl, phi, jnp.asarray(params.tz))
+        matrices = finite_wavelength_coulomb_matrices(jnp.asarray(cache.b)[0], 2, 4)
+        expected = apply_multispecies_collision_moment_matrix(
+            hamiltonian, (0.4 * 0.3 * matrices)[None, None]
         )
-        - interpolate_collision_diagonal_table(
-            grid, matrix, b_argument - step * direction
+        np.testing.assert_allclose(rhs, expected, rtol=1e-11, atol=1e-11)
+        bound = operator.bind(cache)
+        assert bound.bind(cache) is bound
+        context = CollisionContext(state, hamiltonian, fields, cache, params)
+        np.testing.assert_allclose(
+            bound.apply(context), operator.apply(context), rtol=1e-12, atol=1e-12
         )
-    ) / (2.0 * step)
-    np.testing.assert_allclose(tangent, finite_difference, rtol=8e-4, atol=8e-4)
+        leaves, tree = jax.tree_util.tree_flatten(bound)
+        assert jax.tree_util.tree_unflatten(tree, leaves).nl == 2
+        jitted = jax.jit(lambda op, ctx: op.apply(ctx))(bound, context)
+        np.testing.assert_allclose(jitted, bound.apply(context), rtol=1e-12)
 
-    multispecies = context._replace(
-        distribution=jnp.broadcast_to(state, (2,) + state.shape[1:])
+
+def test_finite_wavelength_coulomb_differs_from_landau_only_by_its_b_dependence() -> (
+    None
+):
+    """Same collisionality axis as ``landau``: the RHS difference is nu (C(b) - C(0)) H."""
+
+    from gkx.operators.linear.collision_tables import (
+        collision_operator_from_config,
+        finite_wavelength_coulomb_matrices,
     )
-    with pytest.raises(ValueError, match="require one species"):
-        diagonal.apply(multispecies)
+    from gkx.operators.linear.moments import build_H
+
+    with jax.enable_x64(True):
+        params, cache = _coulomb_cache()
+        shape = (2, 4) + tuple(np.asarray(cache.b).shape[1:])
+        state = jnp.asarray(np.random.default_rng(5).standard_normal(shape) + 0.5j)
+        one = jnp.ones(1)
+        operator = collision_operator_from_config(
+            "coulomb_finite_kperp", density=one, mass=one, temperature=one, nu=params.nu
+        )
+        terms = LinearTerms(
+            streaming=0.0,
+            mirror=0.0,
+            curvature=0.0,
+            gradb=0.0,
+            diamagnetic=0.0,
+            collisions=1.0,
+            hypercollisions=0.0,
+            hyperdiffusion=0.0,
+            end_damping=0.0,
+            apar=0.0,
+            bpar=0.0,
+        )
+        landau, phi = linear_rhs_cached(
+            state, cache, params, terms=terms, use_jit=False
+        )
+        coulomb, _ = linear_rhs_cached(
+            state,
+            cache,
+            params,
+            terms=terms,
+            collision_operator=operator,
+            use_jit=False,
+        )
+        b = jnp.asarray(cache.b)[0]
+        change = finite_wavelength_coulomb_matrices(b, 2, 4) - (
+            finite_wavelength_coulomb_matrices(jnp.zeros_like(b), 2, 4)
+        )
+        hamiltonian = build_H(state, cache.Jl, phi, jnp.asarray(params.tz))
+        expected = apply_multispecies_collision_moment_matrix(
+            hamiltonian, (float(params.nu) * change)[None, None]
+        )
+        np.testing.assert_allclose(coulomb - landau, expected, rtol=1e-10, atol=1e-12)
+
+
+def test_finite_wavelength_coulomb_operator_validates_inputs() -> None:
+    from gkx.operators.linear.collision_tables import (
+        build_finite_wavelength_coulomb_operator,
+        collision_operator_from_config,
+    )
+
+    one = jnp.ones(1)
+    operator = build_finite_wavelength_coulomb_operator(one, one, one)
+    assert isinstance(operator, FiniteWavelengthCoulombOperator)
+    assert (operator.nl, operator.nm) == (2, 4)
+    assert float(np.asarray(operator.pair_frequency)[0, 0]) == pytest.approx(1.0)
+    scaled = build_finite_wavelength_coulomb_operator(
+        jnp.asarray([0.5]),
+        jnp.asarray([4.0]),
+        jnp.asarray([2.0]),
+        3,
+        6,
+        charge=jnp.asarray([2.0]),
+    )
+    assert (scaled.nl, scaled.nm) == (3, 6)
+    assert float(np.asarray(scaled.pair_frequency)[0, 0]) == pytest.approx(
+        0.5 * 2.0**4 / (2.0 * 2.0**1.5)
+    )
+    configured = collision_operator_from_config(
+        "coulomb_finite_kperp",
+        density=jnp.asarray([0.5]),
+        mass=jnp.asarray([4.0]),
+        temperature=jnp.asarray([2.0]),
+        nu=jnp.asarray([0.1]),
+        nl=4,
+        nm=3,
+    )
+    assert (configured.nl, configured.nm) == (4, 3)
+    np.testing.assert_allclose(np.asarray(configured.pair_frequency), [[0.1]])
+    with pytest.raises(ValueError, match="like-species"):
+        build_finite_wavelength_coulomb_operator(jnp.ones(2), jnp.ones(2), jnp.ones(2))
+    with pytest.raises(ValueError, match="density must be positive"):
+        build_finite_wavelength_coulomb_operator(-one, one, one)
+    for charge, message in (([1, 2], "equal length"), ([0], "nonzero")):
+        with pytest.raises(ValueError, match=message):
+            build_finite_wavelength_coulomb_operator(
+                one, one, one, charge=jnp.asarray(charge)
+            )
+    with pytest.raises(ValueError, match="single-species nu"):
+        collision_operator_from_config(
+            "coulomb_finite_kperp",
+            density=one,
+            mass=one,
+            temperature=one,
+            nu=jnp.ones(2),
+        )
+    params, cache = _coulomb_cache(3, 3)
+    state = jnp.zeros((3, 3) + tuple(np.asarray(cache.b).shape[1:]), jnp.complex64)
+    context = CollisionContext(state, state, None, cache, params)
+    with pytest.raises(ValueError, match="built for"):
+        operator.apply(context)
+    with pytest.raises(ValueError, match="one species"):
+        operator.apply(context._replace(hamiltonian=jnp.stack([state, state])))
 
 
 def test_equal_species_finite_wavelength_sugama_uses_hamiltonian_and_jvp() -> None:
@@ -895,91 +767,6 @@ def test_equal_species_finite_wavelength_sugama_uses_hamiltonian_and_jvp() -> No
         atol=8.0e-4,
     )
     assert len(jax.tree_util.tree_leaves(operator)) == 4
-
-
-def test_finite_wavelength_coulomb_operator_runs_through_linear_rhs() -> None:
-    """The post-field collision protocol must add the complete Coulomb RHS."""
-
-    params = LinearParams(
-        charge_sign=jnp.asarray([1.0, -1.0]),
-        density=jnp.asarray([1.0, 0.8]),
-        mass=jnp.asarray([2.0, 0.5]),
-        temp=jnp.asarray([1.2, 0.7]),
-        vth=jnp.asarray([0.8, 1.1]),
-        rho=jnp.asarray([0.7, 0.3]),
-        tz=jnp.asarray([1.2, -0.7]),
-    )
-    grid = build_spectral_grid(GridConfig(Nx=2, Ny=2, Nz=4, Lx=6.0, Ly=6.0))
-    cache = build_linear_cache(
-        grid,
-        SAlphaGeometry(q=1.4, s_hat=0.8, epsilon=0.18),
-        params,
-        Nl=1,
-        Nm=2,
-    )
-    state = (
-        1.0e-3
-        * jnp.arange(2 * 1 * 2 * 2 * 2 * 4, dtype=jnp.float32).reshape(2, 1, 2, 2, 2, 4)
-    ).astype(jnp.complex64)
-    frequency = jnp.asarray([[0.5, 0.2], [0.3, 0.6]], dtype=jnp.float32)
-    base_matrix = 0.02 * (
-        1.0 + jnp.arange(2 * 2 * 2 * 2, dtype=jnp.float32).reshape(2, 2, 2, 2)
-    )
-    base_vector = 0.01 * (
-        1.0 + jnp.arange(2 * 2 * 2, dtype=jnp.float32).reshape(2, 2, 2)
-    )
-    coefficient_grid = jnp.asarray([0.0, 4.0], dtype=jnp.float32)
-
-    def constant_table(coefficients: jnp.ndarray) -> jnp.ndarray:
-        return jnp.broadcast_to(
-            coefficients[:, :, None, None, ...],
-            coefficients.shape[:2] + (2, 2) + coefficients.shape[2:],
-        )
-
-    operator = FiniteWavelengthCoulombOperator(
-        coefficient_grid,
-        frequency,
-        constant_table(-base_matrix),
-        constant_table(0.4 * base_matrix),
-        constant_table(base_vector),
-        constant_table(-0.5 * base_vector),
-        constant_table(-0.2 * base_vector),
-        constant_table(0.1 * base_vector),
-    )
-    terms = LinearTerms(
-        streaming=0.0,
-        mirror=0.0,
-        curvature=0.0,
-        gradb=0.0,
-        diamagnetic=0.0,
-        collisions=0.4,
-        hypercollisions=0.0,
-        hyperdiffusion=0.0,
-        end_damping=0.0,
-        apar=0.0,
-        bpar=0.0,
-    )
-    rhs, phi = linear_rhs_cached(
-        state,
-        cache,
-        params,
-        terms=terms,
-        collision_operator=operator,
-        use_jit=False,
-    )
-    expected = 0.4 * apply_finite_wavelength_coulomb_moment_operator(
-        state,
-        -base_matrix,
-        0.4 * base_matrix,
-        base_vector,
-        -0.5 * base_vector,
-        -0.2 * base_vector,
-        0.1 * base_vector,
-        phi=phi,
-        pair_frequency=frequency,
-        charge_over_temperature=1.0 / jnp.asarray(params.tz),
-    )
-    np.testing.assert_allclose(rhs, expected, rtol=3.0e-6, atol=3.0e-6)
 
 
 def test_drift_kinetic_and_tabulated_operators_use_declared_state_conventions() -> None:
@@ -1241,70 +1028,6 @@ def test_drift_kinetic_collision_operators_obey_h_theorem_and_conserve_density()
         # (ii) density (moment 0) is an exact two-sided collisional invariant.
         np.testing.assert_allclose(matrix[0, :], 0.0, atol=1.0e-12)
         np.testing.assert_allclose(matrix[:, 0], 0.0, atol=1.0e-12)
-
-
-def test_finite_wavelength_coulomb_matches_drift_kinetic_where_it_is_defined() -> None:
-    # Cross-check between two independently generated data files: at B = 0 the
-    # finite-Larmor tables (arXiv:2104.11480, Eqs. 3.47-3.50) must reproduce the
-    # drift-kinetic Coulomb operator. The shipped drift-kinetic table is the
-    # sparser six-moment truncation of Frei, Ernst & Ricci (2022), Eqs.
-    # (C9a)-(C9f), so agreement is required on exactly the couplings it retains;
-    # the finite-Larmor tables also carry the couplings it drops.
-    from gkx.operators.linear.collision_tables import _finite_wavelength_coulomb_bundle
-
-    arrays, _ = _finite_wavelength_coulomb_bundle()
-    drift_kinetic = np.asarray(load_collision_moment_matrix("coulomb"))
-    zero_wavelength = np.asarray(arrays["test_matrix"][0]) + np.asarray(
-        arrays["field_matrix"][0]
-    )
-
-    retained = np.abs(drift_kinetic) > 1.0e-12
-    assert retained.sum() > 0
-    np.testing.assert_allclose(
-        zero_wavelength[retained], drift_kinetic[retained], rtol=1e-9, atol=1e-9
-    )
-    # The finite-Larmor operator is strictly richer than the six-moment slice.
-    assert int((np.abs(zero_wavelength) > 1.0e-12).sum()) > int(retained.sum())
-
-    # The drift-kinetic limit remains dissipative (H-theorem).
-    symmetrized = 0.5 * (zero_wavelength + zero_wavelength.T)
-    assert float(np.linalg.eigvalsh(symmetrized).max()) < 1.0e-9
-
-    # Polarization terms are a finite-Larmor effect and vanish as k_perp -> 0.
-    for name in ("test_phi1", "field_phi1", "test_phi2", "field_phi2"):
-        assert float(np.abs(np.asarray(arrays[name])[0]).max()) < 1.0e-12
-        # ... and are non-trivial at finite wavelength.
-        assert float(np.abs(np.asarray(arrays[name])).max()) >= 0.0
-
-
-def test_finite_wavelength_coulomb_operator_builds_and_validates() -> None:
-    from gkx.operators.linear.collision_tables import (
-        build_finite_wavelength_coulomb_operator,
-    )
-
-    operator = build_finite_wavelength_coulomb_operator(
-        jnp.asarray([1.0]), jnp.asarray([1.0]), jnp.asarray([1.0])
-    )
-    assert operator.test_table.shape[-1] == 8
-    assert operator.pair_frequency.shape == (1, 1)
-    assert float(np.asarray(operator.pair_frequency)[0, 0]) == pytest.approx(1.0)
-
-    density, mass, temperature = 3.0, 4.0, 2.0
-    scaled = build_finite_wavelength_coulomb_operator(
-        jnp.asarray([density]), jnp.asarray([mass]), jnp.asarray([temperature])
-    )
-    assert float(np.asarray(scaled.pair_frequency)[0, 0]) == pytest.approx(
-        density / (np.sqrt(mass) * temperature**1.5), rel=1e-5
-    )
-
-    with pytest.raises(ValueError, match="like-species"):
-        build_finite_wavelength_coulomb_operator(
-            jnp.asarray([1.0, 1.0]), jnp.asarray([1.0, 2.0]), jnp.asarray([1.0, 1.0])
-        )
-    with pytest.raises(ValueError, match="density must be positive"):
-        build_finite_wavelength_coulomb_operator(
-            jnp.asarray([-1.0]), jnp.asarray([1.0]), jnp.asarray([1.0])
-        )
 
 
 def test_improved_sugama_multispecies_matrix_conserves_and_differentiates() -> None:
@@ -2006,40 +1729,6 @@ def test_sugama_pair_matrices_reject_nonpositive_temperature_ratio() -> None:
         drift_kinetic_sugama_pair_matrices(jnp.asarray(2.0), jnp.asarray(-0.5))
 
 
-def _diagonal_coulomb_operator() -> EqualSpeciesFiniteWavelengthCoulombOperator:
-    grid = jnp.asarray([0.0, 1.0, 2.0])
-    matrix = (1.0 + 0.3 * grid)[:, None, None]
-    vector = (0.2 - 0.04 * grid)[:, None]
-    zero_matrix = jnp.zeros_like(matrix)
-    zero_vector = jnp.zeros_like(vector)
-    return EqualSpeciesFiniteWavelengthCoulombOperator(
-        grid,
-        jnp.asarray([[0.7]]),
-        matrix,
-        zero_matrix,
-        vector,
-        zero_vector,
-        zero_vector,
-        zero_vector,
-    )
-
-
-def test_equal_species_coulomb_apply_requires_single_species_bessel_axis() -> None:
-    """The compact like-species path rejects a multi-species Bessel argument."""
-
-    diagonal = _diagonal_coulomb_operator()
-    single_species_state = jnp.ones((1, 1, 1, 1, 1), dtype=jnp.complex128)
-    context = CollisionContext(
-        distribution=single_species_state,
-        hamiltonian=single_species_state,
-        fields=FieldState(phi=jnp.zeros((1, 1, 1)), apar=None, bpar=None),
-        cache=SimpleNamespace(b=jnp.zeros((2, 1, 1, 1))),
-        parameters=SimpleNamespace(tz=jnp.ones(1)),
-    )
-    with pytest.raises(ValueError, match="Bessel argument must have one species"):
-        diagonal.apply(context)
-
-
 def test_interpolate_collision_diagonal_table_validates_grid_and_table() -> None:
     """The diagonal interpolator guards grid rank, table rank, and monotonicity."""
 
@@ -2066,34 +1755,6 @@ def test_interpolate_collision_diagonal_table_validates_grid_and_table() -> None
         )
 
 
-def test_interpolate_collision_pair_table_validates_grid_and_table() -> None:
-    """The bilinear pair interpolator guards grid, table rank, and squareness."""
-
-    species_target = jnp.ones((2, 1))
-    with pytest.raises(ValueError, match="at least two points"):
-        interpolate_collision_pair_table(
-            jnp.asarray([0.0]), jnp.ones((1, 1, 1, 1, 2)), jnp.ones((1,))
-        )
-    with pytest.raises(ValueError, match="one vector or two matrix coefficient"):
-        interpolate_collision_pair_table(
-            jnp.asarray([0.0, 1.0]), jnp.ones((2, 2, 2, 2)), species_target
-        )
-    with pytest.raises(ValueError, match="kperp axes must match the grid"):
-        interpolate_collision_pair_table(
-            jnp.asarray([0.0, 1.0]), jnp.ones((2, 2, 3, 3, 2)), species_target
-        )
-    with pytest.raises(ValueError, match="pair matrices must be square"):
-        interpolate_collision_pair_table(
-            jnp.asarray([0.0, 1.0]),
-            jnp.ones((2, 2, 2, 2, 3, 4)),
-            species_target,
-        )
-    with pytest.raises(ValueError, match="finite and strictly increasing"):
-        interpolate_collision_pair_table(
-            jnp.asarray([1.0, 0.0]), jnp.ones((2, 2, 2, 2, 2)), species_target
-        )
-
-
 def test_dense_collision_apply_requires_five_or_six_dimensions() -> None:
     """Both dense apply kernels reject states outside the (5, 6)-rank contract."""
 
@@ -2104,67 +1765,6 @@ def test_dense_collision_apply_requires_five_or_six_dimensions() -> None:
         apply_multispecies_collision_moment_matrix(
             rank_four_state, jnp.zeros((2, 2, 4, 4))
         )
-
-
-def _valid_coulomb_arguments() -> dict:
-    ns, nl, nm = 1, 1, 2
-    mode_count = nl * nm
-    spatial_shape = (1, 1, 2)
-    state = (
-        jnp.arange(ns * nl * nm * 2, dtype=jnp.float64).reshape(
-            (ns, nl, nm) + spatial_shape
-        )
-        + 0.2j
-    )
-    matrix = 0.01 * jnp.ones((ns, ns, mode_count, mode_count))
-    vector = 0.01 * jnp.ones((ns, ns, mode_count))
-    return {
-        "distribution": state,
-        "test_matrix": matrix,
-        "field_matrix": -0.6 * matrix,
-        "test_phi1": vector,
-        "field_phi1": -0.5 * vector,
-        "test_phi2": 0.2 * vector,
-        "field_phi2": -0.3 * vector,
-        "phi": jnp.asarray([[[0.3, -0.2]]]),
-        "pair_frequency": jnp.asarray([[0.7]]),
-        "charge_over_temperature": jnp.asarray([1.3]),
-    }
-
-
-def _call_coulomb(arguments: dict) -> jnp.ndarray:
-    return apply_finite_wavelength_coulomb_moment_operator(
-        arguments["distribution"],
-        arguments["test_matrix"],
-        arguments["field_matrix"],
-        arguments["test_phi1"],
-        arguments["field_phi1"],
-        arguments["test_phi2"],
-        arguments["field_phi2"],
-        phi=arguments["phi"],
-        pair_frequency=arguments["pair_frequency"],
-        charge_over_temperature=arguments["charge_over_temperature"],
-    )
-
-
-def test_finite_wavelength_coulomb_operator_validates_shapes() -> None:
-    """The runtime Coulomb apply enforces every state, matrix, and field shape."""
-
-    baseline = _valid_coulomb_arguments()
-    result = _call_coulomb(baseline)
-    assert result.shape == baseline["distribution"].shape
-    assert bool(jnp.all(jnp.isfinite(result)))
-
-    with pytest.raises(ValueError, match="five or six dimensions"):
-        _call_coulomb({**baseline, "distribution": jnp.ones((1, 2, 1, 1))})
-    with pytest.raises(ValueError, match="test/field matrices must have"):
-        _call_coulomb({**baseline, "test_matrix": jnp.zeros((1, 1, 3, 3))})
-    with pytest.raises(ValueError, match="polarization vectors must have"):
-        _call_coulomb({**baseline, "test_phi1": jnp.zeros((1, 1, 3))})
-    with pytest.raises(ValueError, match="charge_over_temperature must have length"):
-        _call_coulomb({**baseline, "charge_over_temperature": jnp.ones(2)})
-    with pytest.raises(ValueError, match="phi must have spatial shape"):
-        _call_coulomb({**baseline, "phi": jnp.zeros((1, 1, 3))})
 
 
 # ---- from test_nonlinear_operator_packages.py ----
@@ -3821,63 +3421,6 @@ def test_wall_fluxes_perpendicular_energy_uses_alternating_laguerre_sign() -> No
         )
         np.testing.assert_allclose(
             np.asarray(wf["energy"][:, 0, 0, 0]).real, [0.5, -0.5], atol=1.0e-14
-        )
-
-
-def test_coulomb_finite_kperp_config_uses_nu_directly_and_supports_charge_z4() -> None:
-    """collision_operator_from_config must not double-scale nu; direct builder scales by Z^4."""
-
-    from gkx.operators.linear.collision_tables import (
-        build_finite_wavelength_coulomb_operator,
-        collision_operator_from_config,
-    )
-
-    with jax.enable_x64():
-        op_cfg = collision_operator_from_config(
-            "coulomb_finite_kperp",
-            density=jnp.asarray([0.5]),
-            mass=jnp.asarray([4.0]),
-            temperature=jnp.asarray([2.0]),
-            nu=jnp.asarray([0.1]),
-            moments=8,
-        )
-        assert op_cfg is not None
-        np.testing.assert_allclose(
-            np.asarray(op_cfg.pair_frequency), np.asarray([[0.1]]), rtol=1.0e-14
-        )
-
-        op_z = build_finite_wavelength_coulomb_operator(
-            jnp.asarray([0.5]),
-            jnp.asarray([4.0]),
-            jnp.asarray([2.0]),
-            charge=jnp.asarray([2.0]),
-        )
-        expected_z = 0.5 * (2.0**4) / (np.sqrt(4.0) * (2.0**1.5))
-        np.testing.assert_allclose(
-            np.asarray(op_z.pair_frequency), np.asarray([[expected_z]]), rtol=1.0e-14
-        )
-
-
-def test_finite_wavelength_coulomb_rejects_invalid_species_inputs() -> None:
-    from gkx.operators.linear.collision_tables import (
-        build_finite_wavelength_coulomb_operator,
-        collision_operator_from_config,
-    )
-
-    one = jnp.ones(1)
-    for charge, message in (([1, 2], "equal length"), ([0], "nonzero")):
-        with pytest.raises(ValueError, match=message):
-            build_finite_wavelength_coulomb_operator(
-                one, one, one, charge=jnp.asarray(charge)
-            )
-    with pytest.raises(ValueError, match="single-species nu"):
-        collision_operator_from_config(
-            "coulomb_finite_kperp",
-            density=one,
-            mass=one,
-            temperature=one,
-            nu=jnp.ones(2),
-            moments=8,
         )
 
 

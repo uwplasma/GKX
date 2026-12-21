@@ -38,6 +38,7 @@ from gkx.solvers.nonlinear.imex import (
 from gkx.solvers.time_explicit import (
     FIXED_DT_CFL_WARN_RATIO,
     _laguerre_velocity_max,
+    _reject_unsupported_config_collision_operator,
 )
 from gkx.case_paths import warn_below_minimum_resolution
 from gkx.config import (
@@ -1195,6 +1196,9 @@ def _run_once(
     ):
         result, G_final = _run_final_state(cfg, ctx, policy, status=status)
         return replace(result, integrator=cfg.time.method), G_final
+    _reject_unsupported_config_collision_operator(
+        cfg.time, "nonlinear diagnostic", remedy="[time] diagnostics = false"
+    )
 
     if str(cfg.time.state_sharding or "none").lower() not in {"none", "off"}:
         raise ValueError(
@@ -1466,6 +1470,21 @@ def run_runtime_nonlinear(
         return_state=return_state,
         show_progress=show_progress,
     )
+    if (
+        policy.requires_diagnostic_path
+        or not cfg.time.fixed_dt
+        or cfg.time.method in IMEX_CHAIN_METHODS
+        or cfg.physics.exb_shear != 0.0
+        or prepare_only
+        or plan is not None
+    ):
+        # Only the final-state fixed-step run carries a moment operator; refuse
+        # rather than run Lenard-Bernstein under its label.
+        _reject_unsupported_config_collision_operator(
+            cfg.time,
+            "nonlinear diagnostic, adaptive, IMEX chain, sheared or sharded",
+            remedy="[time] diagnostics = false, fixed_dt = true, an explicit method",
+        )
     ctx, cfg = _prepare_context(
         cfg,
         ky_target=ky_target,
