@@ -268,7 +268,7 @@ The Rosenbluth-Hinton protocol: a density perturbation at :math:`k_y=0`,
 adiabatic electrons. The flux-surface average :math:`\langle\phi\rangle(t)/\langle\phi\rangle(0)`
 oscillates at the geodesic acoustic mode (:math:`\omega_{\rm GAM}\approx1.007\,v_{ti}/a`)
 and settles to the residual :math:`1/(1+1.6\,q^2/\sqrt\epsilon)=0.0916`; the script prints
-the GAM-averaged residual next to it (0.100 at :math:`(N_l,N_m)=(6,16)`, which falls
+the GAM-averaged residual next to it (0.096 at :math:`(N_l,N_m)=(6,16)`, which falls
 towards the formula as velocity space is resolved). The research path adds collisions:
 every operator relaxes the residual to about 0.006 at :math:`\nu a/v_{ti}=0.05`
 (:doc:`validation`).
