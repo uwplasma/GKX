@@ -2571,10 +2571,10 @@ def test_three_field_nonlinear_bracket_conserves_free_energy(laguerre_mode):
 def test_nonlinear_rk4_drift_of_free_energy_has_order_five():
     """Alone (drive and dissipation off) the dealiased bracket conserves W exactly.
 
-    RK4 amplifies a skew system by ``1 - y**6/72``, so W drifts at order 5, not 4.
-    Measured over 0.2: 4.39e-5, 1.41e-6, 4.41e-8 at 10, 20, 40 steps, fitted order
-    4.98; the start-state rate is 4e-17 of W. The Laguerre-grid mode would stall at
-    its J0 truncation, so the spectral mode is used.
+    RK4 scales the energy of a skew system by ``1 - y**6/72``, so W drifts at
+    order 5, not 4. Measured over 0.2: 4.39e-5, 1.41e-6, 4.41e-8 at 10, 20, 40
+    steps, fitted order 4.98; the start-state rate is 4e-17 of W. The Laguerre-grid
+    mode would stall at its J0 truncation, so the spectral mode is used.
     """
 
     from gkx.operators.nonlinear.rhs import (
