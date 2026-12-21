@@ -807,12 +807,12 @@ rates and departures from the stepper carry a comment (:ref:`common-deck`).
    :header: "Key", "Type", "Default", "Meaning"
    :widths: 18, 9, 14, 59
 
-   "``strategy``","str","``""serial""``","``serial``, ``batch``, ``combined_ky``, ``shard_map``, ``state`` or ``velocity``."
+   "``strategy``","str","``""serial""``","``serial``, ``batch``, ``combined_ky``, ``shard_map`` or ``velocity`` (``axis = ""species""``)."
    "``axis``","str","``""ky""``","Decomposed axis: ``ky`` or ``species_hermite``."
    "``batch_size``","int","unset","Points per batch."
    "``num_devices``","int","unset","Workers or devices to use."
    "``strict_identity``","bool","``true``","Check the parallel result against the serial one."
-   "``backend``","str","``""auto""``","Worker kind (``thread``, ``process``) or velocity route; ``auto`` picks."
+   "``backend``","str","``""auto""``","Worker kind (``thread``, ``process``); ``auto`` picks."
    "``auto``","bool","``false``","Choose the nonlinear route and print it: serial while the state fits one device, a ``species_hermite`` mesh when it does not. ``num_devices = 1`` forces serial, ``num_devices = N`` an N-device mesh."
 
 ``[run]``
@@ -1151,7 +1151,9 @@ single-process GPU runs use :ref:`placement`.
    backend = "auto"
 
 Accepted strategies are ``"serial"``, ``"batch"``, ``"combined_ky"``,
-``"shard_map"``, ``"state"``, and ``"velocity"``. ``"batch-ky"`` is an alias
+``"shard_map"``, and ``"velocity"`` with ``axis = "species"``; ``"state"`` and
+the other ``"velocity"`` axes were removed and raise an error that names the
+alternative. ``"batch-ky"`` is an alias
 for ``"combined_ky"`` (the combined-``k_y`` time-integration scan path), and
 ``"none"``/``"off"`` are aliases for ``"serial"``. Quasilinear scan artifacts
 require per-``k_y`` evaluation. ``auto = true`` resolves to
@@ -1172,19 +1174,19 @@ A ``k_y`` scan reads ``strategy`` at two levels, and each strategy belongs to
 exactly one of them. ``"batch"`` and ``"combined_ky"`` are *scan-level*: they
 say how the ``k_y`` points are dispatched, the scan honours them itself, and each worker then runs an ordinary
 single-``k_y`` solve with ``strategy = "serial"``. Their reported growth rates
-are bit-identical to a serial scan. ``"velocity"``, ``"state"`` and
-``"shard_map"`` are *solver-level*: they say how one solve is decomposed, so
-they reach the per-``k_y`` solve unchanged and are honoured or refused there on
-the solver's own terms. Only ``"velocity"`` has a linear RHS route today, so a
-``k_y`` scan requesting ``"state"`` or ``"shard_map"`` raises rather than
+are bit-identical to a serial scan. ``"velocity"`` and ``"shard_map"`` are
+*solver-level*: they say how one solve is decomposed, so they reach the
+per-``k_y`` solve unchanged and are honoured or refused there on the solver's
+own terms. A linear solve honours only ``"velocity"`` with ``axis =
+"species"``, so a ``k_y`` scan requesting ``"shard_map"`` raises rather than
 quietly running unsharded.
 
 The one linear split is ``strategy = "velocity"`` with ``axis = "species"``:
 one species per device, with ``solver = "time"`` and ``fit_signal = "phi"``.
 Density-assisted automatic fitting is serial only, so requesting the split
-there raises an error. The Hermite and species--Hermite linear routes were
-removed; requesting them raises an error that names this split and
-independent ``k_y`` workers (``gkx scan --workers N``).
+there raises an error. The Hermite and species--Hermite linear routes and
+their ``backend`` values were removed; requesting them raises an error that
+names this split and independent ``k_y`` workers (``gkx scan --workers N``).
 
 For independent scan, sensitivity, and UQ workloads, use
 ``gkx.parallel.batch_map`` for JAX-array maps and ``gkx.parallel.independent_map``

@@ -547,7 +547,7 @@ def _validate_parallel_linear_time_path(ctx: _LinearRuntimeContext, tcfg: Any) -
     )
     if parallel_strategy == "serial":
         return
-    explicit = parallel_strategy in {"velocity", "state"} or (
+    explicit = parallel_strategy == "velocity" or (
         parallel_strategy == "shard_map"
         and not getattr(ctx.cfg.parallel, "auto", False)
     )  # auto=true also resolves to shard_map and may run on one device

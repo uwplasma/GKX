@@ -166,6 +166,16 @@ _REMOVED_KEYS: dict[tuple[str, ...], str] = {
         ("parallel", "strategy", value): 'strategy = "batch" (it ran one serial worker)'
         for value in ("device_batch", "pmap", "pjit")
     },
+    **{
+        ("parallel", "backend", value): "the linear Hermite routes were removed: "
+        'backend = "auto", "thread" or "process"'
+        for value in (
+            "electrostatic_species_hermite electrostatic_species "
+            "linear_electrostatic_species streaming_only linear_streaming_only "
+            "streaming_electrostatic linear_streaming_electrostatic "
+            "electrostatic_linear_slices linear_electrostatic_slices"
+        ).split()
+    },
 }
 
 
