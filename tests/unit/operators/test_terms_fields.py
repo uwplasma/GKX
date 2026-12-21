@@ -2567,6 +2567,55 @@ def test_three_field_nonlinear_bracket_conserves_free_energy(laguerre_mode):
         assert errors[0] > 10 * errors[1]
 
 
+@pytest.mark.skipif(not jax.config.x64_enabled, reason="drift reaches 4e-8 of W")
+def test_nonlinear_rk4_drift_of_free_energy_has_order_five():
+    """Alone (drive and dissipation off) the dealiased bracket conserves W exactly.
+
+    RK4 amplifies a skew system by ``1 - y**6/72``, so W drifts at order 5, not 4.
+    Measured over 0.2: 4.39e-5, 1.41e-6, 4.41e-8 at 10, 20, 40 steps, fitted order
+    4.98; the start-state rate is 4e-17 of W. The Laguerre-grid mode would stall at
+    its J0 truncation, so the spectral mode is used.
+    """
+
+    from gkx.operators.nonlinear.rhs import (
+        free_energy_budget,
+        nonlinear_rhs_cached_impl,
+    )
+
+    case = _hermitian_multimode_case(3, n=(8, 12, 16), length=20.0, dealias=True)
+    G, cache, params, vol = (case[k] for k in ("G", "cache", "params", "vol"))
+    G = 100.0 * G  # strong enough that the drift is far above rounding
+    off = {k: 0.0 for k in ("streaming", "mirror", "curvature", "gradb", "diamagnetic")}
+    off |= {k: 0.0 for k in ("collisions", "hypercollisions", "end_damping")}
+    terms = TermConfig(nonlinear=1.0, hyperdiffusion=0.0, **off)
+    rhs = jax.jit(
+        lambda g: nonlinear_rhs_cached_impl(
+            g, cache, params, terms, laguerre_mode="spectral"
+        )[0]
+    )
+    W = jax.jit(
+        lambda g: free_energy_budget(
+            g, g, 1.0, cache, params, terms, vol, laguerre_mode="spectral"
+        )[0]
+    )
+
+    def rk4(g, dt):
+        k1 = rhs(g)
+        k2 = rhs(g + 0.5 * dt * k1)
+        k3 = rhs(g + 0.5 * dt * k2)
+        return g + dt / 6.0 * (k1 + 2.0 * k2 + 2.0 * k3 + rhs(g + dt * k3))
+
+    steps, horizon, w0, drift = (10, 20, 40), 0.2, float(W(G)), []
+    for n in steps:
+        g = G
+        for _ in range(n):
+            g = rk4(g, horizon / n)
+        drift.append(abs(float(W(g)) - w0) / w0)
+    order = np.polyfit(np.log([horizon / n for n in steps]), np.log(drift), 1)[0]
+    assert drift[-1] > 1e-12  # above rounding, so the slope is the stepper's
+    assert abs(order - 5.0) < 0.3
+
+
 # --- per-species Laguerre/Hermite moment counts (LinearParams.moments) ---
 
 MOMENTS_P_HYPER_M = 6.0
