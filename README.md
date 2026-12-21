@@ -349,6 +349,14 @@ differentiable ([geometry](docs/geometry.rst)).
 [Guidance](docs/guidance.rst) says what to set for kinetic electrons and
 electromagnetic runs, and how to check it.
 
+## Things to know
+
+- Setup: `pip install gkx`; set `JAX_ENABLE_X64=true` for float64 ([quickstart](docs/quickstart.rst)).
+- Linear solver: `solver = "time"` for time traces, `"krylov"` for eigenpairs, `"auto"` for growth rates ([choosing](docs/choosing.rst)).
+- Parallel runs: `gkx scan --workers N` for scans, `[parallel]` for multi-GPU runs ([parallelization](docs/parallelization.rst)).
+- Collisions: `[time] collision_operator` picks the model, `landau` by default; each species sets `nu` ([operators](docs/operators.rst)).
+- Differentiable objectives: confirm a result at `n_laguerre = 4`, `n_hermite = 10` and `npol = 3` ([quasilinear](docs/quasilinear.rst)).
+
 ## Examples
 
 One directory per step of the [tutorial](docs/tutorials.rst). Each `run.py` is a

@@ -408,6 +408,11 @@ the generated EIK target/cache path.
 ``--set section.key=value`` replaces any deck entry for one invocation, for
 example ``gkx case.toml --set run.Nl=8 --set grid.Ny=64``. The value uses TOML
 syntax (numbers, booleans, lists); anything else is read as a string.
+The overrides apply to every deck the command loads and end with that command.
+A command run in a Python process (``gkx.cli.main()`` from a script, a notebook
+or a test) leaves later ``gkx.load`` calls unchanged, and an outer command gets
+its own overrides back after a nested one. ``gkx.load`` itself takes no
+overrides.
 
 Solver and fit-signal keys
 --------------------------
@@ -415,8 +420,10 @@ Solver and fit-signal keys
 The ``[run]`` and ``[scan]`` sections accept ``solver`` and ``fit_signal`` keys:
 
 * ``solver = "auto"`` (default): the time route; the eigensolver runs only when
-  the fitted rate is not a valid growth rate
-* ``solver = "time"``: always use time integration
+  the fitted rate is not a valid growth rate. That result is an eigenpair with
+  no time history (``t``, ``z`` and ``field_history`` are ``None``)
+* ``solver = "time"``: always use time integration; set it when the observable
+  is the time history (:doc:`choosing`)
 * ``solver = "explicit_time"``: force the explicit single-mode time integrator
   used by controlled explicit-time comparisons
 * ``solver = "krylov"``: always use the eigensolver. Its default route is
@@ -808,7 +815,7 @@ rates and departures from the stepper carry a comment (:ref:`common-deck`).
    :widths: 18, 9, 14, 59
 
    "``strategy``","str","``""serial""``","``serial``, ``batch``, ``combined_ky``, ``shard_map`` or ``velocity`` (``axis = ""species""``)."
-   "``axis``","str","``""ky""``","Decomposed axis: ``ky`` or ``species_hermite``."
+   "``axis``","str","``""ky""``","Decomposed axis: ``ky`` or ``species_hermite``; ``species`` with ``strategy = ""velocity""``."
    "``batch_size``","int","unset","Points per batch."
    "``num_devices``","int","unset","Workers or devices to use."
    "``strict_identity``","bool","``true``","Check the parallel result against the serial one."
