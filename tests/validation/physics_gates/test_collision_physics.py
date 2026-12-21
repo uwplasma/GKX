@@ -526,6 +526,354 @@ def test_finite_wavelength_coulomb_conservation_defect_is_classical_transport(
         assert value == pytest.approx(expected, rel=3 * b), name
 
 
+def test_multispecies_finite_wavelength_coulomb_reduces_to_landau_and_conserves_at_b0() -> (
+    None
+):
+    """At b = 0, multi-species FLR Coulomb equals DK Landau and conserves n, u_par, E."""
+
+    from gkx.operators.linear.collision_tables import (
+        finite_wavelength_coulomb_species_matrices,
+        linearized_landau_species_matrices,
+    )
+
+    nl, nm = 2, 4
+    n = nl * nm
+    for masses, temps, charges, dens in (
+        ([1.0 / 1836.0, 1.0], [1.0, 1.0], [-1.0, 1.0], [1.0, 1.0]),
+        ([1.0 / 1836.0, 1.0], [2.0, 1.0], [-1.0, 1.0], [1.0, 1.0]),
+        ([1.0 / 3672.0, 2.0, 4.0], [1.0, 1.0, 1.0], [-1.0, 1.0, 2.0], [1.0, 0.6, 0.2]),
+    ):
+        masses_a = np.asarray(masses, dtype=float)
+        temps_a = np.asarray(temps, dtype=float)
+        charges_a = np.asarray(charges, dtype=float)
+        dens_a = np.asarray(dens, dtype=float)
+        ns = masses_a.size
+        flr = np.asarray(
+            finite_wavelength_coulomb_species_matrices(
+                jnp.zeros((ns, 1)), nl, nm, masses_a, temps_a, charge=charges_a
+            )
+        )[..., 0]
+        dk = linearized_landau_species_matrices(nl, nm, masses_a, temps_a)
+        np.testing.assert_allclose(flr, dk, rtol=1e-12, atol=1e-12)
+
+        # Pairwise physical frequency nu_ab = n_b Z_a^2 Z_b^2 / (sqrt(m_a) T_a^(3/2))
+        nu_ab = (
+            dens_a[None, :]
+            * (charges_a[:, None] ** 2)
+            * (charges_a[None, :] ** 2)
+            / (np.sqrt(masses_a[:, None]) * temps_a[:, None] ** 1.5)
+        )
+        big = np.zeros((ns * n, ns * n))
+        for a in range(ns):
+            big[a * n : (a + 1) * n, a * n : (a + 1) * n] += sum(
+                nu_ab[a, b] * flr[0, a, b] for b in range(ns)
+            )
+            for b in range(ns):
+                big[a * n : (a + 1) * n, b * n : (b + 1) * n] += (
+                    nu_ab[a, b] * flr[1, a, b]
+                )
+
+        # Conservation of per-species density, total parallel momentum, and total energy
+        v = _flr_moment_vectors()
+        scale = np.linalg.norm(big)
+        for a in range(ns):
+            w_dens = np.zeros(ns * n)
+            w_dens[a * n : (a + 1) * n] = dens_a[a] * v["density"]
+            assert np.linalg.norm(w_dens @ big) < 1e-12 * scale
+        w_mom = np.concatenate(
+            [
+                dens_a[a] * np.sqrt(masses_a[a] * temps_a[a]) * v["momentum"]
+                for a in range(ns)
+            ]
+        )
+        w_en = np.concatenate([dens_a[a] * temps_a[a] * v["energy"] for a in range(ns)])
+        assert np.linalg.norm(w_mom @ big) < 1e-12 * scale
+        assert np.linalg.norm(w_en @ big) < 1e-12 * scale
+
+
+def test_multispecies_finite_wavelength_coulomb_test_kernel_matches_quadrature() -> (
+    None
+):
+    """Unlike-species test kernel K_ab matches an independent 2D spherical quadrature."""
+
+    from scipy.special import erf, roots_legendre
+    from gkx.operators.linear.collision_tables import (
+        _composite_gauss,
+        _hermite_values,
+        _laguerre_values,
+        _moment_sign,
+        finite_wavelength_test_kernel,
+    )
+
+    nl, nm = 2, 4
+    for mu, tau in ((2.0, 1.5), (1.0 / 1836.0, 1.0), (1836.0, 1.0)):
+        s = float(np.sqrt(mu / tau))
+        x, wx = _composite_gauss(22.0, 0.5, min(0.5, 0.5 * s))
+        xi, wxi = roots_legendre(24)
+        r, c = np.meshgrid(x, xi, indexing="ij")
+        y = r / s
+        g = np.where(
+            y < 1e-4,
+            (2.0 / np.sqrt(np.pi)) * y * (1.0 / 3.0 - y**2 / 5.0),
+            (erf(y) - 2.0 * y * np.exp(-(y**2)) / np.sqrt(np.pi)) / (2.0 * y**2),
+        )
+        d_par = g / r
+        d_perp = (erf(y) - g) / (2.0 * r)
+        kern = d_perp * (1.0 + c**2) + d_par * (1.0 - c**2)
+        h = _hermite_values(r * c, nm) * np.exp(-0.5 * (r * c) ** 2)
+        lag = _laguerre_values(r**2 * (1.0 - c**2), nl, damped=True)
+        basis = (h[:, None] * lag[None, :]).reshape(nl * nm, -1) * _moment_sign(nl, nm)[
+            :, None
+        ]
+        wt = 2.0 * np.pi**-0.5 * (wx[:, None] * x[:, None] ** 2 * wxi[None, :] * kern)
+        ref = -(basis * wt.ravel()) @ basis.T
+        got = finite_wavelength_test_kernel(nl, nm, mu, tau)
+        np.testing.assert_allclose(got, ref, rtol=1e-11, atol=1e-12)
+
+
+@pytest.mark.parametrize("kperp", [0.5, 1.5, 9.0])
+def test_multispecies_finite_wavelength_coulomb_is_self_adjoint_and_dissipative(
+    kperp: float,
+) -> None:
+    """At equal temperatures, multi-species FLR Coulomb is symmetric negative semidefinite inside and beyond B_c."""
+
+    from gkx.operators.linear.collision_tables import (
+        build_finite_wavelength_coulomb_operator,
+        finite_wavelength_coulomb_species_matrices,
+    )
+
+    nl, nm = 2, 4
+    n = nl * nm
+    for masses, charges, dens in (
+        ([1.0 / 1836.0, 1.0], [-1.0, 1.0], [1.0, 1.0]),
+        ([1.0 / 3672.0, 2.0, 4.0], [-1.0, 1.0, 2.0], [1.0, 0.6, 0.2]),
+    ):
+        masses_a = np.asarray(masses, dtype=float)
+        temps_a = np.ones_like(masses_a)
+        charges_a = np.asarray(charges, dtype=float)
+        dens_a = np.asarray(dens, dtype=float)
+        ns = masses_a.size
+        b = (kperp**2) * (masses_a * temps_a / charges_a**2)[:, None]
+        op = build_finite_wavelength_coulomb_operator(
+            jnp.asarray(dens_a),
+            jnp.asarray(masses_a),
+            jnp.asarray(temps_a),
+            nl,
+            nm,
+            charge=jnp.asarray(charges_a),
+        )
+        nu_ab = np.asarray(op.pair_frequency)
+        mats = np.asarray(
+            finite_wavelength_coulomb_species_matrices(
+                jnp.asarray(b), nl, nm, masses_a, temps_a, charge=charges_a
+            )
+        )[..., 0]
+        big = np.zeros((ns * n, ns * n))
+        for a in range(ns):
+            big[a * n : (a + 1) * n, a * n : (a + 1) * n] += sum(
+                nu_ab[a, c] * mats[0, a, c] for c in range(ns)
+            )
+            for s_b in range(ns):
+                big[a * n : (a + 1) * n, s_b * n : (s_b + 1) * n] += (
+                    nu_ab[a, s_b] * mats[1, a, s_b]
+                )
+        weighted = np.repeat(dens_a * temps_a, n)[:, None] * big
+        sym_err = np.linalg.norm(weighted - weighted.T) / np.linalg.norm(weighted)
+        eigs = np.linalg.eigvalsh(0.5 * (weighted + weighted.T))
+        assert sym_err < 1e-13
+        assert float(eigs[-1]) <= 1e-12 * abs(float(eigs[0]))
+
+
+def test_multispecies_finite_wavelength_coulomb_exb_friction_cancels_at_leading_order() -> (
+    None
+):
+    """A pure E x B potential shift h_a = q_a / T_a has zero O(k_perp^2) friction across species."""
+
+    from gkx.operators.linear.collision_tables import (
+        build_finite_wavelength_coulomb_operator,
+        finite_wavelength_coulomb_species_matrices,
+    )
+
+    nl, nm = 2, 4
+    n = nl * nm
+    k_tiny = 1.0e-3
+    for masses, temps, charges, dens in (
+        ([1.0 / 1836.0, 1.0], [1.0, 1.0], [-1.0, 1.0], [1.0, 1.0]),
+        ([1.0 / 3672.0, 2.0, 4.0], [1.0, 1.0, 1.0], [-1.0, 1.0, 2.0], [1.0, 0.6, 0.2]),
+    ):
+        masses_a = np.asarray(masses, dtype=float)
+        temps_a = np.asarray(temps, dtype=float)
+        charges_a = np.asarray(charges, dtype=float)
+        dens_a = np.asarray(dens, dtype=float)
+        ns = masses_a.size
+        b = (k_tiny**2) * (masses_a * temps_a / charges_a**2)[:, None]
+        op = build_finite_wavelength_coulomb_operator(
+            jnp.asarray(dens_a),
+            jnp.asarray(masses_a),
+            jnp.asarray(temps_a),
+            nl,
+            nm,
+            charge=jnp.asarray(charges_a),
+        )
+        nu_ab = np.asarray(op.pair_frequency)
+        mats = np.asarray(
+            finite_wavelength_coulomb_species_matrices(
+                jnp.asarray(b), nl, nm, masses_a, temps_a, charge=charges_a
+            )
+        )[..., 0]
+        mats0 = np.asarray(
+            finite_wavelength_coulomb_species_matrices(
+                jnp.zeros_like(jnp.asarray(b)),
+                nl,
+                nm,
+                masses_a,
+                temps_a,
+                charge=charges_a,
+            )
+        )[..., 0]
+        h_exb = np.zeros((ns, n))
+        h_exb[:, 0] = charges_a / temps_a
+        total_out = np.zeros((ns, n))
+        flr_test_out = np.zeros((ns, n))
+        for a in range(ns):
+            for s_b in range(ns):
+                total_out[a] += nu_ab[a, s_b] * (
+                    mats[0, a, s_b] @ h_exb[a] + mats[1, a, s_b] @ h_exb[s_b]
+                )
+                flr_test_out[a] += nu_ab[a, s_b] * (
+                    (mats[0, a, s_b] - mats0[0, a, s_b]) @ h_exb[a]
+                )
+        ratio = np.linalg.norm(total_out[:, 0]) / np.linalg.norm(flr_test_out[:, 0])
+        assert ratio < 1.0e-5
+
+
+def test_multispecies_finite_wavelength_coulomb_splitting_order_and_jvp() -> None:
+    """Species splitting and species permutation are exact at finite b, and JVP in k_perp^2 matches FD."""
+
+    from types import SimpleNamespace
+    from gkx.operators.collision import CollisionContext
+    from gkx.operators.linear.collision_tables import (
+        collision_operator_from_config,
+        finite_wavelength_coulomb_species_matrices,
+    )
+
+    nl, nm = 2, 4
+    rng = np.random.default_rng(7)
+    h1 = jnp.asarray(
+        rng.normal(size=(1, nl, nm, 1, 1, 3))
+        + 1j * rng.normal(size=(1, nl, nm, 1, 1, 3))
+    )
+    b_val = jnp.asarray([[[[0.0, 0.4, 1.2]]]])
+    op1 = collision_operator_from_config(
+        "coulomb_finite_kperp",
+        density=jnp.asarray([1.0]),
+        mass=jnp.asarray([1.0]),
+        temperature=jnp.asarray([1.0]),
+        charge=jnp.asarray([1.0]),
+        nu=jnp.asarray([0.4]),
+        nl=nl,
+        nm=nm,
+    )
+    op2 = collision_operator_from_config(
+        "coulomb_finite_kperp",
+        density=jnp.asarray([0.5, 0.5]),
+        mass=jnp.asarray([1.0, 1.0]),
+        temperature=jnp.asarray([1.0, 1.0]),
+        charge=jnp.asarray([1.0, 1.0]),
+        nu=jnp.asarray([0.2, 0.2]),
+        nl=nl,
+        nm=nm,
+    )
+    assert op1 is not None and op2 is not None
+    out1 = np.asarray(
+        op1.apply(CollisionContext(h1, h1, None, SimpleNamespace(b=b_val), None))
+    )
+    h2 = jnp.concatenate([h1, h1], axis=0)
+    b2 = jnp.concatenate([b_val, b_val], axis=0)
+    out2 = np.asarray(
+        op2.apply(CollisionContext(h2, h2, None, SimpleNamespace(b=b2), None))
+    )
+    np.testing.assert_allclose(out2[0], out1[0], rtol=1e-12, atol=1e-13)
+    np.testing.assert_allclose(out2[1], out1[0], rtol=1e-12, atol=1e-13)
+
+    # Species-order invariance: swapping (e, i) -> (i, e) swaps output identically
+    m_ei, t_ei, q_ei, n_ei, nu_ei = (
+        jnp.asarray([1.0 / 1836.0, 1.0]),
+        jnp.asarray([1.0, 1.2]),
+        jnp.asarray([-1.0, 1.0]),
+        jnp.asarray([1.0, 1.0]),
+        jnp.asarray([0.3, 0.02]),
+    )
+    h_ei = jnp.asarray(
+        rng.normal(size=(2, nl, nm, 1, 1, 2))
+        + 1j * rng.normal(size=(2, nl, nm, 1, 1, 2))
+    )
+    rho2 = m_ei * t_ei / q_ei**2
+    b_ei = rho2[:, None, None, None] * jnp.asarray([[[0.2, 1.0]]])
+    op_ei = collision_operator_from_config(
+        "coulomb_finite_kperp",
+        density=n_ei,
+        mass=m_ei,
+        temperature=t_ei,
+        charge=q_ei,
+        nu=nu_ei,
+        nl=nl,
+        nm=nm,
+    )
+    op_ie = collision_operator_from_config(
+        "coulomb_finite_kperp",
+        density=n_ei[::-1],
+        mass=m_ei[::-1],
+        temperature=t_ei[::-1],
+        charge=q_ei[::-1],
+        nu=nu_ei[::-1],
+        nl=nl,
+        nm=nm,
+    )
+    assert op_ei is not None and op_ie is not None
+    y_ei = np.asarray(
+        op_ei.apply(CollisionContext(h_ei, h_ei, None, SimpleNamespace(b=b_ei), None))
+    )
+    y_ie = np.asarray(
+        op_ie.apply(
+            CollisionContext(
+                h_ei[::-1], h_ei[::-1], None, SimpleNamespace(b=b_ei[::-1]), None
+            )
+        )
+    )
+    np.testing.assert_allclose(y_ie[::-1], y_ei, rtol=1e-12, atol=1e-13)
+
+    # Exact JVP wrt k_perp^2 at k_perp^2 = 0 and 0.5 against finite differences
+    masses_f, temps_f, charges_f = np.asarray(m_ei), np.asarray(t_ei), np.asarray(q_ei)
+    rho2_j = jnp.asarray(masses_f * temps_f / charges_f**2)
+
+    def eval_k2(k2: jnp.ndarray) -> jnp.ndarray:
+        return finite_wavelength_coulomb_species_matrices(
+            rho2_j[:, None] * k2,
+            nl,
+            nm,
+            masses_f,
+            temps_f,
+            charge=charges_f,
+            maximum_bessel_argument=2.0,
+        )[..., 0]
+
+    for k2_val, eps in ((0.0, 1.0e-6), (0.5, 1.0e-5)):
+        _, tangent = jax.jvp(eval_k2, (jnp.asarray(k2_val),), (jnp.asarray(1.0),))
+        fd = (
+            (eval_k2(jnp.asarray(eps)) - eval_k2(jnp.asarray(0.0))) / eps
+            if k2_val == 0.0
+            else (
+                eval_k2(jnp.asarray(k2_val + eps)) - eval_k2(jnp.asarray(k2_val - eps))
+            )
+            / (2.0 * eps)
+        )
+        assert np.all(np.isfinite(np.asarray(tangent)))
+        np.testing.assert_allclose(
+            np.asarray(tangent), np.asarray(fd), rtol=1e-4, atol=1e-6
+        )
+
+
 def test_laguerre_transform_is_well_conditioned_at_high_resolution() -> None:
     """The velocity transform must stay accurate at the resolutions physics needs.
 

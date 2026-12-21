@@ -264,7 +264,7 @@ resolves the same name from Python:
        stay as configured)
      - --
    * - ``coulomb_finite_kperp``
-     - Gyrokinetic Coulomb retaining finite :math:`k_\perp`, one species
+     - Gyrokinetic Coulomb retaining finite :math:`k_\perp`, any species set and ``(Nl, Nm)``
      - Frei, Ball, Hoffmann, Jorge, Ricci & Stenger (2021), Eqs. (3.47)--(3.50)
 
 ``landau``, ``sugama``, ``improved_sugama`` and ``lenard_bernstein``
@@ -287,9 +287,11 @@ expansion covers :math:`B \le 8` and a large-:math:`b` form the rest (see
 integrator, for a nonlinear deck with ``[time] diagnostics = false``; the
 sharded, Krylov eigenvalue, CFL-controlled ``explicit_time``, flow-shear and
 nonlinear diagnostic paths raise rather than silently substituting the
-diagonal term. It is a like-species operator, so a
-multispecies request is refused; use ``sugama``, ``improved_sugama`` or
-``landau`` for multispecies runs.
+diagonal term. It supports one or more species: each ordered pair ``(a, b)`` combines the
+exact ``b_a``-linear test kernel with the gyroaveraged local and nonlocal
+field operator (carrying the azimuthal charge-sign factor
+:math:`(\mathrm{sign}(q_a q_b))^m`), using the same pair frequency scaling
+:math:`\nu_{ab}` as ``landau``.
 
 How to choose
 ^^^^^^^^^^^^^
@@ -421,7 +423,7 @@ degree :math:`p+2j` and :math:`B` in :math:`l`, which at
 RHS execution with matched precision and collision frequencies.
 
 Not included: finite-:math:`k_\perp` (gyroaveraging) terms, which
-``coulomb_finite_kperp`` carries for one species. The matrix depends on mass and temperature ratios through a
+``coulomb_finite_kperp`` carries. The matrix depends on mass and temperature ratios through a
 host-side build, so it is not differentiated with respect to them.
 
 Sugama and improved Sugama operators
@@ -497,8 +499,8 @@ eigenvalue of :math:`+6\times10^{-6}` of the operator scale for electrons and
 ions at :math:`T_e/T_i=3`, and :math:`+2\times10^{-3}` for a 4:1 mass ratio at
 :math:`T_a/T_b=0.7`. Use ``sugama`` when exact entropy balance between species
 at different temperatures matters more than the heat-flux coefficients.
-Finite :math:`k_\perp` is not included: use ``coulomb_finite_kperp`` for one
-species.
+Finite :math:`k_\perp` is not included: use ``coulomb_finite_kperp`` when
+collisional FLR terms are needed.
 
 Collision frequency
 ^^^^^^^^^^^^^^^^^^^

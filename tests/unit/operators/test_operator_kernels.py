@@ -700,8 +700,32 @@ def test_finite_wavelength_coulomb_operator_validates_inputs() -> None:
     )
     assert (configured.nl, configured.nm) == (4, 3)
     np.testing.assert_allclose(np.asarray(configured.pair_frequency), [[0.1]])
-    with pytest.raises(ValueError, match="like-species"):
-        build_finite_wavelength_coulomb_operator(jnp.ones(2), jnp.ones(2), jnp.ones(2))
+    two = build_finite_wavelength_coulomb_operator(
+        jnp.asarray([1.0, 0.5]),
+        jnp.asarray([1.0 / 1836.0, 1.0]),
+        jnp.asarray([1.0, 2.0]),
+        2,
+        4,
+        charge=jnp.asarray([-1.0, 2.0]),
+    )
+    assert two.pair_frequency.shape == (2, 2)
+    assert two.charge == (-1.0, 2.0)
+    assert float(np.asarray(two.pair_frequency)[0, 1]) == pytest.approx(
+        0.5 * 1.0**2 * 2.0**2 / np.sqrt(1.0 / 1836.0)
+    )
+    cfg_two = collision_operator_from_config(
+        "coulomb_finite_kperp",
+        density=jnp.asarray([1.0, 0.5]),
+        mass=jnp.asarray([1.0 / 1836.0, 1.0]),
+        temperature=jnp.asarray([1.0, 2.0]),
+        charge=jnp.asarray([-1.0, 2.0]),
+        nu=jnp.asarray([0.2, 0.05]),
+    )
+    assert cfg_two is not None and cfg_two.pair_frequency.shape == (2, 2)
+    np.testing.assert_allclose(
+        np.asarray(cfg_two.pair_frequency),
+        [[0.2, 0.2 * (0.5 * 4.0) / 1.0], [0.05 * 1.0 / (0.5 * 4.0), 0.05]],
+    )
     with pytest.raises(ValueError, match="density must be positive"):
         build_finite_wavelength_coulomb_operator(-one, one, one)
     for charge, message in (([1, 2], "equal length"), ([0], "nonzero")):
@@ -709,7 +733,7 @@ def test_finite_wavelength_coulomb_operator_validates_inputs() -> None:
             build_finite_wavelength_coulomb_operator(
                 one, one, one, charge=jnp.asarray(charge)
             )
-    with pytest.raises(ValueError, match="single-species nu"):
+    with pytest.raises(ValueError, match="length-1 vector"):
         collision_operator_from_config(
             "coulomb_finite_kperp",
             density=one,
@@ -722,8 +746,114 @@ def test_finite_wavelength_coulomb_operator_validates_inputs() -> None:
     context = CollisionContext(state, state, None, cache, params)
     with pytest.raises(ValueError, match="built for"):
         operator.apply(context)
-    with pytest.raises(ValueError, match="one species"):
+    with pytest.raises(ValueError, match="built for 1 species"):
         operator.apply(context._replace(hamiltonian=jnp.stack([state, state])))
+    with pytest.raises(ValueError, match="built for 2 species"):
+        two.apply(context)
+
+
+def test_multispecies_finite_wavelength_coulomb_rhs_and_bind_once(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Multi-species coulomb_finite_kperp matches landau at b=0, adds FLR at finite b, and binds once."""
+
+    import dataclasses
+
+    from gkx.operators.linear import collision_tables
+    from gkx.operators.linear.collision_tables import (
+        collision_operator_from_config,
+        finite_wavelength_coulomb_species_matrices,
+    )
+    from gkx.solvers.time_runners import integrate_linear_from_config
+
+    nl, nm = 2, 4
+    geom = SAlphaGeometry(q=1.4, s_hat=0.8, epsilon=0.18)
+    grid_b0 = build_spectral_grid(GridConfig(Nx=1, Ny=1, Nz=6, Lx=6.0, Ly=6.0))
+    grid_fb = build_spectral_grid(GridConfig(Nx=2, Ny=4, Nz=6, Lx=6.0, Ly=6.0))
+    mass = jnp.asarray([1.0 / 1836.0, 1.0])
+    temp = jnp.asarray([1.0, 1.0])
+    density = jnp.asarray([1.0, 1.0])
+    charge = jnp.asarray([-1.0, 1.0])
+    rho = jnp.sqrt(mass * temp) / jnp.abs(charge)
+    nu = jnp.asarray([0.04, 0.01])
+    params_landau = LinearParams(
+        mass=mass,
+        temp=temp,
+        density=density,
+        charge_sign=charge,
+        rho=rho,
+        vth=jnp.sqrt(2.0 * temp / mass),
+        nu=nu,
+        fprim=jnp.asarray([0.5, 0.5]),
+        tprim=jnp.asarray([1.0, 1.0]),
+        collision_model="landau",
+    )
+    cache_b0 = build_linear_cache(grid_b0, geom, params_landau, Nl=nl, Nm=nm)
+    cache_fb = build_linear_cache(grid_fb, geom, params_landau, Nl=nl, Nm=nm)
+    rng = np.random.default_rng(11)
+    g_b0 = jnp.asarray(
+        rng.normal(size=(2, nl, nm, grid_b0.ky.size, grid_b0.kx.size, 6))
+        + 1j * rng.normal(size=(2, nl, nm, grid_b0.ky.size, grid_b0.kx.size, 6)),
+        dtype=jnp.complex128,
+    )
+    g_fb = jnp.asarray(
+        rng.normal(size=(2, nl, nm, grid_fb.ky.size, grid_fb.kx.size, 6))
+        + 1j * rng.normal(size=(2, nl, nm, grid_fb.ky.size, grid_fb.kx.size, 6)),
+        dtype=jnp.complex128,
+    )
+
+    op = collision_operator_from_config(
+        "coulomb_finite_kperp",
+        density=density,
+        mass=mass,
+        temperature=temp,
+        charge=charge,
+        nu=nu,
+        nl=nl,
+        nm=nm,
+    )
+    assert op is not None
+    # At b = 0, coulomb_finite_kperp matches drift-kinetic landau to round-off.
+    rhs_landau_0, _ = linear_rhs_cached(g_b0, cache_b0, params_landau, use_jit=False)
+    rhs_flr_0, _ = linear_rhs_cached(
+        g_b0,
+        cache_b0,
+        dataclasses.replace(params_landau, collision_model="dougherty"),
+        collision_operator=op.bind(cache_b0),
+        use_jit=False,
+    )
+    np.testing.assert_allclose(
+        np.asarray(rhs_flr_0), np.asarray(rhs_landau_0), rtol=1e-11, atol=1e-12
+    )
+
+    # At finite b, the difference from landau is finite and nonzero, and bind runs once per integration.
+    rhs_landau_fb, _ = linear_rhs_cached(g_fb, cache_fb, params_landau, use_jit=False)
+    rhs_flr_fb, _ = linear_rhs_cached(
+        g_fb,
+        cache_fb,
+        dataclasses.replace(params_landau, collision_model="dougherty"),
+        collision_operator=op.bind(cache_fb),
+        use_jit=False,
+    )
+    assert float(jnp.linalg.norm(rhs_flr_fb - rhs_landau_fb)) > 1e-4
+
+    calls = 0
+    real_eval = finite_wavelength_coulomb_species_matrices
+
+    def counted(*args, **kwargs):
+        nonlocal calls
+        calls += 1
+        return real_eval(*args, **kwargs)
+
+    monkeypatch.setattr(
+        collision_tables, "finite_wavelength_coulomb_species_matrices", counted
+    )
+    tcfg = TimeConfig(
+        t_max=0.02, dt=0.01, method="rk2", collision_operator="coulomb_finite_kperp"
+    )
+    out = integrate_linear_from_config(g_fb, grid_fb, geom, params_landau, tcfg)
+    assert calls == 1
+    assert bool(jnp.all(jnp.isfinite(out[0])))
 
 
 def test_equal_species_finite_wavelength_sugama_uses_hamiltonian_and_jvp() -> None:

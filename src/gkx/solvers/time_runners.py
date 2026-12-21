@@ -62,11 +62,20 @@ def _resolve_config_collision_operator(
             "collision_operator requires matching per-species density, mass, and "
             f"temperature; got sizes {sorted(sizes)}"
         )
+    charge = jnp.atleast_1d(jnp.asarray(params.charge_sign))
+    if int(charge.size) == 1 and int(density.size) > 1:
+        charge = jnp.broadcast_to(charge, density.shape)
+    elif int(charge.size) != int(density.size):
+        raise ValueError(
+            "collision_operator requires charge_sign matching species count "
+            f"{int(density.size)}; got {int(charge.size)}"
+        )
     return collision_operator_from_config(
         name,
         density=density,
         mass=mass,
         temperature=temperature,
+        charge=charge,
         # The moment matrices carry only the dimensionless pair scaling, so the
         # run's collisionality has to be applied on top; without it every
         # advanced operator would silently run at nu = 1.
