@@ -894,7 +894,8 @@ def _banded_ritz_pairs(
                 values, vectors = error.eigenvalues, error.eigenvectors
                 note(f"ARPACK kept {values.size} of {_RITZ} Ritz values at {sigma:.5g}")
             best = complex(values[np.argmax(values.real)])
-            if abs(best - sigma) <= _RECENTER * scale:
+            # An explicit shift asks for the modes near it: do not walk away.
+            if not auto_shift or abs(best - sigma) <= _RECENTER * scale:
                 break  # the nearest Ritz values are the ones that converge first
             sigma = best + _OFFSET * scale  # the fastest Ritz value moved: follow it
         return values, vectors, sigma, best

@@ -2875,7 +2875,6 @@ def _zonal_trace(
         kx_target=kx,
         Nl=Nl,
         Nm=Nm,
-        solver="time",
         show_progress=False,
     )
     z = jnp.asarray(run.z)
