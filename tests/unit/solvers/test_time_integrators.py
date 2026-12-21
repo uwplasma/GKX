@@ -57,10 +57,7 @@ from gkx.core_grid import build_spectral_grid
 from gkx.geometry import SAlphaGeometry
 from gkx.operators.linear.params import LinearParams
 from gkx.parallel import integrators as integrator_module
-from gkx.parallel.integrators import (
-    integrate_linear_sharded,
-    integrate_nonlinear_sharded,
-)
+from gkx.parallel.integrators import integrate_nonlinear_sharded
 from gkx.solvers.time_runners import (
     integrate_linear_from_config,
     integrate_nonlinear_from_config,
@@ -1543,13 +1540,6 @@ def test_config_collision_operator_rejects_unsupported_solver_paths(monkeypatch)
 # ---- from test_sharded_integrators.py ----
 
 
-def test_integrate_linear_sharded_rejects_nonpositive_steps() -> None:
-    with pytest.raises(ValueError):
-        integrate_linear_sharded(
-            jnp.zeros((1, 1, 1, 1, 1), dtype=jnp.complex64), None, None, dt=0.1, steps=0
-        )
-
-
 def test_integrate_linear_forward_and_reverse_derivatives_agree() -> None:
     """jvp == grad == central difference of a late log-amplitude in a/L_T.
 
@@ -1580,54 +1570,6 @@ def test_integrate_linear_forward_and_reverse_derivatives_agree() -> None:
     central = (log_amplitude(x + 1e-4) - log_amplitude(x - 1e-4)) / 2e-4
     assert float(forward) == pytest.approx(float(reverse), rel=1e-10)
     assert float(reverse) == pytest.approx(float(central), rel=1e-6)
-
-
-def test_integrate_linear_sharded_runs_with_mocked_pjit(monkeypatch) -> None:
-    calls = {"rhs": 0, "shard": 0, "put": 0}
-
-    def fake_rhs(G, cache, params, terms=None, dt=None):
-        calls["rhs"] += 1
-        return jnp.ones_like(G), None
-
-    monkeypatch.setattr("gkx.parallel.integrators.linear_rhs_cached", fake_rhs)
-    monkeypatch.setattr("gkx.parallel.integrators.pjit", lambda fn, **kwargs: fn)
-    monkeypatch.setattr(
-        "gkx.parallel.integrators.jax.lax.with_sharding_constraint",
-        lambda state, sharding: calls.__setitem__("shard", calls["shard"] + 1) or state,
-    )
-    monkeypatch.setattr(
-        "gkx.parallel.integrators.jax.device_put",
-        lambda state, sharding: calls.__setitem__("put", calls["put"] + 1) or state,
-    )
-
-    G0 = jnp.zeros((1, 1, 1, 1, 1), dtype=jnp.complex64)
-    out = integrate_linear_sharded(
-        G0, SimpleNamespace(), SimpleNamespace(), dt=0.5, steps=2, state_sharding="mesh"
-    )
-    assert out.shape == G0.shape
-    assert calls["rhs"] >= 2
-    assert calls["put"] == 1
-    assert calls["shard"] >= 3
-
-
-def test_integrate_linear_sharded_no_sharding_path(monkeypatch) -> None:
-    calls = {"rhs": 0}
-
-    def fake_rhs(G, cache, params, terms=None, dt=None):
-        calls["rhs"] += 1
-        return jnp.ones_like(G), None
-
-    monkeypatch.setattr("gkx.parallel.integrators.linear_rhs_cached", fake_rhs)
-    monkeypatch.setattr("gkx.parallel.integrators.pjit", lambda fn, **kwargs: fn)
-
-    G0 = jnp.zeros((1, 1, 1, 1, 1), dtype=jnp.complex64)
-    out = integrate_linear_sharded(
-        G0, SimpleNamespace(), SimpleNamespace(), dt=0.25, steps=2
-    )
-
-    assert out.shape == G0.shape
-    assert calls["rhs"] == 2
-    assert jnp.allclose(out, 0.5)
 
 
 def _cache_stub() -> SimpleNamespace:

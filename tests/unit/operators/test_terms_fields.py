@@ -27,7 +27,6 @@ from gkx.operators.linear.cache_builder import build_linear_cache
 from gkx.operators.linear.moments import build_H, quasineutrality_phi
 from gkx.operators.linear.params import LinearParams, Species, build_linear_params
 from gkx.operators.moments import fieldline_quadrature_weights
-from gkx.parallel.velocity_drive import electrostatic_phi_reference
 from gkx.terms.assembly import assemble_linear_rhs_cached, assemble_rhs_terms_cached
 from gkx.terms.config import TermConfig
 from gkx.terms.fields import _solve_fields_impl, solve_fields
@@ -1187,56 +1186,6 @@ def test_adiabatic_zonal_field_solve_uses_cached_jacobian() -> None:
     assert not jnp.allclose(out_base.phi, out_varied.phi)
 
 
-def test_serial_reference_matches_canonical_zonal_value_and_gradient() -> None:
-    cache, params, G, charge, density, temp, mass, tz, vth = _build_case(
-        beta=0.0, fapar=0.0
-    )
-    G = (
-        jnp.zeros_like(G)
-        .at[0, 0, 0, 0, 1, :]
-        .set(jnp.asarray(0.2 + 0.05j * cache.bmag, dtype=G.dtype))
-    )
-
-    def production_phi(G_in: jnp.ndarray) -> jnp.ndarray:
-        return _solve_fields_impl(
-            G_in,
-            cache,
-            params,
-            charge=charge,
-            density=density,
-            temp=temp,
-            mass=mass,
-            tz=tz,
-            vth=vth,
-            fapar=jnp.asarray(0.0, dtype=jnp.float32),
-            w_bpar=jnp.asarray(0.0, dtype=jnp.float32),
-        ).phi
-
-    def reference_phi(G_in: jnp.ndarray) -> jnp.ndarray:
-        return electrostatic_phi_reference(
-            G_in,
-            Jl=cache.Jl,
-            tau_e=params.tau_e,
-            charge=charge,
-            density=density,
-            tz=tz,
-            mask0=cache.mask0,
-            jacobian=cache.jacobian,
-            ky=cache.ky,
-        )
-
-    expected = production_phi(G)
-    observed = jax.jit(reference_phi)(G)
-    assert jnp.allclose(observed, expected, rtol=1.0e-6, atol=1.0e-6)
-
-    def loss(phi_fn, state):
-        return jnp.real(jnp.sum(jnp.abs(phi_fn(state)) ** 2))
-
-    expected_grad = jax.grad(lambda state: loss(production_phi, state))(G)
-    observed_grad = jax.grad(lambda state: loss(reference_phi, state))(G)
-    assert jnp.allclose(observed_grad, expected_grad, rtol=1.0e-5, atol=1.0e-5)
-
-
 @pytest.mark.parametrize("beta", [0.0, 0.05])
 def test_zonal_correction_follows_kx_value_not_index(beta) -> None:
     """A ky = 0 mode solves the same on a grid whose only kx is that mode's kx.
@@ -1272,17 +1221,6 @@ def test_zonal_correction_follows_kx_value_not_index(beta) -> None:
     np.testing.assert_allclose(one_kx.phi[0, 0], std.phi[0, 1], rtol=1e-5, atol=0)
     np.testing.assert_allclose(one_kx.bpar[0, 0], std.bpar[0, 1], rtol=1e-5, atol=0)
     assert float(jnp.abs(std.phi[0, 0]).max()) == 0.0  # kx = ky = 0 stays zeroed
-    reference = electrostatic_phi_reference(
-        G_one[0],
-        Jl=cache_one.Jl[0],
-        tau_e=params.tau_e,
-        mask0=cache_one.mask0,
-        jacobian=cache_one.jacobian,
-        ky=cache_one.ky,
-        kx=cache_one.kx,
-    )
-    if beta == 0.0:
-        np.testing.assert_allclose(reference, one_kx.phi, rtol=1e-5, atol=0)
 
 
 # ---- from test_terms_assembly.py ----

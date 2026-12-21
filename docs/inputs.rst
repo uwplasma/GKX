@@ -1179,22 +1179,12 @@ the solver's own terms. Only ``"velocity"`` has a linear RHS route today, so a
 ``k_y`` scan requesting ``"state"`` or ``"shard_map"`` raises rather than
 quietly running unsharded.
 
-The velocity-space RHS route is diagnostic: ``strategy = "velocity"``, ``axis = "hermite"``, and
-``backend = "streaming_only"``, ``backend = "streaming_electrostatic"``, or
-``backend = "electrostatic_linear_slices"``. ``backend = "auto"`` selects the
-electrostatic-slices route when the active terms satisfy that gate; otherwise
-the runtime raises instead of silently falling back to an unvalidated path.
-These backends are accepted only by ``gkx.solvers.linear.parallel.linear_rhs_parallel_cached``.
-The first two require all non-streaming linear terms disabled. The
-electrostatic-slices backend allows only streaming, mirror, curvature, grad-B,
-and diamagnetic-drive weights; collisions, linked boundaries, electromagnetic
-terms, and nonlinear terms are refused. Velocity RHS routes are limited to
-single-species periodic 5D electrostatic states.
-
-For full runtime TOML files this velocity-space route is exposed only through
-the fixed-step linear executable path with ``fit_signal = "phi"``.
-Density-assisted automatic fitting is serial only, so requesting velocity
-parallelization there raises an error.
+The one linear split is ``strategy = "velocity"`` with ``axis = "species"``:
+one species per device, with ``solver = "time"`` and ``fit_signal = "phi"``.
+Density-assisted automatic fitting is serial only, so requesting the split
+there raises an error. The Hermite and species--Hermite linear routes were
+removed; requesting them raises an error that names this split and
+independent ``k_y`` workers (``gkx scan --workers N``).
 
 For independent scan, sensitivity, and UQ workloads, use
 ``gkx.parallel.batch_map`` for JAX-array maps and ``gkx.parallel.independent_map``

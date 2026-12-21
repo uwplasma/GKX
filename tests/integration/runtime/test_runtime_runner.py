@@ -2401,14 +2401,18 @@ def test_run_command_uses_toml_output_path_for_a_linear_case(
     assert (tmp_path / "linear_case.summary.json").exists()
 
 
-def test_solve_toml_velocity_auto_reaches_parallel_rhs(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+@pytest.mark.parametrize(
+    ("strategy", "axis"),
+    [("velocity", "hermite"), ("velocity", "species_hermite"), ("state", "hermite")],
+)
+def test_removed_linear_routes_are_refused_by_name(
+    tmp_path: Path, strategy: str, axis: str
 ) -> None:
-    import gkx.solvers.linear.integrators as linear_integrators
+    """The removed Hermite, species x Hermite and state routes name what to use."""
 
     cfg_path = tmp_path / "velocity_auto.toml"
     cfg_path.write_text(
-        """
+        f"""
 [grid]
 Nx = 1
 Ny = 4
@@ -2453,8 +2457,8 @@ apar = 0.0
 bpar = 0.0
 
 [parallel]
-strategy = "velocity"
-axis = "hermite"
+strategy = "{strategy}"
+axis = "{axis}"
 backend = "auto"
 num_devices = 1
 
@@ -2469,24 +2473,10 @@ fit_signal = "phi"
 """,
         encoding="utf-8",
     )
-    calls: list[str] = []
-
-    def _fake_parallel_rhs(G, cache, params, **kwargs):
-        parallel = kwargs["parallel"]
-        calls.append(f"{parallel.strategy}:{parallel.axis}:{parallel.backend}")
-        return jnp.zeros_like(G), jnp.ones(G.shape[-3:], dtype=G.dtype)
-
-    monkeypatch.setattr(
-        linear_integrators, "linear_rhs_parallel_cached", _fake_parallel_rhs
-    )
-
     import gkx
 
-    result = gkx.solve(gkx.load(cfg_path), fit_signal="phi")
-
-    assert result.ky == pytest.approx(0.1)
-    assert calls
-    assert set(calls) == {"velocity:hermite:auto"}
+    with pytest.raises(NotImplementedError, match="no linear route.*scan --workers"):
+        gkx.solve(gkx.load(cfg_path), fit_signal="phi")
 
 
 def test_run_command_uses_toml_output_path_for_a_nonlinear_case(

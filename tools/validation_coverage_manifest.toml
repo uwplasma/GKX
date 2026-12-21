@@ -253,24 +253,6 @@ fast_tests = [
 artifact_paths = []
 
 [[modules]]
-module = "gkx.solvers.linear.parallel"
-path = "src/gkx/solvers/linear/parallel.py"
-owned_modules = [
-  "gkx.solvers.linear.parallel_common",
-  "gkx.solvers.linear.parallel_electrostatic",
-  "gkx.solvers.linear.parallel_streaming",
-]
-owner_lane = "gated velocity-parallel linear RHS dispatch and Hermite shard-map helpers"
-status = "active"
-coverage_priority = "medium"
-coverage_target_percent = 95.0
-fast_tests = [
-  "tests/unit/linear/test_linear.py",
-  "tests/unit/parallel/test_parallel_linear_velocity.py",
-]
-artifact_paths = []
-
-[[modules]]
 module = "gkx.solvers.nonlinear.diagnostics"
 path = "src/gkx/solvers/nonlinear/diagnostics.py"
 owned_modules = [
@@ -579,9 +561,8 @@ path = "src/gkx/parallel/state.py"
 owned_modules = [
   "gkx.parallel.integrators",
   "gkx.callbacks",
-  "gkx.parallel.velocity",
-  "gkx.parallel.velocity_drive",
   "gkx.parallel.velocity_hermite",
+  "gkx.solvers.linear.parallel_common",
   "gkx.parallel.velocity_plan",
   "gkx.workflows.runtime.parallel_nonlinear",
 ]
