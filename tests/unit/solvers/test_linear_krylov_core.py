@@ -1560,6 +1560,32 @@ def test_auto_pins_the_dense_rightmost_kinetic_electron_mode(tmp_path) -> None:
     assert result.omega == pytest.approx(0.2818870822, rel=tol)
 
 
+def test_banded_explicit_shift_is_not_recentred(monkeypatch) -> None:
+    """Modes at -0.5 + 5i, 5i and 0.5 + 5i (drift units) beside a bulk at 5i, shift -0.45 + 5i.
+
+    The shift's nearest Ritz values include 0.5 + 5i, a drift frequency away;
+    following the fastest one moved the shift there, away from the requested one.
+    The frequency keeps the zero rows of the masked slots far from the shift.
+    """
+
+    cache, params, seed, terms = _selected_linked_case(nm=8)
+    unit = float(ka._omega_scale(cache, params))
+    rng = np.random.default_rng(5)
+    spectrum = (
+        -2.0 - rng.random(seed.shape) + 1j * (5.0 + rng.uniform(-1, 1, seed.shape))
+    )
+    spectrum[0, 0, 0, 0, :3] = (-0.5 + 5j, 5j, 0.5 + 5j)
+    lam = jnp.asarray(spectrum * unit, seed.dtype)
+    for module in (ap, lk, ka):
+        monkeypatch.setattr(module, "_apply_operator", lambda g, *_a: lam * g)
+    shift = (-0.45 + 5j) * unit  # beside the mode: a shift on it is singular
+    trail: list[str] = []
+    _values, _vectors, sigma, _spectrum = ap.banded_ritz_pairs(
+        seed, cache, params, linear_terms_to_term_config(terms), shift, trail.append
+    )
+    assert complex(sigma) == pytest.approx(shift), trail
+
+
 def test_auto_accepts_a_defective_rightmost_pair(monkeypatch) -> None:
     """A Jordan block at the TEM: the Cayley state grows like n, not exponentially.
 
