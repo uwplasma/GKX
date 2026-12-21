@@ -689,7 +689,7 @@ is analytic in :math:`b`, and its slope there is taken in closed form from the
 :math:`m = 0, 1` terms.
 
 The expansion covers :math:`B \le B_c = 8` (:math:`b \le 32`), where its
-setup is 11 s at ``(2, 4)`` and 16 s at ``(3, 6)``. Beyond :math:`B_c` the
+setup on 336 points is 7.1 s at ``(2, 4)`` and 7.7 s at ``(3, 6)``. Beyond :math:`B_c` the
 test part stays exact (:math:`C_T(0) + bK`), the local field term does not
 depend on :math:`b`, and the nonlocal field part, which decays like
 :math:`1/B^2`, is its value at :math:`B_c` times :math:`(B_c/B)^2`. Against an
@@ -698,8 +698,8 @@ independent Fourier-space evaluation of the field part (the Landau kernel
 :math:`7\times10^{-6}` and :math:`3\times10^{-6}` of the whole matrix (relative
 2-norm) at :math:`B = 12` and 16 at ``(2, 4)``, and
 :math:`1.4\times10^{-5}` and :math:`6\times10^{-6}` at ``(3, 6)``; the
-expansion itself agrees with that reference to :math:`4\times10^{-8}` at
-:math:`B = 8`. With a traced :math:`b` the degree follows
+expansion itself agrees with that reference to :math:`1.7\times10^{-8}` at
+``(2, 4)`` and :math:`9.2\times10^{-8}` at ``(3, 6)`` at :math:`B = 8`. With a traced :math:`b` the degree follows
 ``maximum_bessel_argument`` (default :math:`B_c`); a smaller value leaves
 :math:`B` between it and :math:`B_c` unresolved, which returns NaN with a NaN
 derivative.
@@ -727,10 +727,12 @@ Rayleigh quotients of :math:`C_0` on :math:`l = 2` and on
 Cost
 ^^^^
 
-Setup on example 07's line (7 ky x 48 points): 1.5 s at ``(2, 4)`` and :math:`B\le2.75`,
-3.0 s at :math:`B\le4`, 5.7 s at ``(3, 6)`` and 10.7 s at ``(4, 8)``; 10 s at
-``(2, 4)`` and :math:`B \le 6`. The transient host memory is that of the
-drift-kinetic field blocks at degree :math:`D`, about 1 GB at :math:`D = 45`.
+Setup on example 07's line (7 ky x 48 points), first call on a laptop CPU:
+1.5, 2.0 and 7.1 s at ``(2, 4)`` for :math:`B \le 2.75`, 4 and 8; 1.6, 2.7
+and 7.7 s at ``(3, 6)``; 1.9, 2.9 and 9.2 s at ``(4, 8)``. A second call takes
+0.02 to 0.33 s. The transient host memory is that of the drift-kinetic field
+blocks at degree :math:`D`: the process peaks at 0.85 to 2.7 GiB over these
+cases, against 0.13 GiB before the build.
 Afterwards the RHS applies one stored matrix per point: :math:`n^2` values for
 :math:`n = N_lN_m` moments, 0.03 GB at 8 moments on a 32x64x32 grid, 0.17 GB at
 18, 8.6 GB at 128 and 137 GB at 512. The compiled RHS needs no more temporary
