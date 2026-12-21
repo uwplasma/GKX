@@ -15,11 +15,9 @@ from gkx.operators.moments import (
     distribution_free_energy,
     electrostatic_field_energy,
 )
-from gkx.operators.linear.rhs import linear_rhs_cached
 from gkx.operators.linear.cache_model import LinearCache
 from gkx.operators.linear.params import (
     LinearParams,
-    LinearTerms,
     _SPECIES_PARAM_NAMES,
 )
 from gkx.config import method_error
@@ -92,59 +90,6 @@ def _validate_explicit_method(method: str) -> str:
     if method_key not in _EXPLICIT_METHODS:
         raise method_error(method, _EXPLICIT_METHODS)
     return method_key
-
-
-def integrate_linear_sharded(
-    G0: jnp.ndarray,
-    cache: LinearCache,
-    params: LinearParams,
-    *,
-    dt: float,
-    steps: int,
-    terms: LinearTerms | None = None,
-    state_sharding: Any | None = None,
-) -> jnp.ndarray:
-    """Integrate the linear system with a pjit-sharded RK2 loop.
-
-    This is intentionally minimal: it returns the final state only and avoids
-    saving time histories to focus on strong scaling of the RHS.
-    """
-
-    if terms is None:
-        terms = LinearTerms()
-    _validate_steps(steps)
-
-    state_dtype = jnp.result_type(G0, jnp.complex64)
-    G0 = jnp.asarray(G0, dtype=state_dtype)
-    dt_val = _dt_array(dt, state_dtype)
-
-    def _maybe_shard(state: jnp.ndarray) -> jnp.ndarray:
-        if state_sharding is None:
-            return state
-        return jax.lax.with_sharding_constraint(state, state_sharding)
-
-    def step(G, _):
-        G = _maybe_shard(G)
-        dG, _ = linear_rhs_cached(G, cache, params, terms=terms)
-        G_half = G + 0.5 * dt_val * dG
-        dG_half, _ = linear_rhs_cached(G_half, cache, params, terms=terms)
-        G_next = G + dt_val * dG_half
-        return _maybe_shard(G_next), None
-
-    def run(G_init):
-        G_final, _ = jax.lax.scan(step, G_init, xs=None, length=steps)
-        return G_final
-
-    run_pjit = pjit(
-        run,
-        in_shardings=state_sharding,
-        out_shardings=state_sharding,
-    )
-
-    if state_sharding is not None:
-        G0 = jax.device_put(G0, state_sharding)
-        G0 = _maybe_shard(G0)
-    return run_pjit(G0)
 
 
 @dataclass(frozen=True)
@@ -1189,7 +1134,6 @@ def _project_local(value, projector, dtype):
 __all__ = [
     "SpeciesHermiteRun",
     "stage_from_host",
-    "integrate_linear_sharded",
     "integrate_nonlinear_sharded",
     "integrate_nonlinear_species_hermite",
 ]

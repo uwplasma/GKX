@@ -4111,14 +4111,16 @@ def test_measured_streaming_frequency_is_the_operator_spectral_radius(
 ):
     """The radius matches a dense eigensolve with the Krylov basis in host memory
     (a CPU backend reports no free memory) or on the device. In host memory each
-    operator call sees no more state-sized device arrays than the first one."""
+    operator call sees no more state-sized device arrays than the first one. The
+    iteration runs on the kept (ky, kx) block, 2 x 3 of the 3 x 4 modes."""
     import gkx.operators.nonlinear.policies as policies
 
     assert policies._krylov_basis_module(1) is np
     _, params, cache, shape = _tiny_kinetic_electron_box()
-    held, apply = [], policies._streaming_operator
+    held, apply, modes = [], policies._streaming_operator, set()
 
     def counting(G, **kw):
+        modes.add(G.shape[3:5])
         held.append(sum(a.shape == G.shape for a in jax.live_arrays()))
         return apply(G, **kw)
 
@@ -4141,6 +4143,7 @@ def test_measured_streaming_frequency_is_the_operator_spectral_radius(
     assert measured > 0.0
     np.testing.assert_allclose(measured, radius, rtol=1e-3)
     assert len(held) == 30 and (max(held) == held[0]) == on_host
+    assert shape[3:5] == (3, 4) and modes == {(2, 3)}
 
 
 def test_measured_streaming_frequency_skips_adiabatic_like_decks():
@@ -4269,7 +4272,7 @@ def test_explicit_step_respects_a_large_end_damping_rate(method):
     d = out.diagnostics
     assert np.isfinite(np.asarray(d.heat_flux_species_t)).all()
     radius = float(np.asarray(d.cfl_scales)[2])  # streaming + absorber, measured
-    assert 600.0 < radius <= 600.0 + stream
+    assert 599.94 < radius <= 600.0 + stream  # dense: 600 (the layer), Arnoldi 1e-5
     cap = 2.785 * (
         2.0 if method.endswith("pi") else 1.0
     )  # rk4-pi may take 2x the CFL step
@@ -4319,7 +4322,7 @@ def test_fixed_step_cfl_bound_counts_the_end_absorber():
         dt=None, steps=1, status=lambda _line: None,
     )  # fmt: skip
     bound, _ratio, omega = _nonlinear_cfl_margin(cfg, ctx, Nl=KE_NL, Nm=KE_NM)
-    assert omega[2] > 600.0
+    np.testing.assert_allclose(omega[2], 600.0, rtol=1e-4)  # the layer's eigenvalue
     for method in ("imex-ars3", "imex"):  # streaming implicit, no absorber term
         imex = cfg.replace(time=replace(cfg.time, method=method))
         assert _nonlinear_cfl_margin(imex, ctx, Nl=KE_NL, Nm=KE_NM)[2][2] == 0.0
