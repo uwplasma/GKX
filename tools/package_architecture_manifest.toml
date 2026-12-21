@@ -144,7 +144,8 @@ api = 8
 description = "Promote cohesion instead of capping file length. A per-file line cap does not reduce complexity, it relocates it: a module that outgrows the cap gets split and the offcut becomes a helper with exactly one consumer."
 min_imported_names_for_split = 6
 # 2 -> 3: objectives/tube_reductions.py has vmec_transport.py as its only consumer; folding its 152 lines in would put that module over the 1200-line limit.
-single_consumer_baseline = 3
+# 3 -> 4: parallel/velocity_hermite.py has parallel/integrators.py as its only consumer once parallel/velocity.py is removed; folding its 182 lines in would put that module over the 1200-line limit.
+single_consumer_baseline = 4
 single_consumer_target = 0
 low_cohesion_baseline = 8
 low_cohesion_target = 0

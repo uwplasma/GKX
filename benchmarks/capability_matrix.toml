@@ -161,7 +161,7 @@ evidence = "compile-stable benchmark-grid whole-state route is 0.211x and fails 
 id = "species_hermite_multi_device_decomposition"
 group = "optional_extension"
 status = "planned"
-gkx_owner = "gkx.parallel.velocity and future nonlinear integrator routing"
+gkx_owner = "gkx.parallel.integrators and gkx.parallel.velocity_plan"
 comparison_owner = "src/grids.cu, src/moments.cu, and src/reductions.cu"
 evidence = "GX source prioritizes species decomposition then Hermite decomposition with explicit ghost exchange and MPI/NCCL field reductions; GKX requires state, invariant, diagnostic, transport-window, and speedup gates before routing"
 
