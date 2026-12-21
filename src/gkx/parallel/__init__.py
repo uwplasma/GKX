@@ -49,7 +49,6 @@ _MODULE_EXPORTS: dict[str, tuple[str, ...]] = {
     "integrators": (
         "SpeciesHermiteRun",
         "stage_from_host",
-        "integrate_linear_sharded",
         "integrate_nonlinear_sharded",
         "integrate_nonlinear_species_hermite",
     ),

@@ -6,8 +6,9 @@ perturbation uniform along the line), collisionless. The flux-surface average
 <phi>(t) / <phi>(0) rings at the geodesic acoustic mode (GAM) and settles to the
 residual; the script prints the GAM frequency and the residual averaged over whole
 GAM periods, and compares it with ``1 / (1 + 1.6 q^2 / sqrt(epsilon))`` (0.0916).
-The formula is the epsilon -> 0 limit, and the residual falls towards it as
-(Nl, Nm) grows (0.117, 0.100, 0.095 at (4, 8), (6, 16), (8, 24); docs/validation.rst).
+The formula is the epsilon -> 0 limit. This case prints 0.096; the 600-time-unit deck
+falls towards the formula as (Nl, Nm) grows (0.117, 0.100, 0.095 at (4, 8), (6, 16),
+(8, 24); docs/validation.rst).
 
 Research path: the same initial state with collisions at ``NU`` for each operator in
 ``OPERATORS``. The residual decays instead of persisting, to about 0.006 of its initial
