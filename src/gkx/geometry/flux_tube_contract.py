@@ -32,25 +32,6 @@ _GEOMETRY_OBSERVABLE_NAMES = (
     "mean_jacobian",
     "mean_gradpar",
 )
-_VMEC_METRIC_OBSERVABLE_NAMES = (
-    "sqrtg_rms",
-    "mean_g_ss",
-    "mean_g_tt",
-    "mean_g_pp",
-    "g_st_rms",
-    "g_sp_rms",
-    "g_tp_rms",
-)
-# Order of the field-line tensor observable vector.
-_VMEC_FIELD_LINE_OBSERVABLE_NAMES = (
-    "mean_bmag",
-    "epsilon",
-    "bgrad_rms",
-    "cvdrift_rms",
-    "gbdrift_rms",
-    "gbdrift0_rms",
-    "jacobian_rms",
-)
 
 
 def _array(
@@ -241,18 +222,6 @@ def geometry_observable_names() -> tuple[str, ...]:
     return _GEOMETRY_OBSERVABLE_NAMES
 
 
-def vmec_metric_tensor_observable_names() -> tuple[str, ...]:
-    """Return the ordered observables used by the VMEC metric-tensor gate."""
-
-    return _VMEC_METRIC_OBSERVABLE_NAMES
-
-
-def vmec_field_line_tensor_observable_names() -> tuple[str, ...]:
-    """Return the ordered observables used by the VMEC field-line tensor gate."""
-
-    return _VMEC_FIELD_LINE_OBSERVABLE_NAMES
-
-
 def flux_tube_geometry_observables(geom: FluxTubeGeometryData) -> jnp.ndarray:
     """Return differentiable scalar observables from solver-ready geometry.
 
@@ -306,13 +275,9 @@ def flux_tube_geometry_observables(geom: FluxTubeGeometryData) -> jnp.ndarray:
 __all__ = [
     "_ARRAY_FIELDS",
     "_GEOMETRY_OBSERVABLE_NAMES",
-    "_VMEC_FIELD_LINE_OBSERVABLE_NAMES",
-    "_VMEC_METRIC_OBSERVABLE_NAMES",
     "_array",
     "_scalar",
     "flux_tube_geometry_from_mapping",
     "flux_tube_geometry_observables",
     "geometry_observable_names",
-    "vmec_field_line_tensor_observable_names",
-    "vmec_metric_tensor_observable_names",
 ]
