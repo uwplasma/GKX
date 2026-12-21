@@ -2227,3 +2227,7 @@ def test_nonlinear_runtime_refuses_a_moment_operator_it_cannot_apply():
     )
     with pytest.raises(NotImplementedError, match="nonlinear diagnostic"):
         run_runtime_nonlinear(cfg, Nl=2, Nm=4, steps=2, diagnostics=True)
+    with pytest.raises(NotImplementedError, match="an explicit method"):
+        run_runtime_nonlinear(
+            cfg, Nl=2, Nm=4, steps=2, diagnostics=False, method="imex-ars3"
+        )

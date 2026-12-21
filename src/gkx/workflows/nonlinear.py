@@ -1473,6 +1473,7 @@ def run_runtime_nonlinear(
     if (
         policy.requires_diagnostic_path
         or not cfg.time.fixed_dt
+        or cfg.time.method in IMEX_CHAIN_METHODS
         or cfg.physics.exb_shear != 0.0
         or prepare_only
         or plan is not None
@@ -1481,8 +1482,8 @@ def run_runtime_nonlinear(
         # rather than run Lenard-Bernstein under its label.
         _reject_unsupported_config_collision_operator(
             cfg.time,
-            "nonlinear diagnostic, adaptive, sheared or sharded",
-            remedy="[time] diagnostics = false and fixed_dt = true",
+            "nonlinear diagnostic, adaptive, IMEX chain, sheared or sharded",
+            remedy="[time] diagnostics = false, fixed_dt = true, an explicit method",
         )
     ctx, cfg = _prepare_context(
         cfg,
