@@ -14,7 +14,11 @@ from gkx.config import LAWSON_METHODS
 from gkx.core_grid import SpectralGrid, _gyrokinetic_moment_shape, real_fft_mesh
 from gkx.core_ky_layout import HALF, source_ky_layout, source_ny_full
 from gkx.solvers.linear.implicit import _build_implicit_operator
-from gkx.operators.linear.cache_model import LinearCache
+from gkx.operators.linear.cache_model import (
+    LinearCache,
+    compact_cache,
+    kept_block_chains,
+)
 from gkx.operators.linear.params import (
     PR3_PRECOND_NAMES,
     LinearParams,
@@ -310,6 +314,14 @@ def measured_streaming_frequency(
         absorber = rate > 0.0 and 2.0 * rate >= absorber_vs
     if not (absorber or (light and not absorber_only)):
         return 0.0
+    if (
+        cache.use_twist_shift and cache.ntft_m0 is None and cache.ky.size < (cache.ny_full or 0)
+        and all(c.linked_indices and kept_block_chains(c)[2] for c in (cache, *(cache.groups or ())))
+    ):  # fmt: skip
+        # The operator vanishes off the linked chains: where they cover exactly
+        # the kept 2/3 block of a half-ky grid, the same nonzero spectrum lives
+        # in about 0.45 of the state.
+        cache = compact_cache(cache)
     terms = TermConfig(
         mirror=0.0,
         curvature=0.0,
