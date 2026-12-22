@@ -26,8 +26,9 @@ its saturation stop are not differentiated.
 pip install gkx
 ```
 
-Python 3.10 or newer. The wheel installs CPU JAX; for GPUs add an accelerator
-JAX wheel ([JAX install guide](https://docs.jax.dev/en/latest/installation.html)).
+Python 3.10 or newer. The wheel installs CPU JAX; for GPUs use
+`pip install -U gkx "jax[cuda12]!=0.10.*,!=0.11.0.*"`, or `cuda13`
+([JAX install guide](https://docs.jax.dev/en/latest/installation.html)).
 Every input works out of the box except a VMEX state in memory, which needs
 `pip install vmex` ([Geometry](#geometry)).
 

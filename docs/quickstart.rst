@@ -188,8 +188,10 @@ schedulable CPUs it adds ``--xla_cpu_multi_thread_eigen=false`` to
      - a multi-task step does not join ``jax.distributed``
        (:doc:`parallelization`)
 
-On a GPU, install the accelerator JAX wheel for your CUDA version from the JAX
-installation guide; ``gkx doctor case.toml`` prints the devices JAX sees.
+On a GPU, install the accelerator JAX wheel for your CUDA version, for example
+``pip install -U gkx "jax[cuda12]!=0.10.*,!=0.11.0.*"`` or the same with
+``cuda13`` (see the JAX installation guide); ``gkx doctor case.toml`` prints the
+devices JAX sees.
 
 Self-contained VMEC geometry
 ----------------------------
