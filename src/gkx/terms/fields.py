@@ -40,11 +40,30 @@ class _FieldMoments:
     qphi: jnp.ndarray
 
 
-def _species_sum(value: jnp.ndarray, axis_name: str | None) -> jnp.ndarray:
+def _species_sum(
+    value: jnp.ndarray, axis_name: str | tuple[str, ...] | None
+) -> jnp.ndarray:
     """Sum local species contributions and optionally reduce across devices."""
 
     local_sum = jnp.sum(value, axis=0)
     return local_sum if axis_name is None else jax.lax.psum(local_sum, axis_name)
+
+
+def _moment_axes(
+    axis_name: str | None, hermite_axis: str | None
+) -> str | tuple[str, ...] | None:
+    if axis_name is not None and hermite_axis is not None:
+        return (axis_name, hermite_axis)
+    return axis_name if axis_name is not None else hermite_axis
+
+
+def _hermite_row(
+    G: jnp.ndarray, row: int, hermite_index: jnp.ndarray | None
+) -> jnp.ndarray:
+    if hermite_index is None:
+        return G[:, :, row, ...]
+    mask = (hermite_index == row).reshape((1, 1, hermite_index.shape[0], 1, 1, 1))
+    return jnp.sum(jnp.where(mask, G, 0), axis=2)
 
 
 def _field_solve_coefficients(
@@ -90,6 +109,8 @@ def _field_moments(
     coeffs: _FieldSolveCoefficients,
     *,
     axis_name: str | None = None,
+    hermite_index: jnp.ndarray | None = None,
+    hermite_axis: str | None = None,
 ) -> _FieldMoments:
     return _reduce_electrostatic_moments(
         G,
@@ -99,6 +120,8 @@ def _field_moments(
         coeffs.density,
         coeffs.tz,
         axis_name=axis_name,
+        hermite_index=hermite_index,
+        hermite_axis=hermite_axis,
     )
 
 
@@ -111,15 +134,17 @@ def _reduce_electrostatic_moments(
     tz: jnp.ndarray,
     *,
     axis_name: str | None = None,
+    hermite_index: jnp.ndarray | None = None,
+    hermite_axis: str | None = None,
 ) -> _FieldMoments:
     """Reduce the serial or species-sharded quasineutrality moments."""
 
-    Gm0 = G[:, :, 0, ...]
+    Gm0 = _hermite_row(G, 0, hermite_index)
     nbar = _species_sum(
         density[:, None, None, None]
         * charge[:, None, None, None]
         * jnp.sum(Jl * Gm0, axis=1),
-        axis_name,
+        _moment_axes(axis_name, hermite_axis),
     )
     g0 = jnp.sum(Jl * Jl, axis=1)
     zt = jnp.where(tz == 0.0, 0.0, 1.0 / tz)
@@ -245,6 +270,7 @@ def _solve_phi_bpar(
     phi_es: jnp.ndarray,
     *,
     axis_name: str | None = None,
+    hermite_axis: str | None = None,
 ) -> tuple[jnp.ndarray, jnp.ndarray]:
     def solve_branch(_) -> tuple[jnp.ndarray, jnp.ndarray]:
         bmag_inv2 = 1.0 / (coeffs.bmag * coeffs.bmag)
@@ -257,7 +283,7 @@ def _solve_phi_bpar(
             * coeffs.temp[:, None, None, None]
             * bmag_inv2[None, None, :]
             * jnp.sum(coeffs.JlB * moments.Gm0, axis=1),
-            axis_name,
+            _moment_axes(axis_name, hermite_axis),
         )
         qb = -_species_sum(
             coeffs.density[:, None, None, None]
@@ -342,15 +368,17 @@ def _solve_apar(
     phi: jnp.ndarray,
     *,
     axis_name: str | None = None,
+    hermite_index: jnp.ndarray | None = None,
+    hermite_axis: str | None = None,
 ) -> jnp.ndarray:
     def solve_branch(_) -> jnp.ndarray:
-        Gm1 = G[:, :, 1, ...]
+        Gm1 = _hermite_row(G, 1, hermite_index)
         jpar = _species_sum(
             coeffs.density[:, None, None, None]
             * coeffs.charge[:, None, None, None]
             * coeffs.vth[:, None, None, None]
             * jnp.sum(coeffs.Jl * Gm1, axis=1),
-            axis_name,
+            _moment_axes(axis_name, hermite_axis),
         )
         jpar = coeffs.apar_beta_scale * coeffs.beta * jpar
         bmag2 = coeffs.bmag[None, None, :] * coeffs.bmag[None, None, :]
@@ -372,7 +400,7 @@ def _solve_apar(
         ampere_safe = jnp.where(ampere_denom == 0.0, jnp.inf, ampere_denom)
         return jnp.where(cache.mask0, 0.0, coeffs.fapar * jpar / ampere_safe)
 
-    if G.shape[2] <= 1:
+    if hermite_index is None and G.shape[2] <= 1:
         return jnp.zeros_like(phi)
     return jax.lax.cond(
         (coeffs.beta > 0.0) & jnp.any(coeffs.fapar != 0.0),
@@ -396,6 +424,8 @@ def _solve_fields_impl(
     w_bpar: jnp.ndarray,
     *,
     axis_name: str | None = None,
+    hermite_index: jnp.ndarray | None = None,
+    hermite_axis: str | None = None,
 ) -> FieldState:
     """Solve for (phi, apar, bpar) given a distribution G and cached geometry."""
 
@@ -412,10 +442,32 @@ def _solve_fields_impl(
         fapar=fapar,
         w_bpar=w_bpar,
     )
-    moments = _field_moments(G, coeffs, axis_name=axis_name)
+    moments = _field_moments(
+        G,
+        coeffs,
+        axis_name=axis_name,
+        hermite_index=hermite_index,
+        hermite_axis=hermite_axis,
+    )
     phi_es = _electrostatic_phi(cache, coeffs, moments, axis_name)
-    phi, bpar = _solve_phi_bpar(cache, coeffs, moments, phi_es, axis_name=axis_name)
-    apar = _solve_apar(G, cache, coeffs, moments, phi, axis_name=axis_name)
+    phi, bpar = _solve_phi_bpar(
+        cache,
+        coeffs,
+        moments,
+        phi_es,
+        axis_name=axis_name,
+        hermite_axis=hermite_axis,
+    )
+    apar = _solve_apar(
+        G,
+        cache,
+        coeffs,
+        moments,
+        phi,
+        axis_name=axis_name,
+        hermite_index=hermite_index,
+        hermite_axis=hermite_axis,
+    )
     return FieldState(phi=phi, apar=apar, bpar=bpar)
 
 

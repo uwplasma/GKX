@@ -472,28 +472,33 @@ def _fused_scalar_diagnostics(
 
     wg = jax.lax.psum(distribution_free_energy(local, grid, params, vol_fac), mesh_axes)
     wphi = owner_sum(electrostatic_field_energy(fields.phi, cache, params, vol_fac))
-    heat = owner_sum(
+    heat = jax.lax.psum(
         jnp.sum(
             heat_flux_species(
                 head, fields.phi, apar, bpar, cache, grid, params, flux_fac
             )
-        )
+        ),
+        mesh_axes,
     )
-    particle = owner_sum(
-        jnp.sum(
-            particle_flux_species(
-                head,
-                fields.phi,
-                apar,
-                bpar,
-                cache,
-                grid,
-                params,
-                flux_fac,
-                global_species=global_species,
-            )
+    if int(global_species) == 1:
+        particle = jnp.zeros((), dtype=jnp.real(fields.phi).dtype)
+    else:
+        particle = jax.lax.psum(
+            jnp.sum(
+                particle_flux_species(
+                    head,
+                    fields.phi,
+                    apar,
+                    bpar,
+                    cache,
+                    grid,
+                    params,
+                    flux_fac,
+                    global_species=global_species,
+                )
+            ),
+            mesh_axes,
         )
-    )
     return wg, wphi, heat, particle
 
 
@@ -548,7 +553,7 @@ def _species_hermite_local_rhs(
 
     from gkx.operators.linear.cache_model import HermiteWindow
     from gkx.parallel.velocity_hermite import (
-        hermite_field_moment_head,
+        _hermite_local_moment_head,
         hermite_halo_extend,
         hermite_halo_interior,
     )
@@ -557,22 +562,17 @@ def _species_hermite_local_rhs(
     from gkx.terms.linear_terms import mu_energy
     from gkx.terms.nonlinear import nonlinear_em_contribution
 
-    # ``index`` covers the *extended* slab; the head is built from the rows the
-    # shard actually owns, so it reads the interior window.
+    # ``index`` covers the *extended* slab; field and flux moments read the
+    # rows the shard actually owns, i.e. the interior window.
     interior = (
         slice(ghost_depth, ghost_depth + local.shape[2])
         if nm_chunks > 1
         else slice(None)
     )
-    head = hermite_field_moment_head(
-        local,
-        index=index[interior],
-        rows=head_rows if nm_chunks > 1 else min(head_rows, local.shape[2]),
-        chunks=nm_chunks,
-        axis_name="m",
-    )
+    # Reduce Laguerre (and local species) before the Hermite all-reduce so
+    # collectives carry (Ny, Nx, Nz) spatial moments instead of (Ns, Nl, rows).
     fields = _solve_fields_impl(
-        head,
+        local,
         cache,
         params,
         charge=params.charge_sign,
@@ -584,6 +584,18 @@ def _species_hermite_local_rhs(
         fapar=jnp.asarray(params.fapar, dtype=real_dtype),
         w_bpar=jnp.asarray(term_cfg.bpar, dtype=real_dtype),
         axis_name="s",
+        hermite_index=index[interior] if nm_chunks > 1 else None,
+        hermite_axis="m",
+    )
+    head = (
+        _hermite_local_moment_head(
+            local,
+            index=index[interior],
+            rows=head_rows if nm_chunks > 1 else min(head_rows, local.shape[2]),
+            chunks=nm_chunks,
+        )
+        if head_rows > 0
+        else None
     )
     extended = hermite_halo_extend(
         local, chunks=nm_chunks, ghost_depth=ghost_depth, axis_name="m"
@@ -835,7 +847,7 @@ def _species_hermite_mapped(
             laguerre_mode=laguerre_mode,
             head_rows=_DIAGNOSTIC_MOMENT_ROWS
             if vol_fac is not None and flux_fac is not None
-            else 2,
+            else 0,
         )
         scalars = (
             _fused_scalar_diagnostics(
@@ -853,9 +865,6 @@ def _species_hermite_mapped(
             if vol_fac is not None and flux_fac is not None
             else None
         )
-        if return_fields and nm_chunks == 1:
-            # Discharge the unit Hermite axis's varying metadata explicitly.
-            fields = jax.tree.map(lambda value: jax.lax.psum(value, "m"), fields)
         return dG, fields if return_fields else scalars
 
     sharded = tuple(
