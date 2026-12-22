@@ -247,7 +247,8 @@ path = "solvers/nonlinear/diagnostics.py"
 # Reconstruct the compact collision damping on its own grid.
 # 3055 -> 3056: a collision operator evaluates its cache-dependent part once per run.
 # 3056 -> 3066: the nonlinear scan binds that part to the cache and passes it as an operand.
-baseline_lines = 3066
+# 3066 -> 3067: the step policy is told the hypercollision weight of the explicit stages.
+baseline_lines = 3067
 target_lines = 1200
 reason = "The explicit and IMEX diagnostic drivers, the state integrators and the cached RHS share one set of kernels and options; the split modules only forwarded names to each other."
 
@@ -326,7 +327,8 @@ path = "workflows/nonlinear.py"
 # 1594 -> 1595: free-energy budget at diagnostic rows.
 # 1595 -> 1650: a mesh request that falls back to whole-state placement warns with the settings that refused it and replicates non-leading CPU splits.
 # 1650 -> 1669: coulomb_finite_kperp is refused on the routes that cannot apply it.
-baseline_lines = 1669
+# 1669 -> 1677: the fixed-step CFL report counts the hypercollision rate.
+baseline_lines = 1677
 target_lines = 1000
 reason = "One nonlinear-runtime dispatcher keeps the solver branches reporting the same result contract; reduce the per-branch duplication rather than splitting the dispatcher."
 

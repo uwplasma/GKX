@@ -43,6 +43,7 @@ from solvax import KrylovSolution
 from gkx.terms.config import FieldState
 from gkx.terms.config import TermConfig
 from types import SimpleNamespace
+import warnings
 import jax
 import jax.numpy as jnp
 import numpy as np
@@ -5066,6 +5067,89 @@ def test_lawson_steppers_follow_the_explicit_ones_at_a_small_step(method):
         wg[name] = np.asarray(out.diagnostics.Wg_t)
     assert np.ptp(wg[method]) > 0.01 * wg[method][0]
     np.testing.assert_allclose(wg[f"lawson-{method}"], wg[method], rtol=2e-4)
+
+
+def _cyclone_tutorial_box(**collisions):
+    import gkx
+    from support.paths import REPO_ROOT
+
+    case = gkx.load(str(REPO_ROOT / "examples/03_nonlinear_tokamak/case.toml"))
+    return replace(
+        case,
+        grid=replace(case.grid, Nx=8, Ny=8),
+        time=replace(
+            case.time, method="rk4", fixed_dt=False, t_max=1.0, run_to="t_max",
+            sample_stride=1, diagnostics_stride=1,
+        ),
+        collisions=replace(case.collisions, **collisions),
+    )  # fmt: skip
+
+
+def test_adaptive_step_bound_counts_hypercollisions():
+    """rk4 at nu_hyper_m = 16 takes stable steps from the start.
+
+    The bound used to leave the hypercollision rate out: the first chunk blew up
+    and was repeated at a half and then a quarter of the CFL factor.
+    """
+    import gkx
+    from gkx.workflows.nonlinear import _nonlinear_cfl_margin, _prepare_context
+
+    case = _cyclone_tutorial_box(nu_hyper_m=16.0)
+    with warnings.catch_warnings(record=True) as seen:
+        warnings.simplefilter("always")
+        out = gkx.solve(case, ky_target=0.3, Nl=2, Nm=8)
+    assert not [w for w in seen if "unstable" in str(w.message)]
+    assert np.isfinite(np.asarray(out.diagnostics.Wg_t)).all()
+
+    # The report of a fixed step counts it too.
+    omega = {}
+    for nu in (1.0, 16.0):
+        cfg = _cyclone_tutorial_box(nu_hyper_m=nu)
+        cfg = replace(cfg, time=replace(cfg.time, fixed_dt=True, dt=1.0e-3))
+        ctx, cfg = _prepare_context(
+            cfg, ky_target=0.3, kx_target=None, Nl=2, Nm=8,
+            dt=None, steps=1, status=lambda _line: None,
+        )  # fmt: skip
+        omega[nu] = _nonlinear_cfl_margin(cfg, ctx, Nl=2, Nm=8)[2][2]
+    assert omega[16.0] > 2.0 * omega[1.0]
+
+
+@pytest.mark.parametrize(
+    "collisions",
+    [
+        {"nu_hyper_m": 16.0},
+        {"nu_hyper_m": 0.0, "nu_hyper_l": 2.0, "nu_hyper": 1.0,
+         "hypercollisions_const": 1.0, "hypercollisions_kz": 0.0},
+    ],
+    ids=["kz", "const"],
+)  # fmt: skip
+def test_max_hypercollision_rate_is_that_of_the_operator(collisions):
+    """Power iteration on the hypercollision term alone gives the same rate."""
+    from gkx.operators.nonlinear.policies import max_hypercollision_rate
+    from gkx.terms.assembly import assemble_rhs_cached
+    from gkx.workflows.nonlinear import _prepare_context
+
+    cfg = _cyclone_tutorial_box(**collisions)
+    ctx, _ = _prepare_context(
+        cfg, ky_target=0.3, kx_target=None, Nl=3, Nm=8,
+        dt=None, steps=1, status=lambda _line: None,
+    )  # fmt: skip
+    geom = ensure_flux_tube_geometry_data(ctx.geom, ctx.grid.z)
+    cache = build_linear_cache(ctx.grid, geom, ctx.params, Nl=3, Nm=8)
+    only = TermConfig(
+        streaming=0.0, mirror=0.0, curvature=0.0, gradb=0.0, diamagnetic=0.0,
+        collisions=0.0, hyperdiffusion=0.0, end_damping=0.0, apar=0.0, bpar=0.0,
+    )  # fmt: skip
+    measured = collision_rate_bound(
+        lambda G: assemble_rhs_cached(G, cache, ctx.params, terms=only)[0],
+        jnp.zeros_like(ctx.G0),
+        iterations=200,
+        margin=1.0,
+    )
+    rate = max_hypercollision_rate(ctx.params, cache)
+    assert measured > 0.0
+    np.testing.assert_allclose(rate, measured, rtol=2e-2)
+    assert max_hypercollision_rate(ctx.params, cache, 0.0) == 0.0
 
 
 def test_lawson_cfl_bound_leaves_out_the_drift_frequencies():

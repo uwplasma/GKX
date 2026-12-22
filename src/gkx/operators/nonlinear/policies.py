@@ -14,6 +14,11 @@ from gkx.config import LAWSON_METHODS
 from gkx.core_grid import SpectralGrid, _gyrokinetic_moment_shape, real_fft_mesh
 from gkx.core_ky_layout import HALF, source_ky_layout, source_ny_full
 from gkx.solvers.linear.implicit import _build_implicit_operator
+from gkx.operators.linear.cache_arrays import (
+    SpectralDamping,
+    combine_spectral_damping,
+    hypercollision_damping,
+)
 from gkx.operators.linear.cache_model import (
     LinearCache,
     compact_cache,
@@ -392,6 +397,36 @@ def measured_streaming_frequency(
     return float(np.max(np.abs(np.linalg.eigvals(hess[:k, :k]))))
 
 
+def max_hypercollision_rate(
+    params: LinearParams, cache: LinearCache, weight: Any = 1.0
+) -> float:
+    """Largest hypercollision damping rate of the moments, ``|k_z|`` part included.
+
+    A real negative eigenvalue of this size limits an explicit step like a
+    frequency. ``weight`` is ``TermConfig.hypercollisions``; returns 0 when it
+    is zero, and when it, the parameters or the cache are traced.
+    """
+
+    if any(
+        isinstance(x, jax.core.Tracer)
+        for x in jax.tree_util.tree_leaves((cache, params, weight))
+    ) or not np.any(weight):
+        return 0.0
+    dtype = cache.kz.dtype
+    damping = combine_spectral_damping(
+        weight * hypercollision_damping(cache, params, dtype),
+        cache,
+        params,
+        weight,
+        dtype,
+    )
+    if not isinstance(damping, SpectralDamping):
+        return float(jnp.max(jnp.abs(damping)))
+    kz = max(float(jnp.max(jnp.abs(k))) for k in (damping.kz, *damping.linked_kz))
+    rate = max(float(jnp.max(jnp.abs(r))) for r in (damping.rate, damping.top))
+    return float(jnp.max(jnp.abs(damping.local))) + kz * rate
+
+
 def _build_nonlinear_cfl_bounds(
     grid: SpectralGrid,
     geom: Any,
@@ -403,6 +438,7 @@ def _build_nonlinear_cfl_bounds(
     laguerre_velocity_max_fn: Callable[..., float],
     drift_exact: bool = False,
     mesh_operator: Callable[..., Any] | None = None,
+    hypercollisions: Any = 0.0,
 ) -> _NonlinearCFLBounds:
     nl, nm = int(cache.l.shape[0]), int(cache.m.shape[1])
     linear_omega = np.array(
@@ -412,6 +448,13 @@ def _build_nonlinear_cfl_bounds(
         dtype=float,
     )
     # The end absorber adds -nu_end d(z) to the streaming spectrum: measure the sum.
+    # Hypercollisions enter as in the linear path, and their largest rate bounds
+    # the step where nothing is measured.
+    if any(
+        isinstance(x, jax.core.Tracer)
+        for x in jax.tree_util.tree_leaves((params, hypercollisions))
+    ):
+        hypercollisions = 0.0  # traced: no estimate, as for a traced cache
     linear_omega[2] = max(
         linear_omega[2],
         measured_streaming_frequency(
@@ -419,9 +462,11 @@ def _build_nonlinear_cfl_bounds(
             cache,
             nl=nl,
             nm=nm,
+            hypercollisions=hypercollisions,
             absorber_vs=linear_omega[2],
             mesh_operator=mesh_operator,
         ),
+        max_hypercollision_rate(params, cache, hypercollisions),
     )
     if drift_exact:  # the drift is advanced exactly: no explicit limit
         linear_omega[:2] = 0.0
@@ -528,8 +573,13 @@ def build_nonlinear_time_step_policy(
     laguerre_velocity_max_fn: Callable[..., float],
     cfl_frequency_components_fn: Callable[..., tuple[jnp.ndarray, jnp.ndarray]],
     mesh_operator: Callable[..., Any] | None = None,
+    hypercollisions: Any = 0.0,
 ) -> NonlinearTimeStepPolicy:
-    """Build the fixed/adaptive nonlinear time-step update policy."""
+    """Build the fixed/adaptive nonlinear time-step update policy.
+
+    ``hypercollisions`` is the term weight of the explicit stages (0 when the
+    hypercollisions are split off and applied implicitly).
+    """
 
     limits = _build_time_step_limits(
         method=method,
@@ -564,6 +614,7 @@ def build_nonlinear_time_step_policy(
         laguerre_velocity_max_fn=laguerre_velocity_max_fn,
         drift_exact=method in LAWSON_METHODS,
         mesh_operator=mesh_operator,
+        hypercollisions=hypercollisions,
     )
     update_dt = _make_nonlinear_dt_update(
         grid,
