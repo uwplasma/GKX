@@ -14,9 +14,9 @@ from pathlib import Path
 from dataclasses import dataclass
 from typing import Any
 import uuid
+import warnings
 
 import numpy as np
-from scipy.integrate import cumulative_trapezoid as _ctrap
 from scipy.interpolate import CubicSpline, InterpolatedUnivariateSpline, PPoly, splrep
 
 from gkx.geometry.backend_discovery import (
@@ -396,8 +396,7 @@ def _aspect_cut_candidates(
     g21_spl = InterpolatedUnivariateSpline(theta, samples.gds21)
     g22_spl = InterpolatedUnivariateSpline(theta, samples.gds22)
     bound = min(abs(float(theta[0])), abs(float(theta[-1])))
-    n_ref = max(8 * (int(theta.size) - 1) + 1, int(theta.size))
-    theta_ref = np.linspace(-bound, bound, n_ref)
+    theta_ref = np.linspace(-bound, bound, int(theta.size))
     g22_neg = g22_spl(-theta_ref)
     g22_pos = g22_spl(theta_ref)
     if np.any(g22_neg == 0.0) or np.any(g22_pos == 0.0):
@@ -541,24 +540,34 @@ def _equal_arc_remap(
     arrays: dict[str, np.ndarray],
     ntheta: int,
 ) -> tuple[float, dict[str, Any]]:
-    """Remap all geometry arrays from the cut theta grid to equal-arc theta.
+    """Evaluate all geometry arrays at ``ntheta`` points equally spaced in arc length.
 
-    Apply the equal-arc remap used by the imported-geometry pipeline.
+    ``theta`` is the fine line; the arc length is the integral of the cubic
+    spline of ``1/gradpar`` and is inverted by Newton, and every array is read
+    from its cubic spline at the resulting angles.
 
     Returns ``(gradpar_eqarc, remapped_arrays_dict)`` where
     ``remapped_arrays_dict["scale"]`` holds the domain scaling factor.
     """
 
     gradpar = arrays["gradpar"]
-    inv_gradpar_int = _ctrap(1.0 / gradpar, theta, initial=0)
-    gradpar_eqarc = 2.0 * np.pi / float(inv_gradpar_int[-1])
-    theta_eqarc = gradpar_eqarc * inv_gradpar_int - np.pi
-    domain_scaling_factor = float(theta[-1]) / float(theta_eqarc[-1])
+    density = CubicSpline(theta, 1.0 / gradpar)
+    length = density.antiderivative()
+    total = float(length(theta[-1]))
+    gradpar_eqarc = 2.0 * np.pi / total
+    domain_scaling_factor = float(theta[-1]) / np.pi
 
     theta_out = np.linspace(-np.pi, np.pi, ntheta)
+    target = np.linspace(0.0, total, ntheta)
+    points = np.interp(target, length(theta), theta)
+    for _ in range(3):
+        points -= (length(points) - target) / density(points)
+    points = np.clip(points, theta[0], theta[-1])
 
     def _interp(arr: np.ndarray) -> np.ndarray:
-        return np.interp(theta_out, theta_eqarc, arr)
+        if not np.all(np.isfinite(arr)):  # named by _warn_not_finite
+            return np.full(ntheta, np.nan)
+        return CubicSpline(theta, arr)(points)
 
     grad_x_arr = np.array([_interp(arrays["grad_x"][i]) for i in range(3)])
     grad_y_arr = np.array([_interp(arrays["grad_y"][i]) for i in range(3)])
@@ -568,7 +577,7 @@ def _equal_arc_remap(
 
     out: dict[str, Any] = {
         "theta": theta_out,
-        "theta_PEST": arrays["theta_PEST"],
+        "theta_PEST": np.linspace(theta[0], theta[-1], ntheta),
         "bmag": _interp(arrays["bmag"]),
         "gradpar": gradpar_eqarc * np.ones(ntheta),
         "cvdrift": _interp(arrays["cvdrift"]),
@@ -590,6 +599,57 @@ def _equal_arc_remap(
     if "bgrad" in arrays:
         out["bgrad"] = _interp(arrays["bgrad"])
     return gradpar_eqarc, out
+
+
+# The line is sampled, cut and integrated on this many points per poloidal turn,
+# whatever number of points the run asks for: the tube does not depend on it.
+_LINE_POINTS_PER_TURN = 1024
+
+
+def _warn_not_finite(arrays: dict[str, np.ndarray], torflux: float) -> list[str]:
+    """Name the profiles that do not exist on this surface; they are written as NaN.
+
+    ``gds22``, ``grho``, the radial drifts and ``grad_x`` are divided by ``s`` or its
+    root, and the radial splines carry no limit of them at the magnetic axis.
+    """
+
+    names = [key for key, arr in arrays.items() if not np.all(np.isfinite(arr))]
+    if names:
+        warnings.warn(
+            f"the flux tube at torflux = {torflux:g} has no finite "
+            f"{', '.join(names)}: written as NaN",
+            stacklevel=2,
+        )
+    return names
+
+
+def _warn_coarse_line(theta: np.ndarray, arrays: dict[str, np.ndarray]) -> float:
+    """Warn when cubic splines on the fine line do not resolve the profiles.
+
+    Every second point is predicted from the others. The error of the full line
+    is a sixteenth of that, by the fourth order of the spline. Returns the
+    largest estimate relative to the range of its profile.
+    """
+
+    worst, name = 0.0, ""
+    for key in ("bmag", "gds2", "gds21", "gds22", "cvdrift", "gbdrift", "cvdrift0"):
+        arr = arrays[key]
+        if not np.all(np.isfinite(arr)):
+            continue
+        miss = np.max(
+            np.abs(CubicSpline(theta[::2], arr[::2])(theta[1::2]) - arr[1::2])
+        )
+        error = miss / 16.0 / max(np.ptp(arr), 1.0e-3 * np.max(np.abs(arr)), 1.0e-10)
+        if error > worst:
+            worst, name = float(error), key
+    if worst > 1.0e-5:
+        warnings.warn(
+            f"the VMEC field line is not resolved by {_LINE_POINTS_PER_TURN} points "
+            f"per poloidal turn: {name} has an estimated error of {worst:.1e} of its "
+            "range (limit 1e-5)",
+            stacklevel=2,
+        )
+    return worst
 
 
 @dataclass(frozen=True)
@@ -624,12 +684,9 @@ def _vmec_theta_grid(request: Any) -> _VmecThetaGrid:
     npol_min = None if request.npol_min is None else float(request.npol_min)
     ntheta_in = int(request.ntheta)
     ntheta = ntheta_in + 1  # imported-geometry convention: ntheta_in + 1 output points
-    if npol_min is not None:
-        theta = np.linspace(
-            -2.0 * npol_min * np.pi, 2.0 * npol_min * np.pi, 2 * ntheta_in + 1
-        )
-    else:
-        theta = np.linspace(-npol * np.pi, npol * np.pi, ntheta)
+    turns = npol if npol_min is None else 2.0 * npol_min
+    half = int(np.ceil(0.5 * _LINE_POINTS_PER_TURN * turns))
+    theta = np.linspace(-turns * np.pi, turns * np.pi, 2 * half + 1)
     return _VmecThetaGrid(
         npol=npol,
         npol_min=npol_min,
@@ -678,7 +735,7 @@ def _vmec_betaprim(request: Any) -> float:
 
 
 def _vmec_profiles_from_equal_arc(
-    geo: Any, arrays_equal_arc: dict[str, Any]
+    geo: Any, arrays_equal_arc: dict[str, Any], line_R: np.ndarray
 ) -> dict[str, Any]:
     dpsidrho = float(geo.dpsidrho)
     qfac = abs(1.0 / float(geo.iota_input))
@@ -687,8 +744,7 @@ def _vmec_profiles_from_equal_arc(
     alpha_out = float(geo.alpha)
     zeta_center_out = float(geo.zeta_center)
 
-    R_arr = arrays_equal_arc["Rplot"]
-    Rmaj = float((np.max(R_arr) + np.min(R_arr)) / 2.0)
+    Rmaj = float((np.max(line_R) + np.min(line_R)) / 2.0)
 
     return {
         **arrays_equal_arc,
@@ -730,7 +786,7 @@ def generate_vmec_eik_internal(
     theta_cut, arrays_cut = _apply_flux_tube_cut(
         theta=grid.theta,
         geo=geo,
-        ntheta=grid.ntheta,
+        ntheta=grid.theta.size,
         flux_tube_cut=cut.kind,
         npol_min=grid.npol_min,
         which_crossing=cut.which_crossing,
@@ -738,12 +794,14 @@ def generate_vmec_eik_internal(
         x0=cut.x0,
         jtwist_in=cut.jtwist_in,
     )
+    _warn_not_finite(arrays_cut, float(request.torflux))
+    _warn_coarse_line(theta_cut, arrays_cut)
     _gradpar_eqarc, arrays_equal_arc = _equal_arc_remap(
         theta=theta_cut,
         arrays=arrays_cut,
         ntheta=grid.ntheta,
     )
-    profiles = _vmec_profiles_from_equal_arc(geo, arrays_equal_arc)
+    profiles = _vmec_profiles_from_equal_arc(geo, arrays_equal_arc, arrays_cut["Rplot"])
     out = Path(output_path).expanduser().resolve()
     _write_vmec_eik_netcdf_atomically(out, profiles, request=request)
     return out
