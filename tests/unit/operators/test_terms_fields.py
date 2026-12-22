@@ -2280,6 +2280,21 @@ def test_parallel_gradient_preserves_real_zonal_field(nz, nx, half, dtype):
             )
 
 
+@pytest.mark.parametrize("ny", [7, 8])
+@pytest.mark.parametrize("nz", [8, 9])
+def test_periodic_parallel_gradient_of_a_real_field_is_real_in_both_ky_layouts(ny, nz):
+    """``D F(-k) = conj(D F(k))`` for a real field with power at the z Nyquist mode."""
+    field = np.random.default_rng(0).normal(size=(ny, 6, nz))
+    f = jnp.asarray(np.fft.fft2(field, axes=(0, 1)))
+    kz = 2 * jnp.pi * jnp.fft.fftfreq(nz, d=2 * np.pi / nz)
+    tol = 1e-12 if jax.config.x64_enabled else 1e-5
+    full = np.asarray(grad_z_periodic(f, kz=kz, ny_full=ny))
+    partner = np.conj(full[-np.arange(ny)][:, -np.arange(6)])
+    np.testing.assert_allclose(full, partner, atol=tol * np.abs(full).max())
+    half = grad_z_periodic(f[: ny // 2 + 1], kz=kz, ny_full=ny)
+    np.testing.assert_allclose(full[: ny // 2 + 1], half, atol=tol * np.abs(full).max())
+
+
 def test_single_radial_mode_self_conjugate_row_is_real():
     value = jnp.ones((8, 1, 2), dtype=jnp.complex64) * (1 + 2j)
     result = symmetrize_self_conjugate_rows(value, ny_full=8)
@@ -2567,14 +2582,16 @@ def test_three_field_nonlinear_bracket_conserves_free_energy(laguerre_mode):
         assert errors[0] > 10 * errors[1]
 
 
+@pytest.mark.parametrize("streaming", [0.0, 1.0])
 @pytest.mark.skipif(not jax.config.x64_enabled, reason="drift reaches 4e-8 of W")
-def test_nonlinear_rk4_drift_of_free_energy_has_order_five():
-    """Alone (drive and dissipation off) the dealiased bracket conserves W exactly.
+def test_nonlinear_rk4_drift_of_free_energy_has_order_five(streaming):
+    """Drive and dissipation off, the dealiased bracket and streaming conserve W.
 
     RK4 scales the energy of a skew system by ``1 - y**6/72``, so W drifts at
-    order 5, not 4. Measured over 0.2: 4.39e-5, 1.41e-6, 4.41e-8 at 10, 20, 40
+    order 5, not 4. Bracket alone over 0.2: 4.39e-5, 1.41e-6, 4.41e-8 at 10, 20, 40
     steps, fitted order 4.98; the start-state rate is 4e-17 of W. The Laguerre-grid
-    mode would stall at its J0 truncation, so the spectral mode is used.
+    mode would stall at its J0 truncation, so the spectral mode is used. With
+    streaming the bracket conserves only if the state stays a real field.
     """
 
     from gkx.operators.nonlinear.rhs import (
@@ -2585,7 +2602,8 @@ def test_nonlinear_rk4_drift_of_free_energy_has_order_five():
     case = _hermitian_multimode_case(3, n=(8, 12, 16), length=20.0, dealias=True)
     G, cache, params, vol = (case[k] for k in ("G", "cache", "params", "vol"))
     G = 100.0 * G  # strong enough that the drift is far above rounding
-    off = {k: 0.0 for k in ("streaming", "mirror", "curvature", "gradb", "diamagnetic")}
+    off = {k: 0.0 for k in ("mirror", "curvature", "gradb", "diamagnetic")}
+    off |= {"streaming": streaming}
     off |= {k: 0.0 for k in ("collisions", "hypercollisions", "end_damping")}
     terms = TermConfig(nonlinear=1.0, hyperdiffusion=0.0, **off)
     rhs = jax.jit(
