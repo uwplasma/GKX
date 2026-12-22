@@ -541,7 +541,15 @@ def load_imported_geometry_netcdf(path: str | Path) -> FluxTubeGeometryData:
         ) from exc
 
     with NETCDF_LOCK:
-        return _load_imported_geometry(Dataset(Path(path), "r"))
+        geom = _load_imported_geometry(Dataset(Path(path), "r"))
+    names = "bmag bgrad gds2 gds21 gds22 cv gb cv0 gb0 jacobian grho".split()
+    lost = [n for n in names if not np.isfinite(getattr(geom, f"{n}_profile")).all()]
+    if lost:
+        raise ValueError(
+            f"{path}: no finite {', '.join(lost)} on this flux tube; the magnetic "
+            "axis (torflux = 0) has none, choose a surface with torflux > 0"
+        )
+    return geom
 
 
 def _load_imported_geometry(root: Any) -> FluxTubeGeometryData:
