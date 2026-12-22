@@ -1,6 +1,7 @@
 """Geometry helper tests."""
 
 from dataclasses import replace
+import warnings
 
 import jax
 import jax.numpy as jnp
@@ -2309,24 +2310,28 @@ def test_finite_beta_drifts_agree_between_wout_and_state_paths(
         vmex_boozer_equal_arc_core_profiles_from_state,
     )
 
-    ntheta = 32
     inp, state, runtime, wout = load_solved_vmex_case(str(input_path))
-    bridge = vmex_boozer_equal_arc_core_profiles_from_state(
-        state,
-        runtime,
-        inp,
-        wout,
-        surface_index=None,
-        torflux=torflux,
-        alpha=0.0,
-        ntheta=ntheta,
-        mboz=24,
-        nboz=24,
-        jit=False,
-    )
-    imported = _imported_runtime_geometry(wout_path, torflux=torflux, ntheta=ntheta)
-    if imported.theta.shape[0] == ntheta + 1:
-        imported = imported.trim_terminal_theta_point()
+
+    def both_routes(ntheta):
+        bridge = vmex_boozer_equal_arc_core_profiles_from_state(
+            state,
+            runtime,
+            inp,
+            wout,
+            surface_index=None,
+            torflux=torflux,
+            alpha=0.0,
+            ntheta=ntheta,
+            mboz=24,
+            nboz=24,
+            jit=False,
+        )
+        imported = _imported_runtime_geometry(wout_path, torflux=torflux, ntheta=ntheta)
+        if imported.theta.shape[0] == ntheta + 1:
+            imported = imported.trim_terminal_theta_point()
+        return bridge, imported
+
+    bridge, imported = both_routes(32)
 
     # name -> (sampled attribute, tolerance). cvdrift0/gbdrift0 are grad-psi
     # components carrying no pressure term: they were already at 2.2e-2 here
@@ -2361,6 +2366,20 @@ def test_finite_beta_drifts_agree_between_wout_and_state_paths(
     np.testing.assert_allclose(
         bridge_split, runtime_split, rtol=0.0, atol=1.0e-3 * drift_amplitude
     )
+
+    # Each route against itself, 32 against 96 points on the shared angles.
+    fine, fine_file = both_routes(96)
+    same_angle = by_precision(1.0e-12, 1.0e-5)
+    np.testing.assert_allclose(bridge["theta"], fine["theta"][::3], atol=same_angle)
+    np.testing.assert_allclose(imported.theta, fine_file.theta[::3], atol=same_angle)
+    for name, (attribute, _) in checks.items():
+        state = (bridge[name], fine[name])
+        file = tuple(getattr(g, f"{attribute}_profile") for g in (imported, fine_file))
+        for route, (at_32, at_96) in (("state", state), ("file", file)):
+            moved = _array_parity_metrics(at_32, np.asarray(at_96)[::3])
+            assert moved["normalized_max_abs"] <= by_precision(1.0e-10, 1.0e-3), (
+                f"{route} route {name} moved by {moved['normalized_max_abs']:.1e}"
+            )
 
 
 # ---- from test_vmec_example_inventory.py ----
@@ -2813,9 +2832,12 @@ npol = 1.0
 adiabatic_electrons = true
 """
 # Reference: the VMEC flux tube (s = 0.5; q also at s = 0 and 1) of a vmex
-# Landreman-Paul QA wout with mpol = ntor = 5, nfp = 2. DESC fits (L = 16, M = N = 5)
-# and GVEC converts that wout. Peak-normalised tolerances; the drift terms carry the
-# radial derivative of B, which a DESC fit of the VMEC surfaces reproduces least well.
+# Landreman-Paul QA wout with mpol = ntor = 5, nfp = 2, written by _tube on that wout.
+# The wout is examples/vmec's QA_lowres input with MPOL = NTOR = 5, NS_ARRAY = 16 31 and
+# FTOL_ARRAY = 1e-8 1e-12. DESC fits (L = 16, M = N = 5) and GVEC converts that wout,
+# never the other way round: the reference comes from neither of the two files.
+# Peak-normalised tolerances; the drift terms carry the radial derivative of B, which
+# a DESC fit of the VMEC surfaces reproduces least well.
 # GVEC measured: bmag 4.5e-5, gradpar 8.7e-6, gds2/21/22 1.6e-4/4.4e-4/4.6e-4, gbdrift 3.9e-3.
 REF = json.loads((DATA / "qa_small_vmec.json").read_text())
 TOL = {
@@ -2862,9 +2884,28 @@ def test_torflux_at_the_boundaries_is_finite_and_matches_vmec_q(
     converted, torflux: float
 ) -> None:
     _, wout, cache = converted
-    with _tube(wout, torflux, cache) as got:
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        got = _tube(wout, torflux, cache)
+    named = [str(w.message) for w in caught if "no finite" in str(w.message)]
+    with got:
         assert float(got["q"][:]) == pytest.approx(REF[str(torflux)]["q"], rel=2e-3)
         assert np.all(np.isfinite(np.asarray(got["gds2"][:])))
+        # gds22, grho and the radial drifts are divided by s or its root: on the axis
+        # they do not exist, and the warning names each of them.
+        lost = [
+            name
+            for name in ("gds21", "gds22", "grho", "cvdrift", "cvdrift0", "gbdrift0")
+            if not np.all(np.isfinite(np.asarray(got[name][:])))
+        ]
+        assert bool(lost) == (torflux == 0.0) == bool(named)
+        assert all(name in named[0] for name in lost)
+        path = got.filepath()
+    if torflux == 0.0:  # no run starts on such a tube
+        with pytest.raises(ValueError, match="no finite .*gds22.*torflux > 0"):
+            load_imported_geometry_netcdf(path)
+    else:
+        load_imported_geometry_netcdf(path)
 
 
 def test_gvec_signs_follow_vmec_convention(converted) -> None:
@@ -3148,9 +3189,9 @@ def test_reversed_field_and_one_field_period_keep_the_gvec_flux_tube(
         peak = np.abs(base[n]).max()
         sign = -1 if n in ("gds21", "cv0", "gb0") else 1
         np.testing.assert_allclose(reversed_b[n], sign * base[n], atol=1e-11 * peak)
-        # 6e-6 measured (bgrad): the per-period zeta sampling of |B| and B_u, B_v
+        # 2.7e-5 on a fine line (bgrad): the per-period zeta sampling of |B| and B_u, B_v
         # aliases differently over one period of nfp times the points.
-        np.testing.assert_allclose(one_period[n], base[n], atol=2e-5 * peak)
+        np.testing.assert_allclose(one_period[n], base[n], atol=5e-5 * peak)
     assert np.abs(base["gds21"]).max() > 1e-3  # the mirror is visible on this line
 
 
@@ -3790,7 +3831,7 @@ def test_infer_root_theta_closed_interval_metadata_and_open_vs_closed_grids(
 
     # A cache file under an unversioned key is not reused even if it contains
     # theta_closed_interval, because the default cache key includes eik_cache_version.
-    assert _EIK_CACHE_VERSION == 2
+    assert _EIK_CACHE_VERSION == 3
     cfg = _vmec_runtime_cfg(tmp_path, geometry_file=None)
     request = build_vmec_geometry_request(cfg)
     vmec_path = Path(request.vmec_file).resolve()
@@ -4292,6 +4333,644 @@ def _synthetic_3d_boozer_output(
     return out, req, scales, wout
 
 
+def _synthetic_tube(ntheta: int, alpha: float, iota_shift=0.0, data=None) -> dict:
+    """Core profiles of the synthetic nfp=3 equilibrium on one poloidal turn."""
+
+    from gkx.geometry.vmec_boozer_core import _core_mapping_from_boozer_output
+
+    out, req, scales, wout = data or _synthetic_3d_boozer_output(pressure_slope=-4.0e5)
+    return _core_mapping_from_boozer_output(
+        {**out, "iota_b": out["iota_b"] + iota_shift},
+        replace(req, ntheta=ntheta),
+        scales,
+        wout=wout,
+        alpha=alpha,
+        surface_stencil_width=None,
+        surface_indices=None,
+    )
+
+
+def test_vmec_boozer_tube_is_differentiable_at_a_symmetric_half_tube() -> None:
+    """``jax.grad`` matches central differences to second order in the step.
+
+    On the half tube, alpha = -iota pi / nfp, |B| is even about theta = 0, where
+    the tube has a point. An arc-length map sampled on the tube's own points and
+    inverted by linear interpolation moves that point across an interpolation
+    knot when iota changes, which puts a kink in the profiles at this iota.
+    """
+
+    alpha = -0.559 * np.pi / 3.0  # iota of the middle surface, nfp = 3
+    # built outside: under jit the mode table must be a constant
+    data = _synthetic_3d_boozer_output(pressure_slope=-4.0e5)
+
+    def observable(shift):
+        tube = _synthetic_tube(16, alpha, shift, data)
+        weight = 1.0 + jnp.cos(tube["theta"]) + 0.5 * jnp.sin(tube["theta"])
+        return sum(jnp.sum(weight * tube[name]) for name in ("bmag", "gds2", "cvdrift"))
+
+    gradient = float(jax.grad(observable)(0.0))
+    traced = float(jax.jit(jax.grad(observable))(0.0))
+    assert traced == pytest.approx(gradient, rel=by_precision(1.0e-10, 1.0e-3))
+
+    def error(step: float) -> float:
+        central = (observable(step) - observable(-step)) / (2.0 * step)
+        return abs(float(central) / gradient - 1.0)
+
+    large, small = by_precision((1.0e-4, 1.0e-5), (3.0e-3, 1.0e-3))
+    assert error(large) < by_precision(1.0e-4, 5.0e-2)
+    # second order in the step; float32 rounding hides the order
+    assert error(small) < by_precision(error(large) / 50.0, 6.0e-3)
+
+
+def test_vmec_boozer_tube_does_not_depend_on_points_per_turn() -> None:
+    """Coarse and fine tubes agree where they share points, and |B| is exact."""
+
+    alpha = 0.25
+    fine = _synthetic_tube(96, alpha)
+    names = ("bmag", "bgrad", "jacobian", "gds2", "gds21", "gds22", "grho")
+    names += ("cvdrift", "gbdrift", "cvdrift0", "gradpar")
+    for ntheta in (16, 48):
+        coarse = _synthetic_tube(ntheta, alpha)
+        for name in names:
+            expected = np.asarray(fine[name])[:: 96 // ntheta]
+            np.testing.assert_allclose(
+                np.asarray(coarse[name]),
+                expected,
+                rtol=0.0,
+                atol=by_precision(1.0e-10, 1.0e-4) * np.abs(expected).max(),
+                err_msg=f"{name} at {ntheta} points per turn",
+            )
+
+    # Independent reference: arc length by a fine NumPy trapezoid sum.
+    out, _req, _scales, _wout = _synthetic_3d_boozer_output()
+    m, n, bmnc = (np.asarray(out[k]) for k in ("ixm_b", "ixn_b", "bmnc_b"))
+    iota = float(out["iota_b"][2])
+    theta = np.linspace(-np.pi, np.pi, 2**17 + 1)
+    phase = m[:, None] * theta - n[:, None] * (theta - alpha) / iota
+    mod_b = np.sum(bmnc[2][:, None] * np.cos(phase), axis=0)
+    # dl/dtheta is proportional to 1/|B| on a surface in Boozer angles
+    arc = np.concatenate([[0.0], np.cumsum(0.5 / mod_b[1:] + 0.5 / mod_b[:-1])])
+    target = np.linspace(0.0, arc[-1], 97)[:-1]
+    np.testing.assert_allclose(
+        np.asarray(fine["bmag"]),
+        np.interp(target, arc, mod_b) / 1.2,
+        rtol=by_precision(1.0e-8, 1.0e-5),
+    )
+
+
+def _one_harmonic_arc(x, a, k):
+    """Exact ``int_0^x dt / (1 + a cos(k t))`` and the angle where it is ``y``."""
+
+    lower, upper = np.sqrt(1.0 - a), np.sqrt(1.0 + a)
+
+    def forward(x):
+        turns = np.floor((k * x + np.pi) / (2.0 * np.pi))
+        half = 0.5 * (k * x - 2.0 * np.pi * turns)
+        value = np.arctan2(lower * np.sin(half), upper * np.cos(half))
+        return 2.0 * (value + np.pi * turns) / (k * lower * upper)
+
+    def inverse(y):
+        phase = k * lower * upper * y
+        turns = np.floor((phase + np.pi) / (2.0 * np.pi))
+        half = 0.5 * (phase - 2.0 * np.pi * turns)
+        value = np.arctan2(upper * np.sin(half), lower * np.cos(half))
+        return 2.0 * (value + np.pi * turns) / k
+
+    return forward(x), inverse
+
+
+@pytest.mark.parametrize("sign", [1.0, -1.0])
+@pytest.mark.parametrize("k", [256.0, 255.5])
+def test_equal_arc_line_resolves_harmonics_faster_than_its_grid(k, sign) -> None:
+    """A harmonic of 256 periods per turn, sampled by sixteen points per turn.
+
+    A quadrature on cells chosen from the points per turn aliases it, even at
+    zero amplitude in the derivative. ``sign`` turns both iota and the field.
+    """
+
+    from gkx.geometry.vmec_boozer_core import _build_equal_arc_field_line
+
+    def line(a):
+        profiles = SimpleNamespace(
+            bmnc_b=sign * jnp.stack([jnp.ones_like(a), a]),
+            iota_safe=jnp.asarray(sign * 32.0 / k),
+            boozer_g=sign * 1.3,
+            boozer_i=0.2,
+        )
+        built = _build_equal_arc_field_line(
+            {"ixm_b": np.array([0, 0]), "ixn_b": np.array([0, sign * 32])},
+            SimpleNamespace(ntheta=16, npol=1, base_Rcos=jnp.ones(1), torflux=0.5),
+            SimpleNamespace(
+                length=1.0,
+                magnetic_field=1.0,
+                edge_toroidal_flux_over_2pi=1.0,
+            ),
+            profiles,
+            alpha=0.0,
+        )
+        # int dtheta / |B| over the line
+        total = 2.0 * np.pi / built.gradpar_eqarc * (32.0 / k) / (1.3 + 0.2 * 32.0 / k)
+        return built.theta_closed, total
+
+    def exact(a):
+        ends, inverse = _one_harmonic_arc(np.array([-np.pi, np.pi]), a, k)
+        return inverse(np.linspace(ends[0], ends[1], 17)), ends[1] - ends[0]
+
+    h = 1.0e-5
+    for a in (0.01, 0.0):
+        value, tangent = jax.jvp(line, (jnp.asarray(a),), (jnp.asarray(1.0),))
+        reference = exact(a)
+        slope = [(x - y) / (2.0 * h) for x, y in zip(exact(a + h), exact(a - h))]
+        for got, want, tol in (
+            (value[0], reference[0], (1.0e-8, 1.0e-5)),
+            (value[1], reference[1], (1.0e-8, 1.0e-5)),
+            (tangent[0], slope[0], (1.0e-5, 1.0e-3)),
+            (tangent[1], slope[1], (1.0e-5, 1.0e-3)),
+        ):
+            np.testing.assert_allclose(got, want, rtol=0.0, atol=by_precision(*tol))
+
+
+def test_equal_arc_angle_first_and_second_derivatives_are_exact() -> None:
+    """``|B| = b0 + a cos 5 theta`` against the closed form, mixed term included."""
+
+    from gkx.geometry.numerics import _equal_arc_angles
+
+    def angle(p):
+        uniform = jnp.linspace(-jnp.pi, jnp.pi, 17)
+        bmnc = jnp.stack([p[1], p[0]])
+        return _equal_arc_angles(bmnc, [0, 5], [0, 0], 0.4, 0.0, uniform)[0][3]
+
+    def exact(p):
+        r = p[0] / p[1]
+        half = 2.5 * (-jnp.pi + 3.0 * jnp.pi / 8.0)
+        return 0.4 * jnp.arctan2(
+            jnp.sqrt(1.0 + r) * jnp.sin(half), jnp.sqrt(1.0 - r) * jnp.cos(half)
+        )
+
+    p = jnp.asarray([0.2, 1.0])
+    for derivative, tol in (
+        (jax.grad, (1.0e-8, 1.0e-4)),
+        (jax.hessian, (1.0e-7, 1.0e-3)),
+        (lambda f: jax.jit(jax.hessian(f)), (1.0e-7, 1.0e-3)),
+    ):
+        np.testing.assert_allclose(
+            derivative(angle)(p),
+            derivative(exact)(p),
+            rtol=0.0,
+            atol=by_precision(*tol),
+        )
+
+
+@pytest.mark.parametrize("sign", [1, -1])
+@pytest.mark.parametrize("offset", [0.0, 1.0e-12, 1.0e-9, 1.0e-6, 1.0e-3])
+def test_equal_arc_length_is_smooth_through_a_resonance(offset, sign) -> None:
+    """A harmonic with ``m - n/iota`` at and next to zero, alpha and npol != 0, 1."""
+
+    from gkx.geometry.numerics import _equal_arc_angles
+
+    nodes, weights = np.polynomial.legendre.leggauss(96)
+    theta, weights = jnp.asarray(3 * np.pi * nodes), jnp.asarray(3 * np.pi * weights)
+
+    def length(iota):
+        uniform = jnp.linspace(-3 * jnp.pi, 3 * jnp.pi, 49)
+        bmnc = jnp.asarray([1.0, 0.2])
+        return _equal_arc_angles(bmnc, [0, 1], [0, sign], iota, 0.3, uniform)[1]
+
+    def exact(iota):
+        field = 1.0 + 0.2 * jnp.cos(theta - sign * (theta - 0.3) / iota)
+        return jnp.sum(weights / field)
+
+    iota = sign * (1.0 + offset)
+    for derivative, tol in (
+        (lambda f: f, (1.0e-8, 1.0e-4)),
+        (jax.grad, (1.0e-6, 1.0e-2)),
+        (lambda f: jax.jit(jax.grad(jax.grad(f))), (1.0e-4, 1.0)),
+    ):
+        np.testing.assert_allclose(
+            derivative(length)(iota),
+            derivative(exact)(iota),
+            rtol=0.0,
+            atol=by_precision(*tol),
+        )
+
+
+def test_equal_arc_angles_converge_at_a_mirror_ratio_of_two() -> None:
+    """Sharp wells: the residual, the angles and a twice finer |B| grid."""
+
+    from gkx.geometry.numerics import (
+        _equal_arc_angles,
+        _inverse_field_terms,
+        _line_integral,
+    )
+
+    xm, xn = np.array([0, 0, 0, 0, 1, 2]), np.array([0, 3, 6, 9, 3, -3])
+    bmnc = np.array([1.0, 0.27, -0.09, 0.03, 0.04, 0.01])
+    iota, alpha = -0.7, 0.4
+    uniform = jnp.linspace(-3 * jnp.pi, 3 * jnp.pi, 145)
+    theta, total, truncation = _equal_arc_angles(bmnc, xm, xn, iota, alpha, uniform)
+
+    fine = np.linspace(-3 * np.pi, 3 * np.pi, 2**18 + 1)
+    field = bmnc @ np.cos(np.outer(xm, fine) - np.outer(xn, (fine - alpha) / iota))
+    assert field.max() / field.min() > 1.9
+    steps = 0.5 * (1.0 / field[1:] + 1.0 / field[:-1]) * np.diff(fine)
+    arc = np.concatenate([[0.0], np.cumsum(steps)])
+    want = np.interp(np.linspace(0.0, arc[-1], 145), arc, fine)
+    np.testing.assert_allclose(theta, want, rtol=0.0, atol=by_precision(1e-8, 1e-4))
+    assert float(truncation) < by_precision(1.0e-8, 1.0e-6)
+
+    target = jnp.linspace(0.0, 1.0, 145) * total
+    for oversample in (8, 16):
+        k, c, _ = _inverse_field_terms(bmnc, xm, xn, iota, alpha, oversample=oversample)
+        residual = _line_integral(theta, uniform[0], k, c)[0] - target
+        assert float(jnp.max(jnp.abs(residual))) < by_precision(1.0e-10, 1.0e-4)
+
+
+def test_equal_arc_angles_refuse_an_unresolved_field() -> None:
+    """A strong harmonic at the edge of the mode table, on concrete values only."""
+
+    from gkx.geometry.numerics import _equal_arc_angles
+
+    def truncation(a):
+        uniform = jnp.linspace(-jnp.pi, jnp.pi, 17)
+        bmnc = jnp.stack([jnp.ones_like(a), a])
+        return _equal_arc_angles(bmnc, [0, 20], [0, 0], 0.4, 0.0, uniform)[2]
+
+    assert float(truncation(jnp.asarray(0.05))) < 1.0e-5
+    with pytest.raises(ValueError, match="not resolved"):
+        truncation(jnp.asarray(0.3))
+    assert float(jax.jit(truncation)(jnp.asarray(0.3))) > 1.0e-4
+
+
+@pytest.fixture(scope="module")
+def small_solved_state():
+    """A converged VMEC state on a coarse grid, for the chain from a state."""
+
+    vj = pytest.importorskip("vmex")
+    pytest.importorskip("booz_xform_jax")
+    base = vj.VmecInput.from_file(
+        str(REPO_ROOT / "examples/vmec/input.LandremanPaul2021_QA_lowres")
+    )
+    inp = replace(
+        base.change_resolution(mpol=3, ntor=3, ntheta=10, nzeta=8),
+        ns_array=np.array([7]),
+        ftol_array=np.array([1.0e-8]),
+        niter_array=np.array([5000]),
+    )
+    params = vj.implicit.params_from_input(inp)
+    solved = vj.implicit.run(inp, params, ftol=1.0e-8, max_iterations=5000)
+    return inp, solved.state, solved.runtime
+
+
+def _moved(state, shift):
+    """The state with every floating array scaled by ``1 + shift``."""
+
+    return jax.tree_util.tree_map(
+        lambda a: (
+            a * (1.0 + shift)
+            if jnp.issubdtype(jnp.asarray(a).dtype, jnp.floating)
+            else a
+        ),
+        state,
+    )
+
+
+@pytest.mark.parametrize(("route", "jit_inner"), [("cached", True), ("direct", False)])
+def test_vmec_boozer_mode_table_is_static_under_jit(
+    small_solved_state, monkeypatch, route, jit_inner
+) -> None:
+    """Transform and angle solve under jit, the constants first built there."""
+
+    import importlib
+
+    import gkx.geometry.vmec_boozer_core as core
+    from gkx.geometry.numerics import _equal_arc_angles
+
+    bx = importlib.import_module("booz_xform_jax.jax_api")
+    inp, state, runtime = small_solved_state
+    wout = core.vmex_reference_wout_from_state(state, runtime, inp)
+    # "cached": the limits of the mode set that vmex tabulates, so the cache is
+    # used.  "direct": the constants are prepared from the inputs instead.
+    own = importlib.import_module("vmex.core.boozer_tables").boozer_input_tables(
+        state, runtime, 1
+    )
+    limits = (int(np.max(own["xm"])), int(np.max(own["xn"])) // int(inp.nfp))
+    if route == "direct":
+        limits = (0, 0)
+    monkeypatch.setattr(core, "_grid_mode_limits", lambda *_: limits)
+    request = core._resolve_boozer_core_request(
+        state,
+        surface_index=None,
+        torflux=0.5,
+        ntheta=8,
+        mboz=21,
+        nboz=21,
+        surface_stencil_width=None,
+        npol=1,
+    )
+    tables = {}
+    transform = bx.booz_xform_from_inputs
+
+    def spy(**kwargs):
+        out = transform(**kwargs)
+        tables["own"] = out["ixm_b"], out["ixn_b"]
+        return out
+
+    def observable(shift):
+        out, _ = core._run_boozer_transform_from_state(
+            _moved(state, shift),
+            runtime,
+            inp,
+            wout,
+            request,
+            jit=jit_inner,
+            surface_stencil_width=None,
+        )
+        tables["used"] = out["ixm_b"], out["ixn_b"]
+        uniform = jnp.linspace(-jnp.pi, jnp.pi, 9)
+        theta, total, _ = _equal_arc_angles(
+            out["bmnc_b"][2], *tables["used"], out["iota_b"][2], 0.1, uniform
+        )
+        return jnp.sum(theta**2) + total
+
+    rel = by_precision(1.0e-9, 1.0e-3)
+    core._cached_booz_xform_constants.cache_clear()
+    value = float(jax.jit(observable)(0.0))
+    core._cached_booz_xform_constants.cache_clear()
+    gradient = float(jax.jit(jax.grad(observable))(0.0))
+    # An eager call after a traced first one fails if a tracer was cached. The
+    # table used is the transform's own, in its order.
+    with monkeypatch.context() as patch:
+        patch.setattr(bx, "booz_xform_from_inputs", spy)
+        assert value == pytest.approx(float(observable(0.0)), rel=rel)
+    assert core._cached_booz_xform_constants.cache_info().currsize == (
+        route == "cached"
+    )
+    for used, own in zip(tables["used"], tables["own"]):
+        assert isinstance(used, np.ndarray)
+        np.testing.assert_array_equal(used, np.asarray(own))
+    assert gradient == pytest.approx(float(jax.grad(observable)(0.0)), rel=rel)
+    core._cached_booz_xform_constants.cache_clear()
+
+
+@pytest.mark.slow
+def test_vmec_boozer_chain_jits_from_a_state(
+    small_solved_state,
+) -> None:
+    """``jit(value)`` and ``jit(grad)`` of the whole tube, from a state."""
+
+    import gkx.geometry.vmec_boozer_core as core
+
+    inp, state, runtime = small_solved_state
+    wout = core.vmex_reference_wout_from_state(state, runtime, inp)
+
+    def observable(shift):
+        tube = core.vmex_boozer_equal_arc_core_profiles_from_state(
+            _moved(state, shift),
+            runtime,
+            inp,
+            wout,
+            torflux=0.5,
+            alpha=0.1,
+            ntheta=8,
+            mboz=21,
+            nboz=21,
+            reference_length=1.0,
+            reference_b=1.0,
+            jit=True,
+        )
+        return jnp.sum(tube["gds2"]) + jnp.sum(tube["bmag"])
+
+    rel = by_precision(1.0e-9, 1.0e-3)
+    core._cached_booz_xform_constants.cache_clear()
+    value = float(jax.jit(observable)(0.0))
+    core._cached_booz_xform_constants.cache_clear()
+    gradient = float(jax.jit(jax.grad(observable))(0.0))
+    assert value == pytest.approx(float(observable(0.0)), rel=rel)
+    assert gradient == pytest.approx(float(jax.grad(observable)(0.0)), rel=rel)
+
+
+def _with_boozer_jacobian(out: dict) -> dict:
+    """The output with ``sqrt(g) = (G + iota I) / |B|^2``, as Boozer angles require.
+
+    Needs more modes than |B|: m = 0..12 and |n| <= 12 field periods of 3.
+    """
+
+    out = {name: np.asarray(value, dtype=float) for name, value in out.items()}
+    grid = 2.0 * np.pi * np.arange(64) / 64.0
+    theta, zeta = np.meshgrid(grid, grid / 3.0, indexing="ij")
+    modes = [(m, 3 * n) for m in range(13) for n in range(-12, 13) if m > 0 or n >= 0]
+    waves = np.array([np.cos(m * theta - n * zeta) for m, n in modes])
+    known = [modes.index((int(m), int(n))) for m, n in zip(out["ixm_b"], out["ixn_b"])]
+    b = np.einsum("sk,kij->sij", out["bmnc_b"], waves[known])
+    flux = out["bvco_b"] + out["iota_b"] * out["buco_b"]
+    weight = np.where([m == n == 0 for m, n in modes], 1.0, 2.0) / grid.size**2
+    jacobian = weight * np.einsum("sij,kij->sk", flux[:, None, None] / b**2, waves)
+    for name in ("bmnc_b", "rmnc_b", "zmns_b", "pmns_b"):
+        padded = np.zeros_like(jacobian)
+        padded[:, known] = out[name]
+        out[name] = padded
+    out["ixm_b"], out["ixn_b"] = np.array(modes).T
+    return {**out, "gmnc_b": jacobian}
+
+
+def _spline_table(out: dict, wout: SimpleNamespace, scales) -> SimpleNamespace:
+    """The radial functions of the file route for a synthetic Boozer output."""
+
+    s_half = (np.arange(5) + 0.5) / 5.0
+
+    def line(values, order=0):
+        fit = np.polyder(np.polyfit(s_half, np.asarray(values, dtype=float), 4), order)
+        return lambda s: np.polyval(fit, np.asarray(s, dtype=float))
+
+    table = SimpleNamespace(
+        phiedge=2.0 * np.pi * abs(scales.edge_toroidal_flux_over_2pi),
+        Aminor_p=scales.length,
+        nfp=3,
+        raxis_cc=np.array([3.0]),
+        mnbooz=out["ixm_b"].size,
+        xm_b=out["ixm_b"],
+        xn_b=out["ixn_b"],
+        Gfun=line(out["bvco_b"]),
+        Ifun=line(out["buco_b"]),
+        iota=line(out["iota_b"]),
+        d_iota_d_s=line(out["iota_b"], 1),
+        d_pressure_d_s=lambda s: np.full_like(s, 20.0 * np.diff(wout.pres)[1]),
+    )
+    names = {"rmnc": "rmnc", "zmns": "zmns", "numns": "pmns", "bmnc": "bmnc"}
+    for name, source in {**names, "gmnc": "gmnc"}.items():
+        values = (-1.0 if name == "numns" else 1.0) * out[f"{source}_b"].T
+        setattr(table, f"{name}_b", [line(v) for v in values])
+        setattr(table, f"d_{name}_b_d_s", [line(v, 1) for v in values])
+    return table
+
+
+@pytest.fixture
+def synthetic_file_route(tmp_path, monkeypatch):
+    """Run the file route on the synthetic nfp=3 equilibrium."""
+
+    from gkx.geometry.flux_tube import load_imported_geometry_netcdf
+
+    out, _req, scales, wout = _synthetic_3d_boozer_output(pressure_slope=-4.0e5)
+    table = _spline_table(_with_boozer_jacobian(out), wout, scales)
+    monkeypatch.setattr(
+        vmec_backend,
+        "_load_vmec_boozer_splines",
+        lambda _f: (SimpleNamespace(close=lambda: None), table),
+    )
+
+    def run(ntheta, boundary="periodic", alpha=0.0, npol=1.0, which_crossing=None):
+        request = SimpleNamespace(
+            vmec_file="synthetic",
+            torflux=0.5,
+            beta=0.0,
+            alpha=alpha,
+            include_shear_variation=False,
+            include_pressure_variation=False,
+            npol=npol,
+            npol_min=None,
+            ntheta=ntheta,
+            isaxisym=False,
+            boundary=boundary,
+            which_crossing=which_crossing,
+            betaprim=0.0,
+            y0=10.0,
+            x0=None,
+            jtwist=None,
+        )
+        path = tmp_path / f"{boundary}_{ntheta}.eik.nc".replace(" ", "_")
+        generate_vmec_eik_internal(output_path=path, request=request)
+        return load_imported_geometry_netcdf(path)
+
+    return run
+
+
+_PROFILE_NAMES = ("bmag", "bgrad", "gds2", "gds21", "gds22", "grho")
+_PROFILE_NAMES += ("cvdrift", "gbdrift", "cvdrift0", "gbdrift0")
+
+
+def _profile(tube, name: str) -> np.ndarray:
+    short = name.replace("drift", "")  # cvdrift0 is stored as cv0_profile
+    return np.asarray(getattr(tube, f"{short}_profile"), dtype=float)
+
+
+@pytest.mark.parametrize("boundary", ["periodic", "fix aspect"])
+def test_file_route_does_not_depend_on_points_per_turn(
+    synthetic_file_route, boundary
+) -> None:
+    """48 and 96 points give the same tube where they share points."""
+
+    coarse, fine = (synthetic_file_route(n, boundary) for n in (48, 96))
+    assert float(coarse.gradpar_value) == pytest.approx(
+        float(fine.gradpar_value), rel=1.0e-6
+    )
+    assert float(coarse.R0) == pytest.approx(float(fine.R0), rel=1.0e-12)
+    for name in _PROFILE_NAMES:
+        want = _profile(fine, name)[::2]
+        limit = 1.0e-6 if name == "bmag" else 1.0e-5
+        np.testing.assert_allclose(
+            _profile(coarse, name),
+            want,
+            rtol=0.0,
+            atol=limit * np.ptp(want),
+            err_msg=name,
+        )
+
+
+def test_file_route_agrees_with_the_in_memory_tube(synthetic_file_route) -> None:
+    """The same uncut line through both routes, which share no interpolation."""
+
+    out, *rest = _synthetic_3d_boozer_output(pressure_slope=-4.0e5)
+    field = {name: jnp.asarray(v) for name, v in _with_boozer_jacobian(out).items()}
+    field["jlist"] = out["jlist"]
+    memory = _synthetic_tube(48, 0.25, data=(field, *rest))
+    file = synthetic_file_route(48, alpha=0.25)
+    assert float(file.gradpar_value) == pytest.approx(
+        float(memory["gradpar"][0]), rel=by_precision(1.0e-8, 1.0e-4)
+    )
+    for name in _PROFILE_NAMES:
+        want = np.asarray(memory[name], dtype=float)
+        np.testing.assert_allclose(
+            _profile(file, name)[:-1],  # the file repeats the first point at the end
+            want,
+            rtol=0.0,
+            atol=by_precision(1.0e-6, 1.0e-3) * np.ptp(want),
+            err_msg=name,
+        )
+
+
+_LINE_FIELDS = {  # xm, xn, |B| harmonics, iota: helical ripple, and wells of mirror ratio 1.9
+    "QA": ([0, 1, 2, 1, 0], [0, 0, 0, 2, 2], [1.0, -0.15, 0.01, 3e-3, 2e-3], 0.42),
+    "QH": ([0, 1, 2, 1, 0], [0, 4, 8, 0, 4], [1.0, 0.12, 0.01, 4e-3, 2e-3], -1.2),
+    "mirror": (
+        [0, 0, 0, 0, 1, 2],
+        [0, 3, 6, 9, 3, -3],
+        [1.0, 0.27, -0.09, 0.03, 0.04, 0.01],
+        -0.7,
+    ),
+}
+
+
+def _spline_arc(field: str, points: int) -> tuple[np.ndarray, float]:
+    """Angles and total length from the file route's fine line of three turns."""
+
+    xm, xn, bmnc, iota = (np.asarray(v, dtype=float) for v in _LINE_FIELDS[field])
+    theta = np.linspace(-3 * np.pi, 3 * np.pi, 3 * points + 1)
+    phase = np.outer(xm, theta) - np.outer(xn, (theta - 0.4) / iota)
+    arrays = {name: np.ones_like(theta) for name in _PROFILE_NAMES}
+    arrays |= {"gradpar": bmnc @ np.cos(phase), "Rplot": theta, "Zplot": theta}
+    arrays |= {"zeta_plot": theta, "grad_x": _rows(theta.size, 1.0, 0.0, 0.0)}
+    arrays |= {"grad_y": _rows(theta.size, 0.0, 1.0, 0.0)}
+    gradpar, out = _equal_arc_remap(theta, arrays, ntheta=145)
+    return out["zeta_plot"], 2.0 * np.pi / gradpar
+
+
+@pytest.mark.parametrize("field", list(_LINE_FIELDS))
+def test_file_route_arc_length_is_the_series_of_inverse_b(field) -> None:
+    """Angles and length against the term-by-term integral of ``1/|B|``.
+
+    The error falls at least with the fourth power of the spacing of the fine
+    line, and is below 1e-8 at the number of points the route uses.
+    """
+
+    from gkx.geometry.imported_vmec import _LINE_POINTS_PER_TURN
+    from gkx.geometry.numerics import _equal_arc_angles
+
+    xm, xn, bmnc, iota = _LINE_FIELDS[field]
+    uniform = jnp.linspace(-3 * jnp.pi, 3 * jnp.pi, 145)
+    angles, length, _ = _equal_arc_angles(np.asarray(bmnc), xm, xn, iota, 0.4, uniform)
+
+    def errors(points):
+        got_angles, got_length = _spline_arc(field, points)
+        return np.array(
+            [
+                np.max(np.abs(got_angles - np.asarray(angles))),
+                abs(got_length / float(length) - 1.0),
+            ]
+        )
+
+    assert np.all(errors(_LINE_POINTS_PER_TURN) < by_precision(1.0e-8, 1.0e-4))
+    if jax.config.jax_enable_x64:
+        assert errors(64)[0] / errors(128)[0] > 12.0
+
+
+@pytest.mark.parametrize(
+    "line",
+    [{}, {"boundary": "fix aspect", "npol": 4.0, "which_crossing": 0}],
+    ids=["whole line", "cut out of four turns"],
+)
+def test_file_route_warns_when_its_line_is_too_coarse(
+    synthetic_file_route, monkeypatch, line
+) -> None:
+    with warnings.catch_warnings():
+        warnings.filterwarnings(
+            "error", message="the VMEC field line is not resolved", category=UserWarning
+        )
+        synthetic_file_route(48, **line)
+    monkeypatch.setattr(vmec_backend, "_LINE_POINTS_PER_TURN", 32)
+    with pytest.warns(UserWarning, match="not resolved by 32 points"):
+        synthetic_file_route(48, **line)
+
+
 def _independent_equal_arc_bgrad_fd(
     theta_targets: np.ndarray,
     *,
@@ -4325,7 +5004,7 @@ def _independent_equal_arc_bgrad_fd(
 
 
 def test_vmec_boozer_core_and_imported_bgrad_avoid_periodic_fft_gibbs_ringing() -> None:
-    """Analytic core bgrad avoids periodic-FFT Gibbs ringing and converges at O(h^2)."""
+    """Analytic core bgrad avoids periodic-FFT Gibbs ringing and is exact at any N."""
 
     from gkx.geometry.vmec_boozer_core import _core_mapping_from_boozer_output
 
@@ -4377,9 +5056,8 @@ def test_vmec_boozer_core_and_imported_bgrad_avoid_periodic_fft_gibbs_ringing() 
                 )
                 fft_rel = float(np.max(np.abs(bgrad_fft - expected)) / ref_scale)
                 assert fft_rel > 0.10
-        assert errs[64] < 0.05
-        assert errs[128] < 0.01
-        assert errs[128] < errs[64] / 3.0
+        # what is left is the error of the 16384-point reference
+        assert max(errs.values()) < by_precision(1.0e-5, 1.0e-3)
 
     # Smooth periodic closed profiles keep exact periodic spectral accuracy even at N=16.
     theta_coarse = np.linspace(-np.pi, np.pi, 17, dtype=float)
@@ -4571,15 +5249,14 @@ def test_vmec_eik_writes_and_loads_analytic_bgrad_matching_fine_fd(
             fft_rel = float(np.max(np.abs(fft_bgrad - ref_bgrad)) / ref_scale)
             assert fft_rel > 0.10
 
-    assert errs[64] < 0.05
-    assert errs[128] < 0.01
-    assert errs[128] < errs[64] / 3.0
+    # the finite differences of the reference are good to about 1e-6
+    assert max(errs.values()) < 5.0e-6
 
 
 def test_vmec_boozer_core_includes_pfirsch_schluter_beta_b_and_matches_ad_fd() -> None:
     """Finite-beta differentiable drifts must include equilibrium beta_b and smooth AD."""
 
-    from gkx.geometry.numerics import _cumulative_trapezoid, _interp_equal_arc_profile
+    from gkx.geometry.numerics import _equal_arc_angles
     from gkx.geometry.vmec_boozer_core import _core_mapping_from_boozer_output
 
     out, req, scales, wout = _synthetic_3d_boozer_output(pressure_slope=-4.0e5)
@@ -4604,19 +5281,21 @@ def test_vmec_boozer_core_includes_pfirsch_schluter_beta_b_and_matches_ad_fd() -
     )
 
     # Independent analytic beta_b contribution to cvdrift and gbdrift.
-    theta_closed = np.linspace(-np.pi, np.pi, req.ntheta + 1, dtype=float)
     iota_0 = float(out["iota_b"][2])
-    phi_b = (theta_closed - 0.25) / iota_0
     m = np.asarray(out["ixm_b"], dtype=float)
     n = np.asarray(out["ixn_b"], dtype=float)
-    phase = m[:, None] * theta_closed[None, :] - n[:, None] * phi_b[None, :]
     bmnc_0 = np.asarray(out["bmnc_b"][2], dtype=float)
-    gmnc_0 = np.asarray(out["gmnc_b"][2], dtype=float)
-    mod_b = np.sum(bmnc_0[:, None] * np.cos(phase), axis=0)
-    d_mod_b_d_phi = np.sum(bmnc_0[:, None] * (n[:, None] * np.sin(phase)), axis=0)
     booz_g = float(out["bvco_b"][2])
     booz_i = float(out["buco_b"][2])
     booz_sum = booz_g + iota_0 * booz_i
+
+    uniform = jnp.linspace(-jnp.pi, jnp.pi, req.ntheta + 1)
+    theta_closed = np.asarray(_equal_arc_angles(bmnc_0, m, n, iota_0, 0.25, uniform)[0])
+    phi_b = (theta_closed - 0.25) / iota_0
+    phase = m[:, None] * theta_closed[None, :] - n[:, None] * phi_b[None, :]
+    gmnc_0 = np.asarray(out["gmnc_b"][2], dtype=float)
+    mod_b = np.sum(bmnc_0[:, None] * np.cos(phase), axis=0)
+    d_mod_b_d_phi = np.sum(bmnc_0[:, None] * (n[:, None] * np.sin(phase)), axis=0)
     sqrt_g = booz_sum / (mod_b**2)
     d_sqrt_g_d_phi = -2.0 * booz_sum * d_mod_b_d_phi / (mod_b**3)
     nz_mask = (m != 0.0) | (n != 0.0)
@@ -4638,18 +5317,7 @@ def test_vmec_boozer_core_includes_pfirsch_schluter_beta_b_and_matches_ad_fd() -
         * delta_kappa_n
         * np.sign(float(scales.edge_toroidal_flux_over_2pi))
     )
-    gradpar_raw = np.abs(float(scales.length) * iota_0 / (mod_b * sqrt_g))
-    inv_int = np.asarray(
-        _cumulative_trapezoid(jnp.asarray(1.0 / gradpar_raw), jnp.asarray(theta_closed))
-    )
-    theta_eq = (2.0 * np.pi / inv_int[-1]) * inv_int - np.pi
-    expected_delta = np.asarray(
-        _interp_equal_arc_profile(
-            jnp.asarray(theta_closed),
-            jnp.asarray(theta_eq),
-            jnp.asarray(raw_delta_drift),
-        )
-    )[:-1]
+    expected_delta = raw_delta_drift[:-1]
 
     # Verify cvdrift and gbdrift both receive the exact analytic beta_b shift (>1% effect).
     cv_delta = np.asarray(res_with["cvdrift"]) - np.asarray(res_without["cvdrift"])
