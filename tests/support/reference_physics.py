@@ -2416,3 +2416,80 @@ def gyrokinetic_coulomb_field_part_fourier(nl: int, nm: int, bessel_argument: fl
         w = wr[:, None] * (2 * np.pi / 48) * np.sin(angle) * weight / R**2
         matrix += np.einsum("iab,jab,ab->ij", rho.conj(), rho, w)
     return matrix.real / (2 * np.pi**2)
+
+
+def gyrokinetic_coulomb_pair_field_part_fourier(
+    nl: int,
+    nm: int,
+    bessel_a: float,
+    bessel_b: float,
+    mass_ratio: float,
+    temperature_ratio: float,
+    charge_sign: float,
+):
+    r"""Independent Fourier-space unlike-species field matrix ``C^F_{ab}(B_a, B_b)``.
+
+    Evaluates ``<e^{-i q_a.x} psi_a, C^F_{ab}[F_{Mb} e^{-i q_b.x'} psi_b]>`` from
+    the Landau Rosenbluth potentials in Fourier space (``-8 pi / k^4`` and
+    ``4 pi / k^2``) with ``s = sqrt(mass_ratio / temperature_ratio)`` and
+    ``q_a = B_a e_1``, ``q_b = charge_sign * B_b e_1``. Uses no GKX collision code.
+    """
+
+    import jax
+    import jax.numpy as jnp
+    from scipy.special import roots_legendre
+
+    ba, bb = float(bessel_a), float(bessel_b)
+    mu, tau, sig = float(mass_ratio), float(temperature_ratio), float(charge_sign)
+    s = math.sqrt(mu / tau)
+
+    def panels(edges):
+        x, w = roots_legendre(16)
+        lo, hi = np.asarray(edges[:-1])[:, None], np.asarray(edges[1:])[:, None]
+        return ((hi - lo) / 2 * x + (hi + lo) / 2).ravel(), ((hi - lo) / 2 * w).ravel()
+
+    kmax = max(ba, bb / s) + 16.0 / min(1.0, s)
+    r, wr = panels(np.linspace(0.0, kmax, int(np.ceil(2 * kmax)) + 1))
+    cone = min(np.pi, 6.0 / max(ba, bb / s, 1.0))
+    edges = np.concatenate(
+        [np.arange(0.0, cone, cone / 8), np.arange(cone, np.pi, cone / 4), [np.pi]]
+    )
+    theta, wtheta = panels(np.unique(edges))
+    phi = 2 * np.pi * np.arange(48) / 48
+    R, PHI = np.meshgrid(r, phi, indexing="ij")
+
+    def g_species(cx, cy, cz):
+        perp2 = cx**2 + cy**2
+        gauss = jnp.exp(-(perp2 + cz**2) / 4.0)
+        out = []
+        for p in range(nm):
+            a = 1.0 / math.sqrt(2.0**p * math.factorial(p))
+            par = a * (-1j * cz) ** p
+            for j in range(nl):
+                lag = (-perp2 / 4.0) ** j / math.factorial(j)
+                out.append(par * lag * gauss)
+        return jnp.stack(out)
+
+    def dir_derivs(kx, ky, kz):
+        fn = lambda t: g_species(kx + ba + t * kx, ky + t * ky, kz + t * kz)  # noqa: E731
+        g0, g1 = jax.jvp(fn, (0.0,), (1.0,))
+        _, g2 = jax.jvp(lambda t: jax.jvp(fn, (t,), (1.0,))[1], (0.0,), (1.0,))
+        return g0, g1, g2
+
+    dir_derivs_jit = jax.jit(dir_derivs)
+    gb_jit = jax.jit(lambda kx, ky, kz: g_species(s * kx + sig * bb, s * ky, s * kz))
+
+    matrix = np.zeros((nl * nm, nl * nm), complex)
+    for angle, weight in zip(theta, wtheta):
+        kx = -R * np.cos(angle)
+        ky, kz = R * np.sin(angle) * np.cos(PHI), R * np.sin(angle) * np.sin(PHI)
+        ga, d1, d2 = (np.asarray(x) for x in dir_derivs_jit(kx, ky, kz))
+        gb = np.asarray(gb_jit(kx, ky, kz))
+        lhs = (
+            (mu * R**2 - 2.0) * ga.conj()
+            + 2.0 * (mu - 1.0) * d1.conj()
+            - 4.0 * d2.conj() / R**2
+        )
+        w = wr[:, None] * (2 * np.pi / 48) * np.sin(angle) * weight
+        matrix += np.einsum("iab,jab,ab->ij", lhs, gb, w)
+    return matrix.real / (2 * np.pi**2)

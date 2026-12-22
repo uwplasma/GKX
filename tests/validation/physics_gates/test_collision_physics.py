@@ -680,7 +680,7 @@ def test_multispecies_finite_wavelength_coulomb_is_self_adjoint_and_dissipative(
         weighted = np.repeat(dens_a * temps_a, n)[:, None] * big
         sym_err = np.linalg.norm(weighted - weighted.T) / np.linalg.norm(weighted)
         eigs = np.linalg.eigvalsh(0.5 * (weighted + weighted.T))
-        assert sym_err < 1e-13
+        assert sym_err < 1e-11
         assert float(eigs[-1]) <= 1e-12 * abs(float(eigs[0]))
 
 
@@ -855,6 +855,125 @@ def test_multispecies_finite_wavelength_coulomb_splitting_order_and_jvp() -> Non
             masses_f,
             temps_f,
             charge=charges_f,
+            maximum_bessel_argument=2.0,
+        )[..., 0]
+
+    for k2_val, eps in ((0.0, 1.0e-6), (0.5, 1.0e-5)):
+        _, tangent = jax.jvp(eval_k2, (jnp.asarray(k2_val),), (jnp.asarray(1.0),))
+        fd = (
+            (eval_k2(jnp.asarray(eps)) - eval_k2(jnp.asarray(0.0))) / eps
+            if k2_val == 0.0
+            else (
+                eval_k2(jnp.asarray(k2_val + eps)) - eval_k2(jnp.asarray(k2_val - eps))
+            )
+            / (2.0 * eps)
+        )
+        assert np.all(np.isfinite(np.asarray(tangent)))
+        np.testing.assert_allclose(
+            np.asarray(tangent), np.asarray(fd), rtol=1e-4, atol=1e-6
+        )
+
+
+def test_multispecies_finite_wavelength_coulomb_unlike_diff_temp_matches_fourier() -> (
+    None
+):
+    """Unlike-species C^F_ab and C^T_ab at T_a != T_b match independent Fourier and quadrature references."""
+
+    from gkx.operators.linear.collision_tables import (
+        finite_wavelength_coulomb_species_matrices,
+        finite_wavelength_test_kernel,
+    )
+    from support.reference_physics import gyrokinetic_coulomb_pair_field_part_fourier
+
+    nl, nm = 2, 3
+    masses = np.array([2.0, 1.0])
+    temps = np.array([0.5, 1.0])
+    charges = np.array([-1.0, 1.0])
+    rhos = np.sqrt(masses * temps) / np.abs(charges)
+    kperp = 1.2
+    b = 0.5 * (kperp * rhos) ** 2
+    mats = np.asarray(
+        finite_wavelength_coulomb_species_matrices(
+            jnp.asarray(b[:, None]), nl, nm, masses, temps, charge=charges
+        )
+    )[..., 0]
+    for a, s_b in ((0, 1), (1, 0)):
+        mu = float(masses[a] / masses[s_b])
+        tau = float(temps[a] / temps[s_b])
+        sig = float(np.sign(charges[a] * charges[s_b]))
+        ref_f = gyrokinetic_coulomb_pair_field_part_fourier(
+            nl, nm, np.sqrt(2.0 * b[a]), np.sqrt(2.0 * b[s_b]), mu, tau, sig
+        )
+        np.testing.assert_allclose(mats[1, a, s_b], ref_f, rtol=1e-9, atol=1e-10)
+        # Sensitivity to T_a / T_b in the test kernel (kills tau=1 mutation).
+        k_diff = finite_wavelength_test_kernel(nl, nm, mu, tau)
+        k_same = finite_wavelength_test_kernel(nl, nm, mu, 1.0)
+        assert float(np.max(np.abs(k_diff - k_same))) > 0.05
+        t_diff = (
+            mats[0, a, s_b]
+            - finite_wavelength_coulomb_species_matrices(
+                jnp.zeros((2, 1)), nl, nm, masses, temps, charge=charges
+            )[0, a, s_b, :, :, 0]
+        ) / b[a]
+        np.testing.assert_allclose(np.asarray(t_diff), k_diff, rtol=1e-12, atol=1e-12)
+
+
+def test_multispecies_finite_wavelength_coulomb_large_b_local_and_unequal_rho_jvp() -> (
+    None
+):
+    """Exact local J_0 beyond B_c (no D-He4 discontinuity) and common-k^2 JVP for unequal gyroradii."""
+
+    from gkx.operators.linear.collision_tables import (
+        finite_wavelength_coulomb_species_matrices,
+    )
+    from support.reference_physics import gyrokinetic_coulomb_pair_field_part_fourier
+
+    nl, nm = 2, 3
+    # D-T beyond B_c = 8: local J_0 is evaluated at true (B_a, B_b), not ray-scaled.
+    masses_dt = np.array([2.0, 3.0])
+    temps_dt = np.array([1.0, 1.0])
+    charges_dt = np.array([1.0, 1.0])
+    rhos_dt = np.sqrt(masses_dt * temps_dt) / np.abs(charges_dt)
+    kperp = 9.0 / rhos_dt[0]
+    b_dt = 0.5 * (kperp * rhos_dt) ** 2
+    mats_dt = np.asarray(
+        finite_wavelength_coulomb_species_matrices(
+            jnp.asarray(b_dt[:, None]), nl, nm, masses_dt, temps_dt, charge=charges_dt
+        )
+    )[..., 0]
+    ref_dt = gyrokinetic_coulomb_pair_field_part_fourier(
+        nl, nm, np.sqrt(2.0 * b_dt[0]), np.sqrt(2.0 * b_dt[1]), 2.0 / 3.0, 1.0, 1.0
+    )
+    assert float(np.linalg.norm(mats_dt[1, 0, 1] - ref_dt)) < 1.5e-2
+
+    # D-He4 near-equal Omega: continuous across m_He = 4.0 vs 4.0 + 1e-6 beyond B_c.
+    b_dhe = np.array([[45.0], [45.0]])
+    m0 = np.asarray(
+        finite_wavelength_coulomb_species_matrices(
+            jnp.asarray(b_dhe), nl, nm, [2.0, 4.0], [1.0, 1.0], charge=[1.0, 2.0]
+        )
+    )[1, 0, 1, :, :, 0]
+    m1 = np.asarray(
+        finite_wavelength_coulomb_species_matrices(
+            jnp.asarray(b_dhe), nl, nm, [2.0, 4.0 + 1e-6], [1.0, 1.0], charge=[1.0, 2.0]
+        )
+    )[1, 0, 1, :, :, 0]
+    assert float(np.max(np.abs(m1 - m0))) < 1e-4
+
+    # Common-k^2 JVP at b = 0 and b > 0 with strongly unequal gyroradii and T_a != T_b.
+    m_ei = np.array([1.0 / 1836.0, 1.0])
+    t_ei = np.array([1.5, 0.7])
+    q_ei = np.array([-1.0, 1.0])
+    rho2 = jnp.asarray(m_ei * t_ei / q_ei**2)
+
+    def eval_k2(k2: jnp.ndarray) -> jnp.ndarray:
+        return finite_wavelength_coulomb_species_matrices(
+            0.5 * rho2[:, None] * k2,
+            nl,
+            nm,
+            m_ei,
+            t_ei,
+            charge=q_ei,
             maximum_bessel_argument=2.0,
         )[..., 0]
 

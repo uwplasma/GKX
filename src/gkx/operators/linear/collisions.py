@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import dataclasses
 from dataclasses import dataclass, fields
 from functools import partial
 from typing import Any
@@ -10,7 +11,11 @@ import jax
 import jax.numpy as jnp
 import numpy as np
 
-from gkx.operators.collision import CollisionContext
+from gkx.operators.collision import CollisionContext, CollisionOperator
+from gkx.operators.linear.params import (
+    BUILTIN_COLLISION_OPERATORS,
+    COLLISION_OPERATOR_NAMES,
+)
 
 
 # Every moment contraction here goes through _exact_einsum. An unpinned dot may be
@@ -460,7 +465,16 @@ def interpolate_collision_moment_matrix(
     matrices: jnp.ndarray,
     kperp: jnp.ndarray,
 ) -> jnp.ndarray:
-    """Interpolate collision matrices onto a scalar or spatial ``kperp`` field."""
+    """Interpolate collision matrices onto a scalar or spatial ``kperp`` field.
+
+    ``matrices`` may contain one shared table, one table per species, or one
+    table per ordered target/source species pair. Their respective shapes are
+    ``(kperp, modes, modes)``, ``(species, kperp, modes, modes)``, and
+    ``(target, source, kperp, modes, modes)``. Values outside the tabulated
+    interval use the nearest endpoint. The coefficient grid is validated on
+    the host; interpolation and its derivative with respect to ``kperp``
+    remain in JAX.
+    """
 
     grid = jnp.asarray(kperp_grid)
     table = jnp.asarray(matrices)
@@ -550,3 +564,322 @@ def _bessel_table(z: jnp.ndarray, orders: int, size: int) -> jnp.ndarray:
     angle = 2 * jnp.pi * jnp.arange(size) / size
     series = jnp.fft.fft(jnp.exp(1j * z[..., None] * jnp.sin(angle)), axis=-1) / size
     return jnp.real(series[..., :orders])
+
+
+def _j0_exact(z: jnp.ndarray) -> jnp.ndarray:
+    """Differentiable ``J_0(z)`` for all real ``z`` (trapezoidal <= 48, Hankel > 48)."""
+
+    az = jnp.abs(z)
+    small = az <= 48.0
+    # cos(z * sin(theta)) is even in z, so omitting abs(z) keeps z = 0 C-infinity smooth.
+    zs = jnp.where(small, z, 0.0)
+    zl = jnp.where(small, 48.0, az)
+    theta = jnp.linspace(0.0, jnp.pi, 128, endpoint=False, dtype=z.dtype)
+    val_small = jnp.mean(jnp.cos(zs[..., None] * jnp.sin(theta)), axis=-1)
+    inv = 1.0 / zl
+    inv2 = inv * inv
+    c1 = 1.0 / 8.0
+    c2 = c1 * 9.0 / 16.0
+    c3 = c2 * 25.0 / 24.0
+    c4 = c3 * 49.0 / 32.0
+    c5 = c4 * 81.0 / 40.0
+    c6 = c5 * 121.0 / 48.0
+    p_ser = 1.0 - c2 * inv2 + c4 * inv2**2 - c6 * inv2**3
+    q_ser = -c1 * inv + c3 * inv * inv2 - c5 * inv * inv2**2
+    phase = zl - 0.25 * jnp.pi
+    val_large = jnp.sqrt(2.0 / (jnp.pi * zl)) * (
+        p_ser * jnp.cos(phase) - q_ser * jnp.sin(phase)
+    )
+    return jnp.where(small, val_small, val_large)
+
+
+@jax.tree_util.register_pytree_node_class
+@dataclass(frozen=True, eq=False)
+class FiniteWavelengthCoulombOperator:
+    r"""Gyrokinetic Coulomb operator acting on ``H`` for one or more species.
+
+    The test part is the drift-kinetic one plus ``b_a K_ab``, exact at every
+    ``b_a`` and applied from compact ``(ns, ns, n, n)`` host factors without
+    storing a per-grid test tensor. The field part is evaluated at each grid
+    point's ``b`` (see :func:`finite_wavelength_coulomb_matrices` and
+    :func:`finite_wavelength_coulomb_species_matrices`). :meth:`bind` evaluates
+    the spatial matrices once for a cache, which the time integrators do before
+    stepping; an unbound operator evaluates them on every call.
+    """
+
+    pair_frequency: jnp.ndarray
+    nl: int = 2
+    nm: int = 4
+    matrices: jnp.ndarray | None = None
+    mass: tuple[float, ...] = (1.0,)
+    temperature: tuple[float, ...] = (1.0,)
+    charge: tuple[float, ...] = (1.0,)
+
+    def tree_flatten(self):
+        return (self.pair_frequency, self.matrices), (
+            self.nl,
+            self.nm,
+            self.mass,
+            self.temperature,
+            self.charge,
+        )
+
+    @classmethod
+    def tree_unflatten(cls, aux_data, children):
+        nl, nm, mass, temp, charge = aux_data
+        return cls(
+            children[0],
+            nl,
+            nm,
+            children[1],
+            mass=mass,
+            temperature=temp,
+            charge=charge,
+        )
+
+    def _evaluate(self, cache: Any) -> jnp.ndarray:
+        from gkx.operators.linear.collision_tables import (
+            _finite_wavelength_species_field_matrices,
+            finite_wavelength_coulomb_matrices,
+        )
+
+        b, ns = jnp.asarray(cache.b), len(self.mass)
+        if b.ndim < 1 or int(b.shape[0]) != ns:
+            raise ValueError(
+                f"coulomb_finite_kperp built for {ns} species: b must have leading axis {ns}, got {b.shape}"
+            )
+        if ns == 1:
+            return finite_wavelength_coulomb_matrices(b[0], self.nl, self.nm)
+        return _finite_wavelength_species_field_matrices(
+            b, self.nl, self.nm, self.mass, self.temperature, charge=self.charge
+        )
+
+    def bind(self, cache: Any) -> "FiniteWavelengthCoulombOperator":
+        """Evaluate the matrices at the cache's ``b`` once."""
+
+        return (
+            self
+            if self.matrices is not None
+            else dataclasses.replace(self, matrices=self._evaluate(cache))
+        )
+
+    def apply(self, context: CollisionContext) -> jnp.ndarray:
+        from gkx.operators.linear.collision_tables import (
+            _finite_wavelength_species_test_factors,
+        )
+
+        state, ns = jnp.asarray(context.hamiltonian), len(self.mass)
+        state_ns = 1 if state.ndim == 5 else int(state.shape[0])
+        if state_ns != ns:
+            raise ValueError(
+                f"coulomb_finite_kperp was built for {ns} species, got {state_ns}"
+            )
+        expanded = state if state.ndim == 5 else state[0]
+        if tuple(expanded.shape[:2]) != (self.nl, self.nm):
+            raise ValueError(
+                f"coulomb_finite_kperp was built for (Nl, Nm) = ({self.nl}, {self.nm}), got {tuple(expanded.shape[:2])}"
+            )
+        matrices = (
+            self.matrices
+            if self.matrices is not None
+            else self._evaluate(context.cache)
+        )
+        frequency = jnp.asarray(self.pair_frequency)
+        if frequency.shape != (ns, ns):
+            raise ValueError(f"pair_frequency must have shape {(ns, ns)}")
+        if ns == 1:
+            return apply_multispecies_collision_moment_matrix(
+                state, (frequency[0, 0] * matrices)[None, None]
+            )
+        b = jnp.asarray(context.cache.b)
+        if b.ndim < 1 or int(b.shape[0]) != ns:
+            raise ValueError(
+                f"coulomb_finite_kperp built for {ns} species: b must have leading axis {ns}, got {b.shape}"
+            )
+        t0_np, k_np = _finite_wavelength_species_test_factors(
+            self.nl, self.nm, self.mass, self.temperature
+        )
+        real_dtype = matrices.dtype
+        t0_a = _exact_einsum(
+            "ab,abpq->apq", frequency, jnp.asarray(t0_np, dtype=real_dtype)
+        )
+        k_a = _exact_einsum(
+            "ab,abpq->apq", frequency, jnp.asarray(k_np, dtype=real_dtype)
+        )
+        spatial = state.shape[3:]
+        n = self.nl * self.nm
+        # Flatten (Nl, Nm) in Hermite-major (p * Nl + j) order matching apply_multispecies_collision_moment_matrix.
+        h_flat = jnp.swapaxes(state, 1, 2).reshape((ns, n) + spatial)
+        out_test = _exact_einsum("apq,aq...->ap...", t0_a, h_flat) + b[
+            :, None, ...
+        ] * _exact_einsum("apq,aq...->ap...", k_a, h_flat)
+        out_field = _exact_einsum(
+            "ab,abpq...,bq...->ap...", frequency, matrices, h_flat
+        )
+        out = (out_test + out_field).reshape((ns, self.nm, self.nl) + spatial)
+        return jnp.swapaxes(out, 1, 2)
+
+
+def build_finite_wavelength_coulomb_operator(
+    density: jnp.ndarray,
+    mass: jnp.ndarray,
+    temperature: jnp.ndarray,
+    nl: int = 2,
+    nm: int = 4,
+    *,
+    charge: jnp.ndarray | None = None,
+) -> FiniteWavelengthCoulombOperator:
+    r"""Build the gyrokinetic (finite-Larmor-radius) Coulomb operator for ``ns >= 1`` species.
+
+    The exact gyroaveraged linearized Landau operator (Frei et al. 2021,
+    arXiv:2104.11480, equations 3.47--3.50) in the ``(Nl, Nm)`` Hermite-Laguerre
+    basis, at any resolution. ``pair_frequency`` is
+    :math:`n_b Z_a^2 Z_b^2 / (m_a^{1/2} T_a^{3/2})`. For two or more species,
+    ``mass``, ``temperature``, and ``charge`` must be concrete host inputs
+    (usable inside ``jax.jit`` when passed as concrete NumPy arrays/tuples);
+    ``density`` remains differentiable.
+    """
+
+    density_s = jnp.atleast_1d(jnp.asarray(density))
+    ns = int(density_s.size)
+    if ns < 1 or nl < 1 or nm < 1:
+        raise ValueError("species count, Nl, and Nm must be positive")
+    if ns > 1 and any(
+        isinstance(v, jax.core.Tracer)
+        for v in (mass, temperature) + (() if charge is None else (charge,))
+    ):
+        raise ValueError(
+            "multispecies coulomb_finite_kperp requires concrete mass, temperature, and charge"
+        )
+    if ns > 1:
+        mass_host = np.atleast_1d(np.asarray(mass, dtype=float))
+        temp_host = np.atleast_1d(np.asarray(temperature, dtype=float))
+        charge_host = (
+            np.ones(ns, dtype=float)
+            if charge is None
+            else np.atleast_1d(np.asarray(charge, dtype=float))
+        )
+        if (
+            mass_host.shape != (ns,)
+            or temp_host.shape != (ns,)
+            or charge_host.shape != (ns,)
+        ):
+            raise ValueError(
+                "density, mass, temperature, and charge must have equal length"
+            )
+        if np.any(mass_host <= 0.0):
+            raise ValueError("mass must be positive")
+        if np.any(temp_host <= 0.0):
+            raise ValueError("temperature must be positive")
+        if np.any(charge_host == 0.0):
+            raise ValueError("charge must be nonzero")
+        if not isinstance(density_s, jax.core.Tracer) and np.any(
+            np.asarray(density_s) <= 0.0
+        ):
+            raise ValueError("density must be positive")
+        dtype = jnp.result_type(density_s, float)
+        mass_s = jnp.asarray(mass_host, dtype=dtype)
+        temp_s = jnp.asarray(temp_host, dtype=dtype)
+        charge_s = jnp.asarray(charge_host, dtype=dtype)
+        mass_tuple = tuple(float(v) for v in mass_host)
+        temp_tuple = tuple(float(v) for v in temp_host)
+        charge_tuple = tuple(float(v) for v in charge_host)
+    else:
+        mass_s = jnp.atleast_1d(
+            jnp.asarray(mass, dtype=jnp.result_type(density_s, float))
+        )
+        temp_s = jnp.atleast_1d(
+            jnp.asarray(temperature, dtype=jnp.result_type(density_s, mass_s, float))
+        )
+        if mass_s.shape != density_s.shape or temp_s.shape != density_s.shape:
+            raise ValueError("density, mass, and temperature must have equal length")
+        for value, name in (
+            (density_s, "density"),
+            (mass_s, "mass"),
+            (temp_s, "temperature"),
+        ):
+            if not isinstance(value, jax.core.Tracer) and np.any(
+                np.asarray(value) <= 0.0
+            ):
+                raise ValueError(f"{name} must be positive")
+        dtype = jnp.result_type(density_s, mass_s, temp_s, float)
+        charge_s = (
+            jnp.ones(ns, dtype=dtype)
+            if charge is None
+            else jnp.atleast_1d(jnp.asarray(charge, dtype=dtype))
+        )
+        if charge_s.shape != density_s.shape:
+            raise ValueError(
+                "density, mass, temperature, and charge must have equal length"
+            )
+        if not isinstance(charge_s, jax.core.Tracer) and np.any(
+            np.asarray(charge_s) == 0.0
+        ):
+            raise ValueError("charge must be nonzero")
+        mass_tuple, temp_tuple, charge_tuple = (1.0,), (1.0,), (1.0,)
+
+    freq = (
+        density_s[None, :]
+        * (charge_s[:, None] ** 2)
+        * (charge_s[None, :] ** 2)
+        / (jnp.sqrt(mass_s[:, None]) * temp_s[:, None] ** 1.5)
+    )
+    return FiniteWavelengthCoulombOperator(
+        freq.astype(dtype),
+        int(nl),
+        int(nm),
+        mass=mass_tuple,
+        temperature=temp_tuple,
+        charge=charge_tuple,
+    )
+
+
+def collision_operator_from_config(
+    name: str,
+    *,
+    density: jnp.ndarray,
+    mass: jnp.ndarray,
+    temperature: jnp.ndarray,
+    nu: jnp.ndarray | float = 1.0,
+    nl: int = 2,
+    nm: int = 4,
+    charge: jnp.ndarray | None = None,
+) -> CollisionOperator | None:
+    """Resolve a TOML ``collision_operator`` name to a solver collision operator.
+
+    ``"none"``, ``"lenard_bernstein"``, ``"landau"``, ``"sugama"``,
+    and ``"improved_sugama"`` return ``None``: the linear
+    RHS applies them from the cache at any ``(Nl, Nm)``. ``"coulomb_finite_kperp"``
+    builds the gyrokinetic Coulomb operator (Frei et al. 2021) for the run's
+    ``(nl, nm)`` and species set, which replaces the built-in term and runs on
+    the fixed-step integrator. ``density``/``mass``/``temperature``/``charge``
+    are the per-species normalizations and ``nu`` the collisionality that scales
+    the operator.
+    """
+
+    key = name.strip().lower()
+    if key in BUILTIN_COLLISION_OPERATORS:
+        return None
+    if key != "coulomb_finite_kperp":
+        raise ValueError(
+            f"collision_operator must be one of {COLLISION_OPERATOR_NAMES}"
+        )
+    finite = build_finite_wavelength_coulomb_operator(
+        density, mass, temperature, nl, nm, charge=charge
+    )
+    ns, dtype = len(finite.mass), finite.pair_frequency.dtype
+    scale = jnp.asarray(nu, dtype=dtype)
+    if scale.ndim > 1 or (scale.ndim == 1 and int(scale.size) not in {1, ns}):
+        raise ValueError(
+            f"nu must be a scalar or length-{ns} vector, got shape {scale.shape}"
+        )
+    density_s = jnp.atleast_1d(jnp.asarray(density, dtype=dtype))
+    charge_s = (
+        jnp.ones(ns, dtype=dtype)
+        if charge is None
+        else jnp.broadcast_to(jnp.atleast_1d(jnp.asarray(charge, dtype=dtype)), (ns,))
+    )
+    return dataclasses.replace(
+        finite,
+        pair_frequency=_landau_pair_frequency(scale, density_s, charge_s, ns, dtype),
+    )

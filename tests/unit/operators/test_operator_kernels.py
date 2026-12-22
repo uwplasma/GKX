@@ -761,6 +761,7 @@ def test_multispecies_finite_wavelength_coulomb_rhs_and_bind_once(
 
     from gkx.operators.linear import collision_tables
     from gkx.operators.linear.collision_tables import (
+        build_finite_wavelength_coulomb_operator,
         collision_operator_from_config,
         finite_wavelength_coulomb_species_matrices,
     )
@@ -837,8 +838,38 @@ def test_multispecies_finite_wavelength_coulomb_rhs_and_bind_once(
     )
     assert float(jnp.linalg.norm(rhs_flr_fb - rhs_landau_fb)) > 1e-4
 
+    # Field-only storage: (ns, ns, n, n, *spatial), half the size of (2, ns, ns, n, n, *spatial).
+    bound_fb = op.bind(cache_fb)
+    assert bound_fb.matrices is not None
+    assert bound_fb.matrices.shape == (
+        2,
+        2,
+        nl * nm,
+        nl * nm,
+        grid_fb.ky.size,
+        grid_fb.kx.size,
+        6,
+    )
+
+    # Exact parity with explicit apply_multispecies_collision_moment_matrix on complex H.
+    full_mats = finite_wavelength_coulomb_species_matrices(
+        cache_fb.b, nl, nm, mass, temp, charge=charge
+    )
+    freq = op.pair_frequency.reshape((2, 2, 1, 1, 1, 1, 1))
+    eye = jnp.eye(2, dtype=freq.dtype).reshape((2, 2, 1, 1, 1, 1, 1))
+    explicit = apply_multispecies_collision_moment_matrix(
+        g_fb,
+        eye * jnp.sum(freq * full_mats[0], axis=1, keepdims=True) + freq * full_mats[1],
+    )
+    np.testing.assert_allclose(
+        np.asarray(bound_fb.apply(CollisionContext(g_fb, g_fb, None, cache_fb, None))),
+        np.asarray(explicit),
+        rtol=1e-13,
+        atol=1e-13,
+    )
+
     calls = 0
-    real_eval = finite_wavelength_coulomb_species_matrices
+    real_eval = collision_tables._finite_wavelength_species_field_matrices
 
     def counted(*args, **kwargs):
         nonlocal calls
@@ -846,7 +877,7 @@ def test_multispecies_finite_wavelength_coulomb_rhs_and_bind_once(
         return real_eval(*args, **kwargs)
 
     monkeypatch.setattr(
-        collision_tables, "finite_wavelength_coulomb_species_matrices", counted
+        collision_tables, "_finite_wavelength_species_field_matrices", counted
     )
     tcfg = TimeConfig(
         t_max=0.02, dt=0.01, method="rk2", collision_operator="coulomb_finite_kperp"
@@ -854,6 +885,30 @@ def test_multispecies_finite_wavelength_coulomb_rhs_and_bind_once(
     out = integrate_linear_from_config(g_fb, grid_fb, geom, params_landau, tcfg)
     assert calls == 1
     assert bool(jnp.all(jnp.isfinite(out[0])))
+
+    # Concrete NumPy mass/temperature/charge build inside jax.jit with traced density + grad.
+    mass_np = np.array([1.0 / 1836.0, 1.0])
+    temp_np = np.array([1.2, 0.8])
+    charge_np = np.array([-1.0, 1.0])
+
+    @jax.jit
+    def jit_apply(dens_arg):
+        op_jit = build_finite_wavelength_coulomb_operator(
+            dens_arg, mass_np, temp_np, nl, nm, charge=charge_np
+        )
+        y = op_jit.bind(cache_b0).apply(
+            CollisionContext(g_b0, g_b0, None, cache_b0, None)
+        )
+        return jnp.sum(jnp.abs(y) ** 2)
+
+    val, grad_d = jax.value_and_grad(jit_apply)(jnp.asarray([1.0, 1.0]))
+    assert np.isfinite(float(val)) and np.all(np.isfinite(np.asarray(grad_d)))
+    eps = 1e-6
+    fd0 = (
+        float(jit_apply(jnp.asarray([1.0 + eps, 1.0])))
+        - float(jit_apply(jnp.asarray([1.0 - eps, 1.0])))
+    ) / (2.0 * eps)
+    np.testing.assert_allclose(float(grad_d[0]), fd0, rtol=1e-5, atol=1e-7)
 
 
 def test_equal_species_finite_wavelength_sugama_uses_hamiltonian_and_jvp() -> None:

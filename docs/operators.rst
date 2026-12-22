@@ -650,59 +650,71 @@ Gyrokinetic Coulomb operator
 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
 ``coulomb_finite_kperp`` is the gyroaveraged linearized Landau operator for
-one species (equations (3.47)--(3.50) of Frei et al. 2021), acting on the
-nonadiabatic response ``H``. With :math:`x = v/v_{\mathrm{th}}`,
-:math:`q = B\hat e_1` and :math:`B = k_\perp v_{\mathrm{th}}/\Omega = \sqrt{2b}`,
-its matrix elements are
+one or more species (equations (3.47)--(3.50) of Frei et al. 2021), acting on
+the nonadiabatic response ``H``. With :math:`x_s = v/v_{\mathrm{th},s}`,
+:math:`q_s = \operatorname{sign}(q_s) B_s \hat e_1` and
+:math:`B_s = k_\perp v_{\mathrm{th},s}/|\Omega_s| = \sqrt{2b_s}`, its
+ordered-pair matrix elements are
 
 .. math::
 
-   C_{ij}(b) = \big\langle e^{-i q\cdot x}\psi_i,\;
-   C\big[F_M e^{-i q\cdot x}\psi_j\big]\big\rangle ,
+   C_{ab,ij}(b_a, b_b) = \big\langle e^{-i q_a\cdot x_a}\psi_i,\;
+   C_{ab}\big[F_{Ma} e^{-i q_a\cdot x_a}\psi_j,\;
+   F_{Mb} e^{-i q_b\cdot x_b}\psi_j\big]\big\rangle ,
 
 since the adiabatic part of the particle distribution is a perturbed-density
-Maxwellian, which the operator annihilates. :math:`C(b)` is real, symmetric and
-negative semidefinite at every :math:`b` (self-adjointness of the
-like-species operator and the reflection :math:`x_1\to -x_1`).
+Maxwellian, which the operator annihilates. For like species, :math:`C(b)` is
+real, symmetric and negative semidefinite at every :math:`b` (self-adjointness
+and the reflection :math:`x_1\to -x_1`). For multiple species at equal
+temperatures (:math:`T_a = T_b`), the coupled operator weighted by
+:math:`n_a v_{\mathrm{th},a} T_a` is symmetric and negative semidefinite
+(H-theorem); when :math:`T_a \ne T_b`, the pair operator remains real and
+conserving at :math:`b = 0` but is no longer self-adjoint.
 
-- Test part. Conjugating the divergence form of the test-particle operator by
-  :math:`e^{-iq\cdot x}` adds terms linear in :math:`q`, which vanish under the
-  gyroangle average, and one quadratic term, so exactly
-  :math:`C_T(b) = C_T(0) + b K` with
-  :math:`K_{ij} = -\langle\psi_i\psi_j[D_\perp(1+\xi^2) + D_\parallel(1-\xi^2)]\rangle`,
-  :math:`D_\parallel = G(x)/x`, :math:`D_\perp = [\operatorname{erf}(x) - G(x)]/(2x)`.
-  This is the classical gyro-diffusion damping.
-- Field part. The like-species field operator is block diagonal in :math:`l`
-  of the Sonine-harmonic basis :math:`S_{lk}(x)Y_{lm}`, with the drift-kinetic
-  radial block for every :math:`m`. Its local term (:math:`4\pi F_M` times the
-  perturbation) does not depend on :math:`b`; the nonlocal remainder acts on the
-  Sonine-harmonic expansion of :math:`e^{-iq\cdot x}\psi_j` to total degree
-  :math:`D`. The expansion is taken in a cylindrical basis, where
-  :math:`e^{-iq\cdot x}` contributes only :math:`J_m(Bx_\perp)` and the Hermite
-  index is conserved, then rotated by a fixed orthogonal matrix per :math:`m`.
+- Test part. Conjugating the divergence form of the unlike-species test-particle
+  operator by :math:`e^{-iq_a\cdot x_a}` adds terms linear in :math:`q_a`,
+  which vanish under the gyroangle average, and one quadratic term, so exactly
+  :math:`C^T_{ab}(b_a) = C^T_{ab}(0) + b_a K_{ab}` with
+  :math:`K_{ab,ij} = -\langle\psi_i\psi_j[D_{\perp,ab}(1+\xi^2) + D_{\parallel,ab}(1-\xi^2)]\rangle`
+  evaluated at :math:`y = x_a / s_{ab}` with :math:`s_{ab} = v_{\mathrm{th},b}/v_{\mathrm{th},a}`.
+  This is the classical gyro-diffusion damping; it depends on :math:`b_a`
+  linearly and needs no spatial matrix storage per pair.
+- Field part. The field operator is block diagonal in :math:`l` of the
+  Sonine-harmonic basis :math:`S_{lk}(x)Y_{lm}`, with the drift-kinetic radial
+  block for every :math:`m`. Its local term carries
+  :math:`J_0\big((c_a B_a - \operatorname{sign}(q_a q_b) c_b B_b)\sqrt{y}\big)`
+  in effective perpendicular velocity (reducing to a :math:`b`-independent
+  matrix for like species), evaluated at the true :math:`(B_a, B_b)` everywhere;
+  the nonlocal remainder acts on the cylindrical-to-Sonine expansion to total
+  degree :math:`D`, with azimuthal weight :math:`(\operatorname{sign}(q_a q_b))^m`
+  so that :math:`O(k_\perp^2)` :math:`E\times B` friction cancels for opposite
+  charges.
 
 All :math:`b`-independent factors are built once on the host; the
-:math:`b`-dependent part is JAX, so the operator is differentiable in :math:`b`.
-The time integrators evaluate it once per run at every point of the cache
-(``bind``). The degree is :math:`D = (N_m-1) + 2(N_l-1) + 8 + \lceil 8B_{\max}\rceil`
+:math:`b`-dependent part is JAX, so the operator is differentiable in :math:`b`
+(along the physical common-:math:`k_\perp^2` ray :math:`b_b/b_a = (\rho_b/\rho_a)^2`
+at :math:`b = 0`) and in collision frequencies. For two or more species,
+``mass``, ``temperature`` and ``charge`` are concrete host inputs (not
+differentiated). The time integrators evaluate the field matrices once per run
+at every point of the cache (``bind``). The degree is
+:math:`D = (N_m-1) + 2(N_l-1) + 8 + \lceil 8B_{\max}\rceil`
 for the run's largest :math:`B`; raising it further changes the matrix by less
 than :math:`10^{-8}` at :math:`B \le 4` and :math:`10^{-6}` at :math:`B = 6`.
-Value and derivative in :math:`b` are exact at :math:`b = 0`: the nonlocal part
-is analytic in :math:`b`, and its slope there is taken in closed form from the
-:math:`m = 0, 1` terms.
+Value and common-:math:`k_\perp^2` derivative are exact at :math:`b = 0`: the
+slope there is taken in closed form from the :math:`m = 0, 1` terms.
 
-The expansion covers :math:`B \le B_c = 8` (:math:`b \le 32`), where its
-setup on 336 points is 7.1 s at ``(2, 4)`` and 7.7 s at ``(3, 6)``. Beyond :math:`B_c` the
-test part stays exact (:math:`C_T(0) + bK`), the local field term does not
-depend on :math:`b`, and the nonlocal field part, which decays like
-:math:`1/B^2`, is its value at :math:`B_c` times :math:`(B_c/B)^2`. Against an
-independent Fourier-space evaluation of the field part (the Landau kernel
-:math:`|v - v'|` as :math:`1/k^4`), this form is within
-:math:`7\times10^{-6}` and :math:`3\times10^{-6}` of the whole matrix (relative
-2-norm) at :math:`B = 12` and 16 at ``(2, 4)``, and
-:math:`1.4\times10^{-5}` and :math:`6\times10^{-6}` at ``(3, 6)``; the
-expansion itself agrees with that reference to :math:`1.7\times10^{-8}` at
-``(2, 4)`` and :math:`9.2\times10^{-8}` at ``(3, 6)`` at :math:`B = 8`. With a traced :math:`b` the degree follows
+The expansion covers :math:`B \le B_c = 8` (:math:`b \le 32`). Beyond
+:math:`B_c` the test part stays exact (:math:`C^T_{ab}(0) + b_a K_{ab}`), the
+local :math:`J_0` field term is evaluated at the true :math:`(B_a, B_b)`, and
+the nonlocal field part, which decays like :math:`1/B^2`, is ray-scaled from
+:math:`B_c` by :math:`(B_c/B_{\max})^2`. Against an independent Fourier-space
+evaluation of the field part (the Landau kernel :math:`|v - v'|` as
+:math:`1/k^4`), the like-species form is within :math:`7\times10^{-6}` and
+:math:`3\times10^{-6}` of the whole matrix (relative 2-norm) at :math:`B = 12`
+and 16 at ``(2, 4)``, and :math:`1.4\times10^{-5}` and :math:`6\times10^{-6}`
+at ``(3, 6)``; the expansion itself agrees with that reference to
+:math:`1.7\times10^{-8}` at ``(2, 4)`` and :math:`9.2\times10^{-8}` at
+``(3, 6)`` at :math:`B = 8`. With a traced :math:`b` the degree follows
 ``maximum_bessel_argument`` (default :math:`B_c`); a smaller value leaves
 :math:`B` between it and :math:`B_c` unresolved, which returns NaN with a NaN
 derivative.
@@ -731,15 +743,20 @@ Cost
 ^^^^
 
 Setup on example 07's line (7 ky x 48 points), first call on a laptop CPU:
-1.5, 2.0 and 7.1 s at ``(2, 4)`` for :math:`B \le 2.75`, 4 and 8; 1.6, 2.7
-and 7.7 s at ``(3, 6)``; 1.9, 2.9 and 9.2 s at ``(4, 8)``. A second call takes
-0.02 to 0.33 s. The transient host memory is that of the drift-kinetic field
-blocks at degree :math:`D`: the process peaks at 0.85 to 2.7 GiB over these
-cases, against 0.13 GiB before the build.
-Afterwards the RHS applies one stored matrix per point: :math:`n^2` values for
-:math:`n = N_lN_m` moments, 0.03 GB at 8 moments on a 32x64x32 grid, 0.17 GB at
-18, 8.6 GB at 128 and 137 GB at 512. The compiled RHS needs no more temporary
-storage than the diagonal operator.
+single-species 1.5, 2.0 and 7.1 s at ``(2, 4)`` for :math:`B \le 2.75`, 4 and
+8; 1.6, 2.7 and 7.7 s at ``(3, 6)``; 1.9, 2.9 and 9.2 s at ``(4, 8)``. A second
+call takes 0.02 to 0.33 s. Two-species electron-ion setup to :math:`B = 8` on
+336 points takes about 24 s cold at ``(2, 4)`` and 40 s at ``(4, 8)`` (0.5 and
+1.8 s warm). The transient host memory is that of the drift-kinetic field
+blocks at degree :math:`D`: the process peaks at 0.85 to 2.7 GiB over the
+single-species cases, against 0.13 GiB before the build.
+Afterwards the RHS applies the stored field matrices (:math:`n_s^2 n^2` values
+per point, with the test part applied from compact :math:`(n_s, n_s, n, n)`
+host matrices without per-point test storage or an :math:`(n_s, n_s, n, n)`
+per-point temporary): for one species at :math:`n = N_l N_m` moments, 0.03 GB
+at 8 moments on a 32x64x32 grid, 0.17 GB at 18, 8.6 GB at 128 and 137 GB at
+512; for two species, field storage is :math:`4\times` the single-species
+figure (0.64 GB in float32 at ``(4, 8)`` on 96x17x24).
 
 Python collision protocol
 ^^^^^^^^^^^^^^^^^^^^^^^^^
@@ -830,9 +847,10 @@ for verification and model development. None of them has a TOML selector.
        ordered target/source pair tables interpolated in :math:`k_\perp` on
        device.
    * - ``FiniteWavelengthCoulombOperator``
-     - The gyrokinetic like-species Coulomb operator of ``coulomb_finite_kperp``
-       at any ``(Nl, Nm)``; ``finite_wavelength_coulomb_matrices`` returns its
-       matrices at given :math:`b`.
+     - The gyrokinetic Coulomb operator of ``coulomb_finite_kperp`` for one or
+       more species at any ``(Nl, Nm)``; ``finite_wavelength_coulomb_matrices``
+       (one species) and ``finite_wavelength_coulomb_species_matrices``
+       (multi-species) return its matrices at given :math:`b`.
    * - ``TabulatedMultispeciesCollisionOperator``,
        ``EqualSpeciesFiniteWavelengthSugamaOperator``
      - Finite-wavelength operators that interpolate user-supplied tables at
