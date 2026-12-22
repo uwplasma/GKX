@@ -472,7 +472,8 @@ Behavior of the main restart controls:
   ``restart_from_file`` names another run's file) the clock continues from the
   ``time`` stored in the restart file. Either way ``t_max`` is the end time on
   that clock, as in GX, not a duration: a restart already at or past it runs
-  nothing; pass ``steps`` to run a given number of steps more. A sheared run
+  nothing, and with fixed steps neither does one within half a step of it; pass
+  ``steps`` to run a given number of steps more. A sheared run
   (``exb_shear != 0``) is the exception: it restarts its clock and shearing
   origin at t = 0, so its ``t_max`` counts from the restart
 - ``save_for_restart``: emit the checkpoint file during nonlinear runs
