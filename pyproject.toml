@@ -27,9 +27,9 @@ classifiers = [
 dependencies = [
   # One floor on every Python: 0.6.2 is the last release with cp310 wheels.
   # equinox (through solvax) excludes jax 0.7.0 and 0.7.1.
-  # The excluded releases can hang on the CPU in batched linear solves.
-  "jax>=0.6.2,!=0.10.*,!=0.11.0.*",
-  "jaxlib>=0.6.2,!=0.10.*,!=0.11.0.*",
+  # The excluded releases can hang on the CPU, in batched linear solves or in FFTs inside a loop.
+  "jax>=0.6.2,!=0.10.*,!=0.11.*",
+  "jaxlib>=0.6.2,!=0.10.*,!=0.11.*",
   "tomli; python_version < '3.11'",
   "numpy",
   "matplotlib",

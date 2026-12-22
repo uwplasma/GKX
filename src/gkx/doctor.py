@@ -264,7 +264,7 @@ def collect(deck: str | None = None) -> tuple[list[str], list[str], bool]:
             + (
                 "the CUDA plugin is installed, so check the driver and CUDA_VISIBLE_DEVICES"
                 if plugin
-                else 'install the CUDA JAX wheel (pip install -U gkx "jax[cuda12]!=0.10.*,!=0.11.0.*", or cuda13)'
+                else 'install the CUDA JAX wheel (pip install -U gkx "jax[cuda12]!=0.10.*,!=0.11.*", or cuda13)'
             )
         )
     if (0, 5) <= version < (0, 8, 2) and backend == "cpu":

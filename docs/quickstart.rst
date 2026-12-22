@@ -189,7 +189,7 @@ schedulable CPUs it adds ``--xla_cpu_multi_thread_eigen=false`` to
        (:doc:`parallelization`)
 
 On a GPU, install the accelerator JAX wheel for your CUDA version, for example
-``pip install -U gkx "jax[cuda12]!=0.10.*,!=0.11.0.*"`` or the same with
+``pip install -U gkx "jax[cuda12]!=0.10.*,!=0.11.*"`` or the same with
 ``cuda13`` (see the JAX installation guide); ``gkx doctor case.toml`` prints the
 devices JAX sees.
 
