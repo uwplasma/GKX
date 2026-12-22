@@ -59,6 +59,7 @@ class FluxTubeGeometryData(_SpectralGeometryMixin):
     cylindrical_R_profile: np.ndarray | None = None
     cylindrical_Z_profile: np.ndarray | None = None
     toroidal_angle_profile: np.ndarray | None = None
+    boozer_modes: tuple[int, int] | None = None  # (mboz, nboz) of a file
 
     def tree_flatten(self):
         children = (
@@ -91,6 +92,7 @@ class FluxTubeGeometryData(_SpectralGeometryMixin):
             "source_model": self.source_model,
             "theta_closed_interval": self.theta_closed_interval,
             "kperp2_bmag": self.kperp2_bmag,
+            "boozer_modes": self.boozer_modes,
         }
 
     @classmethod
@@ -101,6 +103,7 @@ class FluxTubeGeometryData(_SpectralGeometryMixin):
             *values,
             source_model=aux_data["source_model"],
             theta_closed_interval=aux_data["theta_closed_interval"],
+            boozer_modes=aux_data["boozer_modes"],
         )
 
     def _theta_matches(self, theta: jnp.ndarray) -> jnp.ndarray:
@@ -520,6 +523,11 @@ def _pack_imported_geometry_data(
         cylindrical_R_profile=_optional_imported_profile(geom_vars, "Rplot"),
         cylindrical_Z_profile=_optional_imported_profile(geom_vars, "Zplot"),
         toroidal_angle_profile=toroidal_angle,
+        boozer_modes=(
+            (int(geom_vars["mboz"][...]), int(geom_vars["nboz"][...]))
+            if "mboz" in geom_vars and "nboz" in geom_vars
+            else None
+        ),
     )
 
 

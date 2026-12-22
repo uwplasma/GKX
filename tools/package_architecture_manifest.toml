@@ -188,7 +188,8 @@ path = "config.py"
 # 1286 -> 1302: one open-line refusal check for validate and every runtime route (after merging main).
 # 1286 -> 1288: imex-ars3 and imex-ark3 in the linear deck's method set.
 # 1302 -> 1303: free-energy budget at diagnostic rows.
-baseline_lines = 1303
+# 1303 -> 1316: geometry.mboz and geometry.nboz, set and recorded.
+baseline_lines = 1316
 target_lines = 1200
 reason = "Each deck dataclass checks its own values at construction, so the load-time checks sit beside the fields they check."
 
@@ -278,7 +279,8 @@ path = "artifacts/nonlinear_netcdf.py"
 # 1196 -> 1200: NetCDF units.
 # 1200 -> 1208: restart files carry their kx and ky wavenumbers.
 # 1208 -> 1212: free-energy budget at diagnostic rows.
-baseline_lines = 1212
+# 1212 -> 1215: geometry.mboz and geometry.nboz, set and recorded.
+baseline_lines = 1215
 target_lines = 1000
 reason = "One NetCDF schema owner keeps dimensions, geometry, diagnostics, restart, and final-field variables consistent; reduce helper repetition without splitting the schema again."
 

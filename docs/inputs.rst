@@ -648,6 +648,8 @@ rates and departures from the stepper carry a comment (:ref:`common-deck`).
    "``kperp2_bmag``","bool","``true``","Include the ``1/B^2`` factor in ``k_perp^2``."
    "``bessel_bmag_power``","float","``0.0``","Power of ``1/B`` in the Bessel argument."
    "``mirror_ratio``","float","``1.0``","``mirror``: throat over midplane field strength."
+   "``mboz``","int","unset","Poloidal Boozer modes of a VMEC, DESC or GVEC tube; twice the ``mpol`` of the file when unset."
+   "``nboz``","int","unset","Toroidal Boozer modes of a VMEC, DESC or GVEC tube; twice the ``ntor`` of the file when unset."
 
 ``[init]``
 ^^^^^^^^^^

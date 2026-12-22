@@ -59,6 +59,8 @@ def _vmec_fieldlines(
     s_hat_input: float | None = None,
     res_theta: int = 201,
     res_phi: int = 201,
+    mboz: int | None = None,
+    nboz: int | None = None,
 ) -> _Struct:
     """Compute VMEC flux-tube geometry coefficients from a VMEC equilibrium.
 
@@ -85,9 +87,11 @@ def _vmec_fieldlines(
     res_theta / res_phi:
         Resolution of the 2-D (theta, phi) grid used for flux-surface
         integrals D1 and D2.
+    mboz / nboz:
+        Boozer mode numbers; *None* means twice the VMEC ones.
     """
 
-    nc_obj, vs = _load_vmec_boozer_splines(vmec_fname)
+    nc_obj, vs = _load_vmec_boozer_splines(vmec_fname, mboz=mboz, nboz=nboz)
     try:
         scalars = _fieldline_scalar_profiles(
             vs,
@@ -114,7 +118,7 @@ def _vmec_fieldlines(
             res_theta=res_theta,
             res_phi=res_phi,
         )
-        return _assemble_fieldline_struct(
+        geo = _assemble_fieldline_struct(
             scalars,
             samples,
             coeffs,
@@ -122,6 +126,8 @@ def _vmec_fieldlines(
             alpha=alpha,
             betaprim=betaprim,
         )
+        geo.mboz, geo.nboz = vs.mboz, vs.nboz
+        return geo
     finally:
         nc_obj.close()
 
@@ -196,7 +202,8 @@ def write_vmec_eik_netcdf(
         ds.createVariable("zeta_center", "f8").assignValue(
             float(profiles["zeta_center"])
         )
-        ds.createVariable("nfp", "i4").assignValue(int(profiles["nfp"]))
+        for name in ("nfp", "mboz", "nboz"):
+            ds.createVariable(name, "i4").assignValue(int(profiles[name]))
         ds.createVariable("theta_closed_interval", "i4").assignValue(1)
 
 
@@ -700,6 +707,8 @@ def _vmec_profiles_from_equal_arc(
         "alpha": alpha_out,
         "zeta_center": zeta_center_out,
         "nfp": nfp,
+        "mboz": int(geo.mboz),
+        "nboz": int(geo.nboz),
     }
 
 
@@ -726,6 +735,8 @@ def generate_vmec_eik_internal(
         include_pressure_variation=bool(request.include_pressure_variation),
         theta1d=grid.theta,
         isaxisym=bool(request.isaxisym),
+        mboz=getattr(request, "mboz", None),
+        nboz=getattr(request, "nboz", None),
     )
     theta_cut, arrays_cut = _apply_flux_tube_cut(
         theta=grid.theta,

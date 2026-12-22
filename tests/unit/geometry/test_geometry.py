@@ -1953,6 +1953,68 @@ def test_vmec_fieldlines_falls_back_for_square_vmex_wout(
     assert out.iota_input == pytest.approx(0.9)
 
 
+@pytest.mark.parametrize(
+    ("asked", "used"),
+    [({}, (6, 4)), ({"mboz": 40}, (40, 4)), ({"mboz": 9, "nboz": 0}, (9, 0))],
+)
+def test_boozer_modes_reach_the_transform(monkeypatch, asked, used) -> None:
+    """Each mode number is taken on its own; unset, it is twice the wout's."""
+
+    from gkx.geometry.vmec_state_controls import _load_vmec_boozer_splines
+
+    _fake_netcdf_module(monkeypatch, _FakeNCDataset(mpol=3, ntor=2))
+    patch_attrs(
+        monkeypatch,
+        "gkx.geometry.vmec_state_controls",
+        _import_booz_backend=lambda: SimpleNamespace(Booz_xform=_FakeBoozXform),
+        _vmec_splines=lambda _nc, booz: booz,
+    )
+    _nc, booz = _load_vmec_boozer_splines("wout.nc", **asked)
+    assert booz.ran and (booz.mboz, booz.nboz) == used
+
+
+def test_boozer_modes_of_a_run_are_recorded(tmp_path, monkeypatch) -> None:
+    """The numbers used are in the tube and in the run's Inputs group.
+
+    The default written out gives the default tube bit for bit, and another
+    number gives another tube from its own cached file.
+    """
+
+    import netCDF4
+    from gkx.artifacts.nonlinear_netcdf import _write_input_parameters_group
+    from gkx.workflows.runtime.startup import build_runtime_geometry
+    from gkx.workflows.runtime.toml import load_runtime_from_toml
+
+    monkeypatch.setenv("GKX_CACHE_DIR", str(tmp_path))
+    root = Path(__file__).parents[3]
+    cfg, _ = load_runtime_from_toml(
+        root / "examples/02_linear_stellarator/case_gvec.toml"
+    )
+
+    def tube(**modes):
+        return build_runtime_geometry(
+            replace(cfg, geometry=replace(cfg.geometry, **modes))
+        )
+
+    default = tube()
+    m, n = default.boozer_modes
+    same, fewer = tube(mboz=m, nboz=n), tube(mboz=m - 4)
+    assert same.boozer_modes == (m, n) and fewer.boozer_modes == (m - 4, n)
+    np.testing.assert_array_equal(same.gds22_profile, default.gds22_profile)
+    assert np.any(np.asarray(fewer.gds22_profile) != np.asarray(default.gds22_profile))
+    assert len(list(tmp_path.rglob("*.eik.nc"))) == 3
+    with netCDF4.Dataset(tmp_path / "out.nc", "w") as out:
+        _write_input_parameters_group(out.createGroup("Inputs"), cfg, fewer)
+        inputs = out["Inputs"]
+        assert (int(inputs["mboz"][...]), int(inputs["nboz"][...])) == (m - 4, n)
+
+
+@pytest.mark.parametrize("modes", [{"mboz": 0}, {"nboz": -1}, {"mboz": 24.5}])
+def test_boozer_modes_must_be_whole_numbers(modes) -> None:
+    with pytest.raises(ValueError, match=f"geometry.{next(iter(modes))} must be"):
+        GeometryConfig(**modes)
+
+
 def test_vmec_fieldlines_does_not_fallback_when_booz_backend_is_forced(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -2503,6 +2565,8 @@ def test_hngc_integrations_are_needed_only_for_enabled_corrections(
         nfp=1,
         raxis_cc=np.array([3.0]),
         mnbooz=2,
+        mboz=1,
+        nboz=0,
         xm_b=np.array([0, 1]),
         xn_b=np.array([0, 0]),
         rmnc_b=[const(3.0), const(0.1)],
@@ -2643,6 +2707,8 @@ def test_vmec_field_reversal_is_a_radial_mirror_with_signed_outward_flux(
             nfp=1,
             raxis_cc=np.array([3.0]),
             mnbooz=2,
+            mboz=1,
+            nboz=0,
             xm_b=np.array([0, 1]),
             xn_b=np.array([0, 0]),
             rmnc_b=[const(3.0), const(0.1)],
@@ -2684,7 +2750,10 @@ def test_vmec_field_reversal_is_a_radial_mirror_with_signed_outward_flux(
         monkeypatch.setattr(
             vmec_backend,
             "_load_vmec_boozer_splines",
-            lambda _f, sign=sign: (SimpleNamespace(close=lambda: None), surface(sign)),
+            lambda _f, sign=sign, **_modes: (
+                SimpleNamespace(close=lambda: None),
+                surface(sign),
+            ),
         )
         path = vmec_backend.generate_vmec_eik_internal(
             output_path=tmp_path / f"b{sign:+.0f}.eik.nc", request=request
@@ -4208,6 +4277,8 @@ def test_flux_surface_boozer_geometry_phi_derivatives_match_analytic_3d_modes() 
         nfp=3,
         raxis_cc=np.array([3.0]),
         mnbooz=int(xm_b.size),
+        mboz=1,
+        nboz=0,
         xm_b=xm_b,
         xn_b=xn_b,
         rmnc_b=[const(v) for v in rmnc_b[0]],
@@ -4888,6 +4959,8 @@ def test_vmec_eik_writes_and_loads_analytic_bgrad_matching_fine_fd(
         nfp=3,
         raxis_cc=np.array([3.0]),
         mnbooz=int(xm_b.size),
+        mboz=1,
+        nboz=0,
         xm_b=xm_b,
         xn_b=xn_b,
         rmnc_b=[const(v) for v in rmnc_vals],
@@ -4952,7 +5025,7 @@ def test_vmec_eik_writes_and_loads_analytic_bgrad_matching_fine_fd(
     monkeypatch.setattr(
         vmec_backend,
         "_load_vmec_boozer_splines",
-        lambda _f: (SimpleNamespace(close=lambda: None), vs),
+        lambda _f, **_modes: (SimpleNamespace(close=lambda: None), vs),
     )
     errs: dict[int, float] = {}
     for ntheta in (64, 128):
@@ -5273,6 +5346,8 @@ def test_zero_shear_miller_and_vmec_geometries_retain_radial_flr_and_drifts(
             nfp=1,
             raxis_cc=np.array([3.0]),
             mnbooz=2,
+            mboz=1,
+            nboz=0,
             xm_b=np.array([0, 1]),
             xn_b=np.array([0, 0]),
             rmnc_b=[const(3.0), const(0.1)],
@@ -5314,7 +5389,7 @@ def test_zero_shear_miller_and_vmec_geometries_retain_radial_flr_and_drifts(
         monkeypatch.setattr(
             vmec_backend,
             "_load_vmec_boozer_splines",
-            lambda _f, s=shat_val: (
+            lambda _f, s=shat_val, **_modes: (
                 SimpleNamespace(close=lambda: None),
                 _zero_shear_surface(s),
             ),
