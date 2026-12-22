@@ -915,3 +915,59 @@ def test_linear_solve_refuses_a_removed_route_by_name(strategy, axis) -> None:
         integrate_linear(
             state, grid, geom, params, dt=1e-3, steps=1, cache=cache, parallel=parallel
         )
+
+
+def test_species_hermite_rk4_packs_diagnostics_to_stage_one_only() -> None:
+    """RK4 traces run only on stage 1 and reduce all four scalars in one psum."""
+
+    import re
+
+    import numpy as np
+
+    from gkx.parallel.integrators import (
+        _EXECUTABLES,
+        host_copy,
+        integrate_nonlinear_species_hermite,
+    )
+    from gkx.parallel.velocity_plan import build_species_hermite_mesh_plan
+    from gkx.terms.config import TermConfig
+
+    if len(jax.devices()) < 4:
+        pytest.skip("requires 4 devices")
+    state, cache, params, grid, vol_fac, flux_fac = _species_hermite_problem(
+        ns=2, nl=2, nm=8, n=4, beta=1.0e-3
+    )
+    terms = TermConfig(nonlinear=1.0, apar=1.0, bpar=0.0)
+    plan = build_species_hermite_mesh_plan(tuple(state.shape), num_devices=4)
+    _EXECUTABLES.clear()
+    run = integrate_nonlinear_species_hermite(
+        state,
+        cache,
+        params,
+        dt=1.0e-3,
+        steps=2,
+        method="rk4",
+        terms=terms,
+        grid=grid,
+        vol_fac=vol_fac,
+        flux_fac=flux_fac,
+        plan=plan,
+        devices=jax.devices()[:4],
+        num_devices=4,
+    )
+    hlo = next(iter(_EXECUTABLES.values())).as_text()
+    ar_pat = re.compile(
+        r"=\s*((?:[a-z0-9]+\[[^\]]*\](?:\{[^}]*\})?|\([^)]*\)))\s+all-reduce(?!-start|-done)\b"
+    )
+    shape_pat = re.compile(r"[a-z0-9]+\[[^\]]*\]")
+    ar_types = [
+        t
+        for line in hlo.splitlines()
+        if "while/body" in line and (m := ar_pat.search(line))
+        for t in shape_pat.findall(m.group(1))
+    ]
+    assert ar_types
+    assert [t for t in ar_types if t in {"f32[]", "f64[]"}] == []
+    assert len([t for t in ar_types if t in {"f32[4]", "f64[4]"}]) == 1
+    assert np.all(np.isfinite(host_copy(run.state)))
+    assert all(np.all(np.isfinite(np.asarray(v))) for v in run.traces.values())

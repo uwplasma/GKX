@@ -452,49 +452,63 @@ def _fused_scalar_diagnostics(
 
     Fused: recomputing these outside the timed route costs up to
     118x the step because the observable path re-runs the bracket; here they are
-    reductions over arrays that are already resident, followed by one scalar
-    ``psum`` each. ``Wg`` reduces over both mesh axes (every shard owns a
-    distinct slab of it); ``Wphi`` and the fluxes reduce over species only,
-    because the head and the fields are already Hermite-complete on every shard.
+    reductions over arrays that are already resident, packed into one 4-scalar
+    ``psum``. ``Wg`` reduces over both mesh axes (every shard owns a distinct
+    slab of it); ``Wphi`` and the fluxes are masked to one Hermite block before
+    the same reduction, because the head and the fields are already
+    Hermite-complete on every shard.
     """
 
     zero = jnp.zeros_like(fields.phi)
     apar = fields.apar if fields.apar is not None else zero
     bpar = fields.bpar if fields.bpar is not None else zero
+    real_dtype = jnp.real(fields.phi).dtype
+    owner = _mesh_owner_mask(mesh_axes, jnp.zeros((), dtype=real_dtype))
 
-    def owner_sum(value):
-        # The head and the fields are already Hermite-complete on every shard,
-        # so every Hermite block holds the same species contribution. Masking to
-        # one block and reducing over the whole mesh is exact -- the others add
-        # a true zero -- and it leaves the result provably invariant over both
-        # mesh axes, which a species-only psum does not.
-        return jax.lax.psum(value * _mesh_owner_mask(mesh_axes, value), mesh_axes)
-
-    wg = jax.lax.psum(distribution_free_energy(local, grid, params, vol_fac), mesh_axes)
-    wphi = owner_sum(electrostatic_field_energy(fields.phi, cache, params, vol_fac))
-    heat = owner_sum(
-        jnp.sum(
-            heat_flux_species(
-                head, fields.phi, apar, bpar, cache, grid, params, flux_fac
-            )
-        )
+    wg_local = jnp.asarray(
+        distribution_free_energy(local, grid, params, vol_fac), dtype=real_dtype
     )
-    particle = owner_sum(
-        jnp.sum(
-            particle_flux_species(
-                head,
-                fields.phi,
-                apar,
-                bpar,
-                cache,
-                grid,
-                params,
-                flux_fac,
-                global_species=global_species,
-            )
+    wphi_local = (
+        jnp.asarray(
+            electrostatic_field_energy(fields.phi, cache, params, vol_fac),
+            dtype=real_dtype,
         )
+        * owner
     )
-    return wg, wphi, heat, particle
+    heat_local = (
+        jnp.asarray(
+            jnp.sum(
+                heat_flux_species(
+                    head, fields.phi, apar, bpar, cache, grid, params, flux_fac
+                )
+            ),
+            dtype=real_dtype,
+        )
+        * owner
+    )
+    particle_local = (
+        jnp.asarray(
+            jnp.sum(
+                particle_flux_species(
+                    head,
+                    fields.phi,
+                    apar,
+                    bpar,
+                    cache,
+                    grid,
+                    params,
+                    flux_fac,
+                    global_species=global_species,
+                )
+            ),
+            dtype=real_dtype,
+        )
+        * owner
+    )
+    packed = jax.lax.psum(
+        jnp.stack((wg_local, wphi_local, heat_local, particle_local)), mesh_axes
+    )
+    return packed[0], packed[1], packed[2], packed[3]
 
 
 def _mesh_owner_mask(mesh_axes, like):
@@ -815,11 +829,12 @@ def _species_hermite_mapped(
     n_cache = len(species_cache) + len(windowed)
     mesh_axes = ("s", "m")
 
-    def local_step(local, index, *leaves):
+    def local_step(local, index, *leaves, compute_scalars: bool = True):
         shard_cache = replace(cache, **dict(zip(names[:n_cache], leaves[:n_cache])))
         shard_params = replace(
             params, **dict(zip(_SPECIES_PARAM_NAMES, leaves[n_cache:], strict=True))
         )
+        want_scalars = compute_scalars and vol_fac is not None and flux_fac is not None
         dG, fields, head = _species_hermite_local_rhs(
             local,
             cache=shard_cache,
@@ -833,9 +848,7 @@ def _species_hermite_mapped(
             real_dtype=real_dtype,
             compressed_real_fft=compressed_real_fft,
             laguerre_mode=laguerre_mode,
-            head_rows=_DIAGNOSTIC_MOMENT_ROWS
-            if vol_fac is not None and flux_fac is not None
-            else 2,
+            head_rows=_DIAGNOSTIC_MOMENT_ROWS if want_scalars else 2,
         )
         scalars = (
             _fused_scalar_diagnostics(
@@ -850,7 +863,7 @@ def _species_hermite_mapped(
                 mesh_axes=mesh_axes,
                 global_species=ns,
             )
-            if vol_fac is not None and flux_fac is not None
+            if want_scalars
             else None
         )
         if return_fields and nm_chunks == 1:
@@ -965,18 +978,18 @@ def _prepare_nonlinear_species_hermite(
     scalar_spec = jax.sharding.PartitionSpec()
 
     def local_scan(local, index, *rest):
-        def rhs(value):
-            return local_step(value, index, *rest)
+        def rhs(value, *, compute_scalars: bool):
+            return local_step(value, index, *rest, compute_scalars=compute_scalars)
 
         def step(carry, _unused):
             value = _project_local(carry, projector, state_dtype)
-            k1, scalars = rhs(value)
+            k1, scalars = rhs(value, compute_scalars=record)
             nxt = _explicit_stage_update(
                 value,
                 k1,
                 dt_val,
                 method=method_key,
-                rhs_fn=lambda arg: (rhs(arg)[0], None),
+                rhs_fn=lambda arg: (rhs(arg, compute_scalars=False)[0], None),
                 project_state=lambda arg: _project_local(arg, projector, state_dtype),
             )
             nxt = _project_local(nxt, projector, state_dtype)
