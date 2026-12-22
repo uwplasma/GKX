@@ -506,7 +506,8 @@ def test_vmex_boozer_equal_arc_core_profiles_supports_surface_stencil(
         }
 
     def prepare_booz_xform_constants_from_inputs(*args, **kwargs):
-        return object(), object()
+        # the bridge takes the mode table from the grids, not from the output
+        return object(), types.SimpleNamespace(xm_b=[0, 1], xn_b=[0, 0])
 
     def booz_xform_from_inputs(*, surface_indices=None, **kwargs):
         if surface_indices is None:

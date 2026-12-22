@@ -9,6 +9,7 @@ from importlib import resources as importlib_resources
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
+import jax
 import jax.numpy as jnp
 import numpy as np
 
@@ -74,16 +75,19 @@ def _cached_booz_xform_constants(
     modes = fourier_mod.mode_table(m_max + 1, n_max)
     xm = np.asarray(modes.m, dtype=np.int32)
     xn = np.asarray(modes.n * int(nfp), dtype=np.int32)
-    return bx.prepare_booz_xform_constants(
-        nfp=int(nfp),
-        mboz=int(mboz),
-        nboz=int(nboz),
-        asym=bool(asym),
-        xm=xm,
-        xn=xn,
-        xm_nyq=xm,
-        xn_nyq=xn,
-    )
+    # Concrete also when the first call is inside a trace: the cache must never
+    # keep a tracer, and the mode table has to be static.
+    with jax.ensure_compile_time_eval():
+        return bx.prepare_booz_xform_constants(
+            nfp=int(nfp),
+            mboz=int(mboz),
+            nboz=int(nboz),
+            asym=bool(asym),
+            xm=xm,
+            xn=xn,
+            xm_nyq=xm,
+            xn_nyq=xn,
+        )
 
 
 def _import_vmex_boozer_modules() -> tuple[Any, Any]:
@@ -563,12 +567,13 @@ def _run_boozer_transform_from_state(
             asym=asym,
         )
     except (AttributeError, ModuleNotFoundError, ValueError):
-        constants, grids = bx.prepare_booz_xform_constants_from_inputs(
-            inputs=inputs,
-            mboz=request.mboz,
-            nboz=request.nboz,
-            asym=asym,
-        )
+        with jax.ensure_compile_time_eval():  # its mode inputs are NumPy
+            constants, grids = bx.prepare_booz_xform_constants_from_inputs(
+                inputs=inputs,
+                mboz=request.mboz,
+                nboz=request.nboz,
+                asym=asym,
+            )
     out = bx.booz_xform_from_inputs(
         inputs=inputs,
         constants=constants,
@@ -576,7 +581,9 @@ def _run_boozer_transform_from_state(
         surface_indices=surface_indices,
         jit=bool(jit),
     )
-    return out, surface_indices
+    # A traced transform returns its mode table as a tracer; take the static one.
+    modes = {"ixm_b": np.asarray(grids.xm_b), "ixn_b": np.asarray(grids.xn_b)}
+    return {**out, **modes}, surface_indices
 
 
 def _boozer_surface_grid(

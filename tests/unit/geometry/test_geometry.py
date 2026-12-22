@@ -4560,6 +4560,154 @@ def test_equal_arc_angles_refuse_an_unresolved_field() -> None:
     assert float(jax.jit(truncation)(jnp.asarray(0.3))) > 1.0e-4
 
 
+@pytest.fixture(scope="module")
+def small_solved_state():
+    """A converged VMEC state on a coarse grid, for the chain from a state."""
+
+    vj = pytest.importorskip("vmex")
+    pytest.importorskip("booz_xform_jax")
+    base = vj.VmecInput.from_file(
+        str(REPO_ROOT / "examples/vmec/input.LandremanPaul2021_QA_lowres")
+    )
+    inp = replace(
+        base.change_resolution(mpol=3, ntor=3, ntheta=10, nzeta=8),
+        ns_array=np.array([7]),
+        ftol_array=np.array([1.0e-8]),
+        niter_array=np.array([5000]),
+    )
+    params = vj.implicit.params_from_input(inp)
+    solved = vj.implicit.run(inp, params, ftol=1.0e-8, max_iterations=5000)
+    return inp, solved.state, solved.runtime
+
+
+def _moved(state, shift):
+    """The state with every floating array scaled by ``1 + shift``."""
+
+    return jax.tree_util.tree_map(
+        lambda a: (
+            a * (1.0 + shift)
+            if jnp.issubdtype(jnp.asarray(a).dtype, jnp.floating)
+            else a
+        ),
+        state,
+    )
+
+
+@pytest.mark.parametrize(("route", "jit_inner"), [("cached", True), ("direct", False)])
+def test_vmec_boozer_mode_table_is_static_under_jit(
+    small_solved_state, monkeypatch, route, jit_inner
+) -> None:
+    """Transform and angle solve under jit, the constants first built there."""
+
+    import importlib
+
+    import gkx.geometry.vmec_boozer_core as core
+    from gkx.geometry.numerics import _equal_arc_angles
+
+    bx = importlib.import_module("booz_xform_jax.jax_api")
+    inp, state, runtime = small_solved_state
+    wout = core.vmex_reference_wout_from_state(state, runtime, inp)
+    # "cached": the limits of the mode set that vmex tabulates, so the cache is
+    # used.  "direct": the constants are prepared from the inputs instead.
+    own = importlib.import_module("vmex.core.boozer_tables").boozer_input_tables(
+        state, runtime, 1
+    )
+    limits = (int(np.max(own["xm"])), int(np.max(own["xn"])) // int(inp.nfp))
+    if route == "direct":
+        limits = (0, 0)
+    monkeypatch.setattr(core, "_grid_mode_limits", lambda *_: limits)
+    request = core._resolve_boozer_core_request(
+        state,
+        surface_index=None,
+        torflux=0.5,
+        ntheta=8,
+        mboz=21,
+        nboz=21,
+        surface_stencil_width=None,
+        npol=1,
+    )
+    tables = {}
+    transform = bx.booz_xform_from_inputs
+
+    def spy(**kwargs):
+        out = transform(**kwargs)
+        tables["own"] = out["ixm_b"], out["ixn_b"]
+        return out
+
+    def observable(shift):
+        out, _ = core._run_boozer_transform_from_state(
+            _moved(state, shift),
+            runtime,
+            inp,
+            wout,
+            request,
+            jit=jit_inner,
+            surface_stencil_width=None,
+        )
+        tables["used"] = out["ixm_b"], out["ixn_b"]
+        uniform = jnp.linspace(-jnp.pi, jnp.pi, 9)
+        theta, total, _ = _equal_arc_angles(
+            out["bmnc_b"][2], *tables["used"], out["iota_b"][2], 0.1, uniform
+        )
+        return jnp.sum(theta**2) + total
+
+    rel = by_precision(1.0e-9, 1.0e-3)
+    core._cached_booz_xform_constants.cache_clear()
+    value = float(jax.jit(observable)(0.0))
+    core._cached_booz_xform_constants.cache_clear()
+    gradient = float(jax.jit(jax.grad(observable))(0.0))
+    # An eager call after a traced first one fails if a tracer was cached. The
+    # table used is the transform's own, in its order.
+    with monkeypatch.context() as patch:
+        patch.setattr(bx, "booz_xform_from_inputs", spy)
+        assert value == pytest.approx(float(observable(0.0)), rel=rel)
+    assert core._cached_booz_xform_constants.cache_info().currsize == (
+        route == "cached"
+    )
+    for used, own in zip(tables["used"], tables["own"]):
+        assert isinstance(used, np.ndarray)
+        np.testing.assert_array_equal(used, np.asarray(own))
+    assert gradient == pytest.approx(float(jax.grad(observable)(0.0)), rel=rel)
+    core._cached_booz_xform_constants.cache_clear()
+
+
+@pytest.mark.slow
+def test_vmec_boozer_chain_jits_from_a_state(
+    small_solved_state,
+) -> None:
+    """``jit(value)`` and ``jit(grad)`` of the whole tube, from a state."""
+
+    import gkx.geometry.vmec_boozer_core as core
+
+    inp, state, runtime = small_solved_state
+    wout = core.vmex_reference_wout_from_state(state, runtime, inp)
+
+    def observable(shift):
+        tube = core.vmex_boozer_equal_arc_core_profiles_from_state(
+            _moved(state, shift),
+            runtime,
+            inp,
+            wout,
+            torflux=0.5,
+            alpha=0.1,
+            ntheta=8,
+            mboz=21,
+            nboz=21,
+            reference_length=1.0,
+            reference_b=1.0,
+            jit=True,
+        )
+        return jnp.sum(tube["gds2"]) + jnp.sum(tube["bmag"])
+
+    rel = by_precision(1.0e-9, 1.0e-3)
+    core._cached_booz_xform_constants.cache_clear()
+    value = float(jax.jit(observable)(0.0))
+    core._cached_booz_xform_constants.cache_clear()
+    gradient = float(jax.jit(jax.grad(observable))(0.0))
+    assert value == pytest.approx(float(observable(0.0)), rel=rel)
+    assert gradient == pytest.approx(float(jax.grad(observable)(0.0)), rel=rel)
+
+
 def _independent_equal_arc_bgrad_fd(
     theta_targets: np.ndarray,
     *,
