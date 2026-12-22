@@ -711,8 +711,11 @@ whatever ``ntheta`` is, and cuts and integrates it there. The ``ntheta`` points
 come from cubic splines of that line, so a value at a given angle, the cut and
 the radial box do not depend on ``ntheta``. On quasisymmetric, W7-X and
 quasi-omnigenous equilibria the profiles are within ``5e-7`` of their range of
-the values from a line four times finer with the same Boozer modes. A line with an estimated spline error
-above ``1e-5`` gives a warning.
+the values from a line four times finer with the same Boozer modes. A line with
+an estimated spline error above ``1e-5`` on the tube gives a warning. With
+``include_shear_variation`` or ``include_pressure_variation`` two integrals along
+the line are trapezoid sums over the same points, second order in their spacing;
+the warning does not cover them.
 
 The wrapper is an API boundary, not a new physics claim. It inherits the
 ``mboz,nboz >= 21`` and equal-arc parity requirements of the VMEC/Boozer

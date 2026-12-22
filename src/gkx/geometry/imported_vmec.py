@@ -623,22 +623,25 @@ def _warn_not_finite(arrays: dict[str, np.ndarray], torflux: float) -> list[str]
     return names
 
 
-def _warn_coarse_line(theta: np.ndarray, arrays: dict[str, np.ndarray]) -> float:
-    """Warn when cubic splines on the fine line do not resolve the profiles.
+def _warn_coarse_line(
+    theta: np.ndarray, samples: _FluxTubeSamples, end: float
+) -> float:
+    """Warn when cubic splines on the sampled line do not resolve the tube.
 
-    Every second point is predicted from the others. The error of the full line
-    is a sixteenth of that, by the fourth order of the spline. Returns the
-    largest estimate relative to the range of its profile.
+    ``samples`` are the values on ``theta`` before the cut; the tube is the part with
+    ``|theta| <= end``. Every second point is predicted from the others. The error of
+    the full line is a sixteenth of that, by the fourth order of the spline. Returns
+    the largest estimate relative to the range of its profile on the tube.
     """
 
     worst, name = 0.0, ""
+    tube = np.abs(theta) <= end * (1.0 + 1.0e-12)
     for key in ("bmag", "gds2", "gds21", "gds22", "cvdrift", "gbdrift", "cvdrift0"):
-        arr = arrays[key]
+        arr = getattr(samples, key)
         if not np.all(np.isfinite(arr)):
             continue
-        miss = np.max(
-            np.abs(CubicSpline(theta[::2], arr[::2])(theta[1::2]) - arr[1::2])
-        )
+        miss = np.abs(CubicSpline(theta[::2], arr[::2])(theta[1::2]) - arr[1::2])
+        miss, arr = np.max(miss[tube[1::2]], initial=0.0), arr[tube]
         error = miss / 16.0 / max(np.ptp(arr), 1.0e-3 * np.max(np.abs(arr)), 1.0e-10)
         if error > worst:
             worst, name = float(error), key
@@ -795,7 +798,7 @@ def generate_vmec_eik_internal(
         jtwist_in=cut.jtwist_in,
     )
     _warn_not_finite(arrays_cut, float(request.torflux))
-    _warn_coarse_line(theta_cut, arrays_cut)
+    _warn_coarse_line(grid.theta, _vmec_line_samples(geo), float(theta_cut[-1]))
     _gradpar_eqarc, arrays_equal_arc = _equal_arc_remap(
         theta=theta_cut,
         arrays=arrays_cut,

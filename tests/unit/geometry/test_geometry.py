@@ -2835,8 +2835,9 @@ adiabatic_electrons = true
 # Landreman-Paul QA wout with mpol = ntor = 5, nfp = 2, written by _tube on that wout.
 # The wout is examples/vmec's QA_lowres input with MPOL = NTOR = 5, NS_ARRAY = 16 31 and
 # FTOL_ARRAY = 1e-8 1e-12. DESC fits (L = 16, M = N = 5) and GVEC converts that wout,
-# never the other way round: the reference comes from neither of the two files. Peak-normalised tolerances; the drift terms carry the
-# radial derivative of B, which a DESC fit of the VMEC surfaces reproduces least well.
+# never the other way round: the reference comes from neither of the two files.
+# Peak-normalised tolerances; the drift terms carry the radial derivative of B, which
+# a DESC fit of the VMEC surfaces reproduces least well.
 # GVEC measured: bmag 4.5e-5, gradpar 8.7e-6, gds2/21/22 1.6e-4/4.4e-4/4.6e-4, gbdrift 3.9e-3.
 REF = json.loads((DATA / "qa_small_vmec.json").read_text())
 TOL = {
@@ -4817,7 +4818,7 @@ def synthetic_file_route(tmp_path, monkeypatch):
         lambda _f: (SimpleNamespace(close=lambda: None), table),
     )
 
-    def run(ntheta, boundary="periodic", alpha=0.0):
+    def run(ntheta, boundary="periodic", alpha=0.0, npol=1.0, which_crossing=None):
         request = SimpleNamespace(
             vmec_file="synthetic",
             torflux=0.5,
@@ -4825,12 +4826,12 @@ def synthetic_file_route(tmp_path, monkeypatch):
             alpha=alpha,
             include_shear_variation=False,
             include_pressure_variation=False,
-            npol=1.0,
+            npol=npol,
             npol_min=None,
             ntheta=ntheta,
             isaxisym=False,
             boundary=boundary,
-            which_crossing=None,
+            which_crossing=which_crossing,
             betaprim=0.0,
             y0=10.0,
             x0=None,
@@ -4952,17 +4953,22 @@ def test_file_route_arc_length_is_the_series_of_inverse_b(field) -> None:
         assert errors(64)[0] / errors(128)[0] > 12.0
 
 
+@pytest.mark.parametrize(
+    "line",
+    [{}, {"boundary": "fix aspect", "npol": 4.0, "which_crossing": 0}],
+    ids=["whole line", "cut out of four turns"],
+)
 def test_file_route_warns_when_its_line_is_too_coarse(
-    synthetic_file_route, monkeypatch
+    synthetic_file_route, monkeypatch, line
 ) -> None:
     with warnings.catch_warnings():
         warnings.filterwarnings(
             "error", message="the VMEC field line is not resolved", category=UserWarning
         )
-        synthetic_file_route(48)
+        synthetic_file_route(48, **line)
     monkeypatch.setattr(vmec_backend, "_LINE_POINTS_PER_TURN", 32)
     with pytest.warns(UserWarning, match="not resolved by 32 points"):
-        synthetic_file_route(48)
+        synthetic_file_route(48, **line)
 
 
 def _independent_equal_arc_bgrad_fd(
