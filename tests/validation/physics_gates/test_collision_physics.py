@@ -631,7 +631,7 @@ def test_multispecies_finite_wavelength_coulomb_test_kernel_matches_quadrature()
         np.testing.assert_allclose(got, ref, rtol=1e-11, atol=1e-12)
 
 
-@pytest.mark.parametrize("kperp", [0.5, 1.5, 9.0])
+@pytest.mark.parametrize("kperp", [0.5, 1.5, pytest.param(9.0, marks=pytest.mark.slow)])
 def test_multispecies_finite_wavelength_coulomb_is_self_adjoint_and_dissipative(
     kperp: float,
 ) -> None:
@@ -918,10 +918,11 @@ def test_multispecies_finite_wavelength_coulomb_unlike_diff_temp_matches_fourier
         np.testing.assert_allclose(np.asarray(t_diff), k_diff, rtol=1e-12, atol=1e-12)
 
 
-def test_multispecies_finite_wavelength_coulomb_large_b_local_and_unequal_rho_jvp() -> (
+@pytest.mark.slow
+def test_multispecies_finite_wavelength_coulomb_large_b_dt_and_dhe4_continuity() -> (
     None
 ):
-    """Exact local J_0 beyond B_c (no D-He4 discontinuity) and common-k^2 JVP for unequal gyroradii."""
+    """Exact local J_0 beyond B_c matches Fourier D-T and avoids a D-He4 discontinuity."""
 
     from gkx.operators.linear.collision_tables import (
         finite_wavelength_coulomb_species_matrices,
@@ -960,6 +961,35 @@ def test_multispecies_finite_wavelength_coulomb_large_b_local_and_unequal_rho_jv
     )[1, 0, 1, :, :, 0]
     assert float(np.max(np.abs(m1 - m0))) < 1e-4
 
+    # Public API beyond B_c at q = 20.0 and 40.0 (D = 78): exact 1/4 ray scaling.
+    m_de = np.array([1.0, 1.0 / 3672.0])
+    t_de = np.array([1.0, 1.0])
+    q_de = np.array([1.0, -1.0])
+    rho_de = np.sqrt(m_de * t_de) / np.abs(q_de)
+    b20 = 0.5 * (20.0 * rho_de / rho_de[0]) ** 2
+    b40 = 0.5 * (40.0 * rho_de / rho_de[0]) ** 2
+    f20 = np.asarray(
+        finite_wavelength_coulomb_species_matrices(
+            jnp.asarray(b20[:, None]), 2, 4, m_de, t_de, charge=q_de
+        )
+    )[1, 0, 1, :, :, 0]
+    f40 = np.asarray(
+        finite_wavelength_coulomb_species_matrices(
+            jnp.asarray(b40[:, None]), 2, 4, m_de, t_de, charge=q_de
+        )
+    )[1, 0, 1, :, :, 0]
+    np.testing.assert_allclose(f40, 0.25 * f20, rtol=1e-12, atol=1e-14)
+
+
+def test_multispecies_finite_wavelength_coulomb_large_q_and_unequal_rho_jvp() -> None:
+    """Common-k^2 JVP for unequal gyroradii, large-q local decay, and jit config path."""
+
+    from gkx.operators.linear.collision_tables import (
+        _pair_field_matrices,
+        finite_wavelength_coulomb_species_matrices,
+    )
+
+    nl, nm = 2, 3
     # Common-k^2 JVP at b = 0 and b > 0 with strongly unequal gyroradii and T_a != T_b.
     m_ei = np.array([1.0 / 1836.0, 1.0])
     t_ei = np.array([1.5, 0.7])
@@ -992,36 +1022,73 @@ def test_multispecies_finite_wavelength_coulomb_large_b_local_and_unequal_rho_jv
             np.asarray(tangent), np.asarray(fd), rtol=1e-4, atol=1e-6
         )
 
-    # Large q = |c_a B_a - sigma c_b B_b| (q = 20.0 and 40.0): exact local J_0 term is
-    # O(exp(-q^2/4)) < 1e-43, so beyond B_c the field block scales strictly as
-    # (B_20 / B_40)^2 = 1/4 from the ray-scaled nonlocal tail alone.
-    m_de = np.array([1.0, 1.0 / 3672.0])
-    t_de = np.array([1.0, 1.0])
-    q_de = np.array([1.0, -1.0])
-    rho_de = np.sqrt(m_de * t_de) / np.abs(q_de)
-    b20 = 0.5 * (20.0 * rho_de / rho_de[0]) ** 2
-    b40 = 0.5 * (40.0 * rho_de / rho_de[0]) ** 2
+    # Large q = |c_a B_a - sigma c_b B_b| (q = 20.0, 40.0, and 34.64): exercise the
+    # exact Hankel-Laguerre local term and B > B_c ray scaling directly at compact
+    # degree so CI verifies large-q accuracy and gradient finiteness in <1 s.
+    from gkx.operators.linear.collision_tables import _FINITE_WAVELENGTH_CHUNK
+
+    chunk = _FINITE_WAVELENGTH_CHUNK
+    mu_de = 3672.0
+    rho_ratio_de = float(np.sqrt(1.0 / mu_de))
+    b20_a = jnp.full((chunk,), 200.0)
+    b20_b = jnp.full((chunk,), 200.0 / mu_de)
+    b40_a = jnp.full((chunk,), 800.0)
+    b40_b = jnp.full((chunk,), 800.0 / mu_de)
     f20 = np.asarray(
-        finite_wavelength_coulomb_species_matrices(
-            jnp.asarray(b20[:, None]), 2, 4, m_de, t_de, charge=q_de
+        _pair_field_matrices(
+            b20_a,
+            b20_b,
+            2,
+            4,
+            14,
+            32.0,
+            8.0,
+            mu_de,
+            1.0,
+            -1.0,
+            rho_ratio_de,
+            False,
+            jnp.float64,
         )
-    )[1, 0, 1, :, :, 0]
+    )[0]
     f40 = np.asarray(
-        finite_wavelength_coulomb_species_matrices(
-            jnp.asarray(b40[:, None]), 2, 4, m_de, t_de, charge=q_de
+        _pair_field_matrices(
+            b40_a,
+            b40_b,
+            2,
+            4,
+            14,
+            32.0,
+            8.0,
+            mu_de,
+            1.0,
+            -1.0,
+            rho_ratio_de,
+            False,
+            jnp.float64,
         )
-    )[1, 0, 1, :, :, 0]
+    )[0]
     np.testing.assert_allclose(f40, 0.25 * f20, rtol=1e-12, atol=1e-14)
-    # Direct exact local-term decay + finite gradient at q = 34.64 (opposite charge).
-    b_opp = jnp.asarray([[200.0], [400.0]])
-    val_opp, grad_opp = jax.value_and_grad(
+    val_q35, grad_q35 = jax.value_and_grad(
         lambda scale: jnp.sum(
-            finite_wavelength_coulomb_species_matrices(
-                scale * b_opp, 2, 4, [1.0, 2.0], [1.0, 1.0], charge=[1.0, -1.0]
-            )[1, 0, 1]
+            _pair_field_matrices(
+                scale * jnp.full((chunk,), 200.0),
+                scale * jnp.full((chunk,), 400.0),
+                2,
+                4,
+                14,
+                32.0,
+                8.0,
+                0.5,
+                1.0,
+                -1.0,
+                float(np.sqrt(2.0)),
+                False,
+                jnp.float64,
+            )[0]
         )
     )(jnp.asarray(1.0))
-    assert np.isfinite(float(val_opp)) and np.isfinite(float(grad_opp))
+    assert np.isfinite(float(val_q35)) and np.isfinite(float(grad_q35))
 
     # Config runner builds multispecies coulomb_finite_kperp inside jax.jit from
     # GKX's own build_linear_params (which returns concrete jax.Array fields).
