@@ -1438,8 +1438,9 @@ Every column is also recorded by :math:`|k_y|`, and the totals are its sum,
 since :math:`H` does not couple different :math:`k_y`. The ``nonlinear``
 column of a row is the **net** transfer into that :math:`k_y`, so it sums to
 zero over :math:`k_y` as far as the bracket conserves :math:`W`, and its
-:math:`k_y=0` row is the zonal gain. It does not say which :math:`k_y` the
-free energy came from.
+:math:`k_y=0` row is the gain of all free energy at :math:`k_y=0`: the zonal
+flow and the corrugations of density and temperature. It does not say which
+:math:`k_y` the free energy came from.
 
 What it shows (tests in ``tests/unit/operators``):
 
