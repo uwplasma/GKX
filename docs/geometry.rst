@@ -695,6 +695,28 @@ and does not write or reload ``*.eik.nc`` files. The file-backed VMEC/EIK route
 is the runtime import path for ordinary examples, but not the path for
 differentiable optimization of the whole chain.
 
+The wrapper finds the points of the field line that are equally spaced in arc
+length and sums the Boozer series at those points. In Boozer angles
+:math:`dl/d\theta` is a surface constant over :math:`|B|`, so the length is the
+Fourier series of :math:`1/|B|`, taken on a grid in both angles and integrated
+term by term along the line, then inverted by Newton iteration. Profiles are not
+interpolated along the line, so the values at a point do not depend on
+``ntheta`` and are smooth in the equilibrium, also where a point sits on a
+symmetry point of the line. The only approximation is the truncation of the
+series; the mapping returns it as ``inverse_b_truncation`` (the largest dropped
+harmonic relative to the mean) and concrete values above ``1e-5`` are refused.
+
+The file-backed route samples the line on 1024 points per poloidal turn,
+whatever ``ntheta`` is, and cuts and integrates it there. The ``ntheta`` points
+come from cubic splines of that line, so a value at a given angle, the cut and
+the radial box do not depend on ``ntheta``. On quasisymmetric, W7-X and
+quasi-omnigenous equilibria the profiles are within ``5e-7`` of their range of
+the values from a line four times finer with the same Boozer modes. A line with
+an estimated spline error above ``1e-5`` on the tube gives a warning. With
+``include_shear_variation`` or ``include_pressure_variation`` two integrals along
+the line are trapezoid sums over the same points, second order in their spacing;
+the warning does not cover them.
+
 The wrapper is an API boundary, not a new physics claim. It inherits the
 ``mboz,nboz >= 21`` and equal-arc parity requirements of the VMEC/Boozer
 gates. The parity-matrix tests reject ``mboz,nboz < 21`` and assert that a
