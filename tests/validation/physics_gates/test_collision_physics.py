@@ -992,8 +992,8 @@ def test_multispecies_finite_wavelength_coulomb_large_b_local_and_unequal_rho_jv
             np.asarray(tangent), np.asarray(fd), rtol=1e-4, atol=1e-6
         )
 
-    # Large q = |c_a B_a - sigma c_b B_b| (q = 28..56): exact local J_0 term is
-    # O(exp(-q^2/4)) < 1e-80, so beyond B_c the field block scales strictly as
+    # Large q = |c_a B_a - sigma c_b B_b| (q = 20.0 and 40.0): exact local J_0 term is
+    # O(exp(-q^2/4)) < 1e-43, so beyond B_c the field block scales strictly as
     # (B_20 / B_40)^2 = 1/4 from the ray-scaled nonlocal tail alone.
     m_de = np.array([1.0, 1.0 / 3672.0])
     t_de = np.array([1.0, 1.0])
@@ -1012,7 +1012,7 @@ def test_multispecies_finite_wavelength_coulomb_large_b_local_and_unequal_rho_jv
         )
     )[1, 0, 1, :, :, 0]
     np.testing.assert_allclose(f40, 0.25 * f20, rtol=1e-12, atol=1e-14)
-    # Direct exact local-term decay + finite gradient at q ~ 34.6 (opposite charge).
+    # Direct exact local-term decay + finite gradient at q = 34.64 (opposite charge).
     b_opp = jnp.asarray([[200.0], [400.0]])
     val_opp, grad_opp = jax.value_and_grad(
         lambda scale: jnp.sum(
@@ -1023,18 +1023,33 @@ def test_multispecies_finite_wavelength_coulomb_large_b_local_and_unequal_rho_jv
     )(jnp.asarray(1.0))
     assert np.isfinite(float(val_opp)) and np.isfinite(float(grad_opp))
 
-    # Config runner builds multispecies coulomb_finite_kperp inside jax.jit with
-    # concrete NumPy LinearParams without turning mass/temp/charge into tracers.
+    # Config runner builds multispecies coulomb_finite_kperp inside jax.jit from
+    # GKX's own build_linear_params (which returns concrete jax.Array fields).
     from gkx.config import TimeConfig
-    from gkx.operators.linear.params import LinearParams
+    from gkx.operators.linear.params import LinearParams, Species, build_linear_params
     from gkx.solvers.time_runners import _resolve_config_collision_operator
 
-    params_2sp = LinearParams(
-        density=np.array([1.0, 1.0]),
-        mass=np.array([1.0, 1.0 / 1836.0]),
-        temp=np.array([1.0, 1.0]),
-        charge_sign=np.array([1.0, -1.0]),
-        nu=np.array([0.05, 0.05]),
+    params_2sp = build_linear_params(
+        [
+            Species(
+                charge=1.0,
+                mass=1.0,
+                density=1.0,
+                temperature=1.0,
+                tprim=0.0,
+                fprim=0.0,
+                nu=0.05,
+            ),
+            Species(
+                charge=-1.0,
+                mass=1.0 / 1836.0,
+                density=1.0,
+                temperature=1.0,
+                tprim=0.0,
+                fprim=0.0,
+                nu=0.05,
+            ),
+        ]
     )
     time_cfg = TimeConfig(collision_operator="coulomb_finite_kperp")
     G0_stub = jnp.zeros((2, 2, 4, 1, 1, 1), dtype=jnp.complex128)

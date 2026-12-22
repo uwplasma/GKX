@@ -56,7 +56,7 @@ def _resolve_config_collision_operator(
     def _species_1d(value: Any) -> Any:
         # Preserve concrete host arrays so multispecies collision tables can be
         # built inside jax.jit without turning mass/temperature/charge into tracers.
-        if isinstance(value, (jax.core.Tracer, jax.Array)):
+        if isinstance(value, jax.core.Tracer):
             return jnp.atleast_1d(value)
         return np.atleast_1d(np.asarray(value))
 
@@ -73,7 +73,7 @@ def _resolve_config_collision_operator(
             f"temperature; got sizes {sorted(sizes)}"
         )
     if int(charge.size) == 1 and int(density.size) > 1:
-        if isinstance(charge, (jax.core.Tracer, jax.Array)):
+        if isinstance(charge, jax.core.Tracer):
             charge = jnp.broadcast_to(charge, density.shape)
         else:
             charge = np.broadcast_to(charge, density.shape)
