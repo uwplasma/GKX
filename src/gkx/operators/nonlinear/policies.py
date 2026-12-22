@@ -209,6 +209,9 @@ _STREAMING_ARNOLDI_STEPS = 30
 # Hypercollision rate, in units of the streaming frequency, above which the two are
 # measured together: below it RK4 at cfl cfl_fac = 2.43 holds both unmeasured.
 _STIFF_DAMPING = 0.4
+# Above 0.4, no measurement while streaming and damping without fields stay below
+# this: most decks are there, and the estimate costs a compile and 31 states.
+_FIELD_ROOM = 0.8
 
 
 # TermConfig float leaves are traced here: no Python branches on them.
@@ -270,6 +273,38 @@ def _krylov_basis_module(nbytes: int) -> Any:
     return jnp if nbytes <= free else np
 
 
+@jax.jit  # one compile: op by op this costs a few tenths of a second per start
+def _hypercollision_parts(cache: LinearCache, params: LinearParams, weight: Any) -> Any:
+    """The hypercollision damping as the RHS applies it (:class:`SpectralDamping`)."""
+    dtype = cache.kz.dtype
+    local = weight * hypercollision_damping(cache, params, dtype)
+    return combine_spectral_damping(local, cache, params, weight, dtype)
+
+
+def _fieldless_radius(params: LinearParams, cache: LinearCache, weight: Any) -> float:
+    """Largest |eigenvalue| of streaming plus hypercollisions without the field solve:
+    one Hermite matrix per species, Laguerre index and |k_z|, whatever kx and ky."""
+    top, a = 0.0, 0
+    for c in cache.groups or (cache,):
+        ns, nl, nm = *c.Jl.shape[:2], c.m.size
+        q = params.species_slice(a, a + ns) if cache.groups else params
+        a += ns
+        kzs = (c.kz, *(c.linked_kz or ()))
+        kz = np.unique(np.abs(np.concatenate([np.ravel(k) for k in kzs])))
+        d = _hypercollision_parts(c, q, weight)
+        local, coef = (
+            np.broadcast_to(x, (ns, nl, nm, 1, 1, 1))[..., 0, 0, 0]
+            for x in (d.local, d.rate)
+        )
+        rate = np.abs(np.asarray(q.vth, float) * np.asarray(q.kpar_scale, float))
+        ladder = np.diag(np.sqrt(np.arange(1.0, nm)), 1)
+        ik = 1j * np.multiply.outer(np.broadcast_to(rate, ns), kz)[:, None, :, None]
+        damp = local[:, :, None] + coef[:, :, None] * kz[:, None]
+        ops = ik[..., None] * (ladder + ladder.T) - damp[..., None] * np.eye(nm)
+        top = max(top, float(np.abs(np.linalg.eigvals(ops)).max()))
+    return top
+
+
 def measured_streaming_frequency(
     params: LinearParams,
     cache: LinearCache,
@@ -300,7 +335,8 @@ def measured_streaming_frequency(
     radius (0.995 to 0.952 of it at rate / radius 0.25 to 0.9 on a 4x4x8
     kinetic-electron box, dense spectrum).
     A hypercollision rate above ``_STIFF_DAMPING`` times ``absorber_vs`` is
-    measured too: a mode that streams and is damped exceeds both. Otherwise only
+    measured too, unless the operator without fields stays below ``_FIELD_ROOM``
+    times it: a mode that streams and is damped can exceed both. Otherwise only
     for decks with a light kinetic species (v_t ratio > 4), and not even then
     with ``absorber_only``; returns 0 otherwise or when the cache is traced.
     ``mesh_operator`` (``gkx.parallel.integrators.mesh_streaming_operator``) applies
@@ -325,7 +361,15 @@ def measured_streaming_frequency(
     damp = 0.0
     if absorber_vs is not None:
         damp = max_hypercollision_rate(params, cache, hypercollisions)
-    if not (needed or (damp and damp > _STIFF_DAMPING * absorber_vs)):
+    if not needed and not (
+        damp
+        and damp > _STIFF_DAMPING * absorber_vs
+        and (
+            getattr(cache, "open_ends", False)  # no Fourier |k_z| to shortcut with
+            or _fieldless_radius(params, cache, hypercollisions)
+            > _FIELD_ROOM * absorber_vs
+        )
+    ):
         return 0.0
     if (
         cache.use_twist_shift and cache.ntft_m0 is None and cache.ky.size < (cache.ny_full or 0)
@@ -433,14 +477,7 @@ def max_hypercollision_rate(
             rates.append(max_hypercollision_rate(params.species_slice(a, b), c, weight))
             a = b
         return max(rates)
-    dtype = cache.kz.dtype
-    damping = combine_spectral_damping(
-        weight * hypercollision_damping(cache, params, dtype),
-        cache,
-        params,
-        weight,
-        dtype,
-    )
+    damping = _hypercollision_parts(cache, params, weight)
     if not isinstance(damping, SpectralDamping):
         return float(jnp.max(jnp.abs(damping)))
     kz = max(float(jnp.max(jnp.abs(k))) for k in (damping.kz, *damping.linked_kz))

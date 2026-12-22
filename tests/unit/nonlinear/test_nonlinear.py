@@ -5211,6 +5211,20 @@ def test_step_bound_holds_for_a_mode_that_streams_and_is_damped(monkeypatch):
         z = lam * dt
         assert abs(1 + z + z**2 / 2 + z**3 / 6 + z**4 / 24) <= 1.0
 
+    # Fields are left out only to decide: a mild rate never reaches the operator.
+    mild, _ = _prepare_context(
+        _cyclone_tutorial_box(), ky_target=0.3, kx_target=None, Nl=2, Nm=8,
+        dt=None, steps=1, status=lambda _line: None,
+    )  # fmt: skip
+    tok = ensure_flux_tube_geometry_data(mild.geom, mild.grid.z)
+    box = build_linear_cache(mild.grid, tok, mild.params, Nl=2, Nm=8)
+    vs = _linear_frequency_bound(mild.grid, tok, mild.params, 2, 8)[2]
+    assert policies.max_hypercollision_rate(mild.params, box) > 0.4 * vs
+    assert 0.0 == policies.measured_streaming_frequency(
+        mild.params, box, nl=2, nm=8, hypercollisions=1.0,
+        absorber_vs=vs, absorber_only=True,
+    )  # fmt: skip
+
     # A mesh without room for the basis still gets a bound.
     def refuse(*_args):
         raise MemoryError
