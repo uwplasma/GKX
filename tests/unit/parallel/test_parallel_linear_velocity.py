@@ -915,3 +915,72 @@ def test_linear_solve_refuses_a_removed_route_by_name(strategy, axis) -> None:
         integrate_linear(
             state, grid, geom, params, dt=1e-3, steps=1, cache=cache, parallel=parallel
         )
+
+
+def test_species_hermite_field_solve_reduces_and_hoists_static_sums() -> None:
+    """Field moments reduce locally before psum and static denominators stay outside scan."""
+
+    import re
+
+    import numpy as np
+
+    from gkx.parallel.integrators import (
+        _EXECUTABLES,
+        host_copy,
+        integrate_nonlinear_species_hermite,
+    )
+    from gkx.parallel.velocity_plan import build_species_hermite_mesh_plan
+    from gkx.terms.config import TermConfig
+
+    if len(jax.devices()) < 4:
+        pytest.skip("requires 4 devices")
+    state, cache, params, grid, vol_fac, flux_fac = _species_hermite_problem(
+        ns=2, nl=4, nm=8, n=4, beta=1.0e-3
+    )
+    terms = TermConfig(nonlinear=1.0, apar=1.0, bpar=1.0)
+    plan = build_species_hermite_mesh_plan(tuple(state.shape), num_devices=4)
+    _EXECUTABLES.clear()
+    run = integrate_nonlinear_species_hermite(
+        state,
+        cache,
+        params,
+        dt=1.0e-3,
+        steps=2,
+        method="rk4",
+        terms=terms,
+        grid=grid,
+        vol_fac=vol_fac,
+        flux_fac=flux_fac,
+        plan=plan,
+        devices=jax.devices()[:4],
+        num_devices=4,
+    )
+    hlo = next(iter(_EXECUTABLES.values())).as_text()
+    spatial_elements = int(np.prod(state.shape[3:]))
+    ar_pat = re.compile(
+        r"=\s*((?:[a-z0-9]+\[[^\]]*\](?:\{[^}]*\})?|\([^)]*\)))\s+all-reduce(?!-start|-done)\b"
+    )
+    shape_pat = re.compile(r"[a-z0-9]+\[([^\]]*)\]")
+    type_pat = re.compile(r"[a-z0-9]+\[[^\]]*\]")
+    ar_sizes = []
+    body_ar_types = []
+    for line in hlo.splitlines():
+        if "while/body" not in line:
+            continue
+        m = ar_pat.search(line)
+        if not m:
+            continue
+        body_ar_types.extend(type_pat.findall(m.group(1)))
+        for dims_str in shape_pat.findall(m.group(1)):
+            dims = [int(d.strip()) for d in dims_str.split(",") if d.strip().isdigit()]
+            ar_sizes.append(int(np.prod(dims)) if dims else 1)
+    spatial_tag = ",".join(str(d) for d in state.shape[3:])
+    static_body_ars = [
+        t
+        for t in body_ar_types
+        if t in {f"f64[{spatial_tag}]", f"f32[{spatial_tag}]", "s32[]"}
+    ]
+    assert ar_sizes and max(ar_sizes) <= spatial_elements
+    assert static_body_ars == []
+    assert np.all(np.isfinite(host_copy(run.state)))
+    assert all(np.all(np.isfinite(np.asarray(v))) for v in run.traces.values())

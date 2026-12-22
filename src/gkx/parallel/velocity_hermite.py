@@ -136,6 +136,33 @@ def hermite_halo_interior(
     return _slice_axis(extended, axis, depth, -depth)
 
 
+def _hermite_local_moment_head(
+    local: Any, *, index: Any, chunks: int, rows: int = 2
+) -> Any:
+    """Return the local shard's unreduced slice of global Hermite rows ``0..rows-1``.
+
+    Rows not owned by this shard are zero, so summing the result across the
+    Hermite mesh axis recovers the global head bit-for-bit and any linear
+    diagnostic functional can be reduced across shards after contraction.
+    """
+
+    import jax.numpy as jnp
+
+    if int(chunks) < 2:
+        return _slice_axis(local, 2, 0, int(rows))
+    selected = [
+        jnp.sum(
+            jnp.where(
+                (index == row).reshape((1, 1, index.shape[0], 1, 1, 1)), local, 0
+            ),
+            axis=2,
+            keepdims=True,
+        )
+        for row in range(int(rows))
+    ]
+    return jnp.concatenate(selected, axis=2)
+
+
 def hermite_field_moment_head(
     local: Any, *, index: Any, chunks: int, axis_name: str, rows: int = 2
 ) -> Any:
@@ -153,22 +180,9 @@ def hermite_field_moment_head(
     """
 
     import jax
-    import jax.numpy as jnp
 
-    blocks = int(chunks)
-    if blocks < 2:
-        return _slice_axis(local, 2, 0, int(rows))
-    selected = [
-        jnp.sum(
-            jnp.where(
-                (index == row).reshape((1, 1, index.shape[0], 1, 1, 1)), local, 0
-            ),
-            axis=2,
-            keepdims=True,
-        )
-        for row in range(int(rows))
-    ]
-    return jax.lax.psum(jnp.concatenate(selected, axis=2), axis_name)
+    head = _hermite_local_moment_head(local, index=index, chunks=chunks, rows=rows)
+    return head if int(chunks) < 2 else jax.lax.psum(head, axis_name)
 
 
 __all__ = [

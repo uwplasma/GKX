@@ -472,28 +472,33 @@ def _fused_scalar_diagnostics(
 
     wg = jax.lax.psum(distribution_free_energy(local, grid, params, vol_fac), mesh_axes)
     wphi = owner_sum(electrostatic_field_energy(fields.phi, cache, params, vol_fac))
-    heat = owner_sum(
+    heat = jax.lax.psum(
         jnp.sum(
             heat_flux_species(
                 head, fields.phi, apar, bpar, cache, grid, params, flux_fac
             )
-        )
+        ),
+        mesh_axes,
     )
-    particle = owner_sum(
-        jnp.sum(
-            particle_flux_species(
-                head,
-                fields.phi,
-                apar,
-                bpar,
-                cache,
-                grid,
-                params,
-                flux_fac,
-                global_species=global_species,
-            )
+    if int(global_species) == 1:
+        particle = jnp.zeros((), dtype=jnp.real(fields.phi).dtype)
+    else:
+        particle = jax.lax.psum(
+            jnp.sum(
+                particle_flux_species(
+                    head,
+                    fields.phi,
+                    apar,
+                    bpar,
+                    cache,
+                    grid,
+                    params,
+                    flux_fac,
+                    global_species=global_species,
+                )
+            ),
+            mesh_axes,
         )
-    )
     return wg, wphi, heat, particle
 
 
@@ -543,12 +548,13 @@ def _species_hermite_local_rhs(
     compressed_real_fft,
     laguerre_mode,
     head_rows=_DIAGNOSTIC_MOMENT_ROWS,
+    static_ops=None,
 ):
     """Evaluate the production nonlinear RHS on one shard of the mesh."""
 
     from gkx.operators.linear.cache_model import HermiteWindow
     from gkx.parallel.velocity_hermite import (
-        hermite_field_moment_head,
+        _hermite_local_moment_head,
         hermite_halo_extend,
         hermite_halo_interior,
     )
@@ -557,22 +563,17 @@ def _species_hermite_local_rhs(
     from gkx.terms.linear_terms import mu_energy
     from gkx.terms.nonlinear import nonlinear_em_contribution
 
-    # ``index`` covers the *extended* slab; the head is built from the rows the
-    # shard actually owns, so it reads the interior window.
+    # ``index`` covers the *extended* slab; field and flux moments read the
+    # rows the shard actually owns, i.e. the interior window.
     interior = (
         slice(ghost_depth, ghost_depth + local.shape[2])
         if nm_chunks > 1
         else slice(None)
     )
-    head = hermite_field_moment_head(
-        local,
-        index=index[interior],
-        rows=head_rows if nm_chunks > 1 else min(head_rows, local.shape[2]),
-        chunks=nm_chunks,
-        axis_name="m",
-    )
+    # Reduce Laguerre (and local species) before the Hermite all-reduce so
+    # collectives carry (Ny, Nx, Nz) spatial moments instead of (Ns, Nl, rows).
     fields = _solve_fields_impl(
-        head,
+        local,
         cache,
         params,
         charge=params.charge_sign,
@@ -584,6 +585,19 @@ def _species_hermite_local_rhs(
         fapar=jnp.asarray(params.fapar, dtype=real_dtype),
         w_bpar=jnp.asarray(term_cfg.bpar, dtype=real_dtype),
         axis_name="s",
+        hermite_index=index[interior] if nm_chunks > 1 else None,
+        hermite_axis="m",
+        static_ops=static_ops,
+    )
+    head = (
+        _hermite_local_moment_head(
+            local,
+            index=index[interior],
+            rows=head_rows if nm_chunks > 1 else min(head_rows, local.shape[2]),
+            chunks=nm_chunks,
+        )
+        if head_rows > 0
+        else None
     )
     extended = hermite_halo_extend(
         local, chunks=nm_chunks, ghost_depth=ghost_depth, axis_name="m"
@@ -764,7 +778,7 @@ def _resolve_species_hermite_placement(
     return mesh, resolved, species_hermite_state_spec(6)
 
 
-def _species_hermite_mapped(
+def _build_species_hermite_mapped(
     G0,
     cache,
     params,
@@ -780,7 +794,7 @@ def _species_hermite_mapped(
     flux_fac,
     return_fields=False,
 ):
-    """Return the shard-mapped step callable plus its sharded argument tuple."""
+    """Return the shard-mapped step callable, static-field builder, and sharded args."""
 
     import jax.sharding as jsharding
 
@@ -815,11 +829,27 @@ def _species_hermite_mapped(
     n_cache = len(species_cache) + len(windowed)
     mesh_axes = ("s", "m")
 
-    def local_step(local, index, *leaves):
+    def _unpack_shard(leaves):
         shard_cache = replace(cache, **dict(zip(names[:n_cache], leaves[:n_cache])))
         shard_params = replace(
             params, **dict(zip(_SPECIES_PARAM_NAMES, leaves[n_cache:], strict=True))
         )
+        return shard_cache, shard_params
+
+    def static_field_ops(*leaves):
+        from gkx.terms.fields import _precompute_static_field_operators
+
+        shard_cache, shard_params = _unpack_shard(leaves)
+        return _precompute_static_field_operators(
+            shard_cache,
+            shard_params,
+            real_dtype=real_dtype,
+            w_bpar=term_cfg.bpar,
+            axis_name="s",
+        )
+
+    def local_step(local, index, *leaves, static_ops=None):
+        shard_cache, shard_params = _unpack_shard(leaves)
         dG, fields, head = _species_hermite_local_rhs(
             local,
             cache=shard_cache,
@@ -835,7 +865,8 @@ def _species_hermite_mapped(
             laguerre_mode=laguerre_mode,
             head_rows=_DIAGNOSTIC_MOMENT_ROWS
             if vol_fac is not None and flux_fac is not None
-            else 2,
+            else 0,
+            static_ops=static_ops,
         )
         scalars = (
             _fused_scalar_diagnostics(
@@ -853,9 +884,6 @@ def _species_hermite_mapped(
             if vol_fac is not None and flux_fac is not None
             else None
         )
-        if return_fields and nm_chunks == 1:
-            # Discharge the unit Hermite axis's varying metadata explicitly.
-            fields = jax.tree.map(lambda value: jax.lax.psum(value, "m"), fields)
         return dG, fields if return_fields else scalars
 
     sharded = tuple(
@@ -866,7 +894,22 @@ def _species_hermite_mapped(
         np.asarray(indices, dtype=np.int32),
         jsharding.NamedSharding(mesh, index_spec),
     )
-    return local_step, (index_array,) + sharded, (index_spec,) + specs, state_spec
+    return (
+        local_step,
+        static_field_ops,
+        (index_array,) + sharded,
+        (index_spec,) + specs,
+        state_spec,
+    )
+
+
+def _species_hermite_mapped(*args, **kwargs):
+    """Return the shard-mapped step callable plus its sharded argument tuple."""
+
+    local_step, _static_ops_fn, operands, specs, state_spec = (
+        _build_species_hermite_mapped(*args, **kwargs)
+    )
+    return local_step, operands, specs, state_spec
 
 
 _EXECUTABLES: dict[str, Any] = {}
@@ -938,19 +981,21 @@ def _prepare_nonlinear_species_hermite(
     )
     _reject_unsharded_hermite_terms(term_cfg, params, resolved)
     record = grid is not None and vol_fac is not None and flux_fac is not None
-    local_step, leaves, specs, state_spec = _species_hermite_mapped(
-        state,
-        cache,
-        params,
-        grid,
-        term_cfg=term_cfg,
-        plan=resolved,
-        mesh=mesh,
-        state_spec=state_spec,
-        compressed_real_fft=compressed_real_fft,
-        laguerre_mode=laguerre_mode,
-        vol_fac=vol_fac if record else None,
-        flux_fac=flux_fac if record else None,
+    local_step, static_field_ops, leaves, specs, state_spec = (
+        _build_species_hermite_mapped(
+            state,
+            cache,
+            params,
+            grid,
+            term_cfg=term_cfg,
+            plan=resolved,
+            mesh=mesh,
+            state_spec=state_spec,
+            compressed_real_fft=compressed_real_fft,
+            laguerre_mode=laguerre_mode,
+            vol_fac=vol_fac if record else None,
+            flux_fac=flux_fac if record else None,
+        )
     )
     projector = (
         _make_compressed_real_fft_projector(
@@ -965,8 +1010,10 @@ def _prepare_nonlinear_species_hermite(
     scalar_spec = jax.sharding.PartitionSpec()
 
     def local_scan(local, index, *rest):
+        static_ops = static_field_ops(*rest)
+
         def rhs(value):
-            return local_step(value, index, *rest)
+            return local_step(value, index, *rest, static_ops=static_ops)
 
         def step(carry, _unused):
             value = _project_local(carry, projector, state_dtype)
@@ -1057,7 +1104,7 @@ def _prepare_species_hermite_rhs(
         G0, cache, params, plan=plan, devices=devices, num_devices=None
     )
     _reject_unsharded_hermite_terms(terms, params, resolved)
-    local, leaves, specs, _ = _species_hermite_mapped(
+    local, static_field_ops, leaves, specs, _ = _build_species_hermite_mapped(
         G0,
         cache,
         params,
@@ -1072,11 +1119,20 @@ def _prepare_species_hermite_rhs(
         flux_fac=None,
         return_fields=True,
     )
-    mapped = jax.shard_map(
-        local,
+    replicated = jax.sharding.PartitionSpec()
+    static_ops = jax.shard_map(
+        static_field_ops,
         mesh=mesh,
-        in_specs=(state_spec,) + specs,
-        out_specs=(state_spec, jax.sharding.PartitionSpec()),
+        in_specs=specs[1:],
+        out_specs=replicated,
+        axis_names={"s", "m"},
+        check_vma=_CHECK_VMA,
+    )(*leaves[1:])
+    mapped = jax.shard_map(
+        lambda state, ops, index, *rest: local(state, index, *rest, static_ops=ops),
+        mesh=mesh,
+        in_specs=(state_spec, replicated) + specs,
+        out_specs=(state_spec, replicated),
         axis_names={"s", "m"},
         check_vma=_CHECK_VMA,
     )
@@ -1085,7 +1141,7 @@ def _prepare_species_hermite_rhs(
     def execute(operands, state):
         return mapped(stage_from_host(state, sharding), *operands)
 
-    return jax.tree_util.Partial(execute, leaves), sharding
+    return jax.tree_util.Partial(execute, (static_ops,) + leaves), sharding
 
 
 def mesh_streaming_operator(state: Any) -> Callable[..., Any] | None:
