@@ -566,33 +566,6 @@ def _bessel_table(z: jnp.ndarray, orders: int, size: int) -> jnp.ndarray:
     return jnp.real(series[..., :orders])
 
 
-def _j0_exact(z: jnp.ndarray) -> jnp.ndarray:
-    """Differentiable ``J_0(z)`` for all real ``z`` (trapezoidal <= 48, Hankel > 48)."""
-
-    az = jnp.abs(z)
-    small = az <= 48.0
-    # cos(z * sin(theta)) is even in z, so omitting abs(z) keeps z = 0 C-infinity smooth.
-    zs = jnp.where(small, z, 0.0)
-    zl = jnp.where(small, 48.0, az)
-    theta = jnp.linspace(0.0, jnp.pi, 128, endpoint=False, dtype=z.dtype)
-    val_small = jnp.mean(jnp.cos(zs[..., None] * jnp.sin(theta)), axis=-1)
-    inv = 1.0 / zl
-    inv2 = inv * inv
-    c1 = 1.0 / 8.0
-    c2 = c1 * 9.0 / 16.0
-    c3 = c2 * 25.0 / 24.0
-    c4 = c3 * 49.0 / 32.0
-    c5 = c4 * 81.0 / 40.0
-    c6 = c5 * 121.0 / 48.0
-    p_ser = 1.0 - c2 * inv2 + c4 * inv2**2 - c6 * inv2**3
-    q_ser = -c1 * inv + c3 * inv * inv2 - c5 * inv * inv2**2
-    phase = zl - 0.25 * jnp.pi
-    val_large = jnp.sqrt(2.0 / (jnp.pi * zl)) * (
-        p_ser * jnp.cos(phase) - q_ser * jnp.sin(phase)
-    )
-    return jnp.where(small, val_small, val_large)
-
-
 @jax.tree_util.register_pytree_node_class
 @dataclass(frozen=True, eq=False)
 class FiniteWavelengthCoulombOperator:

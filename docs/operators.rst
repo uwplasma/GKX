@@ -664,12 +664,12 @@ ordered-pair matrix elements are
 
 since the adiabatic part of the particle distribution is a perturbed-density
 Maxwellian, which the operator annihilates. For like species, :math:`C(b)` is
-real, symmetric and negative semidefinite at every :math:`b` (self-adjointness
-and the reflection :math:`x_1\to -x_1`). For multiple species at equal
-temperatures (:math:`T_a = T_b`), the coupled operator weighted by
-:math:`n_a v_{\mathrm{th},a} T_a` is symmetric and negative semidefinite
-(H-theorem); when :math:`T_a \ne T_b`, the pair operator remains real and
-conserving at :math:`b = 0` but is no longer self-adjoint.
+real, symmetric and negative semidefinite at every :math:`b`
+(self-adjointness and the reflection :math:`x_1\to -x_1`). For multiple species
+at equal temperatures (:math:`T_a = T_b`), the coupled operator weighted by
+:math:`n_a T_a` is symmetric and negative semidefinite (H-theorem); when
+:math:`T_a \ne T_b`, the pair operator remains real and conserving at :math:`b = 0`
+but is no longer self-adjoint.
 
 - Test part. Conjugating the divergence form of the unlike-species test-particle
   operator by :math:`e^{-iq_a\cdot x_a}` adds terms linear in :math:`q_a`,
@@ -746,8 +746,7 @@ Setup on example 07's line (7 ky x 48 points), first call on a laptop CPU:
 single-species 1.5, 2.0 and 7.1 s at ``(2, 4)`` for :math:`B \le 2.75`, 4 and
 8; 1.6, 2.7 and 7.7 s at ``(3, 6)``; 1.9, 2.9 and 9.2 s at ``(4, 8)``. A second
 call takes 0.02 to 0.33 s. Two-species electron-ion setup to :math:`B = 8` on
-336 points takes about 24 s cold at ``(2, 4)`` and 40 s at ``(4, 8)`` (0.5 and
-1.8 s warm). The transient host memory is that of the drift-kinetic field
+336 points takes about 24 s cold and 0.33 s warm at ``(2, 4)``. The transient host memory is that of the drift-kinetic field
 blocks at degree :math:`D`: the process peaks at 0.85 to 2.7 GiB over the
 single-species cases, against 0.13 GiB before the build.
 Afterwards the RHS applies the stored field matrices (:math:`n_s^2 n^2` values

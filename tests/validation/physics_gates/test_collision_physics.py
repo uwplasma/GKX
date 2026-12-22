@@ -992,6 +992,68 @@ def test_multispecies_finite_wavelength_coulomb_large_b_local_and_unequal_rho_jv
             np.asarray(tangent), np.asarray(fd), rtol=1e-4, atol=1e-6
         )
 
+    # Large q = |c_a B_a - sigma c_b B_b| (q = 28..56): exact local J_0 term is
+    # O(exp(-q^2/4)) < 1e-80, so beyond B_c the field block scales strictly as
+    # (B_20 / B_40)^2 = 1/4 from the ray-scaled nonlocal tail alone.
+    m_de = np.array([1.0, 1.0 / 3672.0])
+    t_de = np.array([1.0, 1.0])
+    q_de = np.array([1.0, -1.0])
+    rho_de = np.sqrt(m_de * t_de) / np.abs(q_de)
+    b20 = 0.5 * (20.0 * rho_de / rho_de[0]) ** 2
+    b40 = 0.5 * (40.0 * rho_de / rho_de[0]) ** 2
+    f20 = np.asarray(
+        finite_wavelength_coulomb_species_matrices(
+            jnp.asarray(b20[:, None]), 2, 4, m_de, t_de, charge=q_de
+        )
+    )[1, 0, 1, :, :, 0]
+    f40 = np.asarray(
+        finite_wavelength_coulomb_species_matrices(
+            jnp.asarray(b40[:, None]), 2, 4, m_de, t_de, charge=q_de
+        )
+    )[1, 0, 1, :, :, 0]
+    np.testing.assert_allclose(f40, 0.25 * f20, rtol=1e-12, atol=1e-14)
+    # Direct exact local-term decay + finite gradient at q ~ 34.6 (opposite charge).
+    b_opp = jnp.asarray([[200.0], [400.0]])
+    val_opp, grad_opp = jax.value_and_grad(
+        lambda scale: jnp.sum(
+            finite_wavelength_coulomb_species_matrices(
+                scale * b_opp, 2, 4, [1.0, 2.0], [1.0, 1.0], charge=[1.0, -1.0]
+            )[1, 0, 1]
+        )
+    )(jnp.asarray(1.0))
+    assert np.isfinite(float(val_opp)) and np.isfinite(float(grad_opp))
+
+    # Config runner builds multispecies coulomb_finite_kperp inside jax.jit with
+    # concrete NumPy LinearParams without turning mass/temp/charge into tracers.
+    from gkx.config import TimeConfig
+    from gkx.operators.linear.params import LinearParams
+    from gkx.solvers.time_runners import _resolve_config_collision_operator
+
+    params_2sp = LinearParams(
+        density=np.array([1.0, 1.0]),
+        mass=np.array([1.0, 1.0 / 1836.0]),
+        temp=np.array([1.0, 1.0]),
+        charge_sign=np.array([1.0, -1.0]),
+        nu=np.array([0.05, 0.05]),
+    )
+    time_cfg = TimeConfig(collision_operator="coulomb_finite_kperp")
+    G0_stub = jnp.zeros((2, 2, 4, 1, 1, 1), dtype=jnp.complex128)
+
+    @jax.jit
+    def resolve_and_freq(nu_scale):
+        p = LinearParams(
+            density=params_2sp.density,
+            mass=params_2sp.mass,
+            temp=params_2sp.temp,
+            charge_sign=params_2sp.charge_sign,
+            nu=params_2sp.nu * nu_scale,
+        )
+        op = _resolve_config_collision_operator(time_cfg, p, G0_stub)
+        return op.pair_frequency
+
+    pf = np.asarray(resolve_and_freq(jnp.asarray(2.0)))
+    assert pf.shape == (2, 2) and np.all(np.isfinite(pf)) and pf[0, 1] > 0.0
+
 
 def test_laguerre_transform_is_well_conditioned_at_high_resolution() -> None:
     """The velocity transform must stay accurate at the resolutions physics needs.

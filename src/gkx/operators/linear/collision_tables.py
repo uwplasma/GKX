@@ -14,7 +14,6 @@ from gkx.operators.linear.collisions import (
     TabulatedMultispeciesCollisionOperator as TabulatedMultispeciesCollisionOperator,
     _bessel_table,
     _chandrasekhar_safe,
-    _j0_exact,
     build_finite_wavelength_coulomb_operator as build_finite_wavelength_coulomb_operator,
     collision_operator_from_config as collision_operator_from_config,
     interpolate_collision_moment_matrix as interpolate_collision_moment_matrix,
@@ -193,8 +192,8 @@ def _finite_wavelength_pair_field_factors(
     degree: int,
     mass_ratio: float = 1.0,
     temperature_ratio: float = 1.0,
-) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray, float, float]:
-    """Return ``(G, P_par, y_loc, W_loc, c_a, c_b)`` for ordered pair ``(mu, tau)``."""
+) -> tuple[np.ndarray, np.ndarray, np.ndarray, float, float]:
+    """Return ``(G, P_par, W_loc, c_a, c_b)`` for ordered pair ``(mu, tau)``."""
 
     from scipy.special import roots_hermite, roots_laguerre
 
@@ -219,16 +218,18 @@ def _finite_wavelength_pair_field_factors(
     P_par = (_hermite_values(c_a * t_loc, nm) * wt_loc[None, :]) @ _hermite_values(
         c_b * t_loc, nm
     ).T
-    y_loc, wy_loc = roots_laguerre(max(64, nl + 48))
+    n_loc = max(2, 2 * nl - 1)
+    y_loc, wy_loc = roots_laguerre(max(2, 2 * nl))
     signs = ((-1.0) ** np.arange(nl))[:, None]
     la = _laguerre_values(c_a * c_a * y_loc, nl, damped=False) * signs
     lb = _laguerre_values(c_b * c_b * y_loc, nl, damped=False) * signs
+    lr = _laguerre_values(y_loc, n_loc, damped=False)
     W_loc = (4.0 * mu / (np.pi * (1.0 + s * s) ** 1.5)) * np.einsum(
-        "jg,kg,g->jkg", la, lb, wy_loc
+        "jg,kg,rg,g->jkr", la, lb, lr, wy_loc
     )
-    for arr in (G, P_par, y_loc, W_loc):
+    for arr in (G, P_par, W_loc):
         arr.setflags(write=False)
-    return G, P_par, y_loc, W_loc, c_a, c_b
+    return G, P_par, W_loc, c_a, c_b
 
 
 def _resolve_bessel_cap(
@@ -263,7 +264,7 @@ def _pair_field_matrices(
     """Evaluate ``C^F_{ab,GK}(b_a, b_b)`` on flat padded vectors with analytic ``b=0`` JVP."""
 
     y_nodes, A, _ = _finite_wavelength_overlap_factors(nl, nm, degree)
-    G, P_par, y_loc, W_loc, c_a, c_b = _finite_wavelength_pair_field_factors(
+    G, P_par, W_loc, c_a, c_b = _finite_wavelength_pair_field_factors(
         nl, nm, degree, mass_ratio, temp_ratio
     )
     cap, n, prec = (
@@ -277,7 +278,8 @@ def _pair_field_matrices(
     A_j, G_j = jnp.asarray(A, dtype=real), jnp.asarray(G, dtype=real)
     P_par_j, W_loc_j = jnp.asarray(P_par, dtype=real), jnp.asarray(W_loc, dtype=real)
     root_y = jnp.asarray(np.sqrt(y_nodes), dtype=real)
-    root_y_loc = jnp.asarray(np.sqrt(y_loc), dtype=real)
+    n_loc = W_loc.shape[2]
+    x_lim = 700.0 if real == jnp.float64 else 80.0
 
     def nonlocal_chunk(pair_args: tuple[jnp.ndarray, jnp.ndarray]) -> jnp.ndarray:
         ba_c, bb_c = pair_args
@@ -303,8 +305,19 @@ def _pair_field_matrices(
 
     def local_chunk(pair_args: tuple[jnp.ndarray, jnp.ndarray]) -> jnp.ndarray:
         ba_c, bb_c = pair_args
-        j0 = _j0_exact((c_a * ba_c - sigma_ab * c_b * bb_c)[:, None] * root_y_loc)
-        perp = jnp.einsum("jkg,Pg->Pjk", W_loc_j, j0, precision=prec)
+        # Exact Hankel-Laguerre integral: int e^-y L_r(y) J_0(q sqrt(y)) dy = (x^r / r!) e^-x.
+        q = c_a * ba_c - sigma_ab * c_b * bb_c
+        x = 0.25 * q * q
+        active = x <= x_lim
+        xs = jnp.where(active, x, 0.0)
+        term = jnp.where(active, jnp.exp(-xs), 0.0)
+        basis = [term]
+        for r in range(1, n_loc):
+            term = term * (xs / r)
+            basis.append(term)
+        perp = jnp.einsum(
+            "jkr,Pr->Pjk", W_loc_j, jnp.stack(basis, axis=-1), precision=prec
+        )
         return jnp.einsum("pq,Pjk->Ppjqk", P_par_j, perp, precision=prec).reshape(
             ba_c.shape[0], n, n
         )
@@ -376,11 +389,11 @@ def _pair_field_matrices(
     nonloc = scale[:, None, None] * nonlocal_of_b(eval_a, eval_b)
     if like_pair:
         local_box = jnp.asarray(
-            np.einsum("pq,jkg->pjqk", P_par, W_loc).reshape(n, n), dtype=real
+            np.einsum("pq,jk->pjqk", P_par, W_loc[:, :, 0]).reshape(n, n), dtype=real
         )
         return local_box + nonloc
 
-    w_y = jnp.einsum("jkg,g->jk", W_loc_j, jnp.asarray(y_loc, dtype=real))
+    w_y = W_loc_j[:, :, 0] - W_loc_j[:, :, 1]
     loc_y = jnp.einsum("pq,jk->pjqk", P_par_j, w_y).reshape(n, n)
     loc_slope_a = -0.5 * (c_a**2 - sigma_ab * c_a * c_b * rho_ratio) * loc_y
     loc_slope_b = -0.5 * (c_b**2 - sigma_ab * c_a * c_b / rho_ratio) * loc_y
@@ -561,9 +574,8 @@ def finite_wavelength_coulomb_species_matrices(
 
     Returns ``[test, field]`` in Hermite-major ``p*Nl + j`` order and
     signed-Laguerre convention for all ordered pairs ``(a, b)``. ``b`` has
-    leading species axis ``ns`` representing the physical common-wavenumber
-    array ``b_s = k_perp^2 rho_s^2 / 2`` with ``rho_s = sqrt(m_s T_s) / |q_s|``
-    (in GKX units ``b_s = k_perp^2 rho_s^2``).
+    leading species axis ``ns`` representing the GKX wavenumber array
+    ``b_s = k_perp^2 rho_s^2`` with ``rho_s = sqrt(m_s T_s) / |q_s|``.
 
     The nonlocal field part resolves ``B = sqrt(2 b)`` up to
     :data:`FINITE_WAVELENGTH_MAXIMUM_BESSEL_ARGUMENT` (``B_c``) and ray-scales
