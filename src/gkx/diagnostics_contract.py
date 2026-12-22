@@ -153,6 +153,8 @@ class SimulationDiagnostics:
     cfl_scales: ArrayLike | None = None
     # (t, len(FREE_ENERGY_BUDGET_LABELS)), or None when the run did not record it.
     free_energy_budget: ArrayLike | None = None
+    # The same by |ky|, (t, ky, len(FREE_ENERGY_BUDGET_LABELS)); sums to the above.
+    free_energy_budget_ky: ArrayLike | None = None
     resolved: ResolvedDiagnostics | None = None
     # Steps rk4-pi rejected (state kept, dt_t = 0) and the chain IMEX factor's
     # residual measured at build; None when the run did not measure them.

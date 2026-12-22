@@ -247,7 +247,8 @@ path = "solvers/nonlinear/diagnostics.py"
 # Reconstruct the compact collision damping on its own grid.
 # 3055 -> 3056: a collision operator evaluates its cache-dependent part once per run.
 # 3056 -> 3066: the nonlinear scan binds that part to the cache and passes it as an operand.
-baseline_lines = 3066
+# 3066 -> 3068: free-energy budget by ky.
+baseline_lines = 3068
 target_lines = 1200
 reason = "The explicit and IMEX diagnostic drivers, the state integrators and the cached RHS share one set of kernels and options; the split modules only forwarded names to each other."
 
@@ -278,7 +279,8 @@ path = "artifacts/nonlinear_netcdf.py"
 # 1196 -> 1200: NetCDF units.
 # 1200 -> 1208: restart files carry their kx and ky wavenumbers.
 # 1208 -> 1212: free-energy budget at diagnostic rows.
-baseline_lines = 1212
+# 1212 -> 1223: free-energy budget by ky.
+baseline_lines = 1223
 target_lines = 1000
 reason = "One NetCDF schema owner keeps dimensions, geometry, diagnostics, restart, and final-field variables consistent; reduce helper repetition without splitting the schema again."
 
@@ -290,7 +292,8 @@ path = "artifacts/io.py"
 # 1174 -> 1195: restart files in GX's kx order, stored kx and ky checked against the run grid (merge of main).
 # 1195 -> 1202: record the per-ky fit status in scan summaries and tables.
 # 1202 -> 1207: free-energy budget at diagnostic rows.
-baseline_lines = 1207
+# 1207 -> 1213: free-energy budget by ky.
+baseline_lines = 1213
 target_lines = 1000
 reason = "One runtime I/O owner keeps summaries, tables, restart packing, and diagnostic reload consistent; reduce repeated serializers without restoring format-specific modules."
 

@@ -15,6 +15,7 @@ from typing import Any, Callable
 import jax.numpy as jnp
 import numpy as np
 
+from gkx.core_ky_layout import nyc_from_ny
 from gkx.diagnostics_contract import FREE_ENERGY_BUDGET_LABELS
 from gkx.operators.collision import CollisionOperator
 from gkx.operators.linear.cache_model import LinearCache
@@ -175,6 +176,7 @@ def free_energy_budget(
     vol_fac: jnp.ndarray,
     *,
     use_dealias: bool = True,
+    by_ky: bool = False,
     **bracket_options: Any,
 ) -> jnp.ndarray:
     r"""Free-energy budget of the step ``G_prev -> G``, laid out as ``FREE_ENERGY_BUDGET_LABELS``.
@@ -189,6 +191,8 @@ def free_energy_budget(
     residual is the rest: the departure of the stepper (and of any split or
     implicit stage) from the midpoint rule. See docs/numerics.rst, "Free-energy
     budget". ``dWdt`` and ``residual`` are NaN for a step of zero length.
+    ``by_ky`` returns ``(ky, columns)``, one row per ``|ky|`` holding both signs;
+    the columns are otherwise its sum over ``ky``.
     """
 
     six = (lambda x: x) if G.ndim == 6 else (lambda x: x[None])
@@ -212,7 +216,7 @@ def free_energy_budget(
         return build_H(state, cache.Jl, f.phi, tz, apar, vth, bpar, cache.JlB)
 
     def inner(a: jnp.ndarray, b: jnp.ndarray) -> jnp.ndarray:
-        return jnp.sum(weight * jnp.real(jnp.conj(a) * b))
+        return jnp.sum(weight * jnp.real(jnp.conj(a) * b), axis=(0, 1, 2, 4, 5))
 
     H_mid = hamiltonian(mid, fields)
     W = 0.5 * inner(
@@ -223,7 +227,11 @@ def free_energy_budget(
         step > 0, inner(H_mid, G - G_prev) / jnp.where(step > 0, step, 1), jnp.nan
     )
     budget = [inner(H_mid, rates[k]) for k in FREE_ENERGY_BUDGET_LABELS[2:-1]]
-    return jnp.stack([W, dWdt, *budget, dWdt - sum(budget)])
+    table = jnp.stack([W, dWdt, *budget, dWdt - sum(budget)], axis=-1)
+    if (ny := cache.ny_full) == table.shape[0]:  # two-sided axis: add -ky onto ky
+        n = nyc_from_ny(ny)
+        table = table[:n].at[1 : ny - n + 1].add(table[n:][::-1])
+    return table if by_ky else table.sum(axis=0)
 
 
 def nonlinear_rhs_cached_impl(

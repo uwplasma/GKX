@@ -188,6 +188,11 @@ The diagnostic group includes the main history series:
 - ``TurbulentHeating_st`` when available
 - ``FreeEnergyBudget_t`` (``time``, ``budget``) with ``[output] free_energy_budget``,
   columns in the order of the ``budget_*`` CSV columns
+- ``FreeEnergyBudgetKy_t`` (``time``, ``ky``, ``budget``), the same by
+  :math:`|k_y|` (``SimulationDiagnostics.free_energy_budget_ky``). Each row
+  holds both signs of :math:`k_y`, so the rows add to the totals without a
+  weight; with ``nonlinear_dealias = false`` the rows past the dealiased block
+  are not written
 
 It also carries resolved reductions used by the parity tooling, including
 ``*_kxst``, ``*_kyst``, ``*_kxkyst``, ``*_zst``, and ``Wg_lmst``.
@@ -277,6 +282,7 @@ the restart file are unchanged. The table below is the source
    "``theta``","``1``"
    "``dt_t``","``a/v_ti``"
    "``FreeEnergyBudget_t``","``W_gB (W), W_gB v_ti/a (rates)``"
+   "``FreeEnergyBudgetKy_t``","``W_gB (W), W_gB v_ti/a (rates)``"
    "``bmag``","``1``"
    "``bgrad``","``1``"
    "``gbdrift``","``1``"

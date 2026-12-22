@@ -82,6 +82,7 @@ NETCDF_UNITS: dict[str, str] = {
     "theta": "1",
     "dt_t": "a/v_ti",
     "FreeEnergyBudget_t": "W_gB (W), W_gB v_ti/a (rates)",
+    "FreeEnergyBudgetKy_t": "W_gB (W), W_gB v_ti/a (rates)",
     # geometry and inputs, in units of L_ref and B_ref
     **dict.fromkeys(
         (
