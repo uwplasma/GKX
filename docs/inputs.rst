@@ -279,10 +279,11 @@ Keys in ``[time]`` besides ``t_max``, ``dt`` and ``method``:
   route that divides the work. One-device runs ignore it.
 
 The explicit steppers evaluate the conserving collision operator in every
-Runge--Kutta stage, so each keeps its order in time. The nonlinear CFL bound
-takes the larger of the streaming frequency and the largest hypercollision rate
-(unless ``collision_split`` removes it from the stages). No CFL bound includes the
-collision rate: an adaptive step is capped at :math:`1/|\lambda|` (largest
+Runge--Kutta stage, so each keeps its order in time. The nonlinear CFL bound is
+at least the largest hypercollision rate, and measures streaming and
+hypercollisions together where that rate exceeds 0.4 of the streaming estimate
+(unless ``collision_split`` removes them from the stages). No CFL bound includes
+the collision rate: an adaptive step is capped at :math:`1/|\lambda|` (largest
 collision eigenvalue, measured at start-up), inside every stepper's real-axis
 stability limit. ``collision_split = true`` instead applies the collision operator
 once per step after the stages, as one forward-Euler step with its field-particle

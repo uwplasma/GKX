@@ -206,6 +206,9 @@ def _build_time_step_limits(
 # reproduce ARPACK's largest |lambda| to 1e-4 on the kinetic-electron Cyclone
 # box (702.15 against 702.15; 20 steps give 701.2, 10 give 666).
 _STREAMING_ARNOLDI_STEPS = 30
+# Hypercollision rate, in units of the streaming frequency, above which the two are
+# measured together: below it RK4 at cfl cfl_fac = 2.43 holds both unmeasured.
+_STIFF_DAMPING = 0.4
 
 
 # TermConfig float leaves are traced here: no Python branches on them.
@@ -296,9 +299,10 @@ def measured_streaming_frequency(
     peak rate stays below that bound: a layer slower than streaming lowers the
     radius (0.995 to 0.952 of it at rate / radius 0.25 to 0.9 on a 4x4x8
     kinetic-electron box, dense spectrum).
-    Otherwise only for decks with a light kinetic species (v_t ratio > 4), and
-    not even then with ``absorber_only``; returns 0 otherwise or when the cache
-    is traced.
+    A hypercollision rate above ``_STIFF_DAMPING`` times ``absorber_vs`` is
+    measured too: a mode that streams and is damped exceeds both. Otherwise only
+    for decks with a light kinetic species (v_t ratio > 4), and not even then
+    with ``absorber_only``; returns 0 otherwise or when the cache is traced.
     ``mesh_operator`` (``gkx.parallel.integrators.mesh_streaming_operator``) applies
     the operator on the run's device mesh, so each device keeps only its shards of
     the Krylov basis (31 state-sized vectors).
@@ -317,7 +321,11 @@ def measured_streaming_frequency(
             params.end_damping_rate(z_extent, cache.damp_profile.dtype)
         )
         absorber = rate > 0.0 and 2.0 * rate >= absorber_vs
-    if not (absorber or (light and not absorber_only)):
+    needed = absorber or (light and not absorber_only)
+    damp = 0.0
+    if absorber_vs is not None:
+        damp = max_hypercollision_rate(params, cache, hypercollisions)
+    if not (needed or (damp and damp > _STIFF_DAMPING * absorber_vs)):
         return 0.0
     if (
         cache.use_twist_shift and cache.ntft_m0 is None and cache.ky.size < (cache.ny_full or 0)
@@ -374,7 +382,13 @@ def measured_streaming_frequency(
         xp = _krylov_basis_module((k + 9) * v.nbytes)  # basis + 8 working states
     else:  # a mesh keeps its shards on the devices, if every process can
         xp = jnp
-        _require_basis_memory(shape, dtype, sharding, k)
+        try:
+            _require_basis_memory(shape, dtype, sharding, k)
+        except MemoryError:
+            if needed:
+                raise
+            # Wanted for the damping only: bound a mode with both without a basis.
+            return float(np.hypot(absorber_vs, damp))
     inner = np.vdot if xp is np else _inner
     basis = [xp.asarray(v / jnp.linalg.norm(v))]
     hess = np.zeros((k + 1, k), dtype=complex)
@@ -412,6 +426,13 @@ def max_hypercollision_rate(
         for x in jax.tree_util.tree_leaves((cache, params, weight))
     ) or not np.any(weight):
         return 0.0
+    if cache.groups:  # each group is damped at its own moment counts, as in the RHS
+        rates, a = [], 0
+        for c in cache.groups:
+            b = a + c.Jl.shape[0]
+            rates.append(max_hypercollision_rate(params.species_slice(a, b), c, weight))
+            a = b
+        return max(rates)
     dtype = cache.kz.dtype
     damping = combine_spectral_damping(
         weight * hypercollision_damping(cache, params, dtype),
@@ -448,8 +469,7 @@ def _build_nonlinear_cfl_bounds(
         dtype=float,
     )
     # The end absorber adds -nu_end d(z) to the streaming spectrum: measure the sum.
-    # Hypercollisions enter as in the linear path, and their largest rate bounds
-    # the step where nothing is measured.
+    # Hypercollisions enter as in the linear path; their largest rate is a floor.
     if any(
         isinstance(x, jax.core.Tracer)
         for x in jax.tree_util.tree_leaves((params, hypercollisions))

@@ -5115,21 +5115,23 @@ def test_adaptive_step_bound_counts_hypercollisions():
 
 
 @pytest.mark.parametrize(
-    "collisions",
+    "collisions, species_nm",
     [
-        {"nu_hyper_m": 16.0},
-        {"nu_hyper_m": 0.0, "nu_hyper_l": 2.0, "nu_hyper": 1.0,
-         "hypercollisions_const": 1.0, "hypercollisions_kz": 0.0},
+        ({"nu_hyper_m": 16.0}, None),
+        ({"nu_hyper_m": 0.0, "nu_hyper_l": 2.0, "nu_hyper": 1.0,
+          "hypercollisions_const": 1.0, "hypercollisions_kz": 0.0}, None),
+        ({"nu_hyper_m": 64.0}, 4),  # a species with fewer moments than the state
     ],
-    ids=["kz", "const"],
+    ids=["kz", "const", "species_moments"],
 )  # fmt: skip
-def test_max_hypercollision_rate_is_that_of_the_operator(collisions):
+def test_max_hypercollision_rate_is_that_of_the_operator(collisions, species_nm):
     """Power iteration on the hypercollision term alone gives the same rate."""
     from gkx.operators.nonlinear.policies import max_hypercollision_rate
     from gkx.terms.assembly import assemble_rhs_cached
     from gkx.workflows.nonlinear import _prepare_context
 
     cfg = _cyclone_tutorial_box(**collisions)
+    cfg = replace(cfg, species=tuple(replace(s, Nm=species_nm) for s in cfg.species))
     ctx, _ = _prepare_context(
         cfg, ky_target=0.3, kx_target=None, Nl=3, Nm=8,
         dt=None, steps=1, status=lambda _line: None,
@@ -5150,6 +5152,75 @@ def test_max_hypercollision_rate_is_that_of_the_operator(collisions):
     assert measured > 0.0
     np.testing.assert_allclose(rate, measured, rtol=2e-2)
     assert max_hypercollision_rate(ctx.params, cache, 0.0) == 0.0
+    both = measured_streaming_frequency(
+        ctx.params, cache, nl=3, nm=8, hypercollisions=1.0, absorber_vs=1.0
+    )
+    assert both > 0.98 * rate
+
+
+def test_step_bound_holds_for_a_mode_that_streams_and_is_damped(monkeypatch):
+    """Periodic slab with Laguerre damping at the streaming estimate: |lambda| of the
+    mode that does both is 1.2 times either rate, outside rk4 at the larger of them.
+    """
+    from gkx.operators.nonlinear import policies
+    from gkx.solvers.nonlinear.diagnostics import _laguerre_velocity_max
+    from gkx.terms.assembly import assemble_rhs_cached
+    from gkx.workflows.nonlinear import _nonlinear_cfl_margin, _prepare_context
+
+    cfg = _cyclone_tutorial_box(
+        nu_hyper_m=0.0, nu_hyper_l=1031.0, hypercollisions_const=1.0,
+        hypercollisions_kz=0.0,
+    )  # fmt: skip
+    cfg = replace(
+        cfg,
+        geometry=replace(cfg.geometry, model="slab", s_hat=0.0, epsilon=0.0),
+        grid=replace(cfg.grid, Nx=1, boundary="periodic", ntheta=96, nperiod=1),
+        time=replace(cfg.time, fixed_dt=True, dt=1.0e-3),
+        terms=replace(cfg.terms, end_damping=0.0),
+    )
+    ctx, cfg = _prepare_context(
+        cfg, ky_target=0.3, kx_target=None, Nl=3, Nm=8,
+        dt=None, steps=1, status=lambda _line: None,
+    )  # fmt: skip
+    geom = ensure_flux_tube_geometry_data(ctx.geom, ctx.grid.z)
+    cache = build_linear_cache(ctx.grid, geom, ctx.params, Nl=3, Nm=8)
+    streaming = _linear_frequency_bound(ctx.grid, geom, ctx.params, 3, 8)[2]
+    damping = policies.max_hypercollision_rate(ctx.params, cache)
+    np.testing.assert_allclose(damping, streaming, rtol=1e-3)
+
+    # Top Hermite streaming vector of l = 2 on parallel harmonic 47.
+    ladder = np.diag(np.sqrt(np.arange(1, 8)), 1)
+    hermite = np.linalg.eigh(ladder + ladder.T)[1][:, -1]
+    wave = np.exp(2j * np.pi * 47 * np.arange(96) / 96)
+    G = jnp.zeros_like(ctx.G0).at[0, 2, :, 0, 0, :].set(hermite[:, None] * wave)
+    only = TermConfig(
+        mirror=0.0, curvature=0.0, gradb=0.0, diamagnetic=0.0, collisions=0.0,
+        hyperdiffusion=0.0, end_damping=0.0, apar=0.0, bpar=0.0,
+    )  # fmt: skip
+    dG = assemble_rhs_cached(G, cache, ctx.params, terms=only)[0]
+    lam = complex(jnp.vdot(G, dG) / jnp.vdot(G, G))
+    assert jnp.linalg.norm(dG - lam * G) < 1e-4 * jnp.linalg.norm(dG)
+
+    bounds = policies._build_nonlinear_cfl_bounds(
+        ctx.grid, geom, ctx.params, cache, real_dtype=jnp.float32,
+        linear_frequency_bound_fn=_linear_frequency_bound,
+        laguerre_velocity_max_fn=_laguerre_velocity_max, hypercollisions=1.0,
+    )  # fmt: skip
+    reported = _nonlinear_cfl_margin(cfg, ctx, Nl=3, Nm=8)[0]
+    for dt in (reported, 0.9 * 2.7 / float(jnp.sum(bounds.linear_omega))):
+        z = lam * dt
+        assert abs(1 + z + z**2 / 2 + z**3 / 6 + z**4 / 24) <= 1.0
+
+    # A mesh without room for the basis still gets a bound.
+    def refuse(*_args):
+        raise MemoryError
+
+    monkeypatch.setattr(policies, "_require_basis_memory", refuse)
+    fallback = policies.measured_streaming_frequency(
+        ctx.params, cache, nl=3, nm=8, hypercollisions=1.0, absorber_vs=streaming,
+        mesh_operator=lambda *_: (None, jax.sharding.SingleDeviceSharding(jax.devices()[0])),
+    )  # fmt: skip
+    assert fallback == np.hypot(streaming, damping)
 
 
 def test_lawson_cfl_bound_leaves_out_the_drift_frequencies():

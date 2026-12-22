@@ -636,15 +636,14 @@ def _nonlinear_cfl_margin(
     if cfg.time.fixed_dt and explicit and (absorber or hyper != 0.0):
         try:  # without the estimate the analytic bound is still a margin
             cache = build_linear_cache(ctx.grid, geom, ctx.params, Nl=Nl, Nm=Nm)
-            if absorber:
-                omega[2] = max(
-                    omega[2],
-                    measured_streaming_frequency(
-                        ctx.params, cache, nl=Nl, nm=Nm, hypercollisions=hyper,
-                        absorber_vs=float(omega[2]), absorber_only=True,
-                        mesh_operator=mesh_streaming_operator(ctx.G0),
-                    ),
-                )  # fmt: skip
+            omega[2] = max(
+                omega[2],
+                measured_streaming_frequency(
+                    ctx.params, cache, nl=Nl, nm=Nm, hypercollisions=hyper,
+                    absorber_vs=float(omega[2]), absorber_only=True,
+                    mesh_operator=mesh_streaming_operator(ctx.G0),
+                ),
+            )  # fmt: skip
             omega[2] = max(omega[2], max_hypercollision_rate(ctx.params, cache, hyper))
         except Exception as exc:
             if skipped is None:
