@@ -35,8 +35,6 @@ from gkx.geometry.flux_tube_contract import (
     geometry_observable_names,
 )
 from gkx.geometry.numerics import (
-    _cumulative_trapezoid,
-    _interp_equal_arc_profile,
     _interp_radial,
     _radial_derivative_array,
     _radial_derivative_profile,
@@ -118,26 +116,6 @@ def test_flux_tube_geometry_from_mapping_builds_solver_contract() -> None:
     observables = np.asarray(flux_tube_geometry_observables(geom))
     assert observables.shape == (len(geometry_observable_names()),)
     assert np.all(np.isfinite(observables))
-
-
-def test_equal_arc_interpolation_keeps_value_gradients_finite() -> None:
-    theta_uniform = jnp.linspace(-jnp.pi, jnp.pi, 9)
-    theta_base = jnp.linspace(-jnp.pi, jnp.pi, 9)
-
-    def remapped_mean(scale: jnp.ndarray) -> jnp.ndarray:
-        theta_equal_arc = theta_base + 0.05 * scale * jnp.sin(theta_base)
-        values = (1.0 + scale) * jnp.cos(theta_base)
-        return jnp.mean(
-            _interp_equal_arc_profile(theta_uniform, theta_equal_arc, values)
-        )
-
-    scale = jnp.asarray(0.2)
-    step = jnp.asarray(1.0e-3)
-    grad = jax.grad(remapped_mean)(scale)
-    fd = (remapped_mean(scale + step) - remapped_mean(scale - step)) / (2.0 * step)
-
-    assert np.isfinite(float(grad))
-    assert float(grad) == pytest.approx(float(fd), rel=2.0e-3, abs=2.0e-5)
 
 
 def test_flux_tube_geometry_from_vmec_boozer_state_wraps_in_memory_bridge(
@@ -847,16 +825,6 @@ def test_low_level_radial_and_sampling_helpers_cover_edge_contracts() -> None:
     )
     with pytest.raises(ValueError, match="two-dimensional"):
         _radial_derivative_array(jnp.ones(2), 0.5)
-
-    cumulative = _cumulative_trapezoid(
-        jnp.asarray([0.0, 2.0, 2.0]), jnp.asarray([0.0, 1.0, 3.0])
-    )
-    assert np.allclose(np.asarray(cumulative), [0.0, 1.0, 5.0])
-    assert np.allclose(
-        np.asarray(_cumulative_trapezoid(jnp.asarray([7.0]), jnp.asarray([0.0]))), [0.0]
-    )
-    with pytest.raises(ValueError, match="cumulative trapezoid"):
-        _cumulative_trapezoid(jnp.ones((2, 1)), jnp.ones(2))
 
 
 def test_parity_metric_helpers_report_shape_and_error_scales() -> None:

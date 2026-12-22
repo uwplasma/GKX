@@ -4292,6 +4292,87 @@ def _synthetic_3d_boozer_output(
     return out, req, scales, wout
 
 
+def _synthetic_tube(ntheta: int, alpha: float, iota_shift=0.0) -> dict:
+    """Core profiles of the synthetic nfp=3 equilibrium on one poloidal turn."""
+
+    from gkx.geometry.vmec_boozer_core import _core_mapping_from_boozer_output
+
+    out, req, scales, wout = _synthetic_3d_boozer_output(pressure_slope=-4.0e5)
+    return _core_mapping_from_boozer_output(
+        {**out, "iota_b": out["iota_b"] + iota_shift},
+        replace(req, ntheta=ntheta),
+        scales,
+        wout=wout,
+        alpha=alpha,
+        surface_stencil_width=None,
+        surface_indices=None,
+    )
+
+
+def test_vmec_boozer_tube_is_differentiable_at_a_symmetric_half_tube() -> None:
+    """``jax.grad`` matches central differences to second order in the step.
+
+    On the half tube, alpha = -iota pi / nfp, |B| is even about theta = 0, where
+    the tube has a point. An arc-length map sampled on the tube's own points and
+    inverted by linear interpolation moves that point across an interpolation
+    knot when iota changes, which puts a kink in the profiles at this iota.
+    """
+
+    alpha = -0.559 * np.pi / 3.0  # iota of the middle surface, nfp = 3
+
+    def observable(shift):
+        tube = _synthetic_tube(16, alpha, shift)
+        weight = 1.0 + jnp.cos(tube["theta"]) + 0.5 * jnp.sin(tube["theta"])
+        return sum(jnp.sum(weight * tube[name]) for name in ("bmag", "gds2", "cvdrift"))
+
+    gradient = float(jax.grad(observable)(0.0))
+
+    def error(step: float) -> float:
+        central = (observable(step) - observable(-step)) / (2.0 * step)
+        return abs(float(central) / gradient - 1.0)
+
+    large, small = by_precision((1.0e-4, 1.0e-5), (3.0e-3, 1.0e-3))
+    assert error(large) < by_precision(1.0e-4, 5.0e-2)
+    # second order in the step; float32 rounding hides the order
+    assert error(small) < by_precision(error(large) / 50.0, 6.0e-3)
+
+
+def test_vmec_boozer_tube_does_not_depend_on_points_per_turn() -> None:
+    """Coarse and fine tubes agree where they share points, and |B| is exact."""
+
+    alpha = 0.25
+    fine = _synthetic_tube(96, alpha)
+    names = ("bmag", "bgrad", "jacobian", "gds2", "gds21", "gds22", "grho")
+    names += ("cvdrift", "gbdrift", "cvdrift0", "gradpar")
+    for ntheta in (16, 48):
+        coarse = _synthetic_tube(ntheta, alpha)
+        for name in names:
+            expected = np.asarray(fine[name])[:: 96 // ntheta]
+            np.testing.assert_allclose(
+                np.asarray(coarse[name]),
+                expected,
+                rtol=0.0,
+                atol=by_precision(1.0e-10, 1.0e-4) * np.abs(expected).max(),
+                err_msg=f"{name} at {ntheta} points per turn",
+            )
+
+    # Independent reference: arc length by a fine NumPy trapezoid sum.
+    out, _req, _scales, _wout = _synthetic_3d_boozer_output()
+    m, n, bmnc = (np.asarray(out[k]) for k in ("ixm_b", "ixn_b", "bmnc_b"))
+    iota = float(out["iota_b"][2])
+    theta = np.linspace(-np.pi, np.pi, 2**17 + 1)
+    phase = m[:, None] * theta - n[:, None] * (theta - alpha) / iota
+    mod_b = np.sum(bmnc[2][:, None] * np.cos(phase), axis=0)
+    # dl/dtheta is proportional to 1/|B| on a surface in Boozer angles
+    arc = np.concatenate([[0.0], np.cumsum(0.5 / mod_b[1:] + 0.5 / mod_b[:-1])])
+    target = np.linspace(0.0, arc[-1], 97)[:-1]
+    np.testing.assert_allclose(
+        np.asarray(fine["bmag"]),
+        np.interp(target, arc, mod_b) / 1.2,
+        rtol=by_precision(1.0e-8, 1.0e-5),
+    )
+
+
 def _independent_equal_arc_bgrad_fd(
     theta_targets: np.ndarray,
     *,
@@ -4325,7 +4406,7 @@ def _independent_equal_arc_bgrad_fd(
 
 
 def test_vmec_boozer_core_and_imported_bgrad_avoid_periodic_fft_gibbs_ringing() -> None:
-    """Analytic core bgrad avoids periodic-FFT Gibbs ringing and converges at O(h^2)."""
+    """Analytic core bgrad avoids periodic-FFT Gibbs ringing and is exact at any N."""
 
     from gkx.geometry.vmec_boozer_core import _core_mapping_from_boozer_output
 
@@ -4377,9 +4458,8 @@ def test_vmec_boozer_core_and_imported_bgrad_avoid_periodic_fft_gibbs_ringing() 
                 )
                 fft_rel = float(np.max(np.abs(bgrad_fft - expected)) / ref_scale)
                 assert fft_rel > 0.10
-        assert errs[64] < 0.05
-        assert errs[128] < 0.01
-        assert errs[128] < errs[64] / 3.0
+        # what is left is the error of the 16384-point reference
+        assert max(errs.values()) < by_precision(1.0e-5, 1.0e-3)
 
     # Smooth periodic closed profiles keep exact periodic spectral accuracy even at N=16.
     theta_coarse = np.linspace(-np.pi, np.pi, 17, dtype=float)
@@ -4579,7 +4659,7 @@ def test_vmec_eik_writes_and_loads_analytic_bgrad_matching_fine_fd(
 def test_vmec_boozer_core_includes_pfirsch_schluter_beta_b_and_matches_ad_fd() -> None:
     """Finite-beta differentiable drifts must include equilibrium beta_b and smooth AD."""
 
-    from gkx.geometry.numerics import _cumulative_trapezoid, _interp_equal_arc_profile
+    from gkx.geometry.numerics import _equal_arc_angles
     from gkx.geometry.vmec_boozer_core import _core_mapping_from_boozer_output
 
     out, req, scales, wout = _synthetic_3d_boozer_output(pressure_slope=-4.0e5)
@@ -4604,19 +4684,26 @@ def test_vmec_boozer_core_includes_pfirsch_schluter_beta_b_and_matches_ad_fd() -
     )
 
     # Independent analytic beta_b contribution to cvdrift and gbdrift.
-    theta_closed = np.linspace(-np.pi, np.pi, req.ntheta + 1, dtype=float)
     iota_0 = float(out["iota_b"][2])
-    phi_b = (theta_closed - 0.25) / iota_0
     m = np.asarray(out["ixm_b"], dtype=float)
     n = np.asarray(out["ixn_b"], dtype=float)
-    phase = m[:, None] * theta_closed[None, :] - n[:, None] * phi_b[None, :]
     bmnc_0 = np.asarray(out["bmnc_b"][2], dtype=float)
-    gmnc_0 = np.asarray(out["gmnc_b"][2], dtype=float)
-    mod_b = np.sum(bmnc_0[:, None] * np.cos(phase), axis=0)
-    d_mod_b_d_phi = np.sum(bmnc_0[:, None] * (n[:, None] * np.sin(phase)), axis=0)
     booz_g = float(out["bvco_b"][2])
     booz_i = float(out["buco_b"][2])
     booz_sum = booz_g + iota_0 * booz_i
+
+    def arc_density(theta: jnp.ndarray) -> jnp.ndarray:
+        phase = m[:, None] * theta[None, :] - n[:, None] * (theta - 0.25) / iota_0
+        mod_b = jnp.sum(bmnc_0[:, None] * jnp.cos(phase), axis=0)
+        return jnp.abs(booz_sum / (float(scales.length) * iota_0 * mod_b))
+
+    uniform = jnp.linspace(-jnp.pi, jnp.pi, req.ntheta + 1)
+    theta_closed = np.asarray(_equal_arc_angles(arc_density, uniform, 512)[0])
+    phi_b = (theta_closed - 0.25) / iota_0
+    phase = m[:, None] * theta_closed[None, :] - n[:, None] * phi_b[None, :]
+    gmnc_0 = np.asarray(out["gmnc_b"][2], dtype=float)
+    mod_b = np.sum(bmnc_0[:, None] * np.cos(phase), axis=0)
+    d_mod_b_d_phi = np.sum(bmnc_0[:, None] * (n[:, None] * np.sin(phase)), axis=0)
     sqrt_g = booz_sum / (mod_b**2)
     d_sqrt_g_d_phi = -2.0 * booz_sum * d_mod_b_d_phi / (mod_b**3)
     nz_mask = (m != 0.0) | (n != 0.0)
@@ -4638,18 +4725,7 @@ def test_vmec_boozer_core_includes_pfirsch_schluter_beta_b_and_matches_ad_fd() -
         * delta_kappa_n
         * np.sign(float(scales.edge_toroidal_flux_over_2pi))
     )
-    gradpar_raw = np.abs(float(scales.length) * iota_0 / (mod_b * sqrt_g))
-    inv_int = np.asarray(
-        _cumulative_trapezoid(jnp.asarray(1.0 / gradpar_raw), jnp.asarray(theta_closed))
-    )
-    theta_eq = (2.0 * np.pi / inv_int[-1]) * inv_int - np.pi
-    expected_delta = np.asarray(
-        _interp_equal_arc_profile(
-            jnp.asarray(theta_closed),
-            jnp.asarray(theta_eq),
-            jnp.asarray(raw_delta_drift),
-        )
-    )[:-1]
+    expected_delta = raw_delta_drift[:-1]
 
     # Verify cvdrift and gbdrift both receive the exact analytic beta_b shift (>1% effect).
     cv_delta = np.asarray(res_with["cvdrift"]) - np.asarray(res_without["cvdrift"])

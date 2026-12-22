@@ -695,6 +695,14 @@ and does not write or reload ``*.eik.nc`` files. The file-backed VMEC/EIK route
 is the runtime import path for ordinary examples, but not the path for
 differentiable optimization of the whole chain.
 
+The wrapper finds the points of the field line that are equally spaced in arc
+length (Gauss-Legendre quadrature of :math:`dl/d\theta`, inverted by Newton with
+an implicit derivative) and sums the Boozer series at those points. No profile
+is interpolated along the line, so the values at a point do not depend on
+``ntheta`` and are smooth in the equilibrium, also where a point sits on a
+symmetry point of the line. The file-backed route still interpolates its sampled
+arrays linearly onto the equal-arc grid.
+
 The wrapper is an API boundary, not a new physics claim. It inherits the
 ``mboz,nboz >= 21`` and equal-arc parity requirements of the VMEC/Boozer
 gates. The parity-matrix tests reject ``mboz,nboz < 21`` and assert that a

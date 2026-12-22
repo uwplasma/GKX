@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import Any
+from typing import Any, Callable
 
 import jax
 import jax.numpy as jnp
@@ -31,25 +31,6 @@ def _interp_radial(
             arr
         )
     raise ValueError("radial interpolation expects a one- or two-dimensional array")
-
-
-def _interp_equal_arc_profile(
-    theta_uniform_closed: jnp.ndarray,
-    theta_equal_arc_closed: jnp.ndarray,
-    values_closed: jnp.ndarray,
-) -> jnp.ndarray:
-    """Interpolate onto the equal-arc grid through the coordinate map.
-
-    The Boozer transform feeding this remap must use safe divisions in inactive
-    Fourier branches; otherwise nonfinite upstream cotangents contaminate the
-    moving equal-arc coordinate sensitivity. Sparse boundary finite-difference
-    gates remain the promotion criterion for VMEX transport gradients.
-    """
-
-    values = jnp.asarray(values_closed)
-    theta_uniform = jnp.asarray(theta_uniform_closed, dtype=values.dtype)
-    theta_equal_arc = jnp.asarray(theta_equal_arc_closed, dtype=values.dtype)
-    return jnp.interp(theta_uniform, theta_equal_arc, values)
 
 
 def _boozer_half_mesh_s_grid(
@@ -133,23 +114,56 @@ def _evaluate_boozer_cosine_series_on_field_line(
     return values, dvalues_dtheta
 
 
-def _cumulative_trapezoid(y: jnp.ndarray, x: jnp.ndarray) -> jnp.ndarray:
-    values = jnp.asarray(y)
-    grid = jnp.asarray(x, dtype=values.dtype)
-    if values.ndim != 1 or grid.ndim != 1 or int(values.shape[0]) != int(grid.shape[0]):
-        raise ValueError("cumulative trapezoid expects matching one-dimensional arrays")
-    if int(values.shape[0]) < 2:
-        return jnp.zeros_like(values)
-    areas = 0.5 * (values[1:] + values[:-1]) * (grid[1:] - grid[:-1])
-    return jnp.concatenate([jnp.zeros((1,), dtype=values.dtype), jnp.cumsum(areas)])
+def _equal_arc_angles(
+    arc_density: Callable[[jnp.ndarray], jnp.ndarray],
+    uniform: jnp.ndarray,
+    cells: int,
+) -> tuple[jnp.ndarray, jnp.ndarray]:
+    """Angles that divide a field line into intervals of equal arc length.
+
+    ``arc_density(theta)`` is ``dl/dtheta`` at arbitrary angles and ``uniform``
+    the equally spaced angles from one end of the line to the other. The length
+    is integrated with four-point Gauss-Legendre on ``cells`` cells and inverted
+    by Newton. The last Newton step stays outside ``stop_gradient`` and carries
+    the implicit derivative, so the angles are smooth in every parameter of
+    ``arc_density``. Returns the angles and the total length.
+    """
+
+    dtype = uniform.dtype
+    nodes, weights = np.polynomial.legendre.leggauss(4)
+    x = jnp.asarray(0.5 * (nodes + 1.0), dtype=dtype)
+    w = jnp.asarray(0.5 * weights, dtype=dtype)
+    edges = jnp.linspace(uniform[0], uniform[-1], cells + 1, dtype=dtype)
+    step = edges[1] - edges[0]
+
+    def integral(start: jnp.ndarray, width: jnp.ndarray) -> jnp.ndarray:
+        points = start[:, None] + width[:, None] * x
+        return width * (arc_density(points.ravel()).reshape(points.shape) @ w)
+
+    length = jnp.concatenate(
+        [
+            jnp.zeros((1,), dtype=dtype),
+            jnp.cumsum(integral(edges[:-1], jnp.full((cells,), step, dtype=dtype))),
+        ]
+    )
+    target = (uniform - uniform[0]) / (uniform[-1] - uniform[0]) * length[-1]
+    theta = jax.lax.stop_gradient(jnp.interp(target, length, edges))
+    cell = jnp.clip(jnp.searchsorted(edges, theta, side="right") - 1, 0, cells - 1)
+
+    def newton(theta: jnp.ndarray) -> jnp.ndarray:
+        residual = length[cell] + integral(edges[cell], theta - edges[cell]) - target
+        return theta - residual / jax.lax.stop_gradient(arc_density(theta))
+
+    for _ in range(2):
+        theta = jax.lax.stop_gradient(newton(theta))
+    return newton(theta), length[-1]
 
 
 __all__ = [
     "_boozer_half_mesh_s_grid",
-    "_cumulative_trapezoid",
     "_effective_shat",
+    "_equal_arc_angles",
     "_evaluate_boozer_cosine_series_on_field_line",
-    "_interp_equal_arc_profile",
     "_interp_radial",
     "_radial_derivative_array",
     "_radial_derivative_profile",

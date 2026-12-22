@@ -17,10 +17,9 @@ from gkx.geometry.core import FluxTubeGeometryData
 from gkx.geometry.flux_tube_contract import flux_tube_geometry_from_mapping
 from gkx.geometry.numerics import (
     _boozer_half_mesh_s_grid,
-    _cumulative_trapezoid,
     _effective_shat,
+    _equal_arc_angles,
     _evaluate_boozer_cosine_series_on_field_line,
-    _interp_equal_arc_profile,
     _interp_radial,
     _radial_derivative_array,
     _radial_derivative_profile,
@@ -214,9 +213,8 @@ class _BoozerRadialProfiles:
 
 @dataclass(frozen=True)
 class _EqualArcFieldLine:
-    theta_closed: jnp.ndarray
+    theta_closed: jnp.ndarray  # Boozer angles equally spaced in arc length
     theta_uniform_closed: jnp.ndarray
-    theta_eqarc: jnp.ndarray
     theta: jnp.ndarray
     mod_b_safe: jnp.ndarray
     sqrt_g_booz: jnp.ndarray
@@ -672,45 +670,47 @@ def _build_equal_arc_field_line(
     *,
     alpha: float,
 ) -> _EqualArcFieldLine:
+    """Locate the equal-arc points of the field line and evaluate |B| there.
+
+    The Boozer series are summed at those points themselves, so no profile is
+    interpolated along the line.
+    """
+
     dtype = request.base_Rcos.dtype
     half, nz = jnp.pi * request.npol, request.ntheta * request.npol
-    theta_closed = jnp.linspace(-half, half, nz + 1, dtype=dtype)
-    mod_b, dmod_b_dtheta = _evaluate_boozer_cosine_series_on_field_line(
-        theta_closed,
-        coeffs=profiles.bmnc_b,
-        ixm_b=jnp.asarray(out["ixm_b"]),
-        ixn_b=jnp.asarray(out["ixn_b"]),
-        iota=profiles.iota_safe,
-        alpha=float(alpha),
-    )
-    eps = jnp.asarray(1.0e-30, dtype=dtype)
-    mod_b_safe = jnp.maximum(jnp.abs(mod_b), eps)
-    sqrt_g_booz = (profiles.boozer_g + profiles.iota_safe * profiles.boozer_i) / (
-        mod_b_safe * mod_b_safe
-    )
-    gradpar_raw = jnp.abs(
-        jnp.asarray(scales.length, dtype=dtype)
-        * profiles.iota_safe
-        / jnp.maximum(jnp.abs(mod_b_safe * sqrt_g_booz), eps)
-    )
-    inv_gradpar_int = _cumulative_trapezoid(1.0 / gradpar_raw, theta_closed)
-    gradpar_eqarc = 2.0 * half / jnp.maximum(inv_gradpar_int[-1], eps)
-    theta_eqarc = gradpar_eqarc * inv_gradpar_int - half
     theta_uniform_closed = jnp.linspace(-half, half, nz + 1, dtype=dtype)
-    bmag_closed = jnp.asarray(
-        _interp_equal_arc_profile(
-            theta_uniform_closed,
-            theta_eqarc,
-            mod_b_safe / jnp.asarray(scales.magnetic_field, dtype=dtype),
+    eps = jnp.asarray(1.0e-30, dtype=dtype)
+
+    def line(theta: jnp.ndarray) -> tuple[jnp.ndarray, ...]:
+        mod_b, dmod_b_dtheta = _evaluate_boozer_cosine_series_on_field_line(
+            theta,
+            coeffs=profiles.bmnc_b,
+            ixm_b=jnp.asarray(out["ixm_b"]),
+            ixn_b=jnp.asarray(out["ixn_b"]),
+            iota=profiles.iota_safe,
+            alpha=float(alpha),
         )
-    )
-    bgrad_closed = jnp.asarray(
-        _interp_equal_arc_profile(
-            theta_uniform_closed,
-            theta_eqarc,
-            gradpar_raw * dmod_b_dtheta / mod_b_safe,
+        mod_b_safe = jnp.maximum(jnp.abs(mod_b), eps)
+        sqrt_g_booz = (profiles.boozer_g + profiles.iota_safe * profiles.boozer_i) / (
+            mod_b_safe * mod_b_safe
         )
+        gradpar_raw = jnp.abs(
+            jnp.asarray(scales.length, dtype=dtype)
+            * profiles.iota_safe
+            / jnp.maximum(jnp.abs(mod_b_safe * sqrt_g_booz), eps)
+        )
+        return mod_b_safe, dmod_b_dtheta, sqrt_g_booz, gradpar_raw
+
+    # At least 128 quadrature cells per poloidal turn.
+    theta_closed, length = _equal_arc_angles(
+        lambda theta: 1.0 / line(theta)[3],
+        theta_uniform_closed,
+        cells=nz * -(-128 // request.ntheta),
     )
+    mod_b_safe, dmod_b_dtheta, sqrt_g_booz, gradpar_raw = line(theta_closed)
+    gradpar_eqarc = 2.0 * half / jnp.maximum(length, eps)
+    bmag_closed = mod_b_safe / jnp.asarray(scales.magnetic_field, dtype=dtype)
+    bgrad_closed = gradpar_raw * dmod_b_dtheta / mod_b_safe
     theta = theta_uniform_closed[:-1]
     bmag = bmag_closed[:-1]
     gradpar = gradpar_eqarc * jnp.ones_like(theta)
@@ -726,7 +726,6 @@ def _build_equal_arc_field_line(
     return _EqualArcFieldLine(
         theta_closed=theta_closed,
         theta_uniform_closed=theta_uniform_closed,
-        theta_eqarc=theta_eqarc,
         theta=theta,
         mod_b_safe=mod_b_safe,
         sqrt_g_booz=sqrt_g_booz,
@@ -836,7 +835,7 @@ def _raw_metric_profiles(
     profiles: _BoozerRadialProfiles,
     state: _MetricDifferentialState,
 ) -> _RawMetricProfiles:
-    """Compute raw Boozer metric coefficients before equal-arc remap."""
+    """Compute raw Boozer metric coefficients at the equal-arc points."""
 
     dtype = request.base_Rcos.dtype
     s_arr = jnp.asarray(request.torflux, dtype=dtype)
@@ -860,44 +859,32 @@ def _raw_metric_profiles(
     return _RawMetricProfiles(gds2=gds2, gds21=gds21, gds22=gds22, grho=grho)
 
 
-def _equal_arc_open_profile(
-    equal_arc: _EqualArcFieldLine, profile: jnp.ndarray
-) -> jnp.ndarray:
-    return _interp_equal_arc_profile(
-        equal_arc.theta_uniform_closed,
-        equal_arc.theta_eqarc,
-        profile,
-    )[:-1]
-
-
 def _pack_metric_drift_profiles(
     request: _BoozerCoreRequest,
-    equal_arc: _EqualArcFieldLine,
     metrics: _RawMetricProfiles,
     drifts: RawDriftProfiles,
 ) -> _MetricDriftProfiles:
-    """Remap raw metric/drift coefficients onto the open equal-arc grid.
+    """Drop the closing point of the metric and drift coefficients.
 
-    The four drift coefficients are remapped independently: at finite beta
-    ``gbdrift`` differs from ``cvdrift`` by the pressure gradient, so the
-    remap has to carry both.
+    The four drift coefficients are carried independently: at finite beta
+    ``gbdrift`` differs from ``cvdrift`` by the pressure gradient.
     """
 
     dtype = request.base_Rcos.dtype
     drift_loader_factor = jnp.asarray(0.5, dtype=dtype)
 
-    def remap_drift(profile: jnp.ndarray) -> jnp.ndarray:
-        return drift_loader_factor * _equal_arc_open_profile(equal_arc, profile)
+    def drift(profile: jnp.ndarray) -> jnp.ndarray:
+        return drift_loader_factor * profile[:-1]
 
     return _MetricDriftProfiles(
-        gds2=_equal_arc_open_profile(equal_arc, metrics.gds2),
-        gds21=_equal_arc_open_profile(equal_arc, metrics.gds21),
-        gds22=_equal_arc_open_profile(equal_arc, metrics.gds22),
-        grho=_equal_arc_open_profile(equal_arc, metrics.grho),
-        cvdrift=remap_drift(drifts.cvdrift),
-        gbdrift=remap_drift(drifts.gbdrift),
-        cvdrift0=remap_drift(drifts.cvdrift0),
-        gbdrift0=remap_drift(drifts.gbdrift0),
+        gds2=metrics.gds2[:-1],
+        gds21=metrics.gds21[:-1],
+        gds22=metrics.gds22[:-1],
+        grho=metrics.grho[:-1],
+        cvdrift=drift(drifts.cvdrift),
+        gbdrift=drift(drifts.gbdrift),
+        cvdrift0=drift(drifts.cvdrift0),
+        gbdrift0=drift(drifts.gbdrift0),
     )
 
 
@@ -920,7 +907,7 @@ def _build_metric_and_drift_profiles(
     )
     metrics = _raw_metric_profiles(request, scales, profiles, state)
     drifts = raw_drift_profiles(request, scales, profiles, equal_arc, state)
-    return _pack_metric_drift_profiles(request, equal_arc, metrics, drifts)
+    return _pack_metric_drift_profiles(request, metrics, drifts)
 
 
 def _assemble_core_mapping(
@@ -936,7 +923,7 @@ def _assemble_core_mapping(
     eps = jnp.asarray(1.0e-30, dtype=request.base_Rcos.dtype)
     return {
         "theta": equal_arc.theta,
-        "theta_equal_arc_closed": equal_arc.theta_eqarc,
+        "theta_equal_arc_closed": equal_arc.theta_uniform_closed,
         "theta_uniform_closed": equal_arc.theta_uniform_closed,
         "gradpar": equal_arc.gradpar,
         "bmag": equal_arc.bmag,
@@ -965,7 +952,7 @@ def _assemble_core_mapping(
         "boozer_surface_indices": None
         if surface_indices is None
         else [int(x) for x in np.asarray(surface_indices)],
-        "field_line_convention": "Boozer theta, alpha=theta-iota*zeta, equal-arc remap",
+        "field_line_convention": "Boozer theta, alpha=theta-iota*zeta, equal-arc points",
         "scope": (
             "Boozer equal-arc bmag/bgrad/gradpar/Jacobian plus finite-beta "
             "metric/drift parity: the equilibrium mu0 dp/ds and Pfirsch-Schluter "
