@@ -1111,12 +1111,15 @@ def _condense_diagnostics_for_netcdf_output(
     # Drop it when appending from an existing artifact so restart concatenation
     # preserves the exact on-disk layout instead of mixing persisted and transient
     # diagnostics.
+    by_ky = diag.free_energy_budget_ky
+    if by_ky is not None:
+        if ny_full is None:
+            raise ValueError("free_energy_budget_ky needs ny_full to find its ky rows")
+        by_ky = np.asarray(by_ky)[:, _dealiased_ky_indices(ny_full)]
     return replace(
         diag,
         phi_mode_t=None,
-        free_energy_budget_ky=None
-        if diag.free_energy_budget_ky is None or ny_full is None
-        else np.asarray(diag.free_energy_budget_ky)[:, _dealiased_ky_indices(ny_full)],
+        free_energy_budget_ky=by_ky,
         resolved=_condense_resolved_for_output(diag.resolved, ny_full=ny_full),
     )
 

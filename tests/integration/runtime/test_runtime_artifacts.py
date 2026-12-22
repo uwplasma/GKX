@@ -822,6 +822,12 @@ def test_runtime_artifact_condense_helpers() -> None:
     )
     diag_condensed = _condense_diagnostics_for_netcdf_output(_diag(resolved=resolved))
     assert diag_condensed.resolved is not None
+    by_ky = np.arange(2.0 * 9 * 13).reshape(2, 9, 13)
+    diag = replace(_diag(resolved=None), free_energy_budget_ky=by_ky)
+    with pytest.raises(ValueError, match="needs ny_full"):
+        _condense_diagnostics_for_netcdf_output(diag)
+    rows = _condense_diagnostics_for_netcdf_output(diag, ny_full=16)
+    np.testing.assert_array_equal(rows.free_energy_budget_ky, by_ky[:, :6])
 
 
 def test_runtime_artifact_small_helpers() -> None:

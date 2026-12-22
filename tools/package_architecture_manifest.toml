@@ -292,8 +292,8 @@ path = "artifacts/io.py"
 # 1174 -> 1195: restart files in GX's kx order, stored kx and ky checked against the run grid (merge of main).
 # 1195 -> 1202: record the per-ky fit status in scan summaries and tables.
 # 1202 -> 1207: free-energy budget at diagnostic rows.
-# 1207 -> 1213: free-energy budget by ky.
-baseline_lines = 1213
+# 1207 -> 1216: free-energy budget by ky.
+baseline_lines = 1216
 target_lines = 1000
 reason = "One runtime I/O owner keeps summaries, tables, restart packing, and diagnostic reload consistent; reduce repeated serializers without restoring format-specific modules."
 
