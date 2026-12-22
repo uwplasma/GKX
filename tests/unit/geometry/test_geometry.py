@@ -4292,12 +4292,12 @@ def _synthetic_3d_boozer_output(
     return out, req, scales, wout
 
 
-def _synthetic_tube(ntheta: int, alpha: float, iota_shift=0.0) -> dict:
+def _synthetic_tube(ntheta: int, alpha: float, iota_shift=0.0, data=None) -> dict:
     """Core profiles of the synthetic nfp=3 equilibrium on one poloidal turn."""
 
     from gkx.geometry.vmec_boozer_core import _core_mapping_from_boozer_output
 
-    out, req, scales, wout = _synthetic_3d_boozer_output(pressure_slope=-4.0e5)
+    out, req, scales, wout = data or _synthetic_3d_boozer_output(pressure_slope=-4.0e5)
     return _core_mapping_from_boozer_output(
         {**out, "iota_b": out["iota_b"] + iota_shift},
         replace(req, ntheta=ntheta),
@@ -4319,13 +4319,17 @@ def test_vmec_boozer_tube_is_differentiable_at_a_symmetric_half_tube() -> None:
     """
 
     alpha = -0.559 * np.pi / 3.0  # iota of the middle surface, nfp = 3
+    # built outside: under jit the mode table must be a constant
+    data = _synthetic_3d_boozer_output(pressure_slope=-4.0e5)
 
     def observable(shift):
-        tube = _synthetic_tube(16, alpha, shift)
+        tube = _synthetic_tube(16, alpha, shift, data)
         weight = 1.0 + jnp.cos(tube["theta"]) + 0.5 * jnp.sin(tube["theta"])
         return sum(jnp.sum(weight * tube[name]) for name in ("bmag", "gds2", "cvdrift"))
 
     gradient = float(jax.grad(observable)(0.0))
+    traced = float(jax.jit(jax.grad(observable))(0.0))
+    assert traced == pytest.approx(gradient, rel=by_precision(1.0e-10, 1.0e-3))
 
     def error(step: float) -> float:
         central = (observable(step) - observable(-step)) / (2.0 * step)
@@ -4371,6 +4375,189 @@ def test_vmec_boozer_tube_does_not_depend_on_points_per_turn() -> None:
         np.interp(target, arc, mod_b) / 1.2,
         rtol=by_precision(1.0e-8, 1.0e-5),
     )
+
+
+def _one_harmonic_arc(x, a, k):
+    """Exact ``int_0^x dt / (1 + a cos(k t))`` and the angle where it is ``y``."""
+
+    lower, upper = np.sqrt(1.0 - a), np.sqrt(1.0 + a)
+
+    def forward(x):
+        turns = np.floor((k * x + np.pi) / (2.0 * np.pi))
+        half = 0.5 * (k * x - 2.0 * np.pi * turns)
+        value = np.arctan2(lower * np.sin(half), upper * np.cos(half))
+        return 2.0 * (value + np.pi * turns) / (k * lower * upper)
+
+    def inverse(y):
+        phase = k * lower * upper * y
+        turns = np.floor((phase + np.pi) / (2.0 * np.pi))
+        half = 0.5 * (phase - 2.0 * np.pi * turns)
+        value = np.arctan2(upper * np.sin(half), lower * np.cos(half))
+        return 2.0 * (value + np.pi * turns) / k
+
+    return forward(x), inverse
+
+
+@pytest.mark.parametrize("sign", [1.0, -1.0])
+@pytest.mark.parametrize("k", [256.0, 255.5])
+def test_equal_arc_line_resolves_harmonics_faster_than_its_grid(k, sign) -> None:
+    """A harmonic of 256 periods per turn, sampled by sixteen points per turn.
+
+    A quadrature on cells chosen from the points per turn aliases it, even at
+    zero amplitude in the derivative. ``sign`` turns both iota and the field.
+    """
+
+    from gkx.geometry.vmec_boozer_core import _build_equal_arc_field_line
+
+    def line(a):
+        profiles = SimpleNamespace(
+            bmnc_b=sign * jnp.stack([jnp.ones_like(a), a]),
+            iota_safe=jnp.asarray(sign * 32.0 / k),
+            boozer_g=sign * 1.3,
+            boozer_i=0.2,
+        )
+        built = _build_equal_arc_field_line(
+            {"ixm_b": np.array([0, 0]), "ixn_b": np.array([0, sign * 32])},
+            SimpleNamespace(ntheta=16, npol=1, base_Rcos=jnp.ones(1), torflux=0.5),
+            SimpleNamespace(
+                length=1.0,
+                magnetic_field=1.0,
+                edge_toroidal_flux_over_2pi=1.0,
+            ),
+            profiles,
+            alpha=0.0,
+        )
+        # int dtheta / |B| over the line
+        total = 2.0 * np.pi / built.gradpar_eqarc * (32.0 / k) / (1.3 + 0.2 * 32.0 / k)
+        return built.theta_closed, total
+
+    def exact(a):
+        ends, inverse = _one_harmonic_arc(np.array([-np.pi, np.pi]), a, k)
+        return inverse(np.linspace(ends[0], ends[1], 17)), ends[1] - ends[0]
+
+    h = 1.0e-5
+    for a in (0.01, 0.0):
+        value, tangent = jax.jvp(line, (jnp.asarray(a),), (jnp.asarray(1.0),))
+        reference = exact(a)
+        slope = [(x - y) / (2.0 * h) for x, y in zip(exact(a + h), exact(a - h))]
+        for got, want, tol in (
+            (value[0], reference[0], (1.0e-8, 1.0e-5)),
+            (value[1], reference[1], (1.0e-8, 1.0e-5)),
+            (tangent[0], slope[0], (1.0e-5, 1.0e-3)),
+            (tangent[1], slope[1], (1.0e-5, 1.0e-3)),
+        ):
+            np.testing.assert_allclose(got, want, rtol=0.0, atol=by_precision(*tol))
+
+
+def test_equal_arc_angle_first_and_second_derivatives_are_exact() -> None:
+    """``|B| = b0 + a cos 5 theta`` against the closed form, mixed term included."""
+
+    from gkx.geometry.numerics import _equal_arc_angles
+
+    def angle(p):
+        uniform = jnp.linspace(-jnp.pi, jnp.pi, 17)
+        bmnc = jnp.stack([p[1], p[0]])
+        return _equal_arc_angles(bmnc, [0, 5], [0, 0], 0.4, 0.0, uniform)[0][3]
+
+    def exact(p):
+        r = p[0] / p[1]
+        half = 2.5 * (-jnp.pi + 3.0 * jnp.pi / 8.0)
+        return 0.4 * jnp.arctan2(
+            jnp.sqrt(1.0 + r) * jnp.sin(half), jnp.sqrt(1.0 - r) * jnp.cos(half)
+        )
+
+    p = jnp.asarray([0.2, 1.0])
+    for derivative, tol in (
+        (jax.grad, (1.0e-8, 1.0e-4)),
+        (jax.hessian, (1.0e-7, 1.0e-3)),
+        (lambda f: jax.jit(jax.hessian(f)), (1.0e-7, 1.0e-3)),
+    ):
+        np.testing.assert_allclose(
+            derivative(angle)(p),
+            derivative(exact)(p),
+            rtol=0.0,
+            atol=by_precision(*tol),
+        )
+
+
+@pytest.mark.parametrize("sign", [1, -1])
+@pytest.mark.parametrize("offset", [0.0, 1.0e-12, 1.0e-9, 1.0e-6, 1.0e-3])
+def test_equal_arc_length_is_smooth_through_a_resonance(offset, sign) -> None:
+    """A harmonic with ``m - n/iota`` at and next to zero, alpha and npol != 0, 1."""
+
+    from gkx.geometry.numerics import _equal_arc_angles
+
+    nodes, weights = np.polynomial.legendre.leggauss(96)
+    theta, weights = jnp.asarray(3 * np.pi * nodes), jnp.asarray(3 * np.pi * weights)
+
+    def length(iota):
+        uniform = jnp.linspace(-3 * jnp.pi, 3 * jnp.pi, 49)
+        bmnc = jnp.asarray([1.0, 0.2])
+        return _equal_arc_angles(bmnc, [0, 1], [0, sign], iota, 0.3, uniform)[1]
+
+    def exact(iota):
+        field = 1.0 + 0.2 * jnp.cos(theta - sign * (theta - 0.3) / iota)
+        return jnp.sum(weights / field)
+
+    iota = sign * (1.0 + offset)
+    for derivative, tol in (
+        (lambda f: f, (1.0e-8, 1.0e-4)),
+        (jax.grad, (1.0e-6, 1.0e-2)),
+        (lambda f: jax.jit(jax.grad(jax.grad(f))), (1.0e-4, 1.0)),
+    ):
+        np.testing.assert_allclose(
+            derivative(length)(iota),
+            derivative(exact)(iota),
+            rtol=0.0,
+            atol=by_precision(*tol),
+        )
+
+
+def test_equal_arc_angles_converge_at_a_mirror_ratio_of_two() -> None:
+    """Sharp wells: the residual, the angles and a twice finer |B| grid."""
+
+    from gkx.geometry.numerics import (
+        _equal_arc_angles,
+        _inverse_field_terms,
+        _line_integral,
+    )
+
+    xm, xn = np.array([0, 0, 0, 0, 1, 2]), np.array([0, 3, 6, 9, 3, -3])
+    bmnc = np.array([1.0, 0.27, -0.09, 0.03, 0.04, 0.01])
+    iota, alpha = -0.7, 0.4
+    uniform = jnp.linspace(-3 * jnp.pi, 3 * jnp.pi, 145)
+    theta, total, truncation = _equal_arc_angles(bmnc, xm, xn, iota, alpha, uniform)
+
+    fine = np.linspace(-3 * np.pi, 3 * np.pi, 2**18 + 1)
+    field = bmnc @ np.cos(np.outer(xm, fine) - np.outer(xn, (fine - alpha) / iota))
+    assert field.max() / field.min() > 1.9
+    steps = 0.5 * (1.0 / field[1:] + 1.0 / field[:-1]) * np.diff(fine)
+    arc = np.concatenate([[0.0], np.cumsum(steps)])
+    want = np.interp(np.linspace(0.0, arc[-1], 145), arc, fine)
+    np.testing.assert_allclose(theta, want, rtol=0.0, atol=by_precision(1e-8, 1e-4))
+    assert float(truncation) < by_precision(1.0e-8, 1.0e-6)
+
+    target = jnp.linspace(0.0, 1.0, 145) * total
+    for oversample in (8, 16):
+        k, c, _ = _inverse_field_terms(bmnc, xm, xn, iota, alpha, oversample=oversample)
+        residual = _line_integral(theta, uniform[0], k, c)[0] - target
+        assert float(jnp.max(jnp.abs(residual))) < by_precision(1.0e-10, 1.0e-4)
+
+
+def test_equal_arc_angles_refuse_an_unresolved_field() -> None:
+    """A strong harmonic at the edge of the mode table, on concrete values only."""
+
+    from gkx.geometry.numerics import _equal_arc_angles
+
+    def truncation(a):
+        uniform = jnp.linspace(-jnp.pi, jnp.pi, 17)
+        bmnc = jnp.stack([jnp.ones_like(a), a])
+        return _equal_arc_angles(bmnc, [0, 20], [0, 0], 0.4, 0.0, uniform)[2]
+
+    assert float(truncation(jnp.asarray(0.05))) < 1.0e-5
+    with pytest.raises(ValueError, match="not resolved"):
+        truncation(jnp.asarray(0.3))
+    assert float(jax.jit(truncation)(jnp.asarray(0.3))) > 1.0e-4
 
 
 def _independent_equal_arc_bgrad_fd(
@@ -4692,13 +4879,8 @@ def test_vmec_boozer_core_includes_pfirsch_schluter_beta_b_and_matches_ad_fd() -
     booz_i = float(out["buco_b"][2])
     booz_sum = booz_g + iota_0 * booz_i
 
-    def arc_density(theta: jnp.ndarray) -> jnp.ndarray:
-        phase = m[:, None] * theta[None, :] - n[:, None] * (theta - 0.25) / iota_0
-        mod_b = jnp.sum(bmnc_0[:, None] * jnp.cos(phase), axis=0)
-        return jnp.abs(booz_sum / (float(scales.length) * iota_0 * mod_b))
-
     uniform = jnp.linspace(-jnp.pi, jnp.pi, req.ntheta + 1)
-    theta_closed = np.asarray(_equal_arc_angles(arc_density, uniform, 512)[0])
+    theta_closed = np.asarray(_equal_arc_angles(bmnc_0, m, n, iota_0, 0.25, uniform)[0])
     phi_b = (theta_closed - 0.25) / iota_0
     phase = m[:, None] * theta_closed[None, :] - n[:, None] * phi_b[None, :]
     gmnc_0 = np.asarray(out["gmnc_b"][2], dtype=float)

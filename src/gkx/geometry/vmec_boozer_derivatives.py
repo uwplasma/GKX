@@ -842,7 +842,7 @@ def _assemble_fieldline_struct(
 
 @dataclass(frozen=True)
 class RawDriftProfiles:
-    """Drift coefficients on the Boozer theta grid, before the equal-arc remap."""
+    """Drift coefficients at the equal-arc points."""
 
     cvdrift: jnp.ndarray
     cvdrift0: jnp.ndarray
@@ -946,7 +946,7 @@ def raw_drift_profiles(
     equal_arc: Any,
     state: Any,
 ) -> RawDriftProfiles:
-    """Compute curvature and grad-B drift coefficients before the equal-arc remap.
+    """Compute curvature and grad-B drift coefficients at the equal-arc points.
 
     ``profiles.d_pressure_ds`` enters twice and with opposite effect: it is the
     finite-beta part of ``kappa_n`` that makes ``cvdrift`` the curvature drift,

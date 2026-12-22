@@ -2,11 +2,13 @@
 
 from __future__ import annotations
 
-from typing import Any, Callable
+from typing import Any
 
 import jax
 import jax.numpy as jnp
 import numpy as np
+
+from gkx.geometry.backend_discovery import _is_traced
 
 
 def _effective_shat(shat: Any) -> Any:
@@ -114,49 +116,103 @@ def _evaluate_boozer_cosine_series_on_field_line(
     return values, dvalues_dtheta
 
 
-def _equal_arc_angles(
-    arc_density: Callable[[jnp.ndarray], jnp.ndarray],
-    uniform: jnp.ndarray,
-    cells: int,
-) -> tuple[jnp.ndarray, jnp.ndarray]:
-    """Angles that divide a field line into intervals of equal arc length.
+def _sinc(x: jnp.ndarray) -> jnp.ndarray:
+    """``sin(x) / x``, by its power series near zero, where the quotient loses digits."""
 
-    ``arc_density(theta)`` is ``dl/dtheta`` at arbitrary angles and ``uniform``
-    the equally spaced angles from one end of the line to the other. The length
-    is integrated with four-point Gauss-Legendre on ``cells`` cells and inverted
-    by Newton. The last Newton step stays outside ``stop_gradient`` and carries
-    the implicit derivative, so the angles are smooth in every parameter of
-    ``arc_density``. Returns the angles and the total length.
+    near = jnp.abs(x) < 0.5
+    y = jnp.where(near, x * x, 0.0)
+    far = jnp.where(near, 1.0, x)
+    series = 1 - y / 6 * (1 - y / 20 * (1 - y / 42 * (1 - y / 72 * (1 - y / 110))))
+    return jnp.where(near, series, jnp.sin(far) / far)
+
+
+def _inverse_field_terms(bmnc, xm, xn, iota, alpha, *, oversample=8, keep=3):
+    """Fourier terms of ``1/|B|`` on the field line ``alpha = theta - iota zeta``.
+
+    ``|B| = sum bmnc cos(xm theta - xn zeta)`` is sampled on a grid in both
+    angles, inverted and transformed back, so that on the line
+    ``1/|B| = Re sum c exp(i k theta)`` with ``k = m - n/iota``. Kept are
+    ``keep`` times the m and n range of the mode table (at least 16 each); the
+    grid has ``oversample`` times that range. Returns ``k``, ``c`` and the
+    truncation: the largest dropped harmonic of ``1/|B|`` (its cosine amplitude)
+    relative to its mean. Concrete values above 1e-5 are refused; traced calls
+    are not checked. A harmonic of ``|B|`` with relative amplitude 0.3 gives
+    5e-11 at a quarter of the table's range and 4e-6 at half of it.
     """
 
-    dtype = uniform.dtype
-    nodes, weights = np.polynomial.legendre.leggauss(4)
-    x = jnp.asarray(0.5 * (nodes + 1.0), dtype=dtype)
-    w = jnp.asarray(0.5 * weights, dtype=dtype)
-    edges = jnp.linspace(uniform[0], uniform[-1], cells + 1, dtype=dtype)
-    step = edges[1] - edges[0]
+    xm, xn = np.asarray(xm).astype(int), np.asarray(xn).astype(int)
+    period = int(np.gcd.reduce(np.abs(xn))) or 1
+    n = xn // period
+    m_max = max(int(np.abs(xm).max()), 16)
+    n_max = max(int(np.abs(n).max()), 16) if n.any() else 0
+    shape = (oversample * m_max, max(oversample * n_max, 1))
+    bmnc = jnp.asarray(bmnc)
+    spectrum = jnp.zeros(shape, dtype=jnp.result_type(bmnc.dtype, jnp.complex64))
+    spectrum = spectrum.at[xm % shape[0], -n % shape[1]].add(bmnc)
+    field = jnp.abs(jnp.fft.ifft2(spectrum).real) * spectrum.size
+    inverse = jnp.fft.rfft2(1.0 / jnp.maximum(field, 1.0e-30)) / field.size
+    m = np.rint(np.fft.fftfreq(shape[0], 1.0 / shape[0])).astype(int)
+    rows = np.flatnonzero(np.abs(m) <= keep * m_max)
+    columns = np.arange(keep * n_max + 1)
+    size = jax.lax.stop_gradient(jnp.abs(inverse))
+    truncation = 2.0 * jnp.max(size.at[np.ix_(rows, columns)].set(0.0)) / size[0, 0]
+    if not _is_traced(truncation) and float(truncation) > 1.0e-5:
+        raise ValueError(
+            f"1/|B| is not resolved by the mode table: a dropped harmonic has "
+            f"{float(truncation):.1e} of the mean (limit 1e-5); raise mboz and nboz"
+        )
+    nz = jnp.asarray(columns * period, dtype=size.dtype)
+    k = jnp.asarray(m[rows], dtype=size.dtype)[:, None] + nz[None, :] / iota
+    c = inverse[np.ix_(rows, columns)] * jnp.where(nz == 0, 1.0, 2.0)
+    c = c * jnp.exp(-1j * nz * alpha / iota)
+    return k.ravel(), c.ravel(), truncation
 
-    def integral(start: jnp.ndarray, width: jnp.ndarray) -> jnp.ndarray:
-        points = start[:, None] + width[:, None] * x
-        return width * (arc_density(points.ravel()).reshape(points.shape) @ w)
 
-    length = jnp.concatenate(
-        [
-            jnp.zeros((1,), dtype=dtype),
-            jnp.cumsum(integral(edges[:-1], jnp.full((cells,), step, dtype=dtype))),
-        ]
-    )
-    target = (uniform - uniform[0]) / (uniform[-1] - uniform[0]) * length[-1]
-    theta = jax.lax.stop_gradient(jnp.interp(target, length, edges))
-    cell = jnp.clip(jnp.searchsorted(edges, theta, side="right") - 1, 0, cells - 1)
+@jax.jit  # compiled also when the caller differentiates eagerly
+def _line_integral(theta, start, k, c):
+    """``int_start^theta dtheta / |B|`` and its integrand at ``theta``."""
 
-    def newton(theta: jnp.ndarray) -> jnp.ndarray:
-        residual = length[cell] + integral(edges[cell], theta - edges[cell]) - target
-        return theta - residual / jax.lax.stop_gradient(arc_density(theta))
+    width = theta - start
+    middle = k * (0.5 * (theta + start))[:, None]
+    waves = _sinc(0.5 * k * width[:, None])
+    integral = (waves * jnp.cos(middle)) @ c.real - (waves * jnp.sin(middle)) @ c.imag
+    phase = k * theta[:, None]
+    return width * integral, jnp.cos(phase) @ c.real - jnp.sin(phase) @ c.imag
 
+
+def _equal_arc_angles(bmnc, xm, xn, iota, alpha, uniform):
+    """Angles that divide a field line into intervals of equal arc length.
+
+    In Boozer angles ``dl/dtheta`` is a surface constant over ``|B|``. The line
+    runs from ``uniform[0]`` to ``uniform[-1]``, and the spacing of ``uniform``
+    gives the wanted fractions of its length. The series of ``1/|B|`` is
+    integrated term by term and inverted by Newton; the last two steps are
+    traced and give first and second derivatives. Returns the angles,
+    ``int dtheta / |B|`` over the line and the truncation of the series (see
+    :func:`_inverse_field_terms`).
+    """
+
+    uniform = jnp.asarray(uniform)
+    start, end = uniform[0], uniform[-1]
+    k, c, truncation = _inverse_field_terms(bmnc, xm, xn, iota, alpha)
+    fixed = jax.lax.stop_gradient((k, c))
+    cells = max(256, 2 * (uniform.size - 1))
+    edges = jnp.linspace(start, end, cells + 1, dtype=uniform.dtype)
+    table = _line_integral(edges, start, *fixed)[0]
+    total = _line_integral(uniform[-1:], start, k, c)[0][0]
+    target = (uniform - start) / (end - start) * total
+    goal = jax.lax.stop_gradient(target)
+    theta = jnp.interp(goal, table, edges)
+    cell = jnp.clip(jnp.searchsorted(table, goal, side="right") - 1, 0, cells - 1)
+    for _ in range(3):  # safeguarded: each angle stays in the cell that holds it
+        value, density = _line_integral(theta, start, *fixed)
+        theta = jnp.clip(theta - (value - goal) / density, edges[cell], edges[cell + 1])
+    theta = jax.lax.stop_gradient(theta)
+    # One traced step makes the first derivative exact, the second one the second.
     for _ in range(2):
-        theta = jax.lax.stop_gradient(newton(theta))
-    return newton(theta), length[-1]
+        value, density = _line_integral(theta, start, k, c)
+        theta = theta - (value - target) / density
+    return theta, total, truncation
 
 
 __all__ = [

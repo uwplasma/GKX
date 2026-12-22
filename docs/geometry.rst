@@ -696,12 +696,17 @@ is the runtime import path for ordinary examples, but not the path for
 differentiable optimization of the whole chain.
 
 The wrapper finds the points of the field line that are equally spaced in arc
-length (Gauss-Legendre quadrature of :math:`dl/d\theta`, inverted by Newton with
-an implicit derivative) and sums the Boozer series at those points. No profile
-is interpolated along the line, so the values at a point do not depend on
+length and sums the Boozer series at those points. In Boozer angles
+:math:`dl/d\theta` is a surface constant over :math:`|B|`, so the length is the
+Fourier series of :math:`1/|B|`, taken on a grid in both angles and integrated
+term by term along the line, then inverted by Newton iteration. Profiles are not
+interpolated along the line, so the values at a point do not depend on
 ``ntheta`` and are smooth in the equilibrium, also where a point sits on a
-symmetry point of the line. The file-backed route still interpolates its sampled
-arrays linearly onto the equal-arc grid.
+symmetry point of the line. The only approximation is the truncation of the
+series; the mapping returns it as ``inverse_b_truncation`` (the largest dropped
+harmonic relative to the mean) and concrete values above ``1e-5`` are refused.
+The file-backed route still interpolates its sampled arrays linearly onto the
+equal-arc grid.
 
 The wrapper is an API boundary, not a new physics claim. It inherits the
 ``mboz,nboz >= 21`` and equal-arc parity requirements of the VMEC/Boozer

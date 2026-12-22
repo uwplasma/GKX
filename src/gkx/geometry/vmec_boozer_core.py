@@ -215,6 +215,7 @@ class _BoozerRadialProfiles:
 class _EqualArcFieldLine:
     theta_closed: jnp.ndarray  # Boozer angles equally spaced in arc length
     theta_uniform_closed: jnp.ndarray
+    truncation: jnp.ndarray
     theta: jnp.ndarray
     mod_b_safe: jnp.ndarray
     sqrt_g_booz: jnp.ndarray
@@ -679,35 +680,34 @@ def _build_equal_arc_field_line(
     dtype = request.base_Rcos.dtype
     half, nz = jnp.pi * request.npol, request.ntheta * request.npol
     theta_uniform_closed = jnp.linspace(-half, half, nz + 1, dtype=dtype)
-    eps = jnp.asarray(1.0e-30, dtype=dtype)
-
-    def line(theta: jnp.ndarray) -> tuple[jnp.ndarray, ...]:
-        mod_b, dmod_b_dtheta = _evaluate_boozer_cosine_series_on_field_line(
-            theta,
-            coeffs=profiles.bmnc_b,
-            ixm_b=jnp.asarray(out["ixm_b"]),
-            ixn_b=jnp.asarray(out["ixn_b"]),
-            iota=profiles.iota_safe,
-            alpha=float(alpha),
-        )
-        mod_b_safe = jnp.maximum(jnp.abs(mod_b), eps)
-        sqrt_g_booz = (profiles.boozer_g + profiles.iota_safe * profiles.boozer_i) / (
-            mod_b_safe * mod_b_safe
-        )
-        gradpar_raw = jnp.abs(
-            jnp.asarray(scales.length, dtype=dtype)
-            * profiles.iota_safe
-            / jnp.maximum(jnp.abs(mod_b_safe * sqrt_g_booz), eps)
-        )
-        return mod_b_safe, dmod_b_dtheta, sqrt_g_booz, gradpar_raw
-
-    # At least 128 quadrature cells per poloidal turn.
-    theta_closed, length = _equal_arc_angles(
-        lambda theta: 1.0 / line(theta)[3],
+    theta_closed, integral, truncation = _equal_arc_angles(
+        profiles.bmnc_b,
+        out["ixm_b"],
+        out["ixn_b"],
+        profiles.iota_safe,
+        float(alpha),
         theta_uniform_closed,
-        cells=nz * -(-128 // request.ntheta),
     )
-    mod_b_safe, dmod_b_dtheta, sqrt_g_booz, gradpar_raw = line(theta_closed)
+    mod_b, dmod_b_dtheta = _evaluate_boozer_cosine_series_on_field_line(
+        theta_closed,
+        coeffs=profiles.bmnc_b,
+        ixm_b=jnp.asarray(out["ixm_b"]),
+        ixn_b=jnp.asarray(out["ixn_b"]),
+        iota=profiles.iota_safe,
+        alpha=float(alpha),
+    )
+    eps = jnp.asarray(1.0e-30, dtype=dtype)
+    mod_b_safe = jnp.maximum(jnp.abs(mod_b), eps)
+    sqrt_g_booz = (profiles.boozer_g + profiles.iota_safe * profiles.boozer_i) / (
+        mod_b_safe * mod_b_safe
+    )
+    gradpar_raw = jnp.abs(
+        jnp.asarray(scales.length, dtype=dtype)
+        * profiles.iota_safe
+        / jnp.maximum(jnp.abs(mod_b_safe * sqrt_g_booz), eps)
+    )
+    # dl/dtheta = 1/gradpar is a surface constant over |B|.
+    length = integral * mod_b_safe[0] / gradpar_raw[0]
     gradpar_eqarc = 2.0 * half / jnp.maximum(length, eps)
     bmag_closed = mod_b_safe / jnp.asarray(scales.magnetic_field, dtype=dtype)
     bgrad_closed = gradpar_raw * dmod_b_dtheta / mod_b_safe
@@ -726,6 +726,7 @@ def _build_equal_arc_field_line(
     return _EqualArcFieldLine(
         theta_closed=theta_closed,
         theta_uniform_closed=theta_uniform_closed,
+        truncation=truncation,
         theta=theta,
         mod_b_safe=mod_b_safe,
         sqrt_g_booz=sqrt_g_booz,
@@ -925,6 +926,7 @@ def _assemble_core_mapping(
         "theta": equal_arc.theta,
         "theta_equal_arc_closed": equal_arc.theta_uniform_closed,
         "theta_uniform_closed": equal_arc.theta_uniform_closed,
+        "inverse_b_truncation": equal_arc.truncation,  # see _inverse_field_terms
         "gradpar": equal_arc.gradpar,
         "bmag": equal_arc.bmag,
         "bgrad": equal_arc.bgrad,
