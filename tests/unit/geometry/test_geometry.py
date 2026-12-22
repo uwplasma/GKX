@@ -2295,8 +2295,9 @@ def test_finite_beta_drifts_agree_between_wout_and_state_paths(
     """The differentiable bridge must reproduce the runtime path at ~2% beta.
 
     Both routes describe one equilibrium, so a disagreement here is a missing
-    physical term rather than a convention difference: this gate is what caught
-    the bridge computing the grad-B drift and labelling it the curvature drift.
+    physical term or the different discretisation along the line, not a
+    convention difference: this gate is what caught the bridge computing the
+    grad-B drift and labelling it the curvature drift.
     """
 
     pytest.importorskip("vmex")
@@ -2309,24 +2310,30 @@ def test_finite_beta_drifts_agree_between_wout_and_state_paths(
         vmex_boozer_equal_arc_core_profiles_from_state,
     )
 
-    ntheta = 32
     inp, state, runtime, wout = load_solved_vmex_case(str(input_path))
-    bridge = vmex_boozer_equal_arc_core_profiles_from_state(
-        state,
-        runtime,
-        inp,
-        wout,
-        surface_index=None,
-        torflux=torflux,
-        alpha=0.0,
-        ntheta=ntheta,
-        mboz=24,
-        nboz=24,
-        jit=False,
-    )
-    imported = _imported_runtime_geometry(wout_path, torflux=torflux, ntheta=ntheta)
-    if imported.theta.shape[0] == ntheta + 1:
-        imported = imported.trim_terminal_theta_point()
+
+    def both_routes(ntheta):
+        bridge = vmex_boozer_equal_arc_core_profiles_from_state(
+            state,
+            runtime,
+            inp,
+            wout,
+            surface_index=None,
+            torflux=torflux,
+            alpha=0.0,
+            ntheta=ntheta,
+            mboz=24,
+            nboz=24,
+            jit=False,
+        )
+        imported = _imported_runtime_geometry(wout_path, torflux=torflux, ntheta=ntheta)
+        if imported.theta.shape[0] == ntheta + 1:
+            imported = imported.trim_terminal_theta_point()
+        return bridge, imported
+
+    # The file route interpolates linearly along the line, so the routes differ
+    # on coarse lines.
+    bridge, imported = both_routes(96)
 
     # name -> (sampled attribute, tolerance). cvdrift0/gbdrift0 are grad-psi
     # components carrying no pressure term: they were already at 2.2e-2 here
@@ -2361,6 +2368,33 @@ def test_finite_beta_drifts_agree_between_wout_and_state_paths(
     np.testing.assert_allclose(
         bridge_split, runtime_split, rtol=0.0, atol=1.0e-3 * drift_amplitude
     )
+
+    # Each route against itself, 32 against 96 points on the shared angles.
+    coarse, coarse_file = both_routes(32)
+    same_angle = by_precision(1.0e-12, 1.0e-5)
+    np.testing.assert_allclose(coarse["theta"], bridge["theta"][::3], atol=same_angle)
+    np.testing.assert_allclose(coarse_file.theta, imported.theta[::3], atol=same_angle)
+
+    def moved(at_32, at_96):
+        metrics = _array_parity_metrics(at_32, np.asarray(at_96)[::3])
+        return float(metrics["normalized_max_abs"])
+
+    file_moved = {
+        name: moved(
+            getattr(coarse_file, f"{attribute}_profile"),
+            getattr(imported, f"{attribute}_profile"),
+        )
+        for name, (attribute, _) in checks.items()
+    }
+    report = "file route, 32 against 96 points: " + ", ".join(
+        f"{name} {value:.1e}" for name, value in file_moved.items()
+    )
+    print(report)
+    for name in checks:
+        state_moved = moved(coarse[name], bridge[name])
+        assert state_moved <= by_precision(1.0e-10, 1.0e-3), (
+            f"state route {name} moved by {state_moved:.1e}; {report}"
+        )
 
 
 # ---- from test_vmec_example_inventory.py ----
