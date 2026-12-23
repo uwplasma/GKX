@@ -334,10 +334,11 @@ def measured_streaming_frequency(
         )
         absorber = rate > 0.0 and 2.0 * rate >= absorber_vs
     needed = absorber or (light and not absorber_only)
-    damp = 0.0
+    damp, streaming = 0.0, 0.0
     if absorber_vs is not None:
+        streaming = float(absorber_vs)
         damp = max_hypercollision_rate(params, cache, hypercollisions)
-    if not (needed or (damp and damp > _STIFF_DAMPING * absorber_vs)):
+    if not (needed or (damp and damp > _STIFF_DAMPING * streaming)):
         return 0.0
     if (
         cache.use_twist_shift and cache.ntft_m0 is None and cache.ky.size < (cache.ny_full or 0)
@@ -407,7 +408,7 @@ def measured_streaming_frequency(
                 RuntimeWarning,
                 stacklevel=2,
             )
-            return float(absorber_vs + damp)
+            return streaming + damp
     inner = np.vdot if xp is np else _inner
     basis = [xp.asarray(v / jnp.linalg.norm(v))]
     hess = np.zeros((k + 1, k), dtype=complex)
