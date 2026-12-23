@@ -726,6 +726,7 @@ def test_finite_wavelength_coulomb_operator_validates_inputs() -> None:
         np.asarray(cfg_two.pair_frequency),
         [[0.2, 0.2 * (0.5 * 4.0) / 1.0], [0.05 * 1.0 / (0.5 * 4.0), 0.05]],
     )
+    assert _configure("landau") is None
     with pytest.raises(ValueError, match="density must be positive"):
         build_finite_wavelength_coulomb_operator(-one, one, one)
     for charge, message in (([1, 2], "equal length"), ([0], "nonzero")):
@@ -750,6 +751,86 @@ def test_finite_wavelength_coulomb_operator_validates_inputs() -> None:
         operator.apply(context._replace(hamiltonian=jnp.stack([state, state])))
     with pytest.raises(ValueError, match="built for 2 species"):
         two.apply(context)
+
+
+def _refusal_context(species: int, b_axes: int) -> CollisionContext:
+    state = jnp.zeros((species, 2, 4, 1, 1, 1), jnp.complex128)
+    cache = SimpleNamespace(b=jnp.ones((b_axes, 1, 1, 1)))
+    return CollisionContext(state, state, None, cache, None)
+
+
+def _build_coulomb(
+    density=(1.0, 1.0), mass=(1.0, 1.0), temp=(1.0, 1.0), layout=(2, 4), charge=None
+):
+    from gkx.operators.linear.collision_tables import (
+        build_finite_wavelength_coulomb_operator,
+    )
+
+    return build_finite_wavelength_coulomb_operator(
+        jnp.asarray(density), mass, temp, *layout, charge=charge
+    )
+
+
+def _apply_sugama(species=1, b_axes=1, frequency=(1, 1)):
+    table = jnp.zeros((2, 8, 8))
+    return EqualSpeciesFiniteWavelengthSugamaOperator(
+        jnp.asarray([0.0, 2.0]), jnp.ones(frequency), table, table
+    ).apply(_refusal_context(species, b_axes))
+
+
+def _apply_coulomb_with_three_frequencies():
+    operator = replace(_build_coulomb(), pair_frequency=jnp.ones((3, 3)))
+    return operator.apply(_refusal_context(2, 2))
+
+
+def _configure(name):
+    from gkx.operators.linear.collision_tables import collision_operator_from_config
+
+    one = jnp.ones(1)
+    return collision_operator_from_config(name, density=one, mass=one, temperature=one)
+
+
+def _species_matrices_at(b):
+    from gkx.operators.linear.collision_tables import (
+        finite_wavelength_coulomb_species_matrices,
+    )
+
+    one = np.ones(2)
+    return finite_wavelength_coulomb_species_matrices(b, 2, 4, one, one)
+
+
+@pytest.mark.parametrize(
+    ("call", "message"),
+    [
+        (lambda: _apply_sugama(species=2), "tables require one species"),
+        (lambda: _apply_sugama(b_axes=2), "must have one species axis"),
+        (lambda: _apply_sugama(frequency=(2, 2)), r"must have shape \(1, 1\)"),
+        (_apply_coulomb_with_three_frequencies, r"must have shape \(2, 2\)"),
+        (lambda: _species_matrices_at(jnp.ones(3)), "b must have leading axis 2"),
+        (lambda: _build_coulomb(layout=(0, 4)), "Nl, and Nm must be positive"),
+        (
+            lambda: jax.jit(lambda m: _build_coulomb(mass=m).pair_frequency)(
+                jnp.ones(2)
+            ),
+            "requires concrete mass, temperature, and charge",
+        ),
+        (
+            lambda: _build_coulomb(mass=(1.0, 1.0, 1.0)),
+            "density, mass, temperature, and charge must have equal length",
+        ),
+        (
+            lambda: _build_coulomb((1.0,), (1.0, 1.0), (1.0,)),
+            "density, mass, and temperature must have equal length",
+        ),
+        (lambda: _build_coulomb(temp=(1.0, 0.0)), "temperature must be positive"),
+        (lambda: _build_coulomb(charge=(1.0, 0.0)), "charge must be nonzero"),
+        (lambda: _build_coulomb(density=(1.0, 0.0)), "density must be positive"),
+        (lambda: _configure("unknown"), "collision_operator must be one of"),
+    ],
+)
+def test_finite_wavelength_collisions_refuse_bad_input(call, message) -> None:
+    with pytest.raises(ValueError, match=message):
+        call()
 
 
 def test_multispecies_finite_wavelength_coulomb_rhs_and_bind_once(

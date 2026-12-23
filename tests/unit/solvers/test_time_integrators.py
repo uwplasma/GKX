@@ -1487,6 +1487,39 @@ def test_coulomb_finite_kperp_is_built_for_the_run_moment_basis():
         )
 
 
+def test_coulomb_finite_kperp_resolves_scalar_and_traced_species_parameters():
+    """Scalars mean one value per species; a traced set gives the concrete result."""
+
+    cfg = TimeConfig(collision_operator="coulomb_finite_kperp")
+
+    def resolve(species, density, mass, temp, charge, nu):
+        params = LinearParams(
+            density=density, mass=mass, temp=temp, charge_sign=charge, nu=nu
+        )
+        state = jnp.zeros((species, 2, 4, 1, 1, 1), jnp.complex128)
+        return runners._resolve_config_collision_operator(cfg, params, state)
+
+    # One species, scalars: nu_aa = nu whatever the normalizations.
+    values = (0.5, 4.0, 2.0, -2.0, 0.3)
+    concrete = resolve(1, *values).pair_frequency
+    traced = jax.jit(lambda args: resolve(1, *args).pair_frequency)(values)
+    np.testing.assert_allclose(concrete, [[0.3]], rtol=1e-6)
+    np.testing.assert_allclose(traced, concrete, rtol=1e-6)
+
+    # Two species, one charge: nu_ab = nu_a n_b / n_a, and both species carry it.
+    density, mass, temp = jnp.asarray([1.0, 0.5]), np.array([1.0, 4.0]), np.ones(2)
+    nu = jnp.asarray([0.2, 0.05])
+    scalar = resolve(2, density, mass, temp, -2.0, nu)
+    assert scalar.charge == (-2.0, -2.0)
+    np.testing.assert_allclose(
+        scalar.pair_frequency, [[0.2, 0.1], [0.1, 0.05]], rtol=1e-6
+    )
+    with pytest.raises(ValueError, match="requires concrete mass, temperature, and"):
+        jax.jit(lambda q: resolve(2, density, mass, temp, q, nu).pair_frequency)(-2.0)
+    with pytest.raises(ValueError, match="matching species count 2; got 3"):
+        resolve(2, density, mass, temp, np.ones(3), nu)
+
+
 def test_krylov_and_explicit_runtime_refuse_a_moment_collision_operator():
     """Paths that cannot carry the operator must refuse, not run as LB."""
 
