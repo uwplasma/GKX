@@ -2134,10 +2134,10 @@ def test_coulomb_finite_kperp_is_evaluated_once_per_run_on_every_integrator(
     from gkx.terms.config import TermConfig
 
     builds = []
-    evaluate = collision_tables.finite_wavelength_coulomb_matrices
+    evaluate = collision_tables._finite_wavelength_species_field_matrices
     monkeypatch.setattr(
         collision_tables,
-        "finite_wavelength_coulomb_matrices",
+        "_finite_wavelength_species_field_matrices",
         lambda *args, **kwargs: builds.append(1) or evaluate(*args, **kwargs),
     )
     grid = build_spectral_grid(GridConfig(Nx=4, Ny=4, Nz=8, Lx=6.0, Ly=6.0))

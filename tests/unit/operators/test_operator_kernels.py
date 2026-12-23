@@ -609,7 +609,7 @@ def test_finite_wavelength_coulomb_operator_acts_on_h_through_linear_rhs() -> No
         leaves, tree = jax.tree_util.tree_flatten(bound)
         assert jax.tree_util.tree_unflatten(tree, leaves).nl == 2
         jitted = jax.jit(lambda op, ctx: op.apply(ctx))(bound, context)
-        np.testing.assert_allclose(jitted, bound.apply(context), rtol=1e-12)
+        np.testing.assert_allclose(jitted, bound.apply(context), rtol=1e-12, atol=1e-15)
 
 
 def test_finite_wavelength_coulomb_differs_from_landau_only_by_its_b_dependence() -> (

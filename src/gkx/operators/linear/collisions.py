@@ -558,14 +558,6 @@ def _chandrasekhar_safe(y: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
     return np.where(small, g_small, g_std), np.where(small, eg_small, erf(safe) - g_std)
 
 
-def _bessel_table(z: jnp.ndarray, orders: int, size: int) -> jnp.ndarray:
-    """``J_m(z)`` for ``m < orders`` from the Jacobi-Anger series of ``exp(i z sin t)``."""
-
-    angle = 2 * jnp.pi * jnp.arange(size) / size
-    series = jnp.fft.fft(jnp.exp(1j * z[..., None] * jnp.sin(angle)), axis=-1) / size
-    return jnp.real(series[..., :orders])
-
-
 @jax.tree_util.register_pytree_node_class
 @dataclass(frozen=True, eq=False)
 class FiniteWavelengthCoulombOperator:
@@ -610,25 +602,28 @@ class FiniteWavelengthCoulombOperator:
             charge=charge,
         )
 
-    def _evaluate(self, cache: Any) -> jnp.ndarray:
-        from gkx.operators.linear.collision_tables import (
-            _finite_wavelength_species_field_matrices,
-            finite_wavelength_coulomb_matrices,
-        )
-
+    def _checked_b(self, cache: Any) -> jnp.ndarray:
         b, ns = jnp.asarray(cache.b), len(self.mass)
         if b.ndim < 1 or int(b.shape[0]) != ns:
             raise ValueError(
                 f"coulomb_finite_kperp built for {ns} species: b must have leading axis {ns}, got {b.shape}"
             )
-        if ns == 1:
-            return finite_wavelength_coulomb_matrices(b[0], self.nl, self.nm)
-        return _finite_wavelength_species_field_matrices(
-            b, self.nl, self.nm, self.mass, self.temperature, charge=self.charge
+        return b
+
+    def _evaluate(self, cache: Any) -> jnp.ndarray:
+        from gkx.operators.linear import collision_tables
+
+        return collision_tables._finite_wavelength_species_field_matrices(
+            self._checked_b(cache),
+            self.nl,
+            self.nm,
+            self.mass,
+            self.temperature,
+            charge=self.charge,
         )
 
     def bind(self, cache: Any) -> "FiniteWavelengthCoulombOperator":
-        """Evaluate the matrices at the cache's ``b`` once."""
+        """Evaluate the field matrices at the cache's ``b`` once."""
 
         return (
             self
@@ -642,15 +637,14 @@ class FiniteWavelengthCoulombOperator:
         )
 
         state, ns = jnp.asarray(context.hamiltonian), len(self.mass)
-        state_ns = 1 if state.ndim == 5 else int(state.shape[0])
-        if state_ns != ns:
+        expanded = state[None] if state.ndim == 5 else state
+        if int(expanded.shape[0]) != ns:
             raise ValueError(
-                f"coulomb_finite_kperp was built for {ns} species, got {state_ns}"
+                f"coulomb_finite_kperp was built for {ns} species, got {expanded.shape[0]}"
             )
-        expanded = state if state.ndim == 5 else state[0]
-        if tuple(expanded.shape[:2]) != (self.nl, self.nm):
+        if tuple(expanded.shape[1:3]) != (self.nl, self.nm):
             raise ValueError(
-                f"coulomb_finite_kperp was built for (Nl, Nm) = ({self.nl}, {self.nm}), got {tuple(expanded.shape[:2])}"
+                f"coulomb_finite_kperp was built for (Nl, Nm) = ({self.nl}, {self.nm}), got {tuple(expanded.shape[1:3])}"
             )
         matrices = (
             self.matrices
@@ -660,37 +654,28 @@ class FiniteWavelengthCoulombOperator:
         frequency = jnp.asarray(self.pair_frequency)
         if frequency.shape != (ns, ns):
             raise ValueError(f"pair_frequency must have shape {(ns, ns)}")
-        if ns == 1:
-            return apply_multispecies_collision_moment_matrix(
-                state, (frequency[0, 0] * matrices)[None, None]
+        b = self._checked_b(context.cache)
+        test, slope = (
+            _exact_einsum("ab,abpq->apq", frequency, jnp.asarray(part, matrices.dtype))
+            for part in _finite_wavelength_species_test_factors(
+                self.nl, self.nm, self.mass, self.temperature
             )
-        b = jnp.asarray(context.cache.b)
-        if b.ndim < 1 or int(b.shape[0]) != ns:
-            raise ValueError(
-                f"coulomb_finite_kperp built for {ns} species: b must have leading axis {ns}, got {b.shape}"
-            )
-        t0_np, k_np = _finite_wavelength_species_test_factors(
-            self.nl, self.nm, self.mass, self.temperature
         )
-        real_dtype = matrices.dtype
-        t0_a = _exact_einsum(
-            "ab,abpq->apq", frequency, jnp.asarray(t0_np, dtype=real_dtype)
+        # Hermite-major moments, real and imaginary parts apart: a complex product
+        # would copy the stored matrices to complex on every call.
+        packed = jnp.swapaxes(expanded, 1, 2).reshape((ns, -1) + expanded.shape[3:])
+        h = jnp.stack([packed.real, packed.imag])
+        out = _exact_einsum("apq,caq...->cap...", test, h) + b[:, None] * _exact_einsum(
+            "apq,caq...->cap...", slope, h
         )
-        k_a = _exact_einsum(
-            "ab,abpq->apq", frequency, jnp.asarray(k_np, dtype=real_dtype)
+        # One fused loop over the grid; a dot product would transpose the matrices.
+        weight = frequency.reshape((ns, ns) + (1,) * (matrices.ndim - 2))
+        out = out + jnp.sum(weight * matrices * h[:, None, :, None], axis=(2, 4))
+        result = jax.lax.complex(out[0], out[1]) if jnp.iscomplexobj(state) else out[0]
+        result = jnp.swapaxes(
+            result.reshape((ns, self.nm, self.nl) + expanded.shape[3:]), 1, 2
         )
-        spatial = state.shape[3:]
-        n = self.nl * self.nm
-        # Flatten (Nl, Nm) in Hermite-major (p * Nl + j) order matching apply_multispecies_collision_moment_matrix.
-        h_flat = jnp.swapaxes(state, 1, 2).reshape((ns, n) + spatial)
-        out_test = _exact_einsum("apq,aq...->ap...", t0_a, h_flat) + b[
-            :, None, ...
-        ] * _exact_einsum("apq,aq...->ap...", k_a, h_flat)
-        out_field = _exact_einsum(
-            "ab,abpq...,bq...->ap...", frequency, matrices, h_flat
-        )
-        out = (out_test + out_field).reshape((ns, self.nm, self.nl) + spatial)
-        return jnp.swapaxes(out, 1, 2)
+        return result[0] if state.ndim == 5 else result
 
 
 def build_finite_wavelength_coulomb_operator(

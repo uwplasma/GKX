@@ -12,7 +12,6 @@ from gkx.operators.linear.collisions import (
     EqualSpeciesFiniteWavelengthSugamaOperator as EqualSpeciesFiniteWavelengthSugamaOperator,
     FiniteWavelengthCoulombOperator as FiniteWavelengthCoulombOperator,
     TabulatedMultispeciesCollisionOperator as TabulatedMultispeciesCollisionOperator,
-    _bessel_table,
     _chandrasekhar_safe,
     build_finite_wavelength_coulomb_operator as build_finite_wavelength_coulomb_operator,
     collision_operator_from_config as collision_operator_from_config,
@@ -21,16 +20,16 @@ from gkx.operators.linear.collisions import (
 from gkx.operators.linear.params import BLOCK_COLLISION_MODELS
 
 
-# ---- Gyrokinetic (finite-k_perp) like-species Coulomb operator ----
+# ---- Gyrokinetic (finite-k_perp) Coulomb operator ----
 #
-# Velocities are in units of v_th = sqrt(2T/m) and B = k_perp v_th / Omega =
-# sqrt(2 b). For one species the gyroaveraged linearized Landau operator acting
-# on the nonadiabatic response H has the matrix elements
-#     C_ij(b) = < e^{-i q.x} psi_i, C[F_M e^{-i q.x} psi_j] >,   |q| = B,
-# because the adiabatic part of the particle-space perturbation is a
-# perturbed-density Maxwellian, which the operator annihilates. C(b) is real
-# and symmetric (self-adjointness and the x1 -> -x1 reflection) and negative
-# semidefinite at every b.
+# Velocities of species s are in units of v_s = sqrt(2 T_s/m_s) and
+# B_s = k_perp v_s / Omega_s = sign(Z_s) sqrt(2 b_s). The gyroaveraged linearized
+# Landau operator of the ordered pair (a, b) acts on the nonadiabatic responses:
+#     test   T_ij = < e^{-i q_a.v} psi_i, C_ab[F_a e^{i q_a.v} psi_j, F_b] >,
+#     field  F_ij = < e^{-i q_a.v} psi_i, C_ab[F_a, F_b e^{i q_b.v'} psi_j] >.
+# The adiabatic parts of the two species add -(Z_a/T_a + Z_b/T_b) e phi C_ab[F_a, F_b].
+# It is zero for T_a = T_b and is neglected otherwise, together with the
+# equilibrium heat exchange C_ab[F_a, F_b] it comes from (docs/operators.rst).
 #
 # Test part. Conjugating the divergence form of the test-particle operator by
 # e^{-i q.x} adds terms linear in q, which vanish under the gyroangle average,
@@ -38,38 +37,22 @@ from gkx.operators.linear.params import BLOCK_COLLISION_MODELS
 #     C_T(b) = C_T(0) + b K,  K_ij = -<psi_i psi_j [D_perp (1 + xi^2) + D_par (1 - xi^2)]>
 # with D_par = G(x)/x and D_perp = [erf(x) - G(x)]/(2x).
 #
-# Field part. The like-species field operator is rotationally invariant, so in
-# the Sonine-harmonic basis S_lk(x) Y_lm it is block diagonal in l with the
-# drift-kinetic radial block for every m. Its local term (4 pi F_M times the
-# perturbation) does not depend on b. The nonlocal remainder N_l acts on the
-# Sonine-harmonic expansion of e^{-i q.x} psi_j, truncated at total degree D.
-# That expansion is taken in the cylindrical basis H_p(x_par) x_perp^m
-# L_n^(m)(x_perp^2) e^{i m theta}, where e^{-i q.x} contributes only
-# J_m(B x_perp) and the Hermite index is conserved, and is rotated to the
-# Sonine-harmonic basis by a fixed orthogonal matrix per m. Everything that does
-# not depend on b is built once on the host; the b-dependent part is JAX.
+# Field part. The Landau tensor is the Hessian of |g|, g = v - v', and
+#     |g| = pi^(-1/2) int_0^inf dt t^-2 [1 - exp(-t^2 g^2)],
+# so two integrations by parts leave int dt t^-2 < D_i exp(-t^2 g^2) R_j > with D_i
+# and R_j the velocity divergences of the two flux factors. For fixed t the
+# integrand is a Gaussian in (v, v') times plane waves, and it factorizes over the
+# Cartesian components because L_l(x^2 + y^2) is a finite sum of H_2k(x) H_2(l-k)(y).
+# Every one-dimensional overlap is a finite two-term recurrence. On the physical
+# ray b_b/b_a = (rho_b/rho_a)^2 the result is, with cot(theta) proportional to t,
+#     F(b_a) = sum_theta sum_j W_j(theta) (eps b_a)^j e^{-eps b_a} / j!,  j <= 2 Nl,
+# exact in velocity space, with one smooth integral over theta done by Gauss
+# quadrature. The host builds W_j and eps(theta) once; the b dependence is JAX.
 
-#: Largest Bessel argument B = sqrt(2 b) the field-part expansion resolves.
-FINITE_WAVELENGTH_MAXIMUM_BESSEL_ARGUMENT = 8.0
-_FINITE_WAVELENGTH_CHUNK = 64  # spatial points per batched field evaluation
-
-
-def finite_wavelength_coulomb_degree(nl: int, nm: int, bessel_argument: float) -> int:
-    """Sonine-harmonic degree that resolves the field part up to ``B``.
-
-    The expansion of ``exp(-i q.x) psi_j`` needs a degree growing with ``B``.
-    With this rule the field matrix converges to a relative 1e-9 at B <= 4 and
-    1e-6 at B = 6 (``test_finite_wavelength_coulomb_field_part_converges``).
-    """
-
-    if not 0.0 <= bessel_argument <= FINITE_WAVELENGTH_MAXIMUM_BESSEL_ARGUMENT:
-        raise ValueError(
-            "coulomb_finite_kperp resolves k_perp v_th/Omega = sqrt(2 b) up to "
-            f"{FINITE_WAVELENGTH_MAXIMUM_BESSEL_ARGUMENT}, but the run reaches "
-            f"{bessel_argument:.3g}; reduce the largest k_perp of the run (kx, ky "
-            "or the parallel extent of the line) or use collision_operator='landau'"
-        )
-    return (nm - 1) + 2 * (nl - 1) + 8 + int(np.ceil(8.0 * bessel_argument))
+#: Gauss points of the theta integral on (0, pi/2). The field part is converged to
+#: 1e-12 for b <= 2000, and its error stays bounded while the test part grows as b.
+_FIELD_NODES = 64
+_FIELD_BATCH = 1024  # spatial points evaluated together
 
 
 def _moment_sign(nl: int, nm: int) -> np.ndarray:
@@ -103,364 +86,184 @@ def finite_wavelength_test_kernel(
     return -(basis * weight.ravel()) @ basis.T
 
 
-def _solid_harmonics(par: np.ndarray, perp: np.ndarray, degree: int) -> dict:
-    """``x^l Y_lm`` without its ``exp(i m theta)``, for ``m <= l <= degree``."""
+def _hermite_overlaps(
+    shape: tuple[int, int, int],
+    ratio: float,
+    weight: np.ndarray,
+    slope_a: np.ndarray,
+    slope_b: np.ndarray,
+) -> np.ndarray:
+    """Overlaps ``c[t, m, n, q]`` of two Hermite functions under ``exp(-t^2 (v - r y)^2)``.
 
-    r2 = par**2 + perp**2
-    values = {}
-    diagonal = np.full_like(par, np.sqrt(1 / (4 * np.pi)))
-    for m in range(degree + 1):
-        if m:
-            diagonal = diagonal * np.sqrt((2 * m + 1) / (2 * m)) * perp
-        values[m, m] = diagonal
-        if m < degree:
-            values[m + 1, m] = np.sqrt(2 * m + 3) * par * diagonal
-        for l in range(m + 2, degree + 1):  # noqa: E741
-            a = np.sqrt((4 * l * l - 1) / (l * l - m * m))
-            b = np.sqrt((4 * (l - 1) ** 2 - 1) / ((l - 1) ** 2 - m * m))
-            values[l, m] = a * (par * values[l - 1, m] - r2 * values[l - 2, m] / b)
-    return values
+    ``q`` is the power of ``sqrt(b_a)`` brought in by the plane waves. The factor
+    ``(-i)^m i^n exp(-eps b_a)`` is left out, which makes every term real.
+    """
 
-
-def _cylindrical_radial(y: np.ndarray, m: int, count: int) -> np.ndarray:
-    """Orthonormal ``y^(m/2) L_n^(m)(y) exp(-y/2)`` for ``n < count``."""
-
-    from scipy.special import gammaln
-
-    n = np.arange(count).reshape((count,) + (1,) * y.ndim)
-    scale = np.exp(0.5 * (gammaln(n + 1) - gammaln(n + m + 1)) + 0.5 * m * np.log(y))
-    return scale * _laguerre_values(y, count, float(m), damped=True)
-
-
-@lru_cache(maxsize=8)
-def _finite_wavelength_overlap_factors(
-    nl: int, nm: int, degree: int
-) -> tuple[np.ndarray, np.ndarray, tuple[tuple[np.ndarray, ...], ...]]:
-    """Species-independent cylindrical/Sonine overlaps and Bessel-Laguerre weights."""
-
-    from scipy.special import roots_hermite, roots_laguerre
-
-    n_radial = degree // 2 + 1
-    t, wt = roots_hermite(degree + 2)
-    y, wy = roots_laguerre(degree // 2 + 2)
-    par, perp2 = np.meshgrid(t, y, indexing="ij")
-    weight = np.outer(wt * np.exp(t**2), wy * np.exp(y)) / np.sqrt(np.pi)
-    solid = _solid_harmonics(par, np.sqrt(perp2), degree)
-    hermite = _hermite_values(par, nm) * np.exp(-0.5 * par**2)
-    sonine = [
-        _sonine_norm(ell, np.arange((degree - ell) // 2 + 1))[:, None, None]
-        * _laguerre_values(par**2 + perp2, (degree - ell) // 2 + 1, ell + 0.5, True)
-        * np.sqrt(4 * np.pi / (2 * ell + 1))
-        for ell in range(degree + 1)
-    ]
-    overlaps = []
-    for m in range(degree + 1):
-        cylinder = hermite[:, None] * _cylindrical_radial(perp2, m, n_radial)[None]
-        for p in range(nm):
-            cylinder[p, max(0, (degree - m - p) // 2 + 1) :] = 0.0
-        weighted = cylinder * weight
-        m_ov = tuple(
-            np.tensordot(sonine[ell] * solid[ell, m], weighted, ([1, 2], [2, 3]))
-            for ell in range(m, degree + 1)
+    count_a, count_b, powers = shape
+    c = np.zeros((weight.size, count_a, count_b, powers))
+    c[:, 0, 0, 0] = 1.0
+    two_w = 2.0 * weight[:, None]
+    for m, n in np.ndindex(count_a, count_b):
+        if m == n == 0:
+            continue
+        i, j, slope, near, far, order = (
+            (m - 1, n, slope_a, 1.0, ratio, m)
+            if m
+            else (0, n - 1, slope_b, ratio, ratio**2, n)
         )
-        for arr in m_ov:
-            arr.setflags(write=False)
-        overlaps.append(m_ov)
-
-    y_nodes, y_weights = roots_laguerre(degree // 2 + 40)
-    lag = (
-        _laguerre_values(y_nodes, nl, damped=True) * ((-1.0) ** np.arange(nl))[:, None]
-    )
-    scaled = y_weights * np.exp(y_nodes)
-    A = np.stack(
-        [
-            np.einsum(
-                "ng,jg,g->njg", _cylindrical_radial(y_nodes, m, n_radial), lag, scaled
-            )
-            for m in range(degree + 1)
-        ]
-    )
-    y_nodes.setflags(write=False)
-    A.setflags(write=False)
-    return y_nodes, A, tuple(overlaps)
+        c[:, m, n, 1:] = slope[:, None] * c[:, i, j, :-1]
+        if i:
+            c[:, m, n] += two_w * near * np.sqrt(i / 2) * c[:, i - 1, j]
+        if j:
+            c[:, m, n] += two_w * far * np.sqrt(j / 2) * c[:, i, j - 1]
+        c[:, m, n] /= np.sqrt(2.0 * order)
+    return c
 
 
 @lru_cache(maxsize=32)
-def _finite_wavelength_pair_field_factors(
-    nl: int,
-    nm: int,
-    degree: int,
-    mass_ratio: float = 1.0,
-    temperature_ratio: float = 1.0,
-) -> tuple[np.ndarray, np.ndarray, np.ndarray, float, float]:
-    """Return ``(G, P_par, W_loc, c_a, c_b)`` for ordered pair ``(mu, tau)``."""
+def _pair_field_factors(
+    nl: int, nm: int, mass_ratio: float, temperature_ratio: float, bessel_ratio: float
+) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """Host factors ``(eps, par, perp)`` of the field part of one ordered pair.
 
-    from scipy.special import roots_hermite, roots_laguerre
+    ``bessel_ratio`` is ``B_b / B_a``, negative for charges of opposite sign.
+    ``par`` is ``(4, t, p, p')`` and ``perp`` is ``(4, t, l, l', j)``.
+    """
 
-    mu, tau = float(mass_ratio), float(temperature_ratio)
-    n_radial = degree // 2 + 1
-    _, _, field = _landau_parts(1, degree + 1, mu, tau, True, include_local=False)
-    labels = np.asarray(_hermite_laguerre_to_legendre_sonine(1, degree + 1)[1])
-    nonlocal_blocks = [
-        field[np.ix_(labels == e, labels == e)] for e in range(degree + 1)
-    ]
-    _, _, overlaps = _finite_wavelength_overlap_factors(nl, nm, degree)
-    G = np.zeros((degree + 1, nm, n_radial, nm, n_radial))
-    for m in range(degree + 1):
-        for offset, o in enumerate(overlaps[m]):
-            G[m] += np.tensordot(
-                o, np.tensordot(nonlocal_blocks[m + offset], o, 1), (0, 0)
-            )
+    from scipy.special import factorial, roots_legendre
 
-    s = float(np.sqrt(mu / tau))
-    c_a, c_b = s / float(np.sqrt(1.0 + s * s)), 1.0 / float(np.sqrt(1.0 + s * s))
-    t_loc, wt_loc = roots_hermite(nm + 2)
-    P_par = (_hermite_values(c_a * t_loc, nm) * wt_loc[None, :]) @ _hermite_values(
-        c_b * t_loc, nm
-    ).T
-    n_loc = max(2, 2 * nl - 1)
-    y_loc, wy_loc = roots_laguerre(max(2, 2 * nl))
-    signs = ((-1.0) ** np.arange(nl))[:, None]
-    la = _laguerre_values(c_a * c_a * y_loc, nl, damped=False) * signs
-    lb = _laguerre_values(c_b * c_b * y_loc, nl, damped=False) * signs
-    lr = _laguerre_values(y_loc, n_loc, damped=False)
-    W_loc = (4.0 * mu / (np.pi * (1.0 + s * s) ** 1.5)) * np.einsum(
-        "jg,kg,rg,g->jkr", la, lb, lr, wy_loc
-    )
-    for arr in (G, P_par, W_loc):
-        arr.setflags(write=False)
-    return G, P_par, W_loc, c_a, c_b
+    tau, r = temperature_ratio, float(np.sqrt(mass_ratio / temperature_ratio))
+    s2, drag = 1.0 + r * r, 1.0 - 1.0 / tau
+    nodes, weights = roots_legendre(2 * _FIELD_NODES)  # even about theta = pi/2
+    theta = 0.5 * np.pi * (nodes[:_FIELD_NODES] + 1.0)
+    sine2, cosine2 = np.sin(theta) ** 2, np.cos(theta) ** 2
+    qa, qb = np.sqrt(2.0), np.sqrt(2.0) * bessel_ratio  # B / sqrt(b_a)
+    skew, total = r * qa - qb, qa + r * qb
+    eps = (skew**2 + total**2 * sine2) / (4.0 * s2)
+    w, zero = cosine2 / s2, np.zeros_like(theta)
+    powers = 4 * nl + 3
+    slopes = (r * skew + total * sine2) / s2, (r * total * sine2 - skew) / s2
+    y = _hermite_overlaps((2 * nl, 2 * nl + 1, powers), r, w, *slopes)
+    flat = _hermite_overlaps(
+        (max(2 * nl, nm), max(2 * nl + 1, nm + 2), 1), r, w, zero, zero
+    )[..., 0]
 
+    even = 2 * np.arange(nl)
+    up, down = np.sqrt((even + 1) / 2), np.sqrt(even / 2)
+    up2 = -2.0 * drag * np.sqrt((even + 1.0) * (even + 2.0))
 
-def _resolve_bessel_cap(
-    values: jnp.ndarray, maximum_bessel_argument: float | None
-) -> tuple[float, float]:
-    cap = FINITE_WAVELENGTH_MAXIMUM_BESSEL_ARGUMENT
-    if maximum_bessel_argument is not None:
-        return float(maximum_bessel_argument), 0.5 * float(maximum_bessel_argument) ** 2
-    if isinstance(values, jax.core.Tracer):
-        return cap, 0.5 * cap**2
-    resolved = min(
-        max(float(np.max(np.asarray(values), initial=0.0)), 0.0), 0.5 * cap**2
-    )
-    return float(np.sqrt(2.0 * resolved)), resolved
+    def raised(values: np.ndarray, power: int) -> np.ndarray:
+        out = np.zeros_like(values)
+        out[..., power:] = values[..., :-power]
+        return out
+
+    def left(c: np.ndarray) -> np.ndarray:
+        """Divergence on the test side, y component, for even first index."""
+
+        out = -(qa**2) * raised(c[:, even], 2)
+        out += 2 * qa * raised(up[:, None, None] * c[:, even + 1], 1)
+        out[:, 1:] += 2 * qa * raised(down[1:, None, None] * c[:, even[1:] - 1], 1)
+        return out
+
+    def right(c: np.ndarray) -> np.ndarray:
+        """Divergence on the field side, y component, for even second index."""
+
+        out = -(qb**2) * raised(c[:, :, even], 2) + up2[:, None] * c[:, :, even + 2]
+        out += 2 * qb * (1 + drag) * raised(up[:, None] * c[:, :, even + 1], 1)
+        out[:, :, 1:] += (
+            2 * qb * (1 - drag) * raised(down[1:, None] * c[:, :, even[1:] - 1], 1)
+        )
+        return out
+
+    # psi_l = sum_k mix[l, k] h_2k(x) h_2(l-k)(y), an orthogonal expansion.
+    fact = factorial(np.arange(2 * nl + 1))
+    mix = np.zeros((nl, nl))
+    for l, k in zip(*np.tril_indices(nl)):  # noqa: E741
+        mix[l, k] = np.sqrt(fact[2 * k] * fact[2 * (l - k)]) / (
+            2.0**l * fact[k] * fact[l - k]
+        )
+
+    def perpendicular(x: np.ndarray, c: np.ndarray) -> np.ndarray:
+        out = np.zeros((theta.size, nl, nl, powers))
+        for k, q in np.ndindex(nl, nl):
+            pair = mix[k:, k, None] * mix[q:, q] * x[:, k, q, None, None]
+            out[:, k:, q:] += pair[..., None] * c[:, : nl - k, : nl - q]
+        return out
+
+    x0 = flat[:, even][:, :, even]
+    x2 = up2 * flat[:, even][:, :, even + 2]
+    row = 4.0 * np.arange(nl)[:, None, None]
+    column = 4.0 * (1 - drag) * np.arange(nl)[:, None]
+    y_even, y_left = y[:, even], left(y)
+    none = perpendicular(x0, y_even[:, :, even])
+    on_a = perpendicular(x0, y_left[:, :, even]) - row * none
+    on_b = perpendicular(x0, right(y_even)) + perpendicular(x2, y_even[:, :, even])
+    both = perpendicular(x0, right(y_left)) + perpendicular(x2, y_left[:, :, even])
+    both -= row * on_b + column * on_a
+    on_b -= column * none
+    order = np.arange(2 * nl + 1)
+    perp = np.stack([both, on_a, on_b, none])[..., ::2][..., order]
+    perp *= factorial(order) / eps[:, None, None, None] ** order
+    perp *= ((-1.0) ** np.add.outer(np.arange(nl), np.arange(nl)))[..., None]
+
+    p = np.arange(nm)
+    gap = p - p[:, None]
+    phase = np.where(gap % 2, 0.0, (-1.0) ** (gap // 2))
+    z0 = phase * flat[:, :nm, :nm]
+    z2 = -phase * np.sqrt((p + 1.0) * (p + 2.0)) * flat[:, :nm, 2 : nm + 2]
+    z_b = 2.0 * drag * z2 - 2.0 * (1 - drag) * p * z0
+    par = np.stack([z0, z_b, -2.0 * p[:, None] * z0, -2.0 * p[:, None] * z_b])
+    # weights are those of (0, pi) in theta, folded onto (0, pi/2)
+    measure = 0.5 * np.pi * weights[:_FIELD_NODES] * sine2**1.5 / cosine2
+    par *= (tau * np.sqrt(s2 / np.pi) / 2.0 * measure)[:, None, None]
+    for array in (eps, par, perp):
+        array.setflags(write=False)
+    return eps, par, perp
 
 
 def _pair_field_matrices(
     b_a: jnp.ndarray,
-    b_b: jnp.ndarray,
     nl: int,
     nm: int,
-    degree: int,
-    resolved: float,
-    max_bessel: float,
-    mass_ratio: float,
-    temp_ratio: float,
-    sigma_ab: float,
-    rho_ratio: float,
-    like_pair: bool,
-    real: Any,
+    mass_ratio: float = 1.0,
+    temperature_ratio: float = 1.0,
+    bessel_ratio: float = 1.0,
 ) -> jnp.ndarray:
-    """Evaluate ``C^F_{ab,GK}(b_a, b_b)`` on flat padded vectors with analytic ``b=0`` JVP."""
+    """Field matrices ``(n, n) + b_a.shape`` of one ordered pair at every ``b_a``."""
 
-    y_nodes, A, _ = _finite_wavelength_overlap_factors(nl, nm, degree)
-    G, P_par, W_loc, c_a, c_b = _finite_wavelength_pair_field_factors(
-        nl, nm, degree, mass_ratio, temp_ratio
+    eps, par, perp = (
+        jnp.asarray(factor, dtype=b_a.dtype)
+        for factor in _pair_field_factors(
+            nl, nm, mass_ratio, temperature_ratio, bessel_ratio
+        )
     )
-    cap, n, prec = (
-        FINITE_WAVELENGTH_MAXIMUM_BESSEL_ARGUMENT,
-        nl * nm,
-        jax.lax.Precision.HIGHEST,
-    )
-    size = 2 ** int(np.ceil(np.log2(degree + 33 + max_bessel * np.sqrt(y_nodes[-1]))))
-    ms = np.arange(degree + 1)
-    weights = jnp.asarray(np.where(ms == 0, 1.0, 2.0) * (sigma_ab**ms), dtype=real)
-    A_j, G_j = jnp.asarray(A, dtype=real), jnp.asarray(G, dtype=real)
-    P_par_j, W_loc_j = jnp.asarray(P_par, dtype=real), jnp.asarray(W_loc, dtype=real)
-    root_y = jnp.asarray(np.sqrt(y_nodes), dtype=real)
-    n_loc = W_loc.shape[2]
-    x_lim = 700.0 if real == jnp.float64 else 80.0
+    exact = jax.lax.Precision.HIGHEST
 
-    def nonlocal_chunk(pair_args: tuple[jnp.ndarray, jnp.ndarray]) -> jnp.ndarray:
-        ba_c, bb_c = pair_args
-        va = jnp.einsum(
-            "mnjg,Pgm->Pmnj",
-            A_j,
-            _bessel_table(ba_c[:, None] * root_y, degree + 1, size),
-            precision=prec,
-        )
-        vb = (
-            va
-            if like_pair
-            else jnp.einsum(
-                "mnjg,Pgm->Pmnj",
-                A_j,
-                _bessel_table(bb_c[:, None] * root_y, degree + 1, size),
-                precision=prec,
-            )
-        )
-        return jnp.einsum(
-            "m,Pmnj,mpnqo,Pmok->Ppjqk", weights, va, G_j, vb, precision=prec
-        ).reshape(ba_c.shape[0], n, n)
+    def at_point(b: jnp.ndarray) -> jnp.ndarray:
+        x = eps * b
+        terms = [jnp.exp(-x)]
+        for j in range(1, perp.shape[-1]):
+            terms.append(terms[-1] * x / j)
+        lines = jnp.einsum("ktlmj,jt->ktlm", perp, jnp.stack(terms), precision=exact)
+        return jnp.einsum("ktpq,ktlm->plqm", par, lines, precision=exact)
 
-    def local_chunk(pair_args: tuple[jnp.ndarray, jnp.ndarray]) -> jnp.ndarray:
-        ba_c, bb_c = pair_args
-        # Exact Hankel-Laguerre integral: int e^-y L_r(y) J_0(q sqrt(y)) dy = (x^r / r!) e^-x.
-        q = c_a * ba_c - sigma_ab * c_b * bb_c
-        x = 0.25 * q * q
-        active = x <= x_lim
-        xs = jnp.where(active, x, 0.0)
-        term = jnp.where(active, jnp.exp(-xs), 0.0)
-        basis = [term]
-        for r in range(1, n_loc):
-            term = term * (xs / r)
-            basis.append(term)
-        perp = jnp.einsum(
-            "jkr,Pr->Pjk", W_loc_j, jnp.stack(basis, axis=-1), precision=prec
-        )
-        return jnp.einsum("pq,Pjk->Ppjqk", P_par_j, perp, precision=prec).reshape(
-            ba_c.shape[0], n, n
-        )
-
-    def eval_nonlocal_bessel(B_a: jnp.ndarray, B_b: jnp.ndarray) -> jnp.ndarray:
-        ca, cb = (
-            B_a.reshape(-1, _FINITE_WAVELENGTH_CHUNK),
-            B_b.reshape(-1, _FINITE_WAVELENGTH_CHUNK),
-        )
-        return jax.lax.map(nonlocal_chunk, (ca, cb)).reshape(-1, n, n)
-
-    def eval_local_bessel(B_a: jnp.ndarray, B_b: jnp.ndarray) -> jnp.ndarray:
-        ca, cb = (
-            B_a.reshape(-1, _FINITE_WAVELENGTH_CHUNK),
-            B_b.reshape(-1, _FINITE_WAVELENGTH_CHUNK),
-        )
-        return jax.lax.map(local_chunk, (ca, cb)).reshape(-1, n, n)
-
-    v0 = A_j[0].sum(-1)
-    dv0 = -0.5 * (A_j[0] * jnp.asarray(y_nodes, dtype=real)).sum(-1)
-    a1 = (A_j[1] * root_y).sum(-1)
-
-    def contr(left, blk, right):
-        return jnp.einsum("nj,pnqo,ok->pjqk", left, blk, right, precision=prec).reshape(
-            n, n
-        )
-
-    slope_m1 = sigma_ab * contr(a1, G_j[1], a1)
-    nl_slope_a = contr(dv0, G_j[0], v0) + 0.5 * rho_ratio * slope_m1
-    nl_slope_b = contr(v0, G_j[0], dv0) + 0.5 / rho_ratio * slope_m1
-
-    @jax.custom_jvp
-    def nonlocal_of_b(fa: jnp.ndarray, fb: jnp.ndarray) -> jnp.ndarray:
-        return eval_nonlocal_bessel(jnp.sqrt(2.0 * fa), jnp.sqrt(2.0 * fb))
-
-    @nonlocal_of_b.defjvp
-    def _nonlocal_jvp(primals, tangents):
-        (fa, fb), (dfa, dfb) = primals, tangents
-        Ba, Bb = jnp.sqrt(2.0 * fa), jnp.sqrt(2.0 * fb)
-        ones, zeros = jnp.ones_like(Ba), jnp.zeros_like(Ba)
-        if like_pair:
-            val, dB = jax.jvp(eval_nonlocal_bessel, (Ba, Ba), (ones, ones))
-            small = (Ba < 1.0e-5)[:, None, None]
-            return val, jnp.where(
-                small,
-                nl_slope_a + nl_slope_b,
-                dB / jnp.where(small, 1.0, Ba[:, None, None]),
-            ) * dfa[:, None, None]
-        val, dBa = jax.jvp(eval_nonlocal_bessel, (Ba, Bb), (ones, zeros))
-        _, dBb = jax.jvp(eval_nonlocal_bessel, (Ba, Bb), (zeros, ones))
-        sa, sb = (Ba < 1.0e-5)[:, None, None], (Bb < 1.0e-5)[:, None, None]
-        pa = jnp.where(sa, nl_slope_a, dBa / jnp.where(sa, 1.0, Ba[:, None, None]))
-        pb = jnp.where(sb, nl_slope_b, dBb / jnp.where(sb, 1.0, Bb[:, None, None]))
-        return val, pa * dfa[:, None, None] + pb * dfb[:, None, None]
-
-    b_max = b_a if like_pair else jnp.maximum(b_a, b_b)
-    nonneg = (b_a >= 0.0) & (b_b >= 0.0)
-    inside = nonneg & (b_max <= resolved)
-    beyond = nonneg & (b_max > 0.5 * cap**2) & (max_bessel >= cap)
-    unresolved = jnp.where(inside | beyond, 0.0, jnp.nan)
-    ratio = jnp.where(beyond, resolved / jnp.where(beyond, b_max, 1.0), 1.0)
-    eval_a = jnp.where(inside, b_a, jnp.where(beyond, b_a * ratio, resolved))
-    eval_b = (
-        eval_a
-        if like_pair
-        else jnp.where(inside, b_b, jnp.where(beyond, b_b * ratio, resolved))
-    )
-    scale = jnp.where(inside, 1.0, jnp.where(beyond, ratio, 0.0)) + unresolved * b_max
-    nonloc = scale[:, None, None] * nonlocal_of_b(eval_a, eval_b)
-    if like_pair:
-        local_box = jnp.asarray(
-            np.einsum("pq,jk->pjqk", P_par, W_loc[:, :, 0]).reshape(n, n), dtype=real
-        )
-        return local_box + nonloc
-
-    w_y = W_loc_j[:, :, 0] - W_loc_j[:, :, 1]
-    loc_y = jnp.einsum("pq,jk->pjqk", P_par_j, w_y).reshape(n, n)
-    loc_slope_a = -0.5 * (c_a**2 - sigma_ab * c_a * c_b * rho_ratio) * loc_y
-    loc_slope_b = -0.5 * (c_b**2 - sigma_ab * c_a * c_b / rho_ratio) * loc_y
-
-    @jax.custom_jvp
-    def local_of_b(fa: jnp.ndarray, fb: jnp.ndarray) -> jnp.ndarray:
-        return eval_local_bessel(jnp.sqrt(2.0 * fa), jnp.sqrt(2.0 * fb))
-
-    @local_of_b.defjvp
-    def _local_jvp(primals, tangents):
-        (fa, fb), (dfa, dfb) = primals, tangents
-        Ba, Bb = jnp.sqrt(2.0 * fa), jnp.sqrt(2.0 * fb)
-        ones, zeros = jnp.ones_like(Ba), jnp.zeros_like(Ba)
-        val, dBa = jax.jvp(eval_local_bessel, (Ba, Bb), (ones, zeros))
-        _, dBb = jax.jvp(eval_local_bessel, (Ba, Bb), (zeros, ones))
-        sa, sb = (Ba < 1.0e-5)[:, None, None], (Bb < 1.0e-5)[:, None, None]
-        pa = jnp.where(sa, loc_slope_a, dBa / jnp.where(sa, 1.0, Ba[:, None, None]))
-        pb = jnp.where(sb, loc_slope_b, dBb / jnp.where(sb, 1.0, Bb[:, None, None]))
-        return val, pa * dfa[:, None, None] + pb * dfb[:, None, None]
-
-    safe_a = jnp.where(nonneg, b_a, 0.0)
-    safe_b = jnp.where(nonneg, b_b, 0.0)
-    # Local J_0 term is evaluated at the true (b_a, b_b) even beyond B_c; only unresolved points yield NaN.
-    return local_of_b(safe_a, safe_b) + nonloc
+    values = jax.lax.map(at_point, b_a.reshape(-1), batch_size=_FIELD_BATCH)
+    return jnp.moveaxis(values, 0, -1).reshape((nl * nm, nl * nm) + b_a.shape)
 
 
-def finite_wavelength_coulomb_matrices(
-    b: jnp.ndarray, nl: int, nm: int, *, maximum_bessel_argument: float | None = None
-) -> jnp.ndarray:
+def finite_wavelength_coulomb_matrices(b: jnp.ndarray, nl: int, nm: int) -> jnp.ndarray:
     r"""Gyrokinetic like-species Coulomb matrices at every point of ``b``.
 
     Returns ``C(b)`` with shape ``(Nl*Nm, Nl*Nm) + b.shape`` in Hermite-major
     order, signed-Laguerre convention, and GKX's collision frequency (at
-    ``b = 0`` it is the drift-kinetic Landau matrix). ``b = k_perp^2 rho^2``.
-
-    The field part is expanded to the degree that resolves the largest
-    ``B = sqrt(2 b)`` up to :data:`FINITE_WAVELENGTH_MAXIMUM_BESSEL_ARGUMENT`
-    (``B_c``); with a traced ``b`` the degree follows
-    ``maximum_bessel_argument`` (default ``B_c``). Beyond ``B_c`` the nonlocal
-    field part decays like ``1/B^2`` and is taken as its value at ``B_c``
-    times ``(B_c/B)^2``, next to the exact test part and local term. Points
-    between a smaller ``maximum_bessel_argument`` and ``B_c`` are unresolved
-    and return NaN, with a NaN derivative. Value and derivative in ``b`` are
-    exact at ``b = 0``.
+    ``b = 0`` it is the drift-kinetic Landau matrix). ``b = k_perp^2 rho^2`` has
+    no upper limit, and value and derivative in ``b`` are exact at ``b = 0``.
     """
 
-    values = jnp.asarray(b)
-    real = jnp.result_type(values, float)
-    values = values.astype(real)
-    max_bessel, resolved = _resolve_bessel_cap(values, maximum_bessel_argument)
-    degree = finite_wavelength_coulomb_degree(nl, nm, max_bessel)
-    test, _ = linearized_landau_pair_matrices(nl, nm)
-    kernel = finite_wavelength_test_kernel(nl, nm)
-    flat = values.reshape(-1)
-    count = int(flat.size)
-    flat = jnp.concatenate(
-        [flat, jnp.zeros((-count % _FINITE_WAVELENGTH_CHUNK,), dtype=real)]
+    parts = finite_wavelength_coulomb_species_matrices(
+        jnp.asarray(b)[None], nl, nm, 1.0, 1.0
     )
-    field_part = _pair_field_matrices(
-        flat, flat, nl, nm, degree, resolved, max_bessel, 1.0, 1.0, 1.0, 1.0, True, real
-    )
-    matrices = (
-        jnp.asarray(test, dtype=real)
-        + flat[:, None, None] * jnp.asarray(kernel, dtype=real)
-        + field_part
-    )[:count]
-    return jnp.moveaxis(matrices, 0, -1).reshape((nl * nm, nl * nm) + values.shape)
+    return parts[0, 0, 0] + parts[1, 0, 0]
 
 
 @lru_cache(maxsize=16)
@@ -508,114 +311,69 @@ def _validate_species_inputs(
 
 
 def _finite_wavelength_species_field_matrices(
-    b: jnp.ndarray,
-    nl: int,
-    nm: int,
-    mass: Any,
-    temperature: Any,
-    *,
-    charge: Any = None,
-    maximum_bessel_argument: float | None = None,
+    b: jnp.ndarray, nl: int, nm: int, mass: Any, temperature: Any, *, charge: Any = None
 ) -> jnp.ndarray:
     """Gyrokinetic multi-species field matrices ``(ns, ns, n, n) + b.shape[1:]``."""
 
     values = jnp.asarray(b)
-    real = jnp.result_type(values, float)
-    values = values.astype(real)
+    values = values.astype(jnp.result_type(values, float))
     masses, temps, charges = _validate_species_inputs(values, mass, temperature, charge)
-    ns, spatial_shape, n = int(masses.size), values.shape[1:], nl * nm
-    max_bessel, resolved = _resolve_bessel_cap(values, maximum_bessel_argument)
-    degree = finite_wavelength_coulomb_degree(nl, nm, max_bessel)
-    flat_all = values.reshape(ns, -1)
-    count = int(flat_all.shape[1])
-    padded = -count % _FINITE_WAVELENGTH_CHUNK
-    if padded:
-        flat_all = jnp.concatenate(
-            [flat_all, jnp.zeros((ns, padded), dtype=real)], axis=1
-        )
-    rhos = np.sqrt(masses * temps) / np.abs(charges)
-    field_rows = []
-    for a in range(ns):
-        f_row = []
-        for s_b in range(ns):
-            mu, tau = float(masses[a] / masses[s_b]), float(temps[a] / temps[s_b])
-            sig = float(np.sign(charges[a] * charges[s_b]))
-            f_mat = _pair_field_matrices(
-                flat_all[a],
-                flat_all[s_b],
-                nl,
-                nm,
-                degree,
-                resolved,
-                max_bessel,
-                mu,
-                tau,
-                sig,
-                float(rhos[s_b] / rhos[a]),
-                a == s_b,
-                real,
-            )[:count]
-            f_row.append(jnp.moveaxis(f_mat, 0, -1).reshape((n, n) + spatial_shape))
-        field_rows.append(jnp.stack(f_row, axis=0))
-    return jnp.stack(field_rows, axis=0)
+    bessel = np.sqrt(masses * temps) / charges  # B_s / k_perp, signed
+    if not isinstance(values, jax.core.Tracer):
+        ray = np.moveaxis(np.asarray(values, dtype=float), 0, -1) / bessel**2
+        if np.any(np.ptp(ray, axis=-1) > 1e-4 * np.abs(ray).max(axis=-1)):
+            raise ValueError(
+                "coulomb_finite_kperp needs b_s = k_perp^2 m_s T_s / Z_s^2 with one "
+                "k_perp for all species; the gyroradii in b do not match mass, "
+                "temperature and charge"
+            )
+    return jnp.stack(
+        [
+            jnp.stack(
+                [
+                    _pair_field_matrices(
+                        values[a],
+                        nl,
+                        nm,
+                        float(masses[a] / masses[c]),
+                        float(temps[a] / temps[c]),
+                        float(bessel[c] / bessel[a]),
+                    )
+                    for c in range(masses.size)
+                ]
+            )
+            for a in range(masses.size)
+        ]
+    )
 
 
 def finite_wavelength_coulomb_species_matrices(
-    b: jnp.ndarray,
-    nl: int,
-    nm: int,
-    mass: Any,
-    temperature: Any,
-    *,
-    charge: Any = None,
-    maximum_bessel_argument: float | None = None,
+    b: jnp.ndarray, nl: int, nm: int, mass: Any, temperature: Any, *, charge: Any = None
 ) -> jnp.ndarray:
     r"""Gyrokinetic multi-species Coulomb ``(test, field)`` matrices ``(2, ns, ns, n, n) + b.shape[1:]``.
 
     Returns ``[test, field]`` in Hermite-major ``p*Nl + j`` order and
     signed-Laguerre convention for all ordered pairs ``(a, b)``. ``b`` has
-    leading species axis ``ns`` representing the GKX wavenumber array
-    ``b_s = k_perp^2 rho_s^2`` with ``rho_s = sqrt(m_s T_s) / |q_s|``.
-
-    The nonlocal field part resolves ``B = sqrt(2 b)`` up to
-    :data:`FINITE_WAVELENGTH_MAXIMUM_BESSEL_ARGUMENT` (``B_c``) and ray-scales
-    as ``(B_c / B_max)^2`` beyond ``B_c``; the test part ``T0_ab + b_a K_ab``
-    and the local ``J_0`` field term are evaluated at the true ``(b_a, b_b)``
-    everywhere. Points between a smaller ``maximum_bessel_argument`` and
-    ``B_c`` are unresolved and return NaN with a NaN derivative. The ``b = 0``
-    JVP is the physical common-``k_perp^2`` derivative along the ray
-    ``b_b / b_a = (rho_b / rho_a)^2``; independent partial derivatives at the
-    origin are not defined because the ``m = 1`` term scales as
-    ``sqrt(b_a b_b)``.
+    leading species axis ``ns`` and holds ``b_s = k_perp^2 rho_s^2`` with
+    ``rho_s = sqrt(m_s T_s) / |q_s|`` and one ``k_perp`` per point: a concrete
+    ``b`` off that ray is refused, a traced one is taken to be on it. There is
+    no upper limit on ``b``, and derivatives are those along the ray, exact at
+    ``b = 0`` too.
     """
 
     values = jnp.asarray(b)
-    real = jnp.result_type(values, float)
-    values = values.astype(real)
+    values = values.astype(jnp.result_type(values, float))
     masses, temps, charges = _validate_species_inputs(values, mass, temperature, charge)
-    t0_np, k_np = _finite_wavelength_species_test_factors(
-        nl,
-        nm,
-        tuple(float(v) for v in masses),
-        tuple(float(v) for v in temps),
+    t0, k = (
+        jnp.asarray(factor, dtype=values.dtype)[(...,) + (None,) * (values.ndim - 1)]
+        for factor in _finite_wavelength_species_test_factors(
+            nl, nm, tuple(map(float, masses)), tuple(map(float, temps))
+        )
     )
-    spatial_ndim = values.ndim - 1
-    extra = (None,) * spatial_ndim
-    b_a = values[:, None, None, None, ...]
-    test_part = (
-        jnp.asarray(t0_np, dtype=real)[(...,) + extra]
-        + b_a * jnp.asarray(k_np, dtype=real)[(...,) + extra]
+    field = _finite_wavelength_species_field_matrices(
+        values, nl, nm, masses, temps, charge=charges
     )
-    field_part = _finite_wavelength_species_field_matrices(
-        values,
-        nl,
-        nm,
-        masses,
-        temps,
-        charge=charges,
-        maximum_bessel_argument=maximum_bessel_argument,
-    )
-    return jnp.stack([test_part, field_part], axis=0)
+    return jnp.stack([t0 + values[:, None, None, None] * k, field])
 
 
 # ---- Linearized Landau operator at any Hermite-Laguerre resolution ----
@@ -706,7 +464,7 @@ def _hermite_laguerre_to_legendre_sonine(nl: int, nm: int) -> tuple[np.ndarray, 
     return transform, tuple(labels)
 
 
-def _composite_gauss(xmax: float, scale: float, fine: float, order: int = 16):
+def _composite_gauss(xmax: float, scale: float, fine: float):
     from scipy.special import roots_legendre
 
     edges = np.unique(
@@ -718,7 +476,7 @@ def _composite_gauss(xmax: float, scale: float, fine: float, order: int = 16):
             ]
         )
     )
-    nodes, weights = roots_legendre(order)
+    nodes, weights = roots_legendre(16)
     lo, hi = edges[:-1, None], edges[1:, None]
     return ((hi - lo) / 2 * nodes + (hi + lo) / 2).ravel(), (
         (hi - lo) / 2 * weights
@@ -834,12 +592,7 @@ def _sugama_parts(
 
 @lru_cache(maxsize=32)
 def _landau_parts(
-    nl: int,
-    nm: int,
-    mass_ratio: float,
-    temperature_ratio: float,
-    exact: bool,
-    include_local: bool = True,
+    nl: int, nm: int, mass_ratio: float, temperature_ratio: float, exact: bool
 ) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
     r"""Return ``(T, test, field)``: the pair operator is ``T @ block @ T.T``.
 
@@ -867,16 +620,14 @@ def _landau_parts(
     degree = (nm - 1) + 2 * (nl - 1)
     extent = np.sqrt(4.0 * degree + 120.0)
     s = np.sqrt(mu / tau)  # v_tb / v_ta
-    fine_rule = (not include_local) and degree > 16
-    order = 24 if fine_rule else 16
-    x, w = _composite_gauss(extent, 1.0, min(1.0, s), order)
+    x, w = _composite_gauss(extent, 1.0, min(1.0, s))
     y = x / s
     chandrasekhar = (erf(y) - 2 * y * np.exp(-y * y) / np.sqrt(np.pi)) / (2 * y * y)
     d_par, d_perp = 2 * chandrasekhar / x, (erf(y) - chandrasekhar) / x
     drift = 2 * chandrasekhar * (1.0 - tau) * exact  # vanishes at equal temperatures
-    t, wt = roots_legendre(64 if fine_rule else 48)
+    t, wt = roots_legendre(48)
     t, wt = (t + 1) / 2, wt / 2
-    v, wv = _composite_gauss(s * extent, s, s, order)
+    v, wv = _composite_gauss(s * extent, s, s)
     moment_l = np.asarray(labels)
     blocks = [np.zeros((moment_l.size, moment_l.size)) for _ in range(2)]
     for l in range(degree + 1):  # noqa: E741
@@ -915,11 +666,7 @@ def _landau_parts(
                 + 2 * (mu - 1) * (l * t3 - (l + 1) * t1)
                 + 2 * (even * (t2 + x**2 * t3) - l * (l - 1) * odd * (x**2 * t1 + t4))
             )
-            source = (
-                (4 * np.pi * mu * perturbed(x) + potentials)
-                if include_local
-                else potentials
-            )
+            source = 4 * np.pi * mu * perturbed(x) + potentials
             field = np.einsum("x,kx,qx->kq", outer * np.exp(-0.5 * x**2), r, source)
         index = np.flatnonzero(moment_l == l)
         blocks[0][np.ix_(index, index)] = test

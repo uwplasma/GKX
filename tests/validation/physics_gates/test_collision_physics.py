@@ -99,7 +99,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "scripts" / "artifa
 from support.reference_physics import (  # noqa: E402
     sw_gam_root,
     coulomb_drift_kinetic_moment_matrices,
-    gyrokinetic_coulomb_field_part_fourier,
+    gyrokinetic_coulomb_pair_field_part_fourier,
     gyrokinetic_coulomb_field_part_projection,
     gyrokinetic_coulomb_test_part_quadrature,
 )
@@ -352,48 +352,10 @@ def test_finite_wavelength_coulomb_reduces_to_landau_and_conserves_at_b0() -> No
         assert np.abs(functional @ matrix).max() < 1.0e-13, name
 
 
-def test_finite_wavelength_coulomb_field_part_converges() -> None:
-    """The degree rule resolves the field part: raising it changes C(b) by < 1e-8."""
+def test_finite_wavelength_coulomb_large_b_matches_an_independent_reference() -> None:
+    """C(b) equals the Fourier-space field part plus the test part at B = 8 and 12.
 
-    for bessel_argument in (2.0, 4.0):
-        b = jnp.asarray([bessel_argument**2 / 2])
-        default = np.asarray(finite_wavelength_coulomb_matrices(b, 2, 4))
-        refined = np.asarray(
-            finite_wavelength_coulomb_matrices(
-                b, 2, 4, maximum_bessel_argument=bessel_argument + 2.0
-            )
-        )
-        assert np.abs(default - refined).max() < 1.0e-8, bessel_argument
-
-
-def test_finite_wavelength_coulomb_unresolved_b_gives_nan_and_nan_gradient() -> None:
-    """Between a smaller expansion limit and B_c a traced b gives NaN and a NaN gradient."""
-
-    def total(b):
-        matrices = finite_wavelength_coulomb_matrices(
-            b, 2, 4, maximum_bessel_argument=2.0
-        )
-        return jnp.sum(matrices, axis=(0, 1))
-
-    b = jnp.asarray([0.5, 4.5])  # B = 1 and 3
-    values = np.asarray(jax.jit(total)(b))
-    gradient = np.asarray(jax.grad(lambda x: jnp.sum(total(x)))(b))
-    assert np.isfinite(values[0]) and np.isnan(values[1])
-    assert np.isfinite(gradient[0]) and np.isnan(gradient[1])
-    # A concrete b sets the limit to its own largest point, compared in b:
-    # 0.5 sqrt(2 b)^2 rounds below b = 5.21.
-    largest = finite_wavelength_coulomb_matrices(jnp.asarray([0.5, 5.21]), 2, 4)
-    assert np.all(np.isfinite(np.asarray(largest)))
-
-
-def test_finite_wavelength_coulomb_large_b_form_matches_an_independent_reference() -> (
-    None
-):
-    """Beyond B_c = 8 the nonlocal field part is (B_c/B)^2 of its value at B_c.
-
-    Checked against the Fourier-space field part at B = 12 (the expansion
-    agrees with it to 1e-8 at B_c); the large-b form is continuous at B_c,
-    symmetric negative semidefinite, and differentiable with a finite slope.
+    It stays symmetric negative definite there, and its slope is exact.
     """
 
     test, _ = linearized_landau_pair_matrices(2, 4)
@@ -406,10 +368,11 @@ def test_finite_wavelength_coulomb_large_b_form_matches_an_independent_reference
         exact = (
             test
             + bessel_argument**2 / 2 * kernel
-            + gyrokinetic_coulomb_field_part_fourier(2, 4, bessel_argument)
+            + gyrokinetic_coulomb_pair_field_part_fourier(
+                2, 4, bessel_argument, bessel_argument, 1.0, 1.0, 1.0
+            )
         )
-        error = np.linalg.norm(matrix - exact, 2) / np.linalg.norm(exact, 2)
-        assert error < (1.0e-7 if bessel_argument == 8.0 else 2.0e-5), bessel_argument
+        np.testing.assert_allclose(matrix, exact, rtol=0, atol=1.0e-11)
         assert np.abs(matrix - matrix.T).max() < 1.0e-13 * np.abs(matrix).max()
         assert np.linalg.eigvalsh(matrix).max() < 0.0
 
@@ -466,9 +429,7 @@ def test_finite_wavelength_coulomb_derivative_in_b_is_exact_at_and_near_zero() -
     """
 
     def matrix(b):
-        return finite_wavelength_coulomb_matrices(
-            jnp.reshape(b, (1,)), 2, 4, maximum_bessel_argument=1.0
-        )[..., 0]
+        return finite_wavelength_coulomb_matrices(jnp.reshape(b, (1,)), 2, 4)[..., 0]
 
     step = 1.0e-4
     for b0 in (0.0, 1.0e-8, 1.0e-3, 0.1):
@@ -631,11 +592,11 @@ def test_multispecies_finite_wavelength_coulomb_test_kernel_matches_quadrature()
         np.testing.assert_allclose(got, ref, rtol=1e-11, atol=1e-12)
 
 
-@pytest.mark.parametrize("kperp", [0.5, 1.5, pytest.param(9.0, marks=pytest.mark.slow)])
+@pytest.mark.parametrize("kperp", [0.5, 1.5, 9.0])
 def test_multispecies_finite_wavelength_coulomb_is_self_adjoint_and_dissipative(
     kperp: float,
 ) -> None:
-    """At equal temperatures, multi-species FLR Coulomb is symmetric negative semidefinite inside and beyond B_c."""
+    """At equal temperatures, multi-species FLR Coulomb is symmetric negative semidefinite, tungsten included."""
 
     from gkx.operators.linear.collision_tables import (
         build_finite_wavelength_coulomb_operator,
@@ -647,6 +608,7 @@ def test_multispecies_finite_wavelength_coulomb_is_self_adjoint_and_dissipative(
     for masses, charges, dens in (
         ([1.0 / 1836.0, 1.0], [-1.0, 1.0], [1.0, 1.0]),
         ([1.0 / 3672.0, 2.0, 4.0], [-1.0, 1.0, 2.0], [1.0, 0.6, 0.2]),
+        ([1.0 / 3672.0, 1.0, 92.0], [-1.0, 1.0, 40.0], [1.0, 0.6, 0.01]),
     ):
         masses_a = np.asarray(masses, dtype=float)
         temps_a = np.ones_like(masses_a)
@@ -747,15 +709,12 @@ def test_multispecies_finite_wavelength_coulomb_exb_friction_cancels_at_leading_
         assert ratio < 1.0e-5
 
 
-def test_multispecies_finite_wavelength_coulomb_splitting_order_and_jvp() -> None:
-    """Species splitting and species permutation are exact at finite b, and JVP in k_perp^2 matches FD."""
+def test_multispecies_finite_wavelength_coulomb_splitting_and_order() -> None:
+    """Species splitting and species permutation are exact at finite b."""
 
     from types import SimpleNamespace
     from gkx.operators.collision import CollisionContext
-    from gkx.operators.linear.collision_tables import (
-        collision_operator_from_config,
-        finite_wavelength_coulomb_species_matrices,
-    )
+    from gkx.operators.linear.collision_tables import collision_operator_from_config
 
     nl, nm = 2, 4
     rng = np.random.default_rng(7)
@@ -843,36 +802,6 @@ def test_multispecies_finite_wavelength_coulomb_splitting_order_and_jvp() -> Non
     )
     np.testing.assert_allclose(y_ie[::-1], y_ei, rtol=1e-12, atol=1e-13)
 
-    # Exact JVP wrt k_perp^2 at k_perp^2 = 0 and 0.5 against finite differences
-    masses_f, temps_f, charges_f = np.asarray(m_ei), np.asarray(t_ei), np.asarray(q_ei)
-    rho2_j = jnp.asarray(masses_f * temps_f / charges_f**2)
-
-    def eval_k2(k2: jnp.ndarray) -> jnp.ndarray:
-        return finite_wavelength_coulomb_species_matrices(
-            rho2_j[:, None] * k2,
-            nl,
-            nm,
-            masses_f,
-            temps_f,
-            charge=charges_f,
-            maximum_bessel_argument=2.0,
-        )[..., 0]
-
-    for k2_val, eps in ((0.0, 1.0e-6), (0.5, 1.0e-5)):
-        _, tangent = jax.jvp(eval_k2, (jnp.asarray(k2_val),), (jnp.asarray(1.0),))
-        fd = (
-            (eval_k2(jnp.asarray(eps)) - eval_k2(jnp.asarray(0.0))) / eps
-            if k2_val == 0.0
-            else (
-                eval_k2(jnp.asarray(k2_val + eps)) - eval_k2(jnp.asarray(k2_val - eps))
-            )
-            / (2.0 * eps)
-        )
-        assert np.all(np.isfinite(np.asarray(tangent)))
-        np.testing.assert_allclose(
-            np.asarray(tangent), np.asarray(fd), rtol=1e-4, atol=1e-6
-        )
-
 
 def test_multispecies_finite_wavelength_coulomb_unlike_diff_temp_matches_fourier() -> (
     None
@@ -883,7 +812,6 @@ def test_multispecies_finite_wavelength_coulomb_unlike_diff_temp_matches_fourier
         finite_wavelength_coulomb_species_matrices,
         finite_wavelength_test_kernel,
     )
-    from support.reference_physics import gyrokinetic_coulomb_pair_field_part_fourier
 
     nl, nm = 2, 3
     masses = np.array([2.0, 1.0])
@@ -918,177 +846,137 @@ def test_multispecies_finite_wavelength_coulomb_unlike_diff_temp_matches_fourier
         np.testing.assert_allclose(np.asarray(t_diff), k_diff, rtol=1e-12, atol=1e-12)
 
 
-@pytest.mark.slow
-def test_multispecies_finite_wavelength_coulomb_large_b_dt_and_dhe4_continuity() -> (
+def _species_matrices(b, masses, temps, charges, nl=2, nm=4):
+    from gkx.operators.linear.collision_tables import (
+        finite_wavelength_coulomb_species_matrices,
+    )
+
+    return finite_wavelength_coulomb_species_matrices(
+        jnp.asarray(b), nl, nm, masses, temps, charge=charges
+    )
+
+
+@pytest.mark.parametrize(
+    ("heavy", "light", "b_light"),
+    [
+        ((92.0, 1.0, 40.0), (1.0, 1.0, 1.0), 60.0),  # W40+ on D, equal T
+        ((92.0, 1.0, 40.0), (1.0, 2.0, 1.0), 20.0),
+        ((1.0, 0.5, 1.0), (0.25, 1.0, -1.0), 2.0),  # opposite charges
+    ],
+)
+def test_multispecies_finite_wavelength_coulomb_field_and_slope_match_fourier(
+    heavy, light, b_light
+) -> None:
+    """Field entries and their k_perp^2 derivative at any b against the 1/k^4 reference.
+
+    Species are ``(mass, temperature, charge)``. No other test compares unlike
+    pairs with unequal Z/m above b = 32, where both blocks still matter.
+    """
+
+    masses, temps, charges = np.array([heavy, light]).T
+    b1 = masses * temps / charges**2
+    k2 = b_light / b1[1]
+
+    def reference(value):
+        bessel = np.sqrt(2.0 * b1 * value)
+        return gyrokinetic_coulomb_pair_field_part_fourier(
+            2,
+            3,
+            *bessel,
+            masses[0] / masses[1],
+            temps[0] / temps[1],
+            np.sign(charges[0] * charges[1]),
+        )
+
+    def field(value):
+        b = jnp.asarray(b1)[:, None] * value
+        return _species_matrices(b, masses, temps, charges, 2, 3)[1, 0, 1, :, :, 0]
+
+    np.testing.assert_allclose(field(k2), reference(k2), rtol=0, atol=1e-11)
+    step = 1e-4 * k2
+    slope = (reference(k2 + step) - reference(k2 - step)) / (2 * step)
+    tangent = jax.jvp(field, (k2,), (1.0,))[1]
+    scale = np.abs(slope).max()
+    np.testing.assert_allclose(tangent, slope, rtol=0, atol=1e-6 * scale)
+    gradient = jax.grad(lambda value: jnp.sum(field(value)))(k2)
+    assert float(gradient) == pytest.approx(float(tangent.sum()), abs=1e-12 * scale)
+
+
+@pytest.mark.parametrize(
+    ("first", "second"),
+    [
+        ((1.0 / 3672.0, 0.5, -1.0), (1.0, 1.0, 1.0)),
+        ((2.0, 1.0, 1.0), (3.0, 1.0, 1.0)),
+        ((1.0, 2.0, 1.0), (92.0, 1.0, 40.0)),
+    ],
+)
+def test_multispecies_finite_wavelength_coulomb_particle_flux_law(
+    first, second
+) -> None:
+    """The O(b) density row for density perturbations is classical particle transport.
+
+    ``dh_a/dt = -b_a nu_R [h_a - (Z_a T_b)/(Z_b T_a) h_b - m_a/(m_a + m_b)
+    (1 - T_b/T_a)(h_a + h_b)]``: friction between the diamagnetic flows plus heat
+    exchange acting on the FLR correction, with ``nu_R = 4/(3 sqrt(pi))
+    (1 + v_b^2/v_a^2)^(-3/2) (1 + m_a/m_b)`` per unit pair frequency. The slope
+    is ``jax.jvp`` at ``b = 0``.
+    """
+
+    masses, temps, charges = np.array([first, second]).T
+    b1 = jnp.asarray(masses * temps / charges**2)
+    _, slope = jax.jvp(
+        lambda k2: _species_matrices(b1[:, None] * k2, masses, temps, charges),
+        (0.0,),
+        (1.0,),
+    )
+    for a, c in ((0, 1), (1, 0)):
+        speed = temps[c] * masses[a] / (temps[a] * masses[c])  # (v_b / v_a)^2
+        rate = 4 / (3 * np.sqrt(np.pi)) * (1 + masses[a] / masses[c])
+        rate *= (1 + speed) ** -1.5
+        heat = masses[a] / masses.sum() * (1 - temps[c] / temps[a])
+        drive = charges[a] * temps[c] / (charges[c] * temps[a])
+        got = np.asarray(slope[:, a, c, 0, 0, 0]) / float(b1[a])
+        np.testing.assert_allclose(
+            got, [-rate * (1 - heat), rate * (drive + heat)], atol=1e-10 * rate
+        )
+
+
+def test_finite_wavelength_coulomb_perpendicular_transport_coefficients() -> None:
+    """Classical transport numbers of a Z = 1 plasma, m_e/m_i -> 0, as O(b) slopes.
+
+    In units ``b/tau`` with ``1/tau = 4/(3 sqrt(pi))`` per unit pair frequency:
+    ambipolar electron flux 2, thermal force 1/2 (Braginskii's 3/2 less the
+    pressure part 1), electron heat 5/4 on ions and sqrt(2) on electrons, whose
+    sum plus 3/2 + 1/2 is Braginskii's 4.66; the ion heat coefficient 2 is
+    the same sqrt(2) in units of tau_i.
+    """
+
+    density, theta = (_flr_moment_vectors()[name] for name in ("density", "energy"))
+    b1 = jnp.asarray([1.0e-6, 1.0])
+    _, slope = jax.jvp(
+        lambda k2: _species_matrices(b1[:, None] * k2, b1, [1.0, 1.0], [-1.0, 1.0]),
+        (0.0,),
+        (1.0,),
+    )
+    slope = np.asarray(slope[..., 0]) * 3 * np.sqrt(np.pi) / 4
+    electron_ion, response = slope[0, 0, 1] / 1.0e-6, slope[1, 0, 1] / 1.0e-6
+    electron_electron = (slope[0, 0, 0] + slope[1, 0, 0]) / 1.0e-6
+    ion_ion = slope[0, 1, 1] + slope[1, 1, 1]
+    ambipolar = density @ (electron_ion + response) @ density
+    assert ambipolar == pytest.approx(-2.0, rel=1e-5)
+    assert density @ electron_ion @ theta == pytest.approx(0.5, rel=1e-5)
+    assert theta @ electron_ion @ theta == pytest.approx(-1.25, rel=1e-5)
+    for like in (electron_electron, ion_ion):
+        assert theta @ like @ theta == pytest.approx(-np.sqrt(2.0), rel=1e-10)
+
+
+def test_multispecies_coulomb_finite_kperp_builds_under_jit_and_checks_gyroradii() -> (
     None
 ):
-    """Exact local J_0 beyond B_c matches Fourier D-T and avoids a D-He4 discontinuity."""
+    """The config path builds inside jax.jit, and gyroradii that do not match raise."""
 
-    from gkx.operators.linear.collision_tables import (
-        finite_wavelength_coulomb_species_matrices,
-    )
-    from support.reference_physics import gyrokinetic_coulomb_pair_field_part_fourier
-
-    nl, nm = 2, 3
-    # D-T beyond B_c = 8: local J_0 is evaluated at true (B_a, B_b), not ray-scaled.
-    masses_dt = np.array([2.0, 3.0])
-    temps_dt = np.array([1.0, 1.0])
-    charges_dt = np.array([1.0, 1.0])
-    rhos_dt = np.sqrt(masses_dt * temps_dt) / np.abs(charges_dt)
-    kperp = 9.0 / rhos_dt[0]
-    b_dt = 0.5 * (kperp * rhos_dt) ** 2
-    mats_dt = np.asarray(
-        finite_wavelength_coulomb_species_matrices(
-            jnp.asarray(b_dt[:, None]), nl, nm, masses_dt, temps_dt, charge=charges_dt
-        )
-    )[..., 0]
-    ref_dt = gyrokinetic_coulomb_pair_field_part_fourier(
-        nl, nm, np.sqrt(2.0 * b_dt[0]), np.sqrt(2.0 * b_dt[1]), 2.0 / 3.0, 1.0, 1.0
-    )
-    assert float(np.linalg.norm(mats_dt[1, 0, 1] - ref_dt)) < 1.5e-2
-
-    # D-He4 near-equal Omega: continuous across m_He = 4.0 vs 4.0 + 1e-6 beyond B_c.
-    b_dhe = np.array([[45.0], [45.0]])
-    m0 = np.asarray(
-        finite_wavelength_coulomb_species_matrices(
-            jnp.asarray(b_dhe), nl, nm, [2.0, 4.0], [1.0, 1.0], charge=[1.0, 2.0]
-        )
-    )[1, 0, 1, :, :, 0]
-    m1 = np.asarray(
-        finite_wavelength_coulomb_species_matrices(
-            jnp.asarray(b_dhe), nl, nm, [2.0, 4.0 + 1e-6], [1.0, 1.0], charge=[1.0, 2.0]
-        )
-    )[1, 0, 1, :, :, 0]
-    assert float(np.max(np.abs(m1 - m0))) < 1e-4
-
-    # Public API beyond B_c at q = 20.0 and 40.0 (D = 78): exact 1/4 ray scaling.
-    m_de = np.array([1.0, 1.0 / 3672.0])
-    t_de = np.array([1.0, 1.0])
-    q_de = np.array([1.0, -1.0])
-    rho_de = np.sqrt(m_de * t_de) / np.abs(q_de)
-    b20 = 0.5 * (20.0 * rho_de / rho_de[0]) ** 2
-    b40 = 0.5 * (40.0 * rho_de / rho_de[0]) ** 2
-    f20 = np.asarray(
-        finite_wavelength_coulomb_species_matrices(
-            jnp.asarray(b20[:, None]), 2, 4, m_de, t_de, charge=q_de
-        )
-    )[1, 0, 1, :, :, 0]
-    f40 = np.asarray(
-        finite_wavelength_coulomb_species_matrices(
-            jnp.asarray(b40[:, None]), 2, 4, m_de, t_de, charge=q_de
-        )
-    )[1, 0, 1, :, :, 0]
-    np.testing.assert_allclose(f40, 0.25 * f20, rtol=1e-12, atol=1e-14)
-
-
-def test_multispecies_finite_wavelength_coulomb_large_q_and_unequal_rho_jvp() -> None:
-    """Common-k^2 JVP for unequal gyroradii, large-q local decay, and jit config path."""
-
-    from gkx.operators.linear.collision_tables import (
-        _pair_field_matrices,
-        finite_wavelength_coulomb_species_matrices,
-    )
-
-    nl, nm = 2, 3
-    # Common-k^2 JVP at b = 0 and b > 0 with strongly unequal gyroradii and T_a != T_b.
-    m_ei = np.array([1.0 / 1836.0, 1.0])
-    t_ei = np.array([1.5, 0.7])
-    q_ei = np.array([-1.0, 1.0])
-    rho2 = jnp.asarray(m_ei * t_ei / q_ei**2)
-
-    def eval_k2(k2: jnp.ndarray) -> jnp.ndarray:
-        return finite_wavelength_coulomb_species_matrices(
-            0.5 * rho2[:, None] * k2,
-            nl,
-            nm,
-            m_ei,
-            t_ei,
-            charge=q_ei,
-            maximum_bessel_argument=2.0,
-        )[..., 0]
-
-    for k2_val, eps in ((0.0, 1.0e-6), (0.5, 1.0e-5)):
-        _, tangent = jax.jvp(eval_k2, (jnp.asarray(k2_val),), (jnp.asarray(1.0),))
-        fd = (
-            (eval_k2(jnp.asarray(eps)) - eval_k2(jnp.asarray(0.0))) / eps
-            if k2_val == 0.0
-            else (
-                eval_k2(jnp.asarray(k2_val + eps)) - eval_k2(jnp.asarray(k2_val - eps))
-            )
-            / (2.0 * eps)
-        )
-        assert np.all(np.isfinite(np.asarray(tangent)))
-        np.testing.assert_allclose(
-            np.asarray(tangent), np.asarray(fd), rtol=1e-4, atol=1e-6
-        )
-
-    # Large q = |c_a B_a - sigma c_b B_b| (q = 20.0, 40.0, and 34.64): exercise the
-    # exact Hankel-Laguerre local term and B > B_c ray scaling directly at compact
-    # degree so CI verifies large-q accuracy and gradient finiteness in <1 s.
-    from gkx.operators.linear.collision_tables import _FINITE_WAVELENGTH_CHUNK
-
-    chunk = _FINITE_WAVELENGTH_CHUNK
-    mu_de = 3672.0
-    rho_ratio_de = float(np.sqrt(1.0 / mu_de))
-    b20_a = jnp.full((chunk,), 200.0)
-    b20_b = jnp.full((chunk,), 200.0 / mu_de)
-    b40_a = jnp.full((chunk,), 800.0)
-    b40_b = jnp.full((chunk,), 800.0 / mu_de)
-    f20 = np.asarray(
-        _pair_field_matrices(
-            b20_a,
-            b20_b,
-            2,
-            4,
-            14,
-            32.0,
-            8.0,
-            mu_de,
-            1.0,
-            -1.0,
-            rho_ratio_de,
-            False,
-            jnp.float64,
-        )
-    )[0]
-    f40 = np.asarray(
-        _pair_field_matrices(
-            b40_a,
-            b40_b,
-            2,
-            4,
-            14,
-            32.0,
-            8.0,
-            mu_de,
-            1.0,
-            -1.0,
-            rho_ratio_de,
-            False,
-            jnp.float64,
-        )
-    )[0]
-    np.testing.assert_allclose(f40, 0.25 * f20, rtol=1e-12, atol=1e-14)
-    val_q35, grad_q35 = jax.value_and_grad(
-        lambda scale: jnp.sum(
-            _pair_field_matrices(
-                scale * jnp.full((chunk,), 200.0),
-                scale * jnp.full((chunk,), 400.0),
-                2,
-                4,
-                14,
-                32.0,
-                8.0,
-                0.5,
-                1.0,
-                -1.0,
-                float(np.sqrt(2.0)),
-                False,
-                jnp.float64,
-            )[0]
-        )
-    )(jnp.asarray(1.0))
-    assert np.isfinite(float(val_q35)) and np.isfinite(float(grad_q35))
+    with pytest.raises(ValueError, match="gyroradii"):
+        _species_matrices(np.ones((2, 1)), [1.0, 2.0], [1.0, 1.0], [1.0, 1.0])
 
     # Config runner builds multispecies coulomb_finite_kperp inside jax.jit from
     # GKX's own build_linear_params (which returns concrete jax.Array fields).
