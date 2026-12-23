@@ -709,9 +709,11 @@ but is no longer self-adjoint.
 
   a 160-point trapezoidal rule in :math:`s`, with :math:`\sinh s\propto t`. Velocity
   space is integrated exactly, so there is no expansion degree to choose. For equal
-  :math:`Z/m` (like species, or deuterium and He4) the integrand has a layer in
-  :math:`t` that narrows as :math:`b^{-1/2}`; in :math:`s` it only moves, so the same points
-  resolve it at every :math:`b` tested, up to :math:`10^9`. Beyond that a warning is given. The sign of
+  :math:`Z/m` (like species, or deuterium and He4) the integrand has a layer that
+  narrows as :math:`b^{-1/2}` in :math:`1/t`; in :math:`t` it moves out to order
+  :math:`b^{1/2}`, with a width of that order. In :math:`s` it only moves, so the same
+  points resolve it at every :math:`b` tested, up to :math:`10^9`. A concrete ``b`` beyond
+  that gives a warning. The sign of
   :math:`q_a q_b` enters through :math:`q_a\cdot q_b`, so that
   :math:`O(k_\perp^2)` :math:`E\times B` friction cancels for opposite charges.
 
@@ -720,8 +722,10 @@ dependence on :math:`b` is JAX, so the operator is differentiable in
 :math:`k_\perp^2`, exactly at :math:`b = 0` too, and in the collision frequencies.
 For two or more species ``mass``, ``temperature`` and ``charge`` are concrete host
 inputs (not differentiated). A concrete ``b`` that is negative, not finite, or whose
-species entries do not share one :math:`k_\perp` to round-off is refused; inside
-``jax.jit`` the values of ``b`` cannot be checked. All pairs are then built from the
+species entries do not share one :math:`k_\perp` to round-off is refused. Only a concrete
+``b`` can be refused or give a warning; inside ``jax.jit`` its values cannot be checked.
+Cast masses, temperatures and :math:`k_\perp` to the wanted precision before forming
+``b``: a float32 product cast to float64 afterwards is in general refused. All pairs are then built from the
 ``b`` of the first species. The time integrators evaluate the field matrices once
 per run at every point of the cache (``bind``).
 

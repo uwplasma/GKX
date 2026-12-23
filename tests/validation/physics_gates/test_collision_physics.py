@@ -993,7 +993,7 @@ def _field_density_entry(b_a: float, mass_ratio: float) -> float:
 
 @pytest.mark.parametrize("he4", [1, 0], ids=["D-He4", "He4-D"])
 def test_finite_wavelength_coulomb_density_entry_up_to_b_1e9(he4) -> None:
-    """Equal Z/m has a layer in the last integral that narrows as 1/sqrt(b).
+    """Equal Z/m has a layer in the last integral, of width 1/sqrt(b) in angle.
 
     A rule with fixed resolution loses the entry (0.798 for like species) there.
     """

@@ -361,7 +361,7 @@ def _species_on_one_wavenumber(
             raise ValueError(
                 "coulomb_finite_kperp needs b_s = k_perp^2 m_s T_s / Z_s^2 with one "
                 "k_perp for all species; the gyroradii in b do not match mass, "
-                "temperature and charge"
+                "temperature and charge (cast these before forming b, not after)"
             )
         if host.max() > _FIELD_TESTED_B:
             warnings.warn(
