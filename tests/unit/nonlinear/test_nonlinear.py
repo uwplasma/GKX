@@ -5211,20 +5211,6 @@ def test_step_bound_holds_for_a_mode_that_streams_and_is_damped(monkeypatch):
         z = lam * dt
         assert abs(1 + z + z**2 / 2 + z**3 / 6 + z**4 / 24) <= 1.0
 
-    # Fields are left out only to decide: a mild rate never reaches the operator.
-    mild, _ = _prepare_context(
-        _cyclone_tutorial_box(), ky_target=0.3, kx_target=None, Nl=2, Nm=8,
-        dt=None, steps=1, status=lambda _line: None,
-    )  # fmt: skip
-    tok = ensure_flux_tube_geometry_data(mild.geom, mild.grid.z)
-    box = build_linear_cache(mild.grid, tok, mild.params, Nl=2, Nm=8)
-    vs = _linear_frequency_bound(mild.grid, tok, mild.params, 2, 8)[2]
-    assert policies.max_hypercollision_rate(mild.params, box) > 0.4 * vs
-    assert 0.0 == policies.measured_streaming_frequency(
-        mild.params, box, nl=2, nm=8, hypercollisions=1.0,
-        absorber_vs=vs, absorber_only=True,
-    )  # fmt: skip
-
     # A mesh without room for the basis still gets a bound.
     def refuse(*_args):
         raise MemoryError
@@ -5234,7 +5220,66 @@ def test_step_bound_holds_for_a_mode_that_streams_and_is_damped(monkeypatch):
         ctx.params, cache, nl=3, nm=8, hypercollisions=1.0, absorber_vs=streaming,
         mesh_operator=lambda *_: (None, jax.sharding.SingleDeviceSharding(jax.devices()[0])),
     )  # fmt: skip
-    assert fallback == np.hypot(streaming, damping)
+    assert fallback == streaming + damping
+
+
+@pytest.mark.parametrize("rate", [0.2, 0.75])
+def test_step_bound_holds_for_a_mode_the_fields_lift(rate):
+    """Adiabatic electrons at tau_e = 0.101: the field solve lifts the undamped mode
+    to 1.16 times the streaming estimate and 3 times the Hermite matrix alone.
+
+    At 0.2 of the estimate the rate is too small to unsettle RK4 and nothing is
+    measured; at 0.75 the step needs the measured 1.167 times the estimate.
+    """
+    from gkx.operators.nonlinear.policies import measured_streaming_frequency
+    from gkx.terms.assembly import assemble_rhs_cached
+    from gkx.workflows.nonlinear import _nonlinear_cfl_margin, _prepare_context
+
+    only = TermConfig(
+        mirror=0.0, curvature=0.0, gradb=0.0, diamagnetic=0.0, collisions=0.0,
+        hyperdiffusion=0.0, end_damping=0.0, apar=0.0, bpar=0.0,
+    )  # fmt: skip
+    base = _cyclone_tutorial_box(
+        nu_hyper_m=0.0, hypercollisions_const=0.0, hypercollisions_kz=0.0
+    )
+    base = replace(
+        base,
+        physics=replace(base.physics, tau_e=0.101),
+        geometry=replace(base.geometry, model="slab", s_hat=0.0, epsilon=0.0),
+        grid=replace(base.grid, boundary="periodic", ntheta=31, nperiod=1),
+        time=replace(base.time, fixed_dt=True, dt=1.0e-3),
+        terms=only,
+    )
+    streaming = 42.426407  # the analytic estimate of this box
+    cfg = replace(base, collisions=replace(base.collisions, nu_hyper=rate * streaming))
+    ctx, cfg = _prepare_context(
+        cfg, ky_target=0.02, kx_target=None, Nl=1, Nm=2,
+        dt=None, steps=1, status=lambda _line: None,
+    )  # fmt: skip
+    geom = ensure_flux_tube_geometry_data(ctx.geom, ctx.grid.z)
+    cache = build_linear_cache(ctx.grid, geom, ctx.params, Nl=1, Nm=2)
+    dt, _, omega = _nonlinear_cfl_margin(cfg, ctx, Nl=1, Nm=2)
+
+    # The (ky, kx) = (0.035, 0) harmonic 15 block of the whole RHS, two by two.
+    wave = np.exp(2j * np.pi * 15 * np.arange(31) / 31)
+
+    def rhs(v):
+        G = jnp.zeros_like(ctx.G0).at[0, 0, :, 1, 0, :].set(v[:, None] * wave)
+        return assemble_rhs_cached(G, cache, ctx.params, terms=only)[0]
+
+    block = [rhs(v)[0, 0, :, 1, 0, :] @ wave.conj() / 31 for v in np.eye(2)]
+    lam = np.linalg.eigvals(np.column_stack(block))
+    z = lam[np.argmax(np.abs(lam))] * dt
+    assert abs(1 + z + z**2 / 2 + z**3 / 6 + z**4 / 24) <= 1.0
+
+    measured = measured_streaming_frequency(
+        ctx.params, cache, nl=1, nm=2, hypercollisions=1.0, absorber_vs=streaming
+    )
+    if rate < 0.25:
+        assert measured == 0.0
+        np.testing.assert_allclose(omega[2], streaming, rtol=1e-5)
+    else:
+        np.testing.assert_allclose([measured, omega[2]], 49.52024, rtol=1e-4)
 
 
 def test_lawson_cfl_bound_leaves_out_the_drift_frequencies():

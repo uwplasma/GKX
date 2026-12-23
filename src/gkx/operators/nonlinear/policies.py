@@ -206,12 +206,12 @@ def _build_time_step_limits(
 # reproduce ARPACK's largest |lambda| to 1e-4 on the kinetic-electron Cyclone
 # box (702.15 against 702.15; 20 steps give 701.2, 10 give 666).
 _STREAMING_ARNOLDI_STEPS = 30
-# Hypercollision rate, in units of the streaming frequency, above which the two are
-# measured together: below it RK4 at cfl cfl_fac = 2.43 holds both unmeasured.
-_STIFF_DAMPING = 0.4
-# Above 0.4, no measurement while streaming and damping without fields stay below
-# this: most decks are there, and the estimate costs a compile and 31 states.
-_FIELD_ROOM = 0.8
+# Hypercollision rate, in units of the streaming estimate, above which the two are
+# measured together. No cheaper test holds: the field solve can lift a mode by any
+# factor over the Hermite matrices alone. Below this, a mode RK4 holds undamped
+# (|Im| up to 1.16 times the estimate at cfl cfl_fac = 2.43) stays inside its
+# region with damping up to 0.28 times the estimate.
+_STIFF_DAMPING = 0.25
 
 
 # TermConfig float leaves are traced here: no Python branches on them.
@@ -281,30 +281,6 @@ def _hypercollision_parts(cache: LinearCache, params: LinearParams, weight: Any)
     return combine_spectral_damping(local, cache, params, weight, dtype)
 
 
-def _fieldless_radius(params: LinearParams, cache: LinearCache, weight: Any) -> float:
-    """Largest |eigenvalue| of streaming plus hypercollisions without the field solve:
-    one Hermite matrix per species, Laguerre index and |k_z|, whatever kx and ky."""
-    top, a = 0.0, 0
-    for c in cache.groups or (cache,):
-        ns, nl, nm = *c.Jl.shape[:2], c.m.size
-        q = params.species_slice(a, a + ns) if cache.groups else params
-        a += ns
-        kzs = (c.kz, *(c.linked_kz or ()))
-        kz = np.unique(np.abs(np.concatenate([np.ravel(k) for k in kzs])))
-        d = _hypercollision_parts(c, q, weight)
-        local, coef = (
-            np.broadcast_to(x, (ns, nl, nm, 1, 1, 1))[..., 0, 0, 0]
-            for x in (d.local, d.rate)
-        )
-        rate = np.abs(np.asarray(q.vth, float) * np.asarray(q.kpar_scale, float))
-        ladder = np.diag(np.sqrt(np.arange(1.0, nm)), 1)
-        ik = 1j * np.multiply.outer(np.broadcast_to(rate, ns), kz)[:, None, :, None]
-        damp = local[:, :, None] + coef[:, :, None] * kz[:, None]
-        ops = ik[..., None] * (ladder + ladder.T) - damp[..., None] * np.eye(nm)
-        top = max(top, float(np.abs(np.linalg.eigvals(ops)).max()))
-    return top
-
-
 def measured_streaming_frequency(
     params: LinearParams,
     cache: LinearCache,
@@ -335,8 +311,7 @@ def measured_streaming_frequency(
     radius (0.995 to 0.952 of it at rate / radius 0.25 to 0.9 on a 4x4x8
     kinetic-electron box, dense spectrum).
     A hypercollision rate above ``_STIFF_DAMPING`` times ``absorber_vs`` is
-    measured too, unless the operator without fields stays below ``_FIELD_ROOM``
-    times it: a mode that streams and is damped can exceed both. Otherwise only
+    measured too: a mode that streams and is damped can exceed both. Otherwise only
     for decks with a light kinetic species (v_t ratio > 4), and not even then
     with ``absorber_only``; returns 0 otherwise or when the cache is traced.
     ``mesh_operator`` (``gkx.parallel.integrators.mesh_streaming_operator``) applies
@@ -361,15 +336,7 @@ def measured_streaming_frequency(
     damp = 0.0
     if absorber_vs is not None:
         damp = max_hypercollision_rate(params, cache, hypercollisions)
-    if not needed and not (
-        damp
-        and damp > _STIFF_DAMPING * absorber_vs
-        and (
-            getattr(cache, "open_ends", False)  # no Fourier |k_z| to shortcut with
-            or _fieldless_radius(params, cache, hypercollisions)
-            > _FIELD_ROOM * absorber_vs
-        )
-    ):
+    if not (needed or (damp and damp > _STIFF_DAMPING * absorber_vs)):
         return 0.0
     if (
         cache.use_twist_shift and cache.ntft_m0 is None and cache.ky.size < (cache.ny_full or 0)
@@ -431,8 +398,9 @@ def measured_streaming_frequency(
         except MemoryError:
             if needed:
                 raise
-            # Wanted for the damping only: bound a mode with both without a basis.
-            return float(np.hypot(absorber_vs, damp))
+            # Wanted for the damping only: without a basis, add the two. That holds
+            # a lifted mode too, as far as the undamped step holds it.
+            return float(absorber_vs + damp)
     inner = np.vdot if xp is np else _inner
     basis = [xp.asarray(v / jnp.linalg.norm(v))]
     hess = np.zeros((k + 1, k), dtype=complex)

@@ -281,7 +281,7 @@ Keys in ``[time]`` besides ``t_max``, ``dt`` and ``method``:
 The explicit steppers evaluate the conserving collision operator in every
 Runge--Kutta stage, so each keeps its order in time. The nonlinear CFL bound is
 at least the largest hypercollision rate, and measures streaming and
-hypercollisions together where a mode with both can approach the estimate
+hypercollisions together where that rate exceeds 0.25 of the streaming estimate
 (unless ``collision_split`` removes them from the stages). No CFL bound includes
 the collision rate: an adaptive step is capped at :math:`1/|\lambda|` (largest
 collision eigenvalue, measured at start-up), inside every stepper's real-axis
