@@ -281,7 +281,7 @@ term described in this section; ``none`` applies no collision term on any path.
 matrix at every :math:`(k_y, k_x, z)`; the solver switches the diagonal
 contribution off exactly when it is active, so collisions are never counted
 twice. The operator is built for the run's ``(Nl, Nm)``, any resolution, and
-any :math:`b = k_\perp^2\rho^2` (see "Gyrokinetic Coulomb operator" below). It runs on the fixed-step cached
+:math:`b = k_\perp^2\rho^2` up to :math:`10^9` (see "Gyrokinetic Coulomb operator" below). It runs on the fixed-step cached
 integrator, for a nonlinear deck with ``[time] diagnostics = false``; the
 sharded, Krylov eigenvalue, CFL-controlled ``explicit_time``, flow-shear and
 nonlinear diagnostic paths raise rather than silently substituting the
@@ -664,12 +664,16 @@ The adiabatic parts :math:`-(Z_s e\phi/T_s)F_{Ms}` of the two species add
 :math:`T_a = T_b`. For :math:`T_a \ne T_b` it is a neglected term, as it is in
 ``landau``: it is the perturbed counterpart of the equilibrium heat exchange
 :math:`C_{ab}[F_{Ma}, F_{Mb}]`, which the gyrokinetic ordering takes to be as slow as
-transport. It is small only if that holds. Compared with the kept operator acting
-on a perpendicular temperature perturbation of relative size :math:`Z_a e\phi/T_a`
-at :math:`k_\perp = 0`, for :math:`T_a/T_b` between 0.5 and 2, it is
-:math:`3\times10^{-4}` for electrons on deuterium, 0.01 to 0.1 for deuterium on
-electrons, 0.7 to 1.7 for an equal D-T mixture and 0.2 to 0.6 between deuterium
-and W40+ at :math:`n_W/n_D = 10^{-4}`.
+transport. Leaving it out rests on that ordering, not on its size, which can be of
+order one for unlike ions. As a measure, take the response of species :math:`a` to a
+perpendicular temperature perturbation
+:math:`(Z_a e\phi/T_a)(x_\perp^2 - 1)F_{Ma}` at :math:`k_\perp = 0`, with the test and field
+parts of :math:`C_{aa}` and the test part of :math:`C_{ab}`, and compare Euclidean norms
+over the ``(2, 4)`` moments. At :math:`T_a/T_b = 0.5` and at 2 the neglected term divided by that
+response is :math:`3\times10^{-4}` for electrons on deuterium, 0.10 and 0.014 for
+deuterium on electrons (at :math:`T_e/T_D = 0.5` and 2), 0.7 to 1.7 for an equal D-T
+mixture and 0.2 to 0.6 between deuterium and W40+ at :math:`n_W/n_D = 10^{-4}`. For
+charges of opposite sign it also vanishes where :math:`|Z_a|/T_a = |Z_b|/T_b`.
 
 For like species, :math:`C(b)` is
 real, symmetric and negative semidefinite at every :math:`b`
@@ -700,29 +704,37 @@ but is no longer self-adjoint.
 
   .. math::
 
-     C^F_{ab}(b_a) = \sum_\theta\sum_{j=0}^{2N_l}
-     W_j(\theta)\,\frac{(\varepsilon_\theta b_a)^j}{j!}\,e^{-\varepsilon_\theta b_a} ,
+     C^F_{ab}(b_a) = \sum_s\sum_{j=0}^{2N_l}
+     W_j(s)\,\frac{(\varepsilon_s b_a)^j}{j!}\,e^{-\varepsilon_s b_a} ,
 
-  a 64-point Gauss rule in :math:`\theta`, with
-  :math:`\cot\theta\propto t`. Velocity space is integrated exactly, so there is no
-  expansion degree to choose and no largest :math:`b`. The sign of
+  a 160-point trapezoidal rule in :math:`s`, with :math:`\sinh s\propto t`. Velocity
+  space is integrated exactly, so there is no expansion degree to choose. For equal
+  :math:`Z/m` (like species, or deuterium and He4) the integrand has a layer in
+  :math:`t` that narrows as :math:`b^{-1/2}`; in :math:`s` it only moves, so the same points
+  resolve it at every :math:`b` tested, up to :math:`10^9`. Beyond that a warning is given. The sign of
   :math:`q_a q_b` enters through :math:`q_a\cdot q_b`, so that
   :math:`O(k_\perp^2)` :math:`E\times B` friction cancels for opposite charges.
 
-:math:`W_j` and :math:`\varepsilon_\theta` are built once on the host; the
+:math:`W_j` and :math:`\varepsilon_s` are built once on the host; the
 dependence on :math:`b` is JAX, so the operator is differentiable in
 :math:`k_\perp^2`, exactly at :math:`b = 0` too, and in the collision frequencies.
 For two or more species ``mass``, ``temperature`` and ``charge`` are concrete host
-inputs (not differentiated), and a ``b`` whose species entries do not share one
-:math:`k_\perp` is refused. The time integrators evaluate the field matrices once
+inputs (not differentiated). A concrete ``b`` that is negative, not finite, or whose
+species entries do not share one :math:`k_\perp` to round-off is refused; inside
+``jax.jit`` the values of ``b`` cannot be checked. All pairs are then built from the
+``b`` of the first species. The time integrators evaluate the field matrices once
 per run at every point of the cache (``bind``).
 
 Against a direct quadrature of the Landau weak form that uses no expansion, the
 field matrices of e-D, D-T, D-He4, D-C6+, D-W40+ and e-W40+ agree to
 :math:`1.1\times10^{-12}` per unit pair frequency (entries up to 1.5) for
 :math:`T_a/T_b = 0.5, 1, 2` and :math:`b` from 0 to 1500 at ``(2, 4)``, and to
-:math:`3\times10^{-13}` up to :math:`b = 100` at ``(3, 4)`` and ``(4, 6)``. In float32 the
-error is below :math:`3\times10^{-7}` up to ``(12, 24)``.
+:math:`3\times10^{-13}` up to :math:`b = 100` at ``(3, 4)`` and ``(4, 6)``. Beyond
+that range the density entry of equal-:math:`Z/m` pairs agrees with a separate
+one-dimensional quadrature to :math:`10^{-12}` up to :math:`b = 10^9`, and all entries are
+unchanged to :math:`10^{-12}` with half the step. This last test is
+self-convergence, not an independent reference. Evaluated in float32, the entries differ from
+those in float64 by less than :math:`10^{-6}`.
 
 The physics gates check every entry against two independent references at
 :math:`B = 0.5, 1.5, 4` for one species: a brute-force 3D quadrature of the gyroaveraged weak
@@ -753,11 +765,11 @@ Cost
 ^^^^
 
 Setup on 336 points in float64, first and second call on a laptop CPU, with the
-largest :math:`b = 32`: 0.2 and 0.003 s for one species, 0.4 and 0.006 s for
-electrons and deuterium, 0.2 and 0.02 s for D-T-W40+ at ``(2, 4)``; 0.3 and 0.01 s,
-and 0.2 and 0.02 s, for the two multi-species cases at ``(4, 8)``. It does not depend on
-the largest :math:`b`, and the process peaks at 0.27 GiB, against 0.12 GiB before
-the build.
+largest :math:`b = 32`: 0.15 and 0.002 s for one species, 0.34 and 0.007 s for
+electrons and deuterium, 0.20 and 0.014 s for D-T-W40+ at ``(2, 4)``; 0.24 and
+0.018 s, and 0.22 and 0.036 s, for the two multi-species cases at ``(4, 8)``. The work
+per point is the same at every :math:`b`, and the process peaks at 0.32 GiB, against
+0.12 GiB before the build. The host factors of one pair take about 2 s at ``(16, 31)``.
 
 The run then stores the field matrices, :math:`n_s^2 n^2` values per point for
 :math:`n = N_l N_m` moments; the test part is applied from :math:`(n_s, n_s, n, n)`

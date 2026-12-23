@@ -970,13 +970,109 @@ def test_finite_wavelength_coulomb_perpendicular_transport_coefficients() -> Non
         assert theta @ like @ theta == pytest.approx(-np.sqrt(2.0), rel=1e-10)
 
 
-def test_multispecies_coulomb_finite_kperp_builds_under_jit_and_checks_gyroradii() -> (
-    None
-):
-    """The config path builds inside jax.jit, and gyroradii that do not match raise."""
+def _field_density_entry(b_a: float, mass_ratio: float) -> float:
+    """Density entry of the field part for equal T and equal Z/m, to b = 1e9.
 
-    with pytest.raises(ValueError, match="gyroradii"):
-        _species_matrices(np.ones((2, 1)), [1.0, 2.0], [1.0, 1.0], [1.0, 1.0])
+    Only ``g = v - v'`` enters it, so it is one integral over the angle between
+    ``g`` and ``k_perp``. With ``xi`` its cosine and ``b = (b_a + b_b) / 2``, the
+    variable is ``x = b (1 - xi)``. Nothing is shared with the operator.
+    """
+
+    from scipy.integrate import quad
+
+    b = 0.5 * b_a * (1.0 + mass_ratio)
+
+    def integrand(x: float) -> float:
+        y = x * (2.0 - x / b)  # b (1 - xi^2)
+        return y * (1.0 + 2.0 * (b - y)) * np.exp(-y) / b
+
+    value, _ = quad(integrand, 0.0, min(b, 60.0), epsabs=1e-14, epsrel=1e-12)
+    like = np.sqrt(2.0 / np.pi) * value
+    return 2.0**1.5 * mass_ratio * (1.0 + mass_ratio) ** -1.5 * like
+
+
+@pytest.mark.parametrize("he4", [1, 0], ids=["D-He4", "He4-D"])
+def test_finite_wavelength_coulomb_density_entry_up_to_b_1e9(he4) -> None:
+    """Equal Z/m has a layer in the last integral that narrows as 1/sqrt(b).
+
+    A rule with fixed resolution loses the entry (0.798 for like species) there.
+    """
+
+    b_d = np.array([0.5, 30.0, 1.5e3, 1e4, 1e5, 1e6, 1e7, 1e8, 5e8])
+    mass, charge = np.array([1.0, 2.0]), np.array([1.0, 2.0])
+    b = b_d * (mass / charge**2)[:, None]
+    field = jax.jit(lambda x: _species_matrices(x, mass, [1.0, 1.0], charge)[1])(b)
+    for a, c in ((0, 0), (1 - he4, he4)):
+        expected = [_field_density_entry(x, mass[a] / mass[c]) for x in b[a]]
+        np.testing.assert_allclose(field[a, c, 0, 0], expected, rtol=0, atol=1e-12)
+
+
+@pytest.mark.parametrize(("nl", "nm"), [(16, 31), (20, 8)])
+def test_finite_wavelength_coulomb_field_part_is_converged_at_high_order(
+    nl, nm, monkeypatch
+) -> None:
+    """Finite, and equal to a finer rule, where eps^(-2 Nl) overflows."""
+
+    from gkx.operators.linear import collision_tables
+
+    b = jnp.asarray([1.0, 1e9])
+    default = collision_tables._pair_field_matrices(b, nl, nm)
+    single = collision_tables._pair_field_matrices(b.astype(jnp.float32), nl, nm)
+    collision_tables._pair_field_factors.cache_clear()
+    monkeypatch.setattr(collision_tables, "_FIELD_NODES", 240)
+    monkeypatch.setattr(collision_tables, "_FIELD_STEP", 0.08)
+    try:
+        finer = collision_tables._pair_field_matrices(b, nl, nm)
+    finally:
+        collision_tables._pair_field_factors.cache_clear()
+    np.testing.assert_allclose(default, finer, rtol=0, atol=1e-12)
+    np.testing.assert_allclose(single, finer, rtol=0, atol=1e-6)
+
+
+def test_finite_wavelength_coulomb_checks_concrete_inputs() -> None:
+    """Off-ray, negative and non-finite inputs raise; round-off in b is taken out."""
+
+    from gkx.operators.linear.collision_tables import (
+        build_finite_wavelength_coulomb_operator,
+    )
+
+    one = [1.0, 1.0]
+    for bad in ([1.0, 2.0], [1.0, 1.00009]):
+        with pytest.raises(ValueError, match="gyroradii"):
+            _species_matrices(bad, one, one, one)
+    for bad in ([-1.0, -1.0], [np.nan, 1.0], [np.inf, np.inf]):
+        with pytest.raises(ValueError, match="finite and non-negative"):
+            _species_matrices(bad, one, one, one)
+    for bad in (np.inf, np.nan, -1.0):
+        with pytest.raises(ValueError, match="all finite"):
+            _species_matrices(one, [1.0, bad], one, one)
+        with pytest.raises(ValueError, match="mass must be positive"):
+            build_finite_wavelength_coulomb_operator(one, [1.0, bad], one, 2, 3)
+    with pytest.warns(UserWarning, match="tested up to"):
+        _species_matrices([1e10, 1e10], one, one, one)
+    field = _species_matrices([1.0, 1.0 + 1e-15], one, one, one)[1]
+    np.testing.assert_array_equal(field[0, 1], field[1, 0])
+
+
+def test_deprecated_finite_wavelength_names_keep_working() -> None:
+    from gkx.operators.linear.collision_tables import (
+        FINITE_WAVELENGTH_MAXIMUM_BESSEL_ARGUMENT,
+        finite_wavelength_coulomb_degree,
+    )
+
+    assert FINITE_WAVELENGTH_MAXIMUM_BESSEL_ARGUMENT == 8.0
+    with pytest.warns(DeprecationWarning):
+        assert finite_wavelength_coulomb_degree(2, 4, 4.0) == 45
+    with pytest.warns(DeprecationWarning), pytest.raises(ValueError):
+        finite_wavelength_coulomb_degree(2, 4, 8.5)
+    b = jnp.asarray([1.0, 50.0])
+    with pytest.warns(DeprecationWarning, match="no longer bounds"):
+        old = finite_wavelength_coulomb_matrices(b, 2, 4, maximum_bessel_argument=1.0)
+    np.testing.assert_array_equal(old, finite_wavelength_coulomb_matrices(b, 2, 4))
+
+
+def test_multispecies_coulomb_finite_kperp_builds_under_jit() -> None:
+    """The config path builds inside jax.jit."""
 
     # Config runner builds multispecies coulomb_finite_kperp inside jax.jit from
     # GKX's own build_linear_params (which returns concrete jax.Array fields).

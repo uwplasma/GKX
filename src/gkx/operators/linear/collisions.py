@@ -541,6 +541,13 @@ def interpolate_collision_moment_matrix(
     return jax.vmap(interpolate_one)(table, target)
 
 
+def _positive(value: Any) -> bool:
+    """Whether every entry of a concrete array is finite and positive."""
+
+    host = np.asarray(value)
+    return bool(np.all((host > 0.0) & np.isfinite(host)))
+
+
 def _chandrasekhar_safe(y: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
     """Return ``(G(y), erf(y) - G(y))`` without cancellation at small ``y``."""
 
@@ -603,18 +610,17 @@ class FiniteWavelengthCoulombOperator:
         )
 
     def _checked_b(self, cache: Any) -> jnp.ndarray:
-        b, ns = jnp.asarray(cache.b), len(self.mass)
-        if b.ndim < 1 or int(b.shape[0]) != ns:
-            raise ValueError(
-                f"coulomb_finite_kperp built for {ns} species: b must have leading axis {ns}, got {b.shape}"
-            )
-        return b
+        from gkx.operators.linear.collision_tables import _species_on_one_wavenumber
+
+        return _species_on_one_wavenumber(
+            cache.b, self.mass, self.temperature, self.charge
+        )[0]
 
     def _evaluate(self, cache: Any) -> jnp.ndarray:
         from gkx.operators.linear import collision_tables
 
         return collision_tables._finite_wavelength_species_field_matrices(
-            self._checked_b(cache),
+            cache.b,
             self.nl,
             self.nm,
             self.mass,
@@ -725,15 +731,13 @@ def build_finite_wavelength_coulomb_operator(
             raise ValueError(
                 "density, mass, temperature, and charge must have equal length"
             )
-        if np.any(mass_host <= 0.0):
+        if not _positive(mass_host):
             raise ValueError("mass must be positive")
-        if np.any(temp_host <= 0.0):
+        if not _positive(temp_host):
             raise ValueError("temperature must be positive")
-        if np.any(charge_host == 0.0):
+        if not _positive(np.abs(charge_host)):
             raise ValueError("charge must be nonzero")
-        if not isinstance(density_s, jax.core.Tracer) and np.any(
-            np.asarray(density_s) <= 0.0
-        ):
+        if not isinstance(density_s, jax.core.Tracer) and not _positive(density_s):
             raise ValueError("density must be positive")
         dtype = jnp.result_type(density_s, float)
         mass_s = jnp.asarray(mass_host, dtype=dtype)
@@ -756,9 +760,7 @@ def build_finite_wavelength_coulomb_operator(
             (mass_s, "mass"),
             (temp_s, "temperature"),
         ):
-            if not isinstance(value, jax.core.Tracer) and np.any(
-                np.asarray(value) <= 0.0
-            ):
+            if not isinstance(value, jax.core.Tracer) and not _positive(value):
                 raise ValueError(f"{name} must be positive")
         dtype = jnp.result_type(density_s, mass_s, temp_s, float)
         charge_s = (
@@ -770,8 +772,8 @@ def build_finite_wavelength_coulomb_operator(
             raise ValueError(
                 "density, mass, temperature, and charge must have equal length"
             )
-        if not isinstance(charge_s, jax.core.Tracer) and np.any(
-            np.asarray(charge_s) == 0.0
+        if not isinstance(charge_s, jax.core.Tracer) and not _positive(
+            jnp.abs(charge_s)
         ):
             raise ValueError("charge must be nonzero")
         mass_tuple, temp_tuple, charge_tuple = (1.0,), (1.0,), (1.0,)
