@@ -5,6 +5,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from functools import partial
 from typing import Any, Callable
+import warnings
 
 import jax.numpy as jnp
 import jax
@@ -207,10 +208,8 @@ def _build_time_step_limits(
 # box (702.15 against 702.15; 20 steps give 701.2, 10 give 666).
 _STREAMING_ARNOLDI_STEPS = 30
 # Hypercollision rate, in units of the streaming estimate, above which the two are
-# measured together. No cheaper test holds: the field solve can lift a mode by any
-# factor over the Hermite matrices alone. Below this, a mode RK4 holds undamped
-# (|Im| up to 1.16 times the estimate at cfl cfl_fac = 2.43) stays inside its
-# region with damping up to 0.28 times the estimate.
+# measured together. The rule adds no RK4 instability to a mode the undamped step
+# holds: shown for |k_z| and electrostatic Hermite damping, tested for Laguerre.
 _STIFF_DAMPING = 0.25
 
 
@@ -316,7 +315,9 @@ def measured_streaming_frequency(
     with ``absorber_only``; returns 0 otherwise or when the cache is traced.
     ``mesh_operator`` (``gkx.parallel.integrators.mesh_streaming_operator``) applies
     the operator on the run's device mesh, so each device keeps only its shards of
-    the Krylov basis (31 state-sized vectors).
+    the Krylov basis (31 state-sized vectors). Without memory for them, a run that
+    is measured for the damping alone takes ``absorber_vs`` plus the rate, with a
+    warning; otherwise ``MemoryError``.
     """
 
     vth = np.abs(np.atleast_1d(np.asarray(params.vth, dtype=float)))
@@ -395,11 +396,17 @@ def measured_streaming_frequency(
         xp = jnp
         try:
             _require_basis_memory(shape, dtype, sharding, k)
-        except MemoryError:
+        except MemoryError as exc:
             if needed:
                 raise
-            # Wanted for the damping only: without a basis, add the two. That holds
-            # a lifted mode too, as far as the undamped step holds it.
+            # Wanted for the damping only, so the run is not refused: add the two.
+            warnings.warn(
+                f"streaming with hypercollisions was not measured ({exc}); the step "
+                "bound adds the two instead and the time step may be too large: use a "
+                "smaller cfl or dt, or more memory per device",
+                RuntimeWarning,
+                stacklevel=2,
+            )
             return float(absorber_vs + damp)
     inner = np.vdot if xp is np else _inner
     basis = [xp.asarray(v / jnp.linalg.norm(v))]

@@ -5211,16 +5211,26 @@ def test_step_bound_holds_for_a_mode_that_streams_and_is_damped(monkeypatch):
         z = lam * dt
         assert abs(1 + z + z**2 / 2 + z**3 / 6 + z**4 / 24) <= 1.0
 
-    # A mesh without room for the basis still gets a bound.
+    # A mesh without room for the basis still gets a bound, and says so once.
     def refuse(*_args):
-        raise MemoryError
+        raise MemoryError("85 GB per device")
+
+    def mesh(*_args):
+        return None, jax.sharding.SingleDeviceSharding(jax.devices()[0])
 
     monkeypatch.setattr(policies, "_require_basis_memory", refuse)
-    fallback = policies.measured_streaming_frequency(
-        ctx.params, cache, nl=3, nm=8, hypercollisions=1.0, absorber_vs=streaming,
-        mesh_operator=lambda *_: (None, jax.sharding.SingleDeviceSharding(jax.devices()[0])),
+    measure = partial(
+        policies.measured_streaming_frequency,
+        ctx.params, nl=3, nm=8, hypercollisions=1.0, mesh_operator=mesh,
     )  # fmt: skip
+    with pytest.warns(RuntimeWarning, match="85 GB per device") as record:
+        fallback = measure(cache, absorber_vs=streaming)
     assert fallback == streaming + damping
+    assert [w.category for w in record] == [RuntimeWarning]
+    # Where the end absorber needs the measurement, running out of memory still raises.
+    absorbing = replace(cache, damp_profile=jnp.ones_like(cache.damp_profile))
+    with pytest.raises(MemoryError):
+        measure(absorbing, absorber_vs=1e-6)
 
 
 @pytest.mark.parametrize("rate", [0.2, 0.75])
@@ -5228,8 +5238,8 @@ def test_step_bound_holds_for_a_mode_the_fields_lift(rate):
     """Adiabatic electrons at tau_e = 0.101: the field solve lifts the undamped mode
     to 1.16 times the streaming estimate and 3 times the Hermite matrix alone.
 
-    At 0.2 of the estimate the rate is too small to unsettle RK4 and nothing is
-    measured; at 0.75 the step needs the measured 1.167 times the estimate.
+    At 0.2 of the estimate nothing is measured and the mode stays inside RK4's
+    region; at 0.75 the step needs the measured 1.167 times the estimate.
     """
     from gkx.operators.nonlinear.policies import measured_streaming_frequency
     from gkx.terms.assembly import assemble_rhs_cached
