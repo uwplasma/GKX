@@ -1029,6 +1029,46 @@ def test_finite_wavelength_coulomb_field_part_is_converged_at_high_order(
     np.testing.assert_allclose(single, finer, rtol=0, atol=1e-6)
 
 
+@pytest.mark.parametrize(
+    ("nl", "nm", "dtype", "points"),
+    [
+        (4, 8, jnp.float32, (0.0, 1.0, 1e3, 1e6, 1e9)),
+        (4, 8, jnp.float64, (0.0, 1.0, 1e3, 1e6, 1e9)),
+        (20, 8, jnp.float32, (1e3,)),
+        (20, 8, jnp.float64, (1e9,)),
+    ],
+)
+def test_finite_wavelength_coulomb_reverse_mode_matches_forward_mode(
+    nl, nm, dtype, points
+) -> None:
+    """``grad`` of the summed and of a weighted field matrix equals ``jvp`` at any b.
+
+    The density entry alone is finite even where the reverse pass overflows.
+    """
+
+    from gkx.operators.linear.collision_tables import _pair_field_matrices
+
+    n = nl * nm
+    random = np.random.default_rng(753).normal(size=(n, n))
+    for weight in (np.ones((n, n)), random):
+
+        def total(b, weight=jnp.asarray(weight, dtype)):
+            return jnp.sum(weight * _pair_field_matrices(b, nl, nm))
+
+        def forward(b, total=total):
+            return jax.jvp(total, (b,), (jnp.ones_like(b),))[1]
+
+        reverse = jax.grad(total)
+        for value in points:
+            b = jnp.asarray(value, dtype)
+            for wrap in (jax.jit, lambda function: function):
+                got, expected = wrap(reverse)(b), wrap(forward)(b)
+                assert np.isfinite(got) and np.isfinite(expected)
+                # derivatives fall as 1/b or faster; round-off is that of the sum
+                error = abs(float(got) - float(expected)) * (1.0 + value)
+                assert error < 100 * n * np.finfo(dtype).eps
+
+
 def test_finite_wavelength_coulomb_checks_concrete_inputs() -> None:
     """Off-ray, negative and non-finite inputs raise; round-off in b is taken out."""
 
@@ -1048,8 +1088,9 @@ def test_finite_wavelength_coulomb_checks_concrete_inputs() -> None:
             _species_matrices(one, [1.0, bad], one, one)
         with pytest.raises(ValueError, match="mass must be positive"):
             build_finite_wavelength_coulomb_operator(one, [1.0, bad], one, 2, 3)
-    with pytest.warns(UserWarning, match="tested up to"):
+    with pytest.warns(UserWarning, match="tested up to") as caught:
         _species_matrices([1e10, 1e10], one, one, one)
+    assert len(caught) == 1
     field = _species_matrices([1.0, 1.0 + 1e-15], one, one, one)[1]
     np.testing.assert_array_equal(field[0, 1], field[1, 0])
 

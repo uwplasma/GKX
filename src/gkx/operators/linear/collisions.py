@@ -609,23 +609,18 @@ class FiniteWavelengthCoulombOperator:
             charge=charge,
         )
 
-    def _checked_b(self, cache: Any) -> jnp.ndarray:
+    def _checked(self, cache: Any) -> tuple:
         from gkx.operators.linear.collision_tables import _species_on_one_wavenumber
 
         return _species_on_one_wavenumber(
             cache.b, self.mass, self.temperature, self.charge
-        )[0]
+        )
 
-    def _evaluate(self, cache: Any) -> jnp.ndarray:
+    def _evaluate(self, checked: tuple) -> jnp.ndarray:
         from gkx.operators.linear import collision_tables
 
         return collision_tables._finite_wavelength_species_field_matrices(
-            cache.b,
-            self.nl,
-            self.nm,
-            self.mass,
-            self.temperature,
-            charge=self.charge,
+            self.nl, self.nm, *checked
         )
 
     def bind(self, cache: Any) -> "FiniteWavelengthCoulombOperator":
@@ -634,7 +629,9 @@ class FiniteWavelengthCoulombOperator:
         return (
             self
             if self.matrices is not None
-            else dataclasses.replace(self, matrices=self._evaluate(cache))
+            else dataclasses.replace(
+                self, matrices=self._evaluate(self._checked(cache))
+            )
         )
 
     def apply(self, context: CollisionContext) -> jnp.ndarray:
@@ -652,15 +649,14 @@ class FiniteWavelengthCoulombOperator:
             raise ValueError(
                 f"coulomb_finite_kperp was built for (Nl, Nm) = ({self.nl}, {self.nm}), got {tuple(expanded.shape[1:3])}"
             )
+        checked = self._checked(context.cache)
+        b = checked[0]
         matrices = (
-            self.matrices
-            if self.matrices is not None
-            else self._evaluate(context.cache)
+            self.matrices if self.matrices is not None else self._evaluate(checked)
         )
         frequency = jnp.asarray(self.pair_frequency)
         if frequency.shape != (ns, ns):
             raise ValueError(f"pair_frequency must have shape {(ns, ns)}")
-        b = self._checked_b(context.cache)
         test, slope = (
             _exact_einsum("ab,abpq->apq", frequency, jnp.asarray(part, matrices.dtype))
             for part in _finite_wavelength_species_test_factors(

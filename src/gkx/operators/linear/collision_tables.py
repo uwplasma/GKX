@@ -266,10 +266,15 @@ def _pair_field_matrices(
         )
     )
     exact = jax.lax.Precision.HIGHEST
+    # Beyond this x every term is negligible, but the reverse pass would form
+    # x^(2 Nl) / (2 Nl)! = inf times exp(-x) = 0. Below it x^j / j! < exp(x) is finite.
+    cut = -float(np.log(np.finfo(b_a.dtype).tiny)) - 4.0
 
     def at_point(b: jnp.ndarray) -> jnp.ndarray:
         x = eps * b
-        terms = [jnp.exp(-x)]
+        far = x >= cut  # false for NaN, which then propagates
+        x = jnp.where(far, 0.0, x)
+        terms = [jnp.where(far, 0.0, jnp.exp(-x))]
         for j in range(1, perp.shape[-1]):
             terms.append(terms[-1] * x / j)
         lines = jnp.einsum("ktlmj,jt->ktlm", perp, jnp.stack(terms), precision=exact)
@@ -375,13 +380,15 @@ def _species_on_one_wavenumber(
 
 
 def _finite_wavelength_species_field_matrices(
-    b: jnp.ndarray, nl: int, nm: int, mass: Any, temperature: Any, *, charge: Any = None
+    nl: int,
+    nm: int,
+    values: jnp.ndarray,
+    masses: np.ndarray,
+    temps: np.ndarray,
+    bessel: np.ndarray,
 ) -> jnp.ndarray:
-    """Gyrokinetic multi-species field matrices ``(ns, ns, n, n) + b.shape[1:]``."""
+    """Field matrices ``(ns, ns, n, n) + b.shape[1:]`` from ``_species_on_one_wavenumber``."""
 
-    values, masses, temps, bessel = _species_on_one_wavenumber(
-        b, mass, temperature, charge
-    )
     return jnp.stack(
         [
             jnp.stack(
@@ -417,16 +424,15 @@ def finite_wavelength_coulomb_species_matrices(
     are those along the ray, exact at ``b = 0`` too.
     """
 
-    values, masses, temps, _ = _species_on_one_wavenumber(b, mass, temperature, charge)
+    checked = _species_on_one_wavenumber(b, mass, temperature, charge)
+    values, masses, temps, _ = checked
     t0, k = (
         jnp.asarray(factor, dtype=values.dtype)[(...,) + (None,) * (values.ndim - 1)]
         for factor in _finite_wavelength_species_test_factors(
             nl, nm, tuple(map(float, masses)), tuple(map(float, temps))
         )
     )
-    field = _finite_wavelength_species_field_matrices(
-        values, nl, nm, masses, temps, charge=charge
-    )
+    field = _finite_wavelength_species_field_matrices(nl, nm, *checked)
     return jnp.stack([t0 + values[:, None, None, None] * k, field])
 
 
