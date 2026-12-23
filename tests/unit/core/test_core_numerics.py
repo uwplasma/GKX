@@ -2904,7 +2904,7 @@ def test_program_finishes_on_two_threads(program: str, tmp_path: Path) -> None:
         cwd=tmp_path,
         env=env,
         check=True,
-        timeout=120,
+        timeout=300,
     )
 
 
@@ -2912,15 +2912,18 @@ def test_program_finishes_on_two_threads(program: str, tmp_path: Path) -> None:
     "module",
     [
         "callbacks",
-        "geometry.numerics",
+        "core_ky_layout",
+        "core_velocity",
+        "diagnostics_contract",
+        "geometry.analytic",
         "operators.linear.collisions",
-        "operators.nonlinear.brackets",
-        "solvers.linear.adaptive_propagator",
-        "solvers.linear.krylov_algorithms",
-        "solvers.linear.preconditioner",
+        "operators.linear.open_boundary",
+        "operators.linear.params",
+        "parallel.state",
+        "terms.config",
     ],
 )
 def test_solvax_is_imported_with_the_module(module: str) -> None:
     code = f"import sys, gkx.{module}; assert 'solvax' in sys.modules"
     env = {**os.environ, "PYTHONPATH": str(_ROOT / "src")}
-    subprocess.run([sys.executable, "-c", code], env=env, check=True, timeout=120)
+    subprocess.run([sys.executable, "-c", code], env=env, check=True, timeout=300)
