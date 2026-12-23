@@ -8,6 +8,7 @@ from typing import Any, Iterable
 import jax
 import jax.numpy as jnp
 import numpy as np
+import solvax  # noqa: F401  # before the first trace: CPU hangs of jax < 0.12
 from jax.sharding import Mesh, NamedSharding, PartitionSpec
 
 
