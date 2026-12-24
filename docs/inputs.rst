@@ -604,7 +604,7 @@ rates and departures from the stepper carry a comment (:ref:`common-deck`).
    "``collision_split``","bool","``false``","``true``: explicit diagnostic scans apply collisions and hypercollisions after the stages (first order in time). ``false``: apply them in the stages."
    "``collision_interval``","int","``1``","Apply the split collision operator every N steps with N times the step. N > 1 requires a single fixed-step diagnostic scan with an active explicit collision split and a step count divisible by N. Adaptive horizons, host chunks, checkpoint/restart and sharding require N = 1."
    "``collision_scheme``","str","``""implicit""``","Split update: ``implicit``, ``exp``, ``sts`` or ``rkc``."
-   "``collision_operator``","str","``""landau""``","Collision model: ``landau``, ``none``, ``lenard_bernstein``, ``sugama``, ``improved_sugama``, ``coulomb_finite_kperp`` (gyrokinetic, one species, fixed-step solver only). ``none`` switches collisions off whatever the species ``nu``."
+   "``collision_operator``","str","``""landau""``","Collision model: ``landau``, ``none``, ``lenard_bernstein``, ``sugama``, ``improved_sugama``, ``coulomb_finite_kperp`` (gyrokinetic, one or more species, fixed-step solver only). ``none`` switches collisions off whatever the species ``nu``."
    "``compressed_real_fft``","bool","``true``","Evaluate the nonlinear bracket on the half spectrum with paired real FFTs."
    "``compact_modes``","bool","``true``","Explicit nonlinear step on the kept 2/3 modes only, where that is exact; ``false`` forces the full grid."
    "``nonlinear_dealias``","bool","``true``","Apply the 2/3 dealiasing mask to the nonlinear term."
@@ -653,6 +653,8 @@ rates and departures from the stepper carry a comment (:ref:`common-deck`).
    "``kperp2_bmag``","bool","``true``","Include the ``1/B^2`` factor in ``k_perp^2``."
    "``bessel_bmag_power``","float","``0.0``","Power of ``1/B`` in the Bessel argument."
    "``mirror_ratio``","float","``1.0``","``mirror``: throat over midplane field strength."
+   "``mboz``","int","unset","Poloidal Boozer modes of a VMEC, DESC or GVEC tube; twice the ``mpol`` of the file when unset."
+   "``nboz``","int","unset","Toroidal Boozer modes of a VMEC, DESC or GVEC tube; twice the ``ntor`` of the file when unset. Raise ``mboz`` and ``nboz`` together: the transform sizes its toroidal grid from ``nboz``, so a large ``mboz`` alone aliases."
 
 ``[init]``
 ^^^^^^^^^^

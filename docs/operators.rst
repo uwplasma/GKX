@@ -264,7 +264,7 @@ resolves the same name from Python:
        stay as configured)
      - --
    * - ``coulomb_finite_kperp``
-     - Gyrokinetic Coulomb retaining finite :math:`k_\perp`, one species
+     - Gyrokinetic Coulomb retaining finite :math:`k_\perp`, any species set and ``(Nl, Nm)``
      - Frei, Ball, Hoffmann, Jorge, Ricci & Stenger (2021), Eqs. (3.47)--(3.50)
 
 ``landau``, ``sugama``, ``improved_sugama`` and ``lenard_bernstein``
@@ -281,15 +281,12 @@ term described in this section; ``none`` applies no collision term on any path.
 matrix at every :math:`(k_y, k_x, z)`; the solver switches the diagonal
 contribution off exactly when it is active, so collisions are never counted
 twice. The operator is built for the run's ``(Nl, Nm)``, any resolution, and
-any :math:`B = k_\perp v_{\mathrm{th}}/\Omega = \sqrt{2b}`: the field-part
-expansion covers :math:`B \le 8` and a large-:math:`b` form the rest (see
-"Gyrokinetic Coulomb operator" below). It runs on the fixed-step cached
+:math:`b = k_\perp^2\rho^2` up to :math:`10^9` (see "Gyrokinetic Coulomb operator" below). It runs on the fixed-step cached
 integrator, for a nonlinear deck with ``[time] diagnostics = false``; the
 sharded, Krylov eigenvalue, CFL-controlled ``explicit_time``, flow-shear and
 nonlinear diagnostic paths raise rather than silently substituting the
-diagonal term. It is a like-species operator, so a
-multispecies request is refused; use ``sugama``, ``improved_sugama`` or
-``landau`` for multispecies runs.
+diagonal term. It supports one or more species, with the pair frequencies
+:math:`\nu_{ab}` as ``landau``.
 
 How to choose
 ^^^^^^^^^^^^^
@@ -421,7 +418,7 @@ degree :math:`p+2j` and :math:`B` in :math:`l`, which at
 RHS execution with matched precision and collision frequencies.
 
 Not included: finite-:math:`k_\perp` (gyroaveraging) terms, which
-``coulomb_finite_kperp`` carries for one species. The matrix depends on mass and temperature ratios through a
+``coulomb_finite_kperp`` carries. The matrix depends on mass and temperature ratios through a
 host-side build, so it is not differentiated with respect to them.
 
 Sugama and improved Sugama operators
@@ -497,8 +494,8 @@ eigenvalue of :math:`+6\times10^{-6}` of the operator scale for electrons and
 ions at :math:`T_e/T_i=3`, and :math:`+2\times10^{-3}` for a 4:1 mass ratio at
 :math:`T_a/T_b=0.7`. Use ``sugama`` when exact entropy balance between species
 at different temperatures matters more than the heat-flux coefficients.
-Finite :math:`k_\perp` is not included: use ``coulomb_finite_kperp`` for one
-species.
+Finite :math:`k_\perp` is not included: use ``coulomb_finite_kperp`` when
+collisional FLR terms are needed.
 
 Collision frequency
 ^^^^^^^^^^^^^^^^^^^
@@ -648,68 +645,111 @@ Gyrokinetic Coulomb operator
 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
 ``coulomb_finite_kperp`` is the gyroaveraged linearized Landau operator for
-one species (equations (3.47)--(3.50) of Frei et al. 2021), acting on the
-nonadiabatic response ``H``. With :math:`x = v/v_{\mathrm{th}}`,
-:math:`q = B\hat e_1` and :math:`B = k_\perp v_{\mathrm{th}}/\Omega = \sqrt{2b}`,
-its matrix elements are
+one or more species (equations (3.47)--(3.50) of Frei et al. 2021), acting on
+the nonadiabatic response ``H``. With :math:`x_s = v/v_{\mathrm{th},s}`,
+:math:`q_s = \operatorname{sign}(q_s) B_s \hat e_1` and
+:math:`B_s = k_\perp v_{\mathrm{th},s}/|\Omega_s| = \sqrt{2b_s}`, its
+test and field matrices of the ordered pair :math:`(a, b)` are
 
 .. math::
 
-   C_{ij}(b) = \big\langle e^{-i q\cdot x}\psi_i,\;
-   C\big[F_M e^{-i q\cdot x}\psi_j\big]\big\rangle ,
+   C^T_{ab,ij}(b_a) = \big\langle e^{-i q_a\cdot x_a}\psi_i,\;
+   C_{ab}\big[F_{Ma} e^{i q_a\cdot x_a}\psi_j,\; F_{Mb}\big]\big\rangle ,
+   \qquad
+   C^F_{ab,ij}(b_a, b_b) = \big\langle e^{-i q_a\cdot x_a}\psi_i,\;
+   C_{ab}\big[F_{Ma},\; F_{Mb} e^{i q_b\cdot x_b}\psi_j\big]\big\rangle .
 
-since the adiabatic part of the particle distribution is a perturbed-density
-Maxwellian, which the operator annihilates. :math:`C(b)` is real, symmetric and
-negative semidefinite at every :math:`b` (self-adjointness of the
-like-species operator and the reflection :math:`x_1\to -x_1`).
+The adiabatic parts :math:`-(Z_s e\phi/T_s)F_{Ms}` of the two species add
+:math:`-(Z_a/T_a + Z_b/T_b)\,e\phi\,C_{ab}[F_{Ma}, F_{Mb}]`. This is zero for
+:math:`T_a = T_b`. For :math:`T_a \ne T_b` it is a neglected term, as it is in
+``landau``: it is the perturbed counterpart of the equilibrium heat exchange
+:math:`C_{ab}[F_{Ma}, F_{Mb}]`, which the gyrokinetic ordering takes to be as slow as
+transport. Leaving it out rests on that ordering, not on its size, which can be of
+order one for unlike ions. As a measure, take the response of species :math:`a` to a
+perpendicular temperature perturbation
+:math:`(Z_a e\phi/T_a)(x_\perp^2 - 1)F_{Ma}` at :math:`k_\perp = 0`, with the test and field
+parts of :math:`C_{aa}` and the test part of :math:`C_{ab}`, and compare Euclidean norms
+over the ``(2, 4)`` moments. At :math:`T_a/T_b = 0.5` and at 2 the neglected term divided by that
+response is :math:`3\times10^{-4}` for electrons on deuterium, 0.10 and 0.014 for
+deuterium on electrons (at :math:`T_e/T_D = 0.5` and 2), 0.7 to 1.7 for an equal D-T
+mixture and 0.2 to 0.6 between deuterium and W40+ at :math:`n_W/n_D = 10^{-4}`. For
+charges of opposite sign it also vanishes where :math:`|Z_a|/T_a = |Z_b|/T_b`.
 
-- Test part. Conjugating the divergence form of the test-particle operator by
-  :math:`e^{-iq\cdot x}` adds terms linear in :math:`q`, which vanish under the
-  gyroangle average, and one quadratic term, so exactly
-  :math:`C_T(b) = C_T(0) + b K` with
-  :math:`K_{ij} = -\langle\psi_i\psi_j[D_\perp(1+\xi^2) + D_\parallel(1-\xi^2)]\rangle`,
-  :math:`D_\parallel = G(x)/x`, :math:`D_\perp = [\operatorname{erf}(x) - G(x)]/(2x)`.
-  This is the classical gyro-diffusion damping.
-- Field part. The like-species field operator is block diagonal in :math:`l`
-  of the Sonine-harmonic basis :math:`S_{lk}(x)Y_{lm}`, with the drift-kinetic
-  radial block for every :math:`m`. Its local term (:math:`4\pi F_M` times the
-  perturbation) does not depend on :math:`b`; the nonlocal remainder acts on the
-  Sonine-harmonic expansion of :math:`e^{-iq\cdot x}\psi_j` to total degree
-  :math:`D`. The expansion is taken in a cylindrical basis, where
-  :math:`e^{-iq\cdot x}` contributes only :math:`J_m(Bx_\perp)` and the Hermite
-  index is conserved, then rotated by a fixed orthogonal matrix per :math:`m`.
+For like species, :math:`C(b)` is
+real, symmetric and negative semidefinite at every :math:`b`
+(self-adjointness and the reflection :math:`x_1\to -x_1`). For multiple species
+at equal temperatures (:math:`T_a = T_b`), the coupled operator weighted by
+:math:`n_a T_a` is symmetric and negative semidefinite (H-theorem); when
+:math:`T_a \ne T_b`, the pair operator remains real and conserving at :math:`b = 0`
+but is no longer self-adjoint.
 
-All :math:`b`-independent factors are built once on the host; the
-:math:`b`-dependent part is JAX, so the operator is differentiable in :math:`b`.
-The time integrators evaluate it once per run at every point of the cache
-(``bind``). The degree is :math:`D = (N_m-1) + 2(N_l-1) + 8 + \lceil 8B_{\max}\rceil`
-for the run's largest :math:`B`; raising it further changes the matrix by less
-than :math:`10^{-8}` at :math:`B \le 4` and :math:`10^{-6}` at :math:`B = 6`.
-Value and derivative in :math:`b` are exact at :math:`b = 0`: the nonlocal part
-is analytic in :math:`b`, and its slope there is taken in closed form from the
-:math:`m = 0, 1` terms.
+- Test part. Conjugating the divergence form of the unlike-species test-particle
+  operator by :math:`e^{-iq_a\cdot x_a}` adds terms linear in :math:`q_a`,
+  which vanish under the gyroangle average, and one quadratic term, so exactly
+  :math:`C^T_{ab}(b_a) = C^T_{ab}(0) + b_a K_{ab}` with
+  :math:`K_{ab,ij} = -\langle\psi_i\psi_j[D_{\perp,ab}(1+\xi^2) + D_{\parallel,ab}(1-\xi^2)]\rangle`
+  evaluated at :math:`y = x_a / s_{ab}` with :math:`s_{ab} = v_{\mathrm{th},b}/v_{\mathrm{th},a}`.
+  This is the classical gyro-diffusion damping; it depends on :math:`b_a`
+  linearly and needs no spatial matrix storage per pair.
+- Field part. The Landau tensor is the Hessian of :math:`|g|`,
+  :math:`g = v - v'`, and
+  :math:`|g| = \pi^{-1/2}\int_0^\infty dt\,t^{-2}(1 - e^{-t^2g^2})`. After two
+  integrations by parts the matrix is
+  :math:`\int dt\,t^{-2}\langle D_i\,e^{-t^2g^2} R_j\rangle`, with :math:`D_i` and
+  :math:`R_j` the velocity divergences of the two flux factors. At fixed
+  :math:`t` this is a Gaussian integral that factorizes over the Cartesian
+  components, because :math:`L_l(x^2+y^2)` is a finite sum of products of Hermite
+  polynomials, and each factor follows from a two-term recurrence. With
+  :math:`b_b/b_a = (\rho_b/\rho_a)^2` fixed by the species,
 
-The expansion covers :math:`B \le B_c = 8` (:math:`b \le 32`), where its
-setup on 336 points is 7.1 s at ``(2, 4)`` and 7.7 s at ``(3, 6)``. Beyond :math:`B_c` the
-test part stays exact (:math:`C_T(0) + bK`), the local field term does not
-depend on :math:`b`, and the nonlocal field part, which decays like
-:math:`1/B^2`, is its value at :math:`B_c` times :math:`(B_c/B)^2`. Against an
-independent Fourier-space evaluation of the field part (the Landau kernel
-:math:`|v - v'|` as :math:`1/k^4`), this form is within
-:math:`7\times10^{-6}` and :math:`3\times10^{-6}` of the whole matrix (relative
-2-norm) at :math:`B = 12` and 16 at ``(2, 4)``, and
-:math:`1.4\times10^{-5}` and :math:`6\times10^{-6}` at ``(3, 6)``; the
-expansion itself agrees with that reference to :math:`1.7\times10^{-8}` at
-``(2, 4)`` and :math:`9.2\times10^{-8}` at ``(3, 6)`` at :math:`B = 8`. With a traced :math:`b` the degree follows
-``maximum_bessel_argument`` (default :math:`B_c`); a smaller value leaves
-:math:`B` between it and :math:`B_c` unresolved, which returns NaN with a NaN
-derivative.
+  .. math::
+
+     C^F_{ab}(b_a) = \sum_s\sum_{j=0}^{2N_l}
+     W_j(s)\,\frac{(\varepsilon_s b_a)^j}{j!}\,e^{-\varepsilon_s b_a} ,
+
+  a 160-point trapezoidal rule in :math:`s`, with :math:`\sinh s\propto t`. Velocity
+  space is integrated exactly, so there is no expansion degree to choose. For equal
+  :math:`Z/m` (like species, or deuterium and He4) the integrand has a layer that
+  narrows as :math:`b^{-1/2}` in :math:`1/t`; in :math:`t` it moves out to order
+  :math:`b^{1/2}`, with a width of that order. In :math:`s` it only moves, so the same
+  points resolve it at every :math:`b` tested, up to :math:`10^9`. A concrete ``b`` beyond
+  that gives a warning. The sign of
+  :math:`q_a q_b` enters through :math:`q_a\cdot q_b`, so that
+  :math:`O(k_\perp^2)` :math:`E\times B` friction cancels for opposite charges.
+
+:math:`W_j` and :math:`\varepsilon_s` are built once on the host; the
+dependence on :math:`b` is JAX, so the operator is differentiable in
+:math:`k_\perp^2`, exactly at :math:`b = 0` too, and in the collision frequencies.
+For two or more species ``mass``, ``temperature`` and ``charge`` are concrete host
+inputs (not differentiated). A concrete ``b`` that is negative, not finite, or whose
+species entries do not share one :math:`k_\perp` to round-off is refused. Only a concrete
+``b`` can be refused or give a warning; inside ``jax.jit`` its values cannot be checked.
+Cast masses, temperatures and :math:`k_\perp` to the wanted precision before forming
+``b``: a float32 product cast to float64 afterwards is in general refused. All pairs are then built from the
+``b`` of the first species. The time integrators evaluate the field matrices once
+per run at every point of the cache (``bind``).
+
+Against a direct quadrature of the Landau weak form that uses no expansion, the
+field matrices of e-D, D-T, D-He4, D-C6+, D-W40+ and e-W40+ agree to
+:math:`1.1\times10^{-12}` per unit pair frequency (entries up to 1.5) for
+:math:`T_a/T_b = 0.5, 1, 2` and :math:`b` from 0 to 1500 at ``(2, 4)``, and to
+:math:`3\times10^{-13}` up to :math:`b = 100` at ``(3, 4)`` and ``(4, 6)``. Beyond
+that range the density entry of equal-:math:`Z/m` pairs agrees with a separate
+one-dimensional quadrature to :math:`10^{-12}` up to :math:`b = 10^9`, and all entries are
+unchanged to :math:`10^{-12}` with half the step. This last test is
+self-convergence, not an independent reference. Evaluated in float32, the entries differ from
+those in float64 by less than :math:`10^{-6}`.
 
 The physics gates check every entry against two independent references at
-:math:`B = 0.5, 1.5, 4`: a brute-force 3D quadrature of the gyroaveraged weak
+:math:`B = 0.5, 1.5, 4` for one species: a brute-force 3D quadrature of the gyroaveraged weak
 form for the test part (converged to :math:`2\times10^{-13}`) and a
 spherical-harmonic projection with library Bessel functions for the field part,
-to :math:`10^{-9}`. They also check that the test part is exactly linear in
+to :math:`10^{-9}`. Unlike pairs are checked against a Fourier-space evaluation of the
+field part (the Landau kernel :math:`|v - v'|` as :math:`1/k^4`), value and
+:math:`k_\perp^2` derivative, W40+ on deuterium at :math:`b = 60` included. The
+:math:`O(b)` slopes give the classical particle flux of any pair and, for a
+:math:`Z = 1` plasma, Braginskii's perpendicular friction, thermal force and heat
+conduction. The gates also check that the test part is exactly linear in
 :math:`b`, symmetry and negative semidefiniteness at
 :math:`b \in [0, 18]` for three resolutions, and the drift-kinetic limit and
 its invariants at :math:`b = 0`. At finite :math:`b` the density, momentum and
@@ -728,16 +768,21 @@ Rayleigh quotients of :math:`C_0` on :math:`l = 2` and on
 Cost
 ^^^^
 
-Setup on example 07's line (7 ky x 48 points), first call on a laptop CPU:
-1.5, 2.0 and 7.1 s at ``(2, 4)`` for :math:`B \le 2.75`, 4 and 8; 1.6, 2.7
-and 7.7 s at ``(3, 6)``; 1.9, 2.9 and 9.2 s at ``(4, 8)``. A second call takes
-0.02 to 0.33 s. The transient host memory is that of the drift-kinetic field
-blocks at degree :math:`D`: the process peaks at 0.85 to 2.7 GiB over these
-cases, against 0.13 GiB before the build.
-Afterwards the RHS applies one stored matrix per point: :math:`n^2` values for
-:math:`n = N_lN_m` moments, 0.03 GB at 8 moments on a 32x64x32 grid, 0.17 GB at
-18, 8.6 GB at 128 and 137 GB at 512. The compiled RHS needs no more temporary
-storage than the diagonal operator.
+Setup on 336 points in float64, first and second call on a laptop CPU, with the
+largest :math:`b = 32`: 0.15 and 0.002 s for one species, 0.34 and 0.007 s for
+electrons and deuterium, 0.20 and 0.014 s for D-T-W40+ at ``(2, 4)``; 0.24 and
+0.018 s, and 0.22 and 0.036 s, for the two multi-species cases at ``(4, 8)``. The work
+per point is the same at every :math:`b`, and the process peaks at 0.32 GiB, against
+0.12 GiB before the build. The host factors of one pair take about 2 s at ``(16, 31)``.
+
+The run then stores the field matrices, :math:`n_s^2 n^2` values per point for
+:math:`n = N_l N_m` moments; the test part is applied from :math:`(n_s, n_s, n, n)`
+matrices. For one species this is 0.03 GB at 8 moments on a 32x64x32 grid, 0.17 GB
+at 18, 8.6 GB at 128 and 137 GB at 512; for two species it is :math:`4\times` as
+much (0.64 GB in float32 at ``(4, 8)`` on 96x17x24). The right-hand side multiplies
+the real matrices with the real and imaginary parts of ``H`` in one loop over the
+grid, with no copy of the matrices: 1.3 ms for electrons and deuterium at ``(2, 4)``
+on 10752 points.
 
 Python collision protocol
 ^^^^^^^^^^^^^^^^^^^^^^^^^
@@ -828,9 +873,10 @@ for verification and model development. None of them has a TOML selector.
        ordered target/source pair tables interpolated in :math:`k_\perp` on
        device.
    * - ``FiniteWavelengthCoulombOperator``
-     - The gyrokinetic like-species Coulomb operator of ``coulomb_finite_kperp``
-       at any ``(Nl, Nm)``; ``finite_wavelength_coulomb_matrices`` returns its
-       matrices at given :math:`b`.
+     - The gyrokinetic Coulomb operator of ``coulomb_finite_kperp`` for one or
+       more species at any ``(Nl, Nm)``; ``finite_wavelength_coulomb_matrices``
+       (one species) and ``finite_wavelength_coulomb_species_matrices``
+       (multi-species) return its matrices at given :math:`b`.
    * - ``TabulatedMultispeciesCollisionOperator``,
        ``EqualSpeciesFiniteWavelengthSugamaOperator``
      - Finite-wavelength operators that interpolate user-supplied tables at

@@ -55,6 +55,14 @@ and electromagnetic runs. `gkx doctor case.toml` reports the machine, the
 packages and the devices for a support request
 ([parallelization](docs/parallelization.rst)).
 
+## Highlights
+
+- Flux tubes from VMEC, DESC and GVEC files do not depend on `ntheta`: the field line is sampled on 1024 points per turn, and the profiles match a line four times finer to 5e-7 of their range ([geometry](docs/geometry.rst)).
+- Flux tubes built in memory from a VMEX state sum the Boozer series at equal-arc points, so their profiles are smooth in the equilibrium ([geometry](docs/geometry.rst)).
+- `[output] free_energy_budget = true` records where turbulence gets and loses its free energy: in Cyclone, collisions take 40% of the drive, hypercollisions 47%, the end layers of the field line 11% and hyperdiffusion 2% ([outputs](docs/outputs.rst)).
+- The gyrokinetic Coulomb collision operator for one species runs at any `(Nl, Nm)` and any k_perp; its entries match independent evaluations to 1e-9 for k_perp v_th/Omega up to 4 ([operators](docs/operators.rst)).
+- `transport_weights = "propagator"` gives optimization objectives that stay smooth where the leading mode changes ([quasilinear](docs/quasilinear.rst)).
+
 ## What GKX does
 
 ### Tokamak turbulence: ITG and ETG
@@ -187,7 +195,7 @@ frequency for all of them.
 - `sugama`: Landau test part with momentum- and energy-restoring field part, self-adjoint between unlike species and temperatures. Use it to compare with codes that use this model.
 - `improved_sugama`: `sugama` with the exact Landau heat-flux and friction terms; it tracks `landau` at high collisionality.
 - `lenard_bernstein`: conserving Lenard-Bernstein/Dougherty relaxation, the cheapest model. It captures collisional damping qualitatively, not the Landau operator.
-- `coulomb_finite_kperp`: gyrokinetic Coulomb operator with finite k_perp, one species.
+- `coulomb_finite_kperp`: gyrokinetic Coulomb operator with finite k_perp, one or more species.
 
 <img src="docs/_static/collision_operators.png" width="860" alt="Collisional trapped-electron mode growth rate against collisionality for the GKX landau, sugama, improved_sugama and lenard_bernstein operators, GS2 and stella, and its reduction relative to the collisionless rate">
 

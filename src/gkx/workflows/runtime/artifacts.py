@@ -771,13 +771,22 @@ def run_runtime_nonlinear_with_artifacts(
             pass
     if steps is None and t_start > 0.0:
         # t_max is the end time on the appended history's axis; only an explicit
-        # step count is relative. Half a step absorbs restart-time round-off.
+        # step count is relative. Fixed steps come in whole dt, so half a step or
+        # less left runs nothing; an adaptive run stops short only by the
+        # round-off of its float32 clock.
         dt_run = float(cfg.time.dt if dt is None else dt)
-        t_left = float(cfg.time.t_max) - t_start
-        if t_left < 0.5 * dt_run:
+        t_max = float(cfg.time.t_max)
+        t_left = t_max - t_start
+        roundoff = 8.0 * float(np.finfo(np.float32).eps) * max(t_max, 1.0)
+        short_of_half = bool(cfg.time.fixed_dt) and round(t_left / dt_run) < 1
+        if t_left <= roundoff or short_of_half:
+            reason = (
+                f"which already reaches t_max = {t_max:.6g} (an end time, not a duration)"
+                if t_left <= roundoff
+                else f"which is within half a step (dt = {dt_run:.6g}) of t_max = {t_max:.6g}"
+            )
             (status_callback or print)(
-                f"the run resumes at t = {t_start:.6g}, which already reaches "
-                f"t_max = {float(cfg.time.t_max):.6g} (an end time, not a duration); "
+                f"the run resumes at t = {t_start:.6g}, {reason}; "
                 "nothing to run: raise t_max, or pass steps to run that many more"
             )
             return RuntimeNonlinearResult(t=t_history, diagnostics=None), {}
