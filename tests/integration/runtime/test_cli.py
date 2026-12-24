@@ -216,6 +216,17 @@ def test_doctor_names_the_cause_when_jax_cannot_start(
         assert "ImportError: jaxlib is missing" in gkx("--help").stderr
 
 
+def test_doctor_alone_survives_a_broken_command_line(monkeypatch, capsys) -> None:
+    from gkx.__main__ import main
+
+    monkeypatch.setitem(sys.modules, "gkx.cli", None)  # importing it now fails
+    monkeypatch.setattr(sys, "argv", ["gkx", "doctor"])
+    assert main() == 1 and "Start: import failed: " in capsys.readouterr().out
+    monkeypatch.setattr(sys, "argv", ["gkx", "run"])
+    with pytest.raises(ImportError):
+        main()
+
+
 def test_doctor_reports_cache_plugin_install_and_macos_cpu(
     monkeypatch, capsys, tmp_path
 ) -> None:
