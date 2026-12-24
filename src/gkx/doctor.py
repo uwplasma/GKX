@@ -194,12 +194,19 @@ def collect(deck: str | None = None) -> tuple[list[str], list[str], bool]:
         *(f"  {name:<18}{_version(name)}" for name in _PACKAGES),
         "",
     ]
+    failed = "import failed"
     try:
         import jax
 
-        import gkx  # noqa: F401 - installs the compilation cache as a run does
+        import gkx.cli  # noqa: F401 - what every command loads, compilation cache included
+
+        failed = (
+            f"no backend starts, JAX_PLATFORMS={os.environ.get('JAX_PLATFORMS', '')}"
+        )
+        jax.default_backend()
     except Exception as exc:  # the finding itself
-        return lines + [f"JAX: import failed: {exc}"], [str(exc)], False
+        cause = f"{failed}: {type(exc).__name__}: {exc}".rstrip(": ")
+        return lines + [f"Start: {cause}"], [cause], False
     lines += [
         f"JAX backend: {jax.default_backend()}, x64 {'on' if jax.config.read('jax_enable_x64') else 'off'}",
         "JAX devices:",

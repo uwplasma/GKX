@@ -80,6 +80,7 @@ from pathlib import Path
 from support.paths import REPO_ROOT
 from types import SimpleNamespace
 import argparse
+import os
 import subprocess
 import gkx.workflows.runtime.commands as runtime_commands
 import gkx.workflows.runtime.artifacts as runtime_artifacts
@@ -185,6 +186,34 @@ def test_doctor_names_the_jax_releases_with_slow_cpu_ffts(
     monkeypatch.setattr(jax, "default_backend", lambda: backend)
     assert doctor.main() == 0
     assert ("FFT on one CPU thread" in capsys.readouterr().out) is warns
+
+
+@pytest.mark.parametrize(
+    ("broken", "cause"),
+    [
+        ("import", "import failed: ImportError: jaxlib is missing"),
+        ("backend", "no backend starts, JAX_PLATFORMS=no_such_backend: "),
+    ],
+)
+def test_doctor_names_the_cause_when_jax_cannot_start(
+    tmp_path, broken: str, cause: str
+) -> None:
+    path = [str(REPO_ROOT / "src"), os.environ.get("PYTHONPATH", "")]
+    env = {**os.environ, "JAX_PLATFORMS": "no_such_backend"}
+    if broken == "import":
+        (tmp_path / "jax.py").write_text("raise ImportError('jaxlib is missing')\n")
+        path.insert(0, str(tmp_path))
+    env["PYTHONPATH"] = os.pathsep.join(path)
+
+    def gkx(*args: str) -> subprocess.CompletedProcess[str]:
+        cmd = [sys.executable, "-m", "gkx", *args]
+        return subprocess.run(cmd, env=env, capture_output=True, text=True, timeout=300)
+
+    done = gkx("doctor")
+    assert done.returncode == 1 and "Traceback" not in done.stderr, done.stderr
+    assert "Packages:" in done.stdout and "Warnings:\n  - " + cause in done.stdout
+    if broken == "import":  # every other command still fails as Python does
+        assert "ImportError: jaxlib is missing" in gkx("--help").stderr
 
 
 def test_doctor_reports_cache_plugin_install_and_macos_cpu(
