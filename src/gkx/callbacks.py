@@ -8,6 +8,7 @@ from typing import Any
 
 import jax
 import jax.numpy as jnp
+import solvax  # noqa: F401  # before the first trace: CPU hangs of jax < 0.12
 
 
 _PROGRESS_START: dict[str, float] = {}
