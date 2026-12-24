@@ -211,8 +211,10 @@ the drive on the finer Cyclone deck of :ref:`free-energy-budget`.
   another ``nu_hyper_m`` to see whether the heat flux depends on them.
 - If the end layers carry much of it, repeat with a longer line.
 
-**Limits.** The budget is recorded for nonlinear runs only. It gives totals over the
-box, so it does not say at which wavenumber the free energy goes in or out.
+**Limits.** The budget is recorded for nonlinear runs only. ``FreeEnergyBudget_t`` and
+the CSV give totals over the box; ``FreeEnergyBudgetKy_t`` in the NetCDF file says at
+which :math:`|k_y|` the free energy goes in or out. Neither resolves :math:`k_x`, nor
+which :math:`k_y` the bracket takes the energy from.
 
 Nonlinear NetCDF bundle
 -----------------------
