@@ -304,9 +304,10 @@ every quantity on the surface ``torflux`` is a series summed along it,
    \,\genfrac{}{}{0pt}{}{\cos}{\sin}\!\left(m\theta-n\,n_{fp}\,
    \frac{\theta-\alpha}{\iota}\right),
 
-with :math:`M` twice the ``mpol`` and :math:`N` twice the ``ntor`` of the file. The
-metric and the drifts need angle derivatives of :math:`R`, :math:`Z` and
-:math:`|B|`, which multiply each term by its mode number.
+with :math:`M` = ``mboz`` and :math:`N` = ``nboz`` of ``[geometry]``. Unset, they are
+twice the ``mpol`` and twice the ``ntor`` of the file; raise both together. The metric
+and the drifts need angle derivatives of :math:`R`, :math:`Z` and :math:`|B|`, which
+multiply each term by its mode number.
 
 **Equal-arc points.** The solver takes parallel derivatives with one constant factor
 ``gradpar``, so its coordinate :math:`z` is proportional to the length :math:`l` along
