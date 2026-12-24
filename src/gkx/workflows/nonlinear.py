@@ -604,14 +604,18 @@ def _nonlinear_cfl_margin(
 ) -> tuple[float, float, np.ndarray] | None:
     """Estimate the no-diamagnetic-drive CFL bound of the explicit terms.
 
-    Every IMEX method steps streaming implicitly; a fixed explicit step adds the end
-    absorber. If its measured frequency fails, the reason goes to ``skipped`` and
-    the analytic bound is kept; without ``skipped`` there is no margin.
+    Every IMEX method steps streaming implicitly; a fixed explicit step adds the
+    hypercollisions and the end absorber. If their estimate fails, the reason goes
+    to ``skipped`` and the analytic bound is kept; without ``skipped`` there is no
+    margin.
     """
 
     from gkx.geometry import ensure_flux_tube_geometry_data
     from gkx.operators.linear.cache_builder import build_linear_cache
-    from gkx.operators.nonlinear.policies import measured_streaming_frequency
+    from gkx.operators.nonlinear.policies import (
+        max_hypercollision_rate,
+        measured_streaming_frequency,
+    )
     from gkx.parallel.integrators import mesh_streaming_operator
     from gkx.solvers.time_explicit import _linear_frequency_bound
 
@@ -627,17 +631,20 @@ def _nonlinear_cfl_margin(
         omega[2] *= explicit
     except Exception:
         return None
-    if cfg.time.fixed_dt and explicit and float(ctx.terms.end_damping) != 0.0:
+    hyper = 0.0 if cfg.time.collision_split else float(ctx.terms.hypercollisions)
+    absorber = float(ctx.terms.end_damping) != 0.0
+    if cfg.time.fixed_dt and explicit and (absorber or hyper != 0.0):
         try:  # without the estimate the analytic bound is still a margin
             cache = build_linear_cache(ctx.grid, geom, ctx.params, Nl=Nl, Nm=Nm)
             omega[2] = max(
                 omega[2],
                 measured_streaming_frequency(
-                    ctx.params, cache, nl=Nl, nm=Nm,
+                    ctx.params, cache, nl=Nl, nm=Nm, hypercollisions=hyper,
                     absorber_vs=float(omega[2]), absorber_only=True,
                     mesh_operator=mesh_streaming_operator(ctx.G0),
                 ),
             )  # fmt: skip
+            omega[2] = max(omega[2], max_hypercollision_rate(ctx.params, cache, hyper))
         except Exception as exc:
             if skipped is None:
                 return None
