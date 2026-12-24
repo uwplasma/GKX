@@ -147,6 +147,73 @@ NetCDF record; rows from a leg that ran without the budget are NaN. The cost is 
 right-hand side per diagnostic row, which is why it is off by default; an
 adaptive run diagnoses every step (see "Physical-time" above).
 
+**Worked example.** Add the switch to ``examples/03_nonlinear_tokamak/case_full.toml``
+(Cyclone without collisions, 64 x 64 x 24, ``(Nl, Nm) = (4, 8)``), run it to
+``t = 200`` and average the second half, where the free energy is steady to 0.5% of the
+drive. The run takes about four minutes on a laptop CPU.
+
+.. code-block:: toml
+
+   [time]
+   t_max = 200.0
+   run_to = "t_max"
+
+   [output]
+   free_energy_budget = true
+
+.. code-block:: bash
+
+   gkx run --config case_full.toml --out runs/budget.out.nc
+
+.. code-block:: python
+
+   import numpy as np
+   from gkx.diagnostics_contract import FREE_ENERGY_BUDGET_LABELS as LABELS
+   from netCDF4 import Dataset
+
+   with Dataset("runs/budget.out.nc") as file:
+       t = np.array(file["Grids/time"][:])
+       rows = np.array(file["Diagnostics/FreeEnergyBudget_t"][:])
+
+   late = t > 100.0  # the saturated part of the run
+   mean = np.average(rows[late], axis=0, weights=np.gradient(t)[late])
+   drive = mean[LABELS.index("drive")]
+   for name, value in zip(LABELS[1:], mean[1:]):
+       print(f"{name:16s} {100 * value / drive:7.2f} %")
+
+.. code-block:: text
+
+   dWdt                0.53 %
+   drive             100.00 %
+   streaming          -0.00 %
+   mirror             -0.00 %
+   curvature           0.00 %
+   gradb               0.00 %
+   collisions          0.00 %
+   hypercollisions   -58.01 %
+   hyperdiffusion     -9.68 %
+   end_damping       -31.74 %
+   nonlinear          -0.00 %
+   residual           -0.04 %
+
+The gradients put free energy in. Hypercollisions, which end the cascade in
+:math:`v_\parallel`, take 58% of it, the end layers of the linked field line 32% and
+perpendicular hyperdiffusion 10%. The bracket and the parallel terms exchange free
+energy between modes and moments without changing the total. All the losses of this
+deck are numerical, because it has no collisions: with collisions on they take 40% of
+the drive on the finer Cyclone deck of :ref:`free-energy-budget`.
+
+**What to check.**
+
+- Average over a saturated window: ``dWdt`` is then small against the drive.
+- The residual should be small against the drive. If it is not, reduce the step.
+- If hypercollisions carry most of the loss, repeat with more Hermite moments and
+  another ``nu_hyper_m`` to see whether the heat flux depends on them.
+- If the end layers carry much of it, repeat with a longer line.
+
+**Limits.** The budget is recorded for nonlinear runs only. It gives totals over the
+box, so it does not say at which wavenumber the free energy goes in or out.
+
 Nonlinear NetCDF bundle
 -----------------------
 

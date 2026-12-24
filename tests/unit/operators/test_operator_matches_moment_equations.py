@@ -290,6 +290,21 @@ def laguerre_coefficients(b: np.ndarray, Nl: int) -> np.ndarray:
     )
 
 
+def slope_multiplier(ky: np.ndarray, nz: int, dz: float) -> np.ndarray:
+    """``i k_z`` of (4.10) per ``(k_y, k_z)``, for the rows of a real field.
+
+    A real field has the row at ``-k_y`` conjugate to the row at ``k_y``, and so has
+    its slope. The two signs of ``k_z`` alias at the z-Nyquist mode, so there the
+    row at ``-k_y`` needs the opposite sign written out
+    (``test_slope_of_a_real_field_at_the_z_nyquist_mode``).
+    """
+
+    ik = np.tile(2j * np.pi * np.fft.fftfreq(nz, d=dz), (ky.size, 1))
+    if nz % 2 == 0:
+        ik[(ky < 0) & np.isin(-ky, ky), nz // 2] *= -1
+    return ik
+
+
 def reference_rhs(
     case: Case,
     on: tuple[str, ...],
@@ -334,9 +349,8 @@ def reference_rhs(
     w_gradb = ky * np.asarray(g.gb_profile) + kxh * np.asarray(g.gb0_profile)
     # (4.10): spectral derivative along z on an equispaced periodic grid
     nz = case.grid.z.size
-    kz = 2 * np.pi * np.fft.fftfreq(nz, d=float(case.grid.z[1] - case.grid.z[0]))
-
-    ik = np.broadcast_to(1j * kz, (ky.shape[0], 1, nz)).copy()
+    dz = float(case.grid.z[1] - case.grid.z[0])
+    ik = slope_multiplier(ky.ravel(), nz, dz)[:, None]
     if skew and nz % 2 == 0:
         # GKX drops the z-Nyquist derivative of the k_y = 0 row inside the
         # derivative, before the B^{1/2} factor; ``view`` can only do it afterwards.
@@ -775,6 +789,58 @@ def test_zonal_row_has_no_drive_and_agrees() -> None:
     row = (..., slice(0, 1), slice(None), slice(None))
     err = np.abs(view(case, total)[row] - view(case, ref)[row]).max()
     assert err < TOL * np.abs(ref).max()
+
+
+def test_slope_of_a_real_field_at_the_z_nyquist_mode() -> None:
+    """Keeping the ``+k_y`` convention at the z-Nyquist mode fixes its ``-k_y`` partner.
+
+    ``cos(y + k z)`` and ``cos(y - k z)`` agree on the grid at the z-Nyquist
+    wavenumber and have different slopes, so the samples do not choose a sign. The
+    waves below have ``k_y > 0`` and ``k_z`` in ``[-nz/2, nz/2)``, the sign that
+    (4.10) gives the ``k_y > 0`` rows. The field is real, so its ``k_y < 0`` rows
+    follow. The slope is measured by eighth-order differences between points of a
+    line 256 times finer than the solver grid. Its transform has to equal the
+    multiplier times the transform of the function on every ``k_y`` row. One
+    multiplier for both signs of ``k_y`` gives the ``k_y > 0`` rows and misses the
+    ``k_y < 0`` rows: its slope is not a real field.
+    """
+
+    from gkx.operators.linear.streaming import grad_z_periodic
+
+    ny, nx, nz, fine = 8, 4, 8, 256
+    rng = np.random.default_rng(12)
+    y = 2 * np.pi * np.arange(ny)[:, None, None] / ny
+    x = 2 * np.pi * np.arange(nx)[None, :, None] / nx
+    h = 2 * np.pi / (nz * fine)
+    waves = [
+        (m, n, k, *rng.uniform((0.5, 0.0), (1.5, 2 * np.pi)))
+        for m in (1, 2, 3)
+        for n in (-1, 0, 1)
+        for k in range(-nz // 2, nz // 2)
+    ]
+
+    def field(z: np.ndarray) -> np.ndarray:
+        return sum(a * np.cos(m * y + n * x + k * z + p) for m, n, k, a, p in waves)
+
+    z = 2 * np.pi * np.arange(nz) / nz
+    weights = {1: 4 / 5, 2: -1 / 5, 3: 4 / 105, 4: -1 / 280}
+    slope = sum(w * (field(z + j * h) - field(z - j * h)) for j, w in weights.items())
+    f, df = (np.fft.fft2(a, axes=(0, 1)) for a in (field(z), slope / h))
+
+    def times(ik: np.ndarray) -> np.ndarray:
+        return np.fft.ifft(ik[:, None] * np.fft.fft(f, axis=-1), axis=-1)
+
+    ky = np.fft.fftfreq(ny, 1 / ny)
+    size, dz = np.abs(df).max(), 2 * np.pi / nz
+    right = times(slope_multiplier(ky, nz, dz))
+    same_sign = times(np.tile(1j * np.fft.fftfreq(nz, 1 / nz), (ny, 1)))
+    np.testing.assert_allclose(right, df, rtol=0, atol=1e-10 * size)
+    np.testing.assert_allclose(
+        np.asarray(grad_z_periodic(f, dz=dz, ny_full=ny)), df, rtol=0, atol=1e-10 * size
+    )
+    np.testing.assert_allclose(same_sign[ky > 0], df[ky > 0], rtol=0, atol=1e-10 * size)
+    assert np.abs(same_sign[ky < 0] - df[ky < 0]).max() > 0.1 * size
+    assert np.abs(np.fft.ifft2(same_sign, axes=(0, 1)).imag).max() > 0.01 * size / ny
 
 
 def test_ky0_nyquist() -> None:
