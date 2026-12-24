@@ -50,6 +50,7 @@ from typing import Any, Literal
 
 import jax.numpy as jnp
 import numpy as np
+import solvax  # noqa: F401  # before the first trace: CPU hangs of jax < 0.12
 
 __all__ = [
     "FULL",

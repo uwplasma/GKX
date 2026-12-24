@@ -9,6 +9,7 @@ from typing import Any
 import jax
 import jax.numpy as jnp
 import numpy as np
+import solvax  # noqa: F401  # before the first trace: CPU hangs of jax < 0.12
 
 
 # Every moment contraction here goes through _exact_einsum. An unpinned dot may be

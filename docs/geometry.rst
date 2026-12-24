@@ -285,6 +285,122 @@ reads differently from a reader that ignores ``signgs``: its ``gds21``,
 ``gbdrift0`` and ``cvdrift0`` and the sign of ``theta0`` (``k_x``) flip, while
 ``gamma`` and ``omega`` at ``k_x = 0`` do not change.
 
+.. _file-flux-tubes:
+
+Flux tubes from an equilibrium file
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+A VMEC, DESC or GVEC file gives a flux tube in three steps: a Boozer transform of
+the surface, the geometry along one field line, and a change to points equally
+spaced in arc length. The accuracy of the tube does not depend on ``ntheta``, which
+only sets the parallel grid of the solver.
+
+**The line.** In Boozer angles a field line is :math:`\theta-\iota\zeta=\alpha`, and
+every quantity on the surface ``torflux`` is a series summed along it,
+
+.. math::
+
+   X(\theta)=\sum_{m=0}^{M-1}\ \sum_{|n|\le N} X_{mn}
+   \,\genfrac{}{}{0pt}{}{\cos}{\sin}\!\left(m\theta-n\,n_{fp}\,
+   \frac{\theta-\alpha}{\iota}\right),
+
+with :math:`M` twice the ``mpol`` and :math:`N` twice the ``ntor`` of the file. The
+metric and the drifts need angle derivatives of :math:`R`, :math:`Z` and
+:math:`|B|`, which multiply each term by its mode number.
+
+**Equal-arc points.** The solver takes parallel derivatives with one constant factor
+``gradpar``, so its coordinate :math:`z` is proportional to the length :math:`l` along
+the line. With :math:`\sqrt g=(G+\iota I)/|B|^2`,
+
+.. math::
+
+   \frac{dl}{d\theta}=\left|\frac{\sqrt g\,|B|}{\iota}\right|
+   =\left|\frac{G+\iota I}{\iota}\right|\frac{1}{|B|},\qquad
+   z=-\pi+\frac{2\pi\,l(\theta)}{L},\qquad
+   \texttt{gradpar}=\frac{2\pi a}{L},
+
+where :math:`L` is the length of the tube and :math:`a` the reference length.
+
+**The sampled line.** The series is summed on 1024 points per poloidal turn. The
+boundary cut, the arc length and its inverse are computed on that line with cubic
+splines, and the ``ntheta`` points are read from the same splines. A value at a
+given angle, the cut, ``gradpar`` and the radial box therefore do not depend on
+``ntheta``. On quasisymmetric, W7-X and quasi-omnigenous equilibria the profiles are
+within ``5e-7`` of their range of the values from a line four times finer with the
+same Boozer modes.
+
+.. csv-table:: Keys that shape a file tube
+   :header: "key", "what it sets"
+
+   "``[geometry] equilibrium_file``", "the VMEC wout, DESC or GVEC file"
+   "``[geometry] torflux``, ``alpha``", "surface :math:`s` and field line"
+   "``[geometry] npol``, ``npol_min``", "length of the line that is searched, in poloidal turns"
+   "``[grid] boundary``, ``[geometry] which_crossing``", "where the line is cut (:doc:`inputs`)"
+   "``[grid] ntheta``", "points of the parallel grid, in total over the tube"
+
+**Worked example.** The quasi-helical case of ``examples/02_linear_stellarator``, with
+its wout from ``cd examples/vmec && vmex input.NuhrenbergZille_1988_QHS``. The script
+builds the tube with 48 and with 192 points and compares the points they share:
+
+.. code-block:: python
+
+   from dataclasses import replace
+
+   import gkx
+   import numpy as np
+   from gkx.geometry.vmec_eik import generate_runtime_vmec_eik
+   from netCDF4 import Dataset
+
+   case = gkx.load("examples/02_linear_stellarator/case.toml")
+
+
+   def tube(ntheta):
+       grid = replace(case.grid, ntheta=ntheta)
+       with Dataset(generate_runtime_vmec_eik(replace(case, grid=grid))) as file:
+           names = ("bmag", "gds22", "cvdrift0")
+           return {name: np.array(file[name][:]) for name in names}
+
+
+   coarse, fine = tube(48), tube(192)
+   for name in coarse:
+       error = np.max(np.abs(fine[name][::4] - coarse[name])) / np.ptp(fine[name])
+       print(f"{name:9s} {error:.0e}")
+
+It prints zero for all three: the profiles are equal to the last digit. What is left to
+converge is the solver's parallel grid. The growth rates of that deck, at its tutorial
+resolution ``(Nl, Nm) = (2, 4)``, are
+
+.. csv-table:: Growth rate against ``ntheta`` over three poloidal turns
+   :header: "``ntheta``", "points per turn", ":math:`k_y=0.2`", "0.4", "0.6", "0.8"
+
+   "48", "16", "0.0405", "0.0906", "0.1072", "0.0556"
+   "96", "32", "0.0395", "0.0932", "0.0987", "0.0532"
+   "144", "48", "0.0394", "0.0930", "0.0986", "0.0543"
+   "192", "64", "0.0394", "0.0930", "0.0987", "0.0543"
+   "288", "96", "0.0394", "0.0930", "0.0986", "0.0544"
+
+**Choosing ``ntheta``.** Start from ``npol max(48, 16 nfp / abs(iota))`` (:doc:`inputs`)
+and double it until the growth rates of interest stop moving.
+
+**Limits.**
+
+- The number of Boozer modes follows the file. The tube differs from one with 64 x 64
+  modes by at most 0.0009% of a profile's range on the vacuum quasi-axisymmetric
+  ``LandremanPaul2021_QA_lowres`` (``mpol`` 8), 5.9% on a quasi-axisymmetric
+  equilibrium at 1.9% beta (``mpol`` 8) and 4.3% on the quasi-isodynamic
+  ``nfp3_QI_fixed_resolution_final`` (``mpol`` 6), at ``torflux = 0.64`` over three
+  turns. An equilibrium solved with a larger ``mpol`` and ``ntor`` gives more modes.
+- The equilibrium must be stellarator symmetric.
+- The route runs once per geometry in NumPy, outside JAX, so it is not
+  differentiable. :ref:`in-memory-geometry` keeps the derivatives.
+- At ``torflux = 0`` ``gds22``, ``grho`` and the radial drifts have no value. The file
+  holds NaN there, with a warning, and a run refuses to load it.
+- A warning names the profile when the estimated spline error on the tube is above
+  ``1e-5`` of its range. It does not see an error from too few Boozer modes.
+- With ``include_shear_variation`` or ``include_pressure_variation`` two integrals along
+  the line are trapezoid sums over the same points, second order in their spacing; the
+  warning does not cover them.
+
 DESC and GVEC equilibria
 ~~~~~~~~~~~~~~~~~~~~~~~~
 
@@ -666,6 +782,8 @@ field-strength and metric tensors before testing reduced solver objectives.
 A derivative check on a startup window cannot establish converged nonlinear
 transport gradients. See :doc:`validation` and :doc:`nonlinear_autodiff`.
 
+.. _in-memory-geometry:
+
 In-memory differentiable geometry API
 -------------------------------------
 
@@ -706,16 +824,8 @@ symmetry point of the line. The only approximation is the truncation of the
 series; the mapping returns it as ``inverse_b_truncation`` (the largest dropped
 harmonic relative to the mean) and concrete values above ``1e-5`` are refused.
 
-The file-backed route samples the line on 1024 points per poloidal turn,
-whatever ``ntheta`` is, and cuts and integrates it there. The ``ntheta`` points
-come from cubic splines of that line, so a value at a given angle, the cut and
-the radial box do not depend on ``ntheta``. On quasisymmetric, W7-X and
-quasi-omnigenous equilibria the profiles are within ``5e-7`` of their range of
-the values from a line four times finer with the same Boozer modes. A line with
-an estimated spline error above ``1e-5`` on the tube gives a warning. With
-``include_shear_variation`` or ``include_pressure_variation`` two integrals along
-the line are trapezoid sums over the same points, second order in their spacing;
-the warning does not cover them.
+The file-backed route sums the same series on a fine line and reads the points from
+cubic splines of it (:ref:`file-flux-tubes`).
 
 The wrapper is an API boundary, not a new physics claim. It inherits the
 ``mboz,nboz >= 21`` and equal-arc parity requirements of the VMEC/Boozer
