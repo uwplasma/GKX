@@ -2,40 +2,37 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
 from functools import lru_cache
 from typing import Any
+import warnings
+
 import jax
 import jax.numpy as jnp
 import numpy as np
-import dataclasses
 
-from gkx.operators.collision import (
-    CollisionContext,
-    CollisionOperator,
-)
 from gkx.operators.linear.collisions import (
-    _FieldPytree,
-    apply_multispecies_collision_moment_matrix,
-    interpolate_collision_diagonal_table,
+    EqualSpeciesFiniteWavelengthSugamaOperator as EqualSpeciesFiniteWavelengthSugamaOperator,
+    FiniteWavelengthCoulombOperator as FiniteWavelengthCoulombOperator,
+    TabulatedMultispeciesCollisionOperator as TabulatedMultispeciesCollisionOperator,
+    _chandrasekhar_safe,
+    _positive,
+    build_finite_wavelength_coulomb_operator as build_finite_wavelength_coulomb_operator,
+    collision_operator_from_config as collision_operator_from_config,
+    interpolate_collision_moment_matrix as interpolate_collision_moment_matrix,
 )
-from gkx.operators.linear.params import (
-    BLOCK_COLLISION_MODELS,
-    BUILTIN_COLLISION_OPERATORS,
-    COLLISION_OPERATOR_NAMES,
-)
+from gkx.operators.linear.params import BLOCK_COLLISION_MODELS
 
 
-# ---- Gyrokinetic (finite-k_perp) like-species Coulomb operator ----
+# ---- Gyrokinetic (finite-k_perp) Coulomb operator ----
 #
-# Velocities are in units of v_th = sqrt(2T/m) and B = k_perp v_th / Omega =
-# sqrt(2 b). For one species the gyroaveraged linearized Landau operator acting
-# on the nonadiabatic response H has the matrix elements
-#     C_ij(b) = < e^{-i q.x} psi_i, C[F_M e^{-i q.x} psi_j] >,   |q| = B,
-# because the adiabatic part of the particle-space perturbation is a
-# perturbed-density Maxwellian, which the operator annihilates. C(b) is real
-# and symmetric (self-adjointness and the x1 -> -x1 reflection) and negative
-# semidefinite at every b.
+# Velocities of species s are in units of v_s = sqrt(2 T_s/m_s) and
+# B_s = k_perp v_s / Omega_s = sign(Z_s) sqrt(2 b_s). The gyroaveraged linearized
+# Landau operator of the ordered pair (a, b) acts on the nonadiabatic responses:
+#     test   T_ij = < e^{-i q_a.v} psi_i, C_ab[F_a e^{i q_a.v} psi_j, F_b] >,
+#     field  F_ij = < e^{-i q_a.v} psi_i, C_ab[F_a, F_b e^{i q_b.v'} psi_j] >.
+# The adiabatic parts of the two species add -(Z_a/T_a + Z_b/T_b) e phi C_ab[F_a, F_b].
+# It is zero for T_a = T_b and is neglected otherwise, together with the
+# equilibrium heat exchange C_ab[F_a, F_b] it comes from (docs/operators.rst).
 #
 # Test part. Conjugating the divergence form of the test-particle operator by
 # e^{-i q.x} adds terms linear in q, which vanish under the gyroangle average,
@@ -43,36 +40,43 @@ from gkx.operators.linear.params import (
 #     C_T(b) = C_T(0) + b K,  K_ij = -<psi_i psi_j [D_perp (1 + xi^2) + D_par (1 - xi^2)]>
 # with D_par = G(x)/x and D_perp = [erf(x) - G(x)]/(2x).
 #
-# Field part. The like-species field operator is rotationally invariant, so in
-# the Sonine-harmonic basis S_lk(x) Y_lm it is block diagonal in l with the
-# drift-kinetic radial block for every m. Its local term (4 pi F_M times the
-# perturbation) does not depend on b. The nonlocal remainder N_l acts on the
-# Sonine-harmonic expansion of e^{-i q.x} psi_j, truncated at total degree D.
-# That expansion is taken in the cylindrical basis H_p(x_par) x_perp^m
-# L_n^(m)(x_perp^2) e^{i m theta}, where e^{-i q.x} contributes only
-# J_m(B x_perp) and the Hermite index is conserved, and is rotated to the
-# Sonine-harmonic basis by a fixed orthogonal matrix per m. Everything that does
-# not depend on b is built once on the host; the b-dependent part is JAX.
+# Field part. The Landau tensor is the Hessian of |g|, g = v - v', and
+#     |g| = pi^(-1/2) int_0^inf dt t^-2 [1 - exp(-t^2 g^2)],
+# so two integrations by parts leave int dt t^-2 < D_i exp(-t^2 g^2) R_j > with D_i
+# and R_j the velocity divergences of the two flux factors. For fixed t the
+# integrand is a Gaussian in (v, v') times plane waves, and it factorizes over the
+# Cartesian components because L_l(x^2 + y^2) is a finite sum of H_2k(x) H_2(l-k)(y).
+# Every one-dimensional overlap is a finite two-term recurrence. On the physical
+# ray b_b/b_a = (rho_b/rho_a)^2 the result is, with sinh(s) proportional to t,
+#     F(b_a) = sum_s sum_j W_j(s) (eps b_a)^j e^{-eps b_a} / j!,  j <= 2 Nl,
+# exact in velocity space, with one integral over s. For Z_a/m_a = Z_b/m_b it has a
+# layer at s = ln(b)/2 + O(1): a change of b only shifts it, so one trapezoidal
+# rule, which converges exponentially, serves every b up to its last point.
+# The host builds W_j and eps(s) once; the b dependence is JAX.
 
-#: Largest Bessel argument B = sqrt(2 b) the field-part expansion resolves.
+#: Points and step of the trapezoidal rule in s: round-off up to _FIELD_TESTED_B.
+_FIELD_NODES, _FIELD_STEP = 160, 0.12
+_FIELD_TESTED_B = 1.0e9
+_FIELD_BATCH = 1024  # spatial points evaluated together
+
+
+#: Deprecated, and no longer used: the bound B = sqrt(2 b) of the former expansion.
 FINITE_WAVELENGTH_MAXIMUM_BESSEL_ARGUMENT = 8.0
-_FINITE_WAVELENGTH_CHUNK = 64  # spatial points per batched field evaluation
 
 
 def finite_wavelength_coulomb_degree(nl: int, nm: int, bessel_argument: float) -> int:
-    """Sonine-harmonic degree that resolves the field part up to ``B``.
+    """Deprecated: the degree the former field-part expansion needed up to ``B``."""
 
-    The expansion of ``exp(-i q.x) psi_j`` needs a degree growing with ``B``.
-    With this rule the field matrix converges to a relative 1e-9 at B <= 4 and
-    1e-6 at B = 6 (``test_finite_wavelength_coulomb_field_part_converges``).
-    """
-
+    warnings.warn(
+        "finite_wavelength_coulomb_degree is deprecated: the field part no longer "
+        "uses an expansion",
+        DeprecationWarning,
+        stacklevel=2,
+    )
     if not 0.0 <= bessel_argument <= FINITE_WAVELENGTH_MAXIMUM_BESSEL_ARGUMENT:
         raise ValueError(
-            "coulomb_finite_kperp resolves k_perp v_th/Omega = sqrt(2 b) up to "
-            f"{FINITE_WAVELENGTH_MAXIMUM_BESSEL_ARGUMENT}, but the run reaches "
-            f"{bessel_argument:.3g}; reduce the largest k_perp of the run (kx, ky "
-            "or the parallel extent of the line) or use collision_operator='landau'"
+            "the former expansion resolved sqrt(2 b) up to "
+            f"{FINITE_WAVELENGTH_MAXIMUM_BESSEL_ARGUMENT}, got {bessel_argument:.3g}"
         )
     return (nm - 1) + 2 * (nl - 1) + 8 + int(np.ceil(8.0 * bessel_argument))
 
@@ -81,615 +85,355 @@ def _moment_sign(nl: int, nm: int) -> np.ndarray:
     return np.tile((-1.0) ** np.arange(nl), nm)
 
 
-@lru_cache(maxsize=8)
-def finite_wavelength_test_kernel(nl: int, nm: int) -> np.ndarray:
-    """Return ``K``, the exact b-coefficient of the gyrokinetic test part."""
+@lru_cache(maxsize=32)
+def finite_wavelength_test_kernel(
+    nl: int, nm: int, mass_ratio: float = 1.0, temperature_ratio: float = 1.0
+) -> np.ndarray:
+    """Return ``K_ab``, the exact ``b_a``-coefficient of the gyrokinetic test part."""
 
-    from scipy.special import erf, roots_legendre
+    from scipy.special import roots_legendre
 
     degree = (nm - 1) + 2 * (nl - 1)
-    x, wx = _composite_gauss(np.sqrt(4.0 * degree + 120.0), 1.0, 1.0)
+    s = float(np.sqrt(mass_ratio / temperature_ratio))
+    x, wx = _composite_gauss(np.sqrt(4.0 * degree + 120.0), 1.0, min(1.0, s))
     xi, wxi = roots_legendre(degree + 4)
     radius, cosine = np.meshgrid(x, xi, indexing="ij")
     par, perp = radius * cosine, radius**2 * (1.0 - cosine**2)
-    chandrasekhar = (
-        erf(radius) - 2 * radius * np.exp(-(radius**2)) / np.sqrt(np.pi)
-    ) / (2 * radius**2)
-    d_par = chandrasekhar / radius
-    d_perp = (erf(radius) - chandrasekhar) / (2 * radius)
-    kernel = d_perp * (1 + cosine**2) + d_par * (1 - cosine**2)
+    g_val, eg_val = _chandrasekhar_safe(radius / s)
+    kernel = (eg_val / (2.0 * radius)) * (1 + cosine**2) + (g_val / radius) * (
+        1 - cosine**2
+    )
     hermite = _hermite_values(par, nm) * np.exp(-0.5 * par**2)
     laguerre = _laguerre_values(perp, nl, damped=True)
-    basis = (hermite[:, None] * laguerre[None, :]).reshape(nl * nm, -1)
-    basis = basis * _moment_sign(nl, nm)[:, None]
+    basis = (hermite[:, None] * laguerre[None, :]).reshape(nl * nm, -1) * _moment_sign(
+        nl, nm
+    )[:, None]
     weight = 2 * np.pi**-0.5 * (wx[:, None] * x[:, None] ** 2 * wxi[None, :] * kernel)
     return -(basis * weight.ravel()) @ basis.T
 
 
-def _landau_local_field_blocks(degree: int) -> list[np.ndarray]:
-    """Like-species Legendre-Sonine blocks of the local field term ``4 pi F_M f``."""
+def _hermite_overlaps(
+    shape: tuple[int, int, int],
+    ratio: float,
+    weight: np.ndarray,
+    slope_a: np.ndarray,
+    slope_b: np.ndarray,
+) -> np.ndarray:
+    """Overlaps ``c[t, m, n, q]`` of two Hermite functions under ``exp(-t^2 (v - r y)^2)``.
 
-    x, w = _composite_gauss(np.sqrt(4.0 * degree + 120.0), 1.0, 1.0)
-    blocks = []
-    for l in range(degree + 1):  # noqa: E741
-        radial = _sonine_radial(x, l, (degree - l) // 2 + 1)[0]
-        weight = 4 * np.pi / (2 * l + 1) * w * x**2 * np.exp(-(x**2)) * 4 / np.pi**2
-        blocks.append(np.einsum("x,kx,qx->kq", weight, radial, radial))
-    return blocks
-
-
-def _solid_harmonics(par: np.ndarray, perp: np.ndarray, degree: int) -> dict:
-    """``x^l Y_lm`` without its ``exp(i m theta)``, for ``m <= l <= degree``."""
-
-    r2 = par**2 + perp**2
-    values = {}
-    diagonal = np.full_like(par, np.sqrt(1 / (4 * np.pi)))
-    for m in range(degree + 1):
-        if m:
-            diagonal = diagonal * np.sqrt((2 * m + 1) / (2 * m)) * perp
-        values[m, m] = diagonal
-        if m < degree:
-            values[m + 1, m] = np.sqrt(2 * m + 3) * par * diagonal
-        for l in range(m + 2, degree + 1):  # noqa: E741
-            a = np.sqrt((4 * l * l - 1) / (l * l - m * m))
-            b = np.sqrt((4 * (l - 1) ** 2 - 1) / ((l - 1) ** 2 - m * m))
-            values[l, m] = a * (par * values[l - 1, m] - r2 * values[l - 2, m] / b)
-    return values
-
-
-def _cylindrical_radial(y: np.ndarray, m: int, count: int) -> np.ndarray:
-    """Orthonormal ``y^(m/2) L_n^(m)(y) exp(-y/2)`` for ``n < count``."""
-
-    from scipy.special import gammaln
-
-    n = np.arange(count).reshape((count,) + (1,) * y.ndim)
-    scale = np.exp(0.5 * (gammaln(n + 1) - gammaln(n + m + 1)) + 0.5 * m * np.log(y))
-    return scale * _laguerre_values(y, count, float(m), damped=True)
-
-
-@lru_cache(maxsize=8)
-def _finite_wavelength_field_factors(
-    nl: int, nm: int, degree: int
-) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
-    """Return ``(local, y, A, G)`` of the field part at Sonine-harmonic ``degree``.
-
-    ``local`` is the b-independent local term in the Hermite-Laguerre box.
-    The nonlocal part is ``sum_m c_m v_m^T G_m v_m`` with
-    ``v_m[n, j] = sum_g A[m, n, j, g] J_m(B sqrt(y_g))``; ``c_0 = 1`` and
-    ``c_m = 2`` otherwise, as ``+m`` and ``-m`` contribute equally.
+    ``q`` is the power of ``sqrt(eps b_a)`` brought in by the plane waves. The factor
+    ``(-i)^m i^n exp(-eps b_a)`` is left out, which makes every term real.
     """
 
-    from scipy.special import roots_hermite, roots_laguerre
+    count_a, count_b, powers = shape
+    c = np.zeros((weight.size, count_a, count_b, powers))
+    c[:, 0, 0, 0] = 1.0
+    two_w = 2.0 * weight[:, None, None]
+    down = np.sqrt(0.5 * np.arange(max(count_a, count_b)))[:, None]
+    for n in range(1, count_b):
+        c[:, 0, n, 1:] = slope_b[:, None] * c[:, 0, n - 1, :-1]
+        if n > 1:
+            c[:, 0, n] += two_w[:, 0] * ratio**2 * down[n - 1] * c[:, 0, n - 2]
+        c[:, 0, n] /= np.sqrt(2.0 * n)
+    for m in range(1, count_a):
+        c[:, m, :, 1:] = slope_a[:, None, None] * c[:, m - 1, :, :-1]
+        c[:, m, 1:] += two_w * ratio * down[1:count_b] * c[:, m - 1, :-1]
+        if m > 1:
+            c[:, m] += two_w * down[m - 1] * c[:, m - 2]
+        c[:, m] /= np.sqrt(2.0 * m)
+    return c
 
-    n_radial = degree // 2 + 1
-    _, _, field = _landau_parts(1, degree + 1, 1.0, 1.0, True)
-    labels = np.asarray(_hermite_laguerre_to_legendre_sonine(1, degree + 1)[1])
-    local = _landau_local_field_blocks(degree)
-    nonlocal_blocks = [
-        field[np.ix_(labels == ell, labels == ell)] - local[ell]
-        for ell in range(degree + 1)
-    ]
 
-    # Rotation between the cylindrical and Sonine-harmonic bases of each m:
-    # Gauss rules exact for the polynomial degree 2 * degree of the overlaps.
-    t, wt = roots_hermite(degree + 2)
-    y, wy = roots_laguerre(degree // 2 + 2)
-    par, perp2 = np.meshgrid(t, y, indexing="ij")
-    weight = np.outer(wt * np.exp(t**2), wy * np.exp(y)) / np.sqrt(np.pi)
-    perp = np.sqrt(perp2)
-    solid = _solid_harmonics(par, perp, degree)
-    hermite = _hermite_values(par, nm) * np.exp(-0.5 * par**2)
-    sonine = [
-        _sonine_norm(ell, np.arange((degree - ell) // 2 + 1))[:, None, None]
-        * _laguerre_values(par**2 + perp2, (degree - ell) // 2 + 1, ell + 0.5, True)
-        * np.sqrt(4 * np.pi / (2 * ell + 1))
-        for ell in range(degree + 1)
-    ]
-    G = np.zeros((degree + 1, nm, n_radial, nm, n_radial))
-    for m in range(degree + 1):
-        radial = _cylindrical_radial(perp2, m, n_radial)  # (n, t, y)
-        cylinder = hermite[:, None] * radial[None]  # (p, n, t, y)
-        for p in range(nm):
-            cylinder[p, max(0, (degree - m - p) // 2 + 1) :] = 0.0
-        weighted = cylinder * weight  # (p, n, t, y)
-        for ell in range(m, degree + 1):
-            # Overlap (k, p, n) and its contraction with the block, as BLAS products.
-            o = np.tensordot(sonine[ell] * solid[ell, m], weighted, ([1, 2], [2, 3]))
-            G[m] += np.tensordot(o, np.tensordot(nonlocal_blocks[ell], o, 1), (0, 0))
+@lru_cache(maxsize=32)
+def _pair_field_factors(
+    nl: int, nm: int, mass_ratio: float, temperature_ratio: float, bessel_ratio: float
+) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """Host factors ``(eps, par, perp)`` of the field part of one ordered pair.
 
-    # Box local term: the drift-kinetic local blocks in the box's Legendre-Sonine map.
-    transform, box_labels = _hermite_laguerre_to_legendre_sonine(nl, nm)
-    box_degree = (nm - 1) + 2 * (nl - 1)
-    box_local = _landau_local_field_blocks(box_degree)
-    block = np.zeros((len(box_labels), len(box_labels)))
-    box_labels_arr = np.asarray(box_labels)
-    for l in range(box_degree + 1):  # noqa: E741
-        index = np.flatnonzero(box_labels_arr == l)
-        block[np.ix_(index, index)] = box_local[l]
-    signed = transform * _moment_sign(nl, nm)[:, None]
-    local_box = signed @ block @ signed.T
+    ``bessel_ratio`` is ``B_b / B_a``, negative for charges of opposite sign.
+    ``par`` is ``(4, t, p, p')`` and ``perp`` is ``(4, t, l, l', j)``.
+    """
 
-    # Gauss-Laguerre rule for the J_m overlaps, with weights folded into A.
-    y_nodes, y_weights = roots_laguerre(degree // 2 + 40)
-    lag = (
-        _laguerre_values(y_nodes, nl, damped=True) * ((-1.0) ** np.arange(nl))[:, None]
+    from scipy.special import factorial
+
+    tau, r = temperature_ratio, float(np.sqrt(mass_ratio / temperature_ratio))
+    s2, drag = 1.0 + r * r, 1.0 - 1.0 / tau
+    s = _FIELD_STEP * (np.arange(_FIELD_NODES) + 0.5)  # the integrand is even in s
+    sine2, cosine2 = np.cosh(s) ** -2.0, np.tanh(s) ** 2
+    qa, qb = np.sqrt(2.0), np.sqrt(2.0) * bessel_ratio  # B / sqrt(b_a)
+    skew, total = r * qa - qb, qa + r * qb
+    eps = (skew**2 + total**2 * sine2) / (4.0 * s2)
+    w, zero = cosine2 / s2, np.zeros_like(s)
+    powers = 4 * nl + 3
+    # Powers are those of sqrt(eps b_a): 1 / eps^(2 Nl) alone would overflow.
+    root = np.sqrt(eps)
+    slopes = (
+        (r * skew + total * sine2) / (s2 * root),
+        (r * total * sine2 - skew) / (s2 * root),
     )
-    scaled = y_weights * np.exp(y_nodes)
-    A = np.stack(
-        [
-            np.einsum(
-                "ng,jg,g->njg",
-                _cylindrical_radial(y_nodes, m, n_radial),
-                lag,
-                scaled,
-            )
-            for m in range(degree + 1)
-        ]
-    )
-    for array in (local_box, y_nodes, A, G):
+    qa, qb = (q / root[:, None, None, None] for q in (qa, qb))
+    y = _hermite_overlaps((2 * nl, 2 * nl + 1, powers), r, w, *slopes)
+    flat = _hermite_overlaps(
+        (max(2 * nl, nm), max(2 * nl + 1, nm + 2), 1), r, w, zero, zero
+    )[..., 0]
+
+    even = 2 * np.arange(nl)
+    up, down = np.sqrt((even + 1) / 2), np.sqrt(even / 2)
+    up2 = -2.0 * drag * np.sqrt((even + 1.0) * (even + 2.0))
+
+    def raised(values: np.ndarray, power: int) -> np.ndarray:
+        out = np.zeros_like(values)
+        out[..., power:] = values[..., :-power]
+        return out
+
+    def left(c: np.ndarray) -> np.ndarray:
+        """Divergence on the test side, y component, for even first index."""
+
+        out = -(qa**2) * raised(c[:, even], 2)
+        out += 2 * qa * raised(up[:, None, None] * c[:, even + 1], 1)
+        out[:, 1:] += 2 * qa * raised(down[1:, None, None] * c[:, even[1:] - 1], 1)
+        return out
+
+    def right(c: np.ndarray) -> np.ndarray:
+        """Divergence on the field side, y component, for even second index."""
+
+        out = -(qb**2) * raised(c[:, :, even], 2) + up2[:, None] * c[:, :, even + 2]
+        out += 2 * qb * (1 + drag) * raised(up[:, None] * c[:, :, even + 1], 1)
+        out[:, :, 1:] += (
+            2 * qb * (1 - drag) * raised(down[1:, None] * c[:, :, even[1:] - 1], 1)
+        )
+        return out
+
+    # psi_l = sum_k mix[l, k] h_2k(x) h_2(l-k)(y), an orthogonal expansion.
+    fact = factorial(np.arange(2 * nl + 1))
+    mix = np.zeros((nl, nl))
+    for l, k in zip(*np.tril_indices(nl)):  # noqa: E741
+        mix[l, k] = np.sqrt(fact[2 * k] * fact[2 * (l - k)]) / (
+            2.0**l * fact[k] * fact[l - k]
+        )
+
+    def perpendicular(x: np.ndarray, c: np.ndarray) -> np.ndarray:
+        c = c[..., : 4 * nl + 1 : 2]  # odd powers vanish, and the last even one too
+        out = np.zeros((s.size, nl, nl, 2 * nl + 1))
+        for k, q in np.ndindex(nl, nl):
+            pair = mix[k:, k, None] * mix[q:, q] * x[:, k, q, None, None]
+            out[:, k:, q:] += pair[..., None] * c[:, : nl - k, : nl - q]
+        return out
+
+    x0 = flat[:, even][:, :, even]
+    x2 = up2 * flat[:, even][:, :, even + 2]
+    row = 4.0 * np.arange(nl)[:, None, None]
+    column = 4.0 * (1 - drag) * np.arange(nl)[:, None]
+    y_even, y_left = y[:, even], left(y)
+    none = perpendicular(x0, y_even[:, :, even])
+    on_a = perpendicular(x0, y_left[:, :, even]) - row * none
+    on_b = perpendicular(x0, right(y_even)) + perpendicular(x2, y_even[:, :, even])
+    both = perpendicular(x0, right(y_left)) + perpendicular(x2, y_left[:, :, even])
+    both -= row * on_b + column * on_a
+    on_b -= column * none
+    perp = np.stack([both, on_a, on_b, none])
+    perp *= factorial(np.arange(2 * nl + 1))
+    perp *= ((-1.0) ** np.add.outer(np.arange(nl), np.arange(nl)))[..., None]
+    measure = _FIELD_STEP * sine2**2 / cosine2 * tau * np.sqrt(s2 / np.pi) / 2.0
+    perp *= measure[:, None, None, None]
+
+    p = np.arange(nm)
+    gap = p - p[:, None]
+    phase = np.where(gap % 2, 0.0, (-1.0) ** (gap // 2))
+    z0 = phase * flat[:, :nm, :nm]
+    z2 = -phase * np.sqrt((p + 1.0) * (p + 2.0)) * flat[:, :nm, 2 : nm + 2]
+    z_b = 2.0 * drag * z2 - 2.0 * (1 - drag) * p * z0
+    par = np.stack([z0, z_b, -2.0 * p[:, None] * z0, -2.0 * p[:, None] * z_b])
+    for array in (eps, par, perp):
         array.setflags(write=False)
-    return local_box, y_nodes, A, G
+    return eps, par, perp
 
 
-def _bessel_table(z: jnp.ndarray, orders: int, size: int) -> jnp.ndarray:
-    """``J_m(z)`` for ``m < orders`` from the Jacobi-Anger series of ``exp(i z sin t)``.
+def _pair_field_matrices(
+    b_a: jnp.ndarray,
+    nl: int,
+    nm: int,
+    mass_ratio: float = 1.0,
+    temperature_ratio: float = 1.0,
+    bessel_ratio: float = 1.0,
+) -> jnp.ndarray:
+    """Field matrices ``(n, n) + b_a.shape`` of one ordered pair at every ``b_a``."""
 
-    The trapezoidal rule on ``size`` points aliases ``J_m`` with ``J_{size-m}``,
-    which is negligible once ``size > orders + max(z) + 32``.
-    """
+    eps, par, perp = (
+        jnp.asarray(factor, dtype=b_a.dtype)
+        for factor in _pair_field_factors(
+            nl, nm, mass_ratio, temperature_ratio, bessel_ratio
+        )
+    )
+    exact = jax.lax.Precision.HIGHEST
+    # Beyond this x every term is negligible, but the reverse pass would form
+    # x^(2 Nl) / (2 Nl)! = inf times exp(-x) = 0. Below it x^j / j! < exp(x) is finite.
+    cut = -float(np.log(np.finfo(b_a.dtype).tiny)) - 4.0
 
-    angle = 2 * jnp.pi * jnp.arange(size) / size
-    series = jnp.fft.fft(jnp.exp(1j * z[..., None] * jnp.sin(angle)), axis=-1) / size
-    return jnp.real(series[..., :orders])
+    def at_point(b: jnp.ndarray) -> jnp.ndarray:
+        x = eps * b
+        far = x >= cut  # false for NaN, which then propagates
+        x = jnp.where(far, 0.0, x)
+        terms = [jnp.where(far, 0.0, jnp.exp(-x))]
+        for j in range(1, perp.shape[-1]):
+            terms.append(terms[-1] * x / j)
+        lines = jnp.einsum("ktlmj,jt->ktlm", perp, jnp.stack(terms), precision=exact)
+        return jnp.einsum("ktpq,ktlm->plqm", par, lines, precision=exact)
+
+    values = jax.lax.map(at_point, b_a.reshape(-1), batch_size=_FIELD_BATCH)
+    return jnp.moveaxis(values, 0, -1).reshape((nl * nm, nl * nm) + b_a.shape)
 
 
 def finite_wavelength_coulomb_matrices(
-    b: jnp.ndarray,
-    nl: int,
-    nm: int,
-    *,
-    maximum_bessel_argument: float | None = None,
+    b: jnp.ndarray, nl: int, nm: int, *, maximum_bessel_argument: float | None = None
 ) -> jnp.ndarray:
     r"""Gyrokinetic like-species Coulomb matrices at every point of ``b``.
 
     Returns ``C(b)`` with shape ``(Nl*Nm, Nl*Nm) + b.shape`` in Hermite-major
     order, signed-Laguerre convention, and GKX's collision frequency (at
-    ``b = 0`` it is the drift-kinetic Landau matrix). ``b = k_perp^2 rho^2``.
+    ``b = 0`` it is the drift-kinetic Landau matrix). ``b = k_perp^2 rho^2`` is
+    tested up to 1e9, and value and derivative in ``b`` are exact at ``b = 0``.
+    ``maximum_bessel_argument`` is deprecated and has no effect.
+    """
 
-    The field part is expanded to the degree that resolves the largest
-    ``B = sqrt(2 b)`` up to :data:`FINITE_WAVELENGTH_MAXIMUM_BESSEL_ARGUMENT`
-    (``B_c``); with a traced ``b`` the degree follows
-    ``maximum_bessel_argument`` (default ``B_c``). Beyond ``B_c`` the nonlocal
-    field part decays like ``1/B^2`` and is taken as its value at ``B_c``
-    times ``(B_c/B)^2``, next to the exact test part and local term. Points
-    between a smaller ``maximum_bessel_argument`` and ``B_c`` are unresolved
-    and return NaN, with a NaN derivative. Value and derivative in ``b`` are
-    exact at ``b = 0``.
+    if maximum_bessel_argument is not None:
+        warnings.warn(
+            "maximum_bessel_argument is deprecated and no longer bounds anything: "
+            "the field part is evaluated at every b",
+            DeprecationWarning,
+            stacklevel=2,
+        )
+    parts = finite_wavelength_coulomb_species_matrices(
+        jnp.asarray(b)[None], nl, nm, 1.0, 1.0
+    )
+    return parts[0, 0, 0] + parts[1, 0, 0]
+
+
+@lru_cache(maxsize=16)
+def _finite_wavelength_species_test_factors(
+    nl: int,
+    nm: int,
+    mass: tuple[float, ...],
+    temperature: tuple[float, ...],
+) -> tuple[np.ndarray, np.ndarray]:
+    """Host ``(T0, K)`` arrays of shape ``(ns, ns, n, n)`` for ``C^T_ab(b_a) = T0_ab + b_a K_ab``."""
+
+    ns, n = len(mass), nl * nm
+    t0 = np.empty((ns, ns, n, n), dtype=float)
+    k = np.empty((ns, ns, n, n), dtype=float)
+    for a in range(ns):
+        for s_b in range(ns):
+            mu, tau = mass[a] / mass[s_b], temperature[a] / temperature[s_b]
+            t0[a, s_b], _ = linearized_landau_pair_matrices(nl, nm, mu, tau)
+            k[a, s_b] = finite_wavelength_test_kernel(nl, nm, mu, tau)
+    t0.setflags(write=False)
+    k.setflags(write=False)
+    return t0, k
+
+
+def _species_on_one_wavenumber(
+    b: jnp.ndarray, mass: Any, temperature: Any, charge: Any
+) -> tuple[jnp.ndarray, np.ndarray, np.ndarray, np.ndarray]:
+    """Checked ``(b, mass, temperature, B_s / k_perp)`` with one ``k_perp`` per point.
+
+    ``b`` is rebuilt from its first species, so that ``F_ab`` and ``F_ba`` see the
+    same wavenumber to round-off. The values of a traced ``b`` cannot be checked.
     """
 
     values = jnp.asarray(b)
-    real = jnp.result_type(values, float)
-    values = values.astype(real)
-    cap = FINITE_WAVELENGTH_MAXIMUM_BESSEL_ARGUMENT
-    if maximum_bessel_argument is None:
-        if isinstance(values, jax.core.Tracer):
-            maximum_bessel_argument = cap
-            resolved = 0.5 * cap**2
-        else:
-            # Compare in b: sqrt(2 b)**2 / 2 can round below b.
-            largest = float(np.max(np.asarray(values), initial=0.0))
-            resolved = min(max(largest, 0.0), 0.5 * cap**2)
-            maximum_bessel_argument = float(np.sqrt(2.0 * resolved))
-    else:
-        resolved = 0.5 * maximum_bessel_argument**2
-    degree = finite_wavelength_coulomb_degree(nl, nm, maximum_bessel_argument)
-    test, field = linearized_landau_pair_matrices(nl, nm)
-    kernel = finite_wavelength_test_kernel(nl, nm)
-    local, y_nodes, A, G = _finite_wavelength_field_factors(nl, nm, degree)
-    size = 2 ** int(
-        np.ceil(np.log2(degree + 33 + maximum_bessel_argument * np.sqrt(y_nodes[-1])))
+    values = values.astype(jnp.result_type(values, float))
+    masses = np.atleast_1d(np.asarray(mass, dtype=float))
+    ns = int(masses.size)
+    if values.ndim < 1 or int(values.shape[0]) != ns:
+        raise ValueError(f"b must have leading axis {ns}, got {values.shape}")
+    temps, charges = (
+        np.broadcast_to(np.atleast_1d(np.asarray(value, dtype=float)), (ns,))
+        for value in (temperature, 1.0 if charge is None else charge)
     )
-    weights = jnp.asarray(np.where(np.arange(degree + 1) == 0, 1.0, 2.0), dtype=real)
-    A_j, G_j = jnp.asarray(A, dtype=real), jnp.asarray(G, dtype=real)
-    root_y = jnp.asarray(np.sqrt(y_nodes), dtype=real)
-    n = nl * nm
-    precision = jax.lax.Precision.HIGHEST
-
-    def contract(left: jnp.ndarray, right: jnp.ndarray) -> jnp.ndarray:
-        out = jnp.einsum(
-            "m,Pmnj,mpnqo,Pmok->Ppjqk", weights, left, G_j, right, precision=precision
-        )
-        return out.reshape(left.shape[0], n, n)
-
-    def nonlocal_chunk(argument: jnp.ndarray) -> jnp.ndarray:
-        j = _bessel_table(argument[:, None] * root_y, degree + 1, size)  # (P, g, m)
-        v = jnp.einsum("mnjg,Pgm->Pmnj", A_j, j, precision=precision)
-        return contract(v, v)
-
-    def nonlocal_of_bessel(argument: jnp.ndarray) -> jnp.ndarray:
-        chunks = argument.reshape(-1, _FINITE_WAVELENGTH_CHUNK)
-        return jax.lax.map(nonlocal_chunk, chunks).reshape(-1, n, n)
-
-    # d/db at b = 0: J_0(B r) = 1 - b r^2/2 and J_1(B r)^2 = b r^2/2 to first
-    # order (B^2 = 2 b, r^2 = y); m >= 2 enters at O(b^m).
-    v0 = A_j[0].sum(-1)
-    dv0 = -0.5 * (A_j[0] * jnp.asarray(y_nodes, dtype=real)).sum(-1)
-    a1 = (A_j[1] * root_y).sum(-1)
-
-    def pair(left, block, right):
-        return jnp.einsum("nj,pnqo,ok->pjqk", left, block, right, precision=precision)
-
-    slope = (
-        pair(dv0, G_j[0], v0) + pair(v0, G_j[0], dv0) + pair(a1, G_j[1], a1)
-    ).reshape(n, n)
-
-    @jax.custom_jvp
-    def nonlocal_of_b(flat_b: jnp.ndarray) -> jnp.ndarray:
-        return nonlocal_of_bessel(jnp.sqrt(2.0 * flat_b))
-
-    @nonlocal_of_b.defjvp
-    def _nonlocal_jvp(primals, tangents):
-        (flat_b,), (flat_db,) = primals, tangents
-        bessel = jnp.sqrt(2.0 * flat_b)
-        value, d_bessel = jax.jvp(
-            nonlocal_of_bessel, (bessel,), (jnp.ones_like(bessel),)
-        )
-        # dN/db = (dN/dB) / B, whose limit at B -> 0 is the analytic slope.
-        small = (bessel < 1.0e-5)[:, None, None]
-        per_b = jnp.where(
-            small, slope, d_bessel / jnp.where(small, 1.0, bessel[:, None, None])
-        )
-        return value, per_b * flat_db[:, None, None]
-
-    flat = values.reshape(-1)
-    count = int(flat.size)
-    padded = -count % _FINITE_WAVELENGTH_CHUNK
-    flat = jnp.concatenate([flat, jnp.zeros((padded,), dtype=real)])
-    inside = (flat >= 0.0) & (flat <= resolved)
-    beyond = (flat > 0.5 * cap**2) & (maximum_bessel_argument >= cap)
-    # Unresolved points get NaN times b, so their derivative is NaN too; where,
-    # not clip, keeps the derivative at the end points one-sided.
-    unresolved = jnp.where(inside | beyond, 0.0, jnp.nan)
-    scale = (
-        jnp.where(
-            inside, 1.0, jnp.where(beyond, resolved / jnp.where(beyond, flat, 1.0), 0.0)
-        )
-        + unresolved * flat
-    )
-    nonlocal_part = nonlocal_of_b(jnp.where(inside, flat, resolved))
-    matrices = (
-        jnp.asarray(test + local, dtype=real)
-        + flat[:, None, None] * jnp.asarray(kernel, dtype=real)
-        + scale[:, None, None] * nonlocal_part
-    )[:count]
-    return jnp.moveaxis(matrices, 0, -1).reshape((n, n) + values.shape)
-
-
-@jax.tree_util.register_pytree_node_class
-@dataclass(frozen=True, eq=False)
-class FiniteWavelengthCoulombOperator:
-    r"""Gyrokinetic like-species Coulomb operator acting on ``H``.
-
-    The test part is the drift-kinetic one plus ``b K``, exact at every
-    ``b``; the field part is evaluated at each point's ``b`` (see
-    :func:`finite_wavelength_coulomb_matrices`). :meth:`bind` evaluates the
-    matrices once for a cache, which the time integrators do before stepping;
-    an unbound operator evaluates them on every call.
-    """
-
-    pair_frequency: jnp.ndarray
-    nl: int = 2
-    nm: int = 4
-    matrices: jnp.ndarray | None = None
-
-    def tree_flatten(self):
-        return (self.pair_frequency, self.matrices), (self.nl, self.nm)
-
-    @classmethod
-    def tree_unflatten(cls, aux_data, children):
-        return cls(children[0], *aux_data, matrices=children[1])
-
-    def _species_b(self, cache: Any) -> jnp.ndarray:
-        b = jnp.asarray(cache.b)
-        if b.ndim < 1 or int(b.shape[0]) != 1:
-            raise ValueError(
-                "coulomb_finite_kperp is a like-species operator: b must have one "
-                "species axis"
-            )
-        return b[0]
-
-    def bind(self, cache: Any) -> "FiniteWavelengthCoulombOperator":
-        """Evaluate the matrices at the cache's ``b`` once."""
-
-        if self.matrices is not None:
-            return self
-        matrices = finite_wavelength_coulomb_matrices(
-            self._species_b(cache), self.nl, self.nm
-        )
-        return dataclasses.replace(self, matrices=matrices)
-
-    def apply(self, context: CollisionContext) -> jnp.ndarray:
-        """Apply ``pair_frequency * C(b)`` to the post-field Hamiltonian."""
-
-        state = jnp.asarray(context.hamiltonian)
-        if (1 if state.ndim == 5 else int(state.shape[0])) != 1:
-            raise ValueError("coulomb_finite_kperp requires one species")
-        expanded = state if state.ndim == 5 else state[0]
-        if tuple(expanded.shape[:2]) != (self.nl, self.nm):
-            raise ValueError(
-                f"coulomb_finite_kperp was built for (Nl, Nm) = ({self.nl}, "
-                f"{self.nm}), but the state has {tuple(expanded.shape[:2])}"
-            )
-        matrices = self.matrices
-        if matrices is None:
-            matrices = finite_wavelength_coulomb_matrices(
-                self._species_b(context.cache), self.nl, self.nm
-            )
-        frequency = jnp.asarray(self.pair_frequency)
-        if frequency.shape != (1, 1):
-            raise ValueError("pair_frequency must have shape (1, 1)")
-        return apply_multispecies_collision_moment_matrix(
-            state, (frequency[0, 0] * matrices)[None, None]
-        )
-
-
-def build_finite_wavelength_coulomb_operator(
-    density: jnp.ndarray,
-    mass: jnp.ndarray,
-    temperature: jnp.ndarray,
-    nl: int = 2,
-    nm: int = 4,
-    *,
-    charge: jnp.ndarray | None = None,
-) -> FiniteWavelengthCoulombOperator:
-    r"""Build the gyrokinetic (finite-Larmor-radius) Coulomb operator for one species.
-
-    The exact gyroaveraged linearized Landau operator (Frei et al. 2021,
-    arXiv:2104.11480, equations 3.47-3.50) in the ``(Nl, Nm)`` Hermite-Laguerre
-    basis, at any resolution. ``pair_frequency`` is the like-species scaling
-    :math:`n Z^4/(m^{1/2} T^{3/2})`. A multi-species request is refused.
-    """
-
-    density_s = jnp.atleast_1d(jnp.asarray(density))
-    mass_s = jnp.atleast_1d(jnp.asarray(mass, dtype=jnp.result_type(density_s, float)))
-    temperature_s = jnp.atleast_1d(
-        jnp.asarray(temperature, dtype=jnp.result_type(density_s, mass_s, float))
-    )
-    if mass_s.shape != density_s.shape or temperature_s.shape != density_s.shape:
-        raise ValueError("density, mass, and temperature must have equal length")
-    for value, name in (
-        (density_s, "density"),
-        (mass_s, "mass"),
-        (temperature_s, "temperature"),
-    ):
-        if not isinstance(value, jax.core.Tracer) and np.any(np.asarray(value) <= 0.0):
-            raise ValueError(f"{name} must be positive")
-    if int(density_s.size) != 1:
+    if not (_positive(masses) and _positive(temps) and _positive(np.abs(charges))):
         raise ValueError(
-            "coulomb_finite_kperp is a like-species operator, but "
-            f"{int(density_s.size)} species were given; use "
-            "collision_operator='sugama' or 'improved_sugama' for multispecies runs"
+            "mass and temperature must be positive and charge nonzero, all finite"
         )
-    if nl < 1 or nm < 1:
-        raise ValueError("Nl and Nm must be positive")
-    dtype = jnp.result_type(density_s, mass_s, temperature_s, float)
-    charge_s = jnp.ones_like(density_s, dtype=dtype)
-    if charge is not None:
-        charge_s = jnp.atleast_1d(jnp.asarray(charge, dtype=dtype))
-        if charge_s.shape != density_s.shape:
+    bessel = np.sqrt(masses * temps) / charges
+    scale = (bessel / bessel[0]) ** 2
+    if not isinstance(values, jax.core.Tracer) and values.size:
+        host = np.asarray(values, dtype=float)
+        if not np.all((host >= 0.0) & np.isfinite(host)):
+            raise ValueError("b must be finite and non-negative")
+        ray = np.moveaxis(host, 0, -1) / scale
+        tolerance = 64 * np.finfo(values.dtype).eps
+        if np.any(np.ptp(ray, axis=-1) > tolerance * ray.max(axis=-1)):
             raise ValueError(
-                "density, mass, temperature, and charge must have equal length"
+                "coulomb_finite_kperp needs b_s = k_perp^2 m_s T_s / Z_s^2 with one "
+                "k_perp for all species; the gyroradii in b do not match mass, "
+                "temperature and charge (cast these before forming b, not after)"
             )
-        if not isinstance(charge_s, jax.core.Tracer) and np.any(
-            np.asarray(charge_s) == 0.0
-        ):
-            raise ValueError("charge must be nonzero")
-    frequency = (
-        density_s[0]
-        * charge_s[0] ** 4
-        / (jnp.sqrt(mass_s[0]) * temperature_s[0] ** 1.5)
-    )
-    return FiniteWavelengthCoulombOperator(
-        jnp.reshape(frequency, (1, 1)).astype(dtype), int(nl), int(nm)
-    )
-
-
-@jax.tree_util.register_pytree_node_class
-@dataclass(frozen=True)
-class TabulatedMultispeciesCollisionOperator(_FieldPytree):
-    """Finite-wavelength target/source collision matrices on a kperp grid.
-
-    The table contains fully assembled collision-frequency-weighted blocks with
-    shape ``(target, source, kperp, moment, moment)``. The runtime derives each
-    target species' normalized ``kperp`` from ``sqrt(cache.b)`` and keeps the
-    interpolation and matrix application inside JAX.
-    """
-
-    kperp_grid: jnp.ndarray
-    matrices: jnp.ndarray
-
-    def apply(self, context: CollisionContext) -> jnp.ndarray:
-        """Interpolate and apply the table to the post-field Hamiltonian."""
-
-        table = jnp.asarray(self.matrices)
-        if table.ndim != 5:
-            raise ValueError(
-                "tabulated multispecies collision matrices must have target, "
-                "source, kperp, and two moment axes"
+        if host.max() > _FIELD_TESTED_B:
+            warnings.warn(
+                f"the Coulomb field part is tested up to b = {_FIELD_TESTED_B:g}, "
+                f"got {host.max():.3g}",
+                stacklevel=3,
             )
-        kperp = jnp.sqrt(jnp.maximum(jnp.asarray(context.cache.b), 0.0))
-        matrix = interpolate_collision_moment_matrix(self.kperp_grid, table, kperp)
-        return apply_multispecies_collision_moment_matrix(context.hamiltonian, matrix)
+    axes = (ns,) + (1,) * (values.ndim - 1)
+    ray_b = values[:1] * jnp.asarray(scale.reshape(axes), dtype=values.dtype)
+    return ray_b, masses, temps, bessel
 
 
-@jax.tree_util.register_pytree_node_class
-@dataclass(frozen=True)
-class EqualSpeciesFiniteWavelengthSugamaOperator(_FieldPytree):
-    r"""Finite-wavelength original/improved-Sugama tables for one species.
-
-    The tabulated test and field matrices implement Frei et al. (2021),
-    equations (3.72) and (3.79), optionally augmented by the improved field
-    correction of Frei, Ernst & Ricci (2022), on the post-field nonadiabatic
-    response :math:`H`. Unlike the Coulomb table, these models have no
-    separately tabulated electrostatic polarization vectors.
-    """
-
-    bessel_argument_grid: jnp.ndarray
-    pair_frequency: jnp.ndarray
-    test_table: jnp.ndarray
-    field_table: jnp.ndarray
-
-    def apply(self, context: CollisionContext) -> jnp.ndarray:
-        """Interpolate and apply the equal-species original-Sugama matrix."""
-
-        state = jnp.asarray(context.hamiltonian)
-        species_count = 1 if state.ndim == 5 else int(state.shape[0])
-        if species_count != 1:
-            raise ValueError(
-                "equal-species finite-wavelength Sugama tables require one species"
-            )
-        bessel_argument = jnp.sqrt(2.0 * jnp.maximum(jnp.asarray(context.cache.b), 0.0))
-        if bessel_argument.ndim < 1 or int(bessel_argument.shape[0]) != 1:
-            raise ValueError("collision Bessel argument must have one species axis")
-        test, field = (
-            interpolate_collision_diagonal_table(
-                self.bessel_argument_grid, table, bessel_argument[0]
-            )
-            for table in (self.test_table, self.field_table)
-        )
-        frequency = jnp.asarray(self.pair_frequency)
-        if frequency.shape != (1, 1):
-            raise ValueError("pair_frequency must have shape (1, 1)")
-        matrix = (frequency[0, 0] * (test + field))[None, None, ...]
-        return apply_multispecies_collision_moment_matrix(state, matrix)
-
-
-def interpolate_collision_moment_matrix(
-    kperp_grid: jnp.ndarray,
-    matrices: jnp.ndarray,
-    kperp: jnp.ndarray,
+def _finite_wavelength_species_field_matrices(
+    nl: int,
+    nm: int,
+    values: jnp.ndarray,
+    masses: np.ndarray,
+    temps: np.ndarray,
+    bessel: np.ndarray,
 ) -> jnp.ndarray:
-    """Interpolate collision matrices onto a scalar or spatial ``kperp`` field.
+    """Field matrices ``(ns, ns, n, n) + b.shape[1:]`` from ``_species_on_one_wavenumber``."""
 
-    ``matrices`` may contain one shared table, one table per species, or one
-    table per ordered target/source species pair. Their respective shapes are
-    ``(kperp, modes, modes)``, ``(species, kperp, modes, modes)``, and
-    ``(target, source, kperp, modes, modes)``. Values outside the tabulated
-    interval use the nearest endpoint. The coefficient grid is validated on
-    the host; interpolation and its derivative with respect to ``kperp``
-    remain in JAX.
-    """
-
-    grid = jnp.asarray(kperp_grid)
-    table = jnp.asarray(matrices)
-    target = jnp.asarray(kperp, dtype=jnp.result_type(grid, table))
-    if grid.ndim != 1 or int(grid.size) < 2:
-        raise ValueError(
-            "collision kperp grid must be one-dimensional with at least two points"
-        )
-    if table.ndim not in {3, 4, 5}:
-        raise ValueError(
-            "collision table must have shape (kperp, modes, modes) or "
-            "(species, kperp, modes, modes), optionally with separate "
-            "target/source species axes"
-        )
-    grid_axis = table.ndim - 3
-    if int(table.shape[grid_axis]) != int(grid.size):
-        raise ValueError("collision table kperp axis must match the coefficient grid")
-    if int(table.shape[-1]) != int(table.shape[-2]):
-        raise ValueError("collision table matrices must be square")
-    if not isinstance(grid, jax.core.Tracer):
-        host_grid = np.asarray(grid)
-        if not np.all(np.isfinite(host_grid)) or not np.all(np.diff(host_grid) > 0.0):
-            raise ValueError(
-                "collision kperp grid must be finite and strictly increasing"
+    return jnp.stack(
+        [
+            jnp.stack(
+                [
+                    _pair_field_matrices(
+                        values[a],
+                        nl,
+                        nm,
+                        float(masses[a] / masses[c]),
+                        float(temps[a] / temps[c]),
+                        float(bessel[c] / bessel[a]),
+                    )
+                    for c in range(masses.size)
+                ]
             )
-
-    def interpolate_one(species_table: jnp.ndarray, values: jnp.ndarray) -> jnp.ndarray:
-        clipped = jnp.clip(values, grid[0], grid[-1])
-        left = jnp.clip(
-            jnp.searchsorted(grid, clipped, side="right") - 1, 0, grid.size - 2
-        )
-        fraction = (clipped - grid[left]) / (grid[left + 1] - grid[left])
-        interpolated = species_table[left] + fraction[..., None, None] * (
-            species_table[left + 1] - species_table[left]
-        )
-        return jnp.moveaxis(interpolated, (-2, -1), (0, 1))
-
-    if table.ndim == 3:
-        return interpolate_one(table, target)
-    species_count = int(table.shape[0])
-    if table.ndim == 5:
-        if int(table.shape[1]) != species_count:
-            raise ValueError(
-                "multispecies collision table must have equal target/source axes"
-            )
-
-        def interpolate_target_pairs(
-            pair_tables: jnp.ndarray, values: jnp.ndarray
-        ) -> jnp.ndarray:
-            return jax.vmap(lambda pair_table: interpolate_one(pair_table, values))(
-                pair_tables
-            )
-
-        if target.ndim == 0:
-            return jax.vmap(lambda pairs: interpolate_target_pairs(pairs, target))(
-                table
-            )
-        if int(target.shape[0]) != species_count:
-            raise ValueError(
-                "multispecies collision table requires scalar kperp or a "
-                "target-species-leading kperp field"
-            )
-        return jax.vmap(interpolate_target_pairs)(table, target)
-    if target.ndim == 0:
-        return jax.vmap(lambda species_table: interpolate_one(species_table, target))(
-            table
-        )
-    if int(target.shape[0]) != species_count:
-        raise ValueError(
-            "species collision table requires scalar kperp or a species-leading kperp field"
-        )
-    return jax.vmap(interpolate_one)(table, target)
-
-
-def collision_operator_from_config(
-    name: str,
-    *,
-    density: jnp.ndarray,
-    mass: jnp.ndarray,
-    temperature: jnp.ndarray,
-    nu: jnp.ndarray | float = 1.0,
-    nl: int = 2,
-    nm: int = 4,
-) -> CollisionOperator | None:
-    """Resolve a TOML ``collision_operator`` name to a solver collision operator.
-
-    ``"none"``, ``"lenard_bernstein"``, ``"landau"``, ``"sugama"``,
-    and ``"improved_sugama"`` return ``None``: the linear
-    RHS applies them from the cache at any ``(Nl, Nm)``. ``"coulomb_finite_kperp"``
-    builds the gyrokinetic Coulomb operator (Frei et al. 2021) for the run's
-    ``(nl, nm)``, which replaces the built-in term and runs on the fixed-step
-    integrator. ``density``/``mass``/``temperature`` are the per-species
-    normalizations and ``nu`` the collisionality that scales the operator.
-    """
-
-    key = name.strip().lower()
-    if key in BUILTIN_COLLISION_OPERATORS:
-        return None
-    if key != "coulomb_finite_kperp":
-        raise ValueError(
-            f"collision_operator must be one of {COLLISION_OPERATOR_NAMES}"
-        )
-    finite = build_finite_wavelength_coulomb_operator(
-        density, mass, temperature, nl, nm
+            for a in range(masses.size)
+        ]
     )
-    scale = jnp.asarray(nu, dtype=finite.pair_frequency.dtype)
-    if scale.ndim > 1:
-        raise ValueError("nu must be a scalar or a per-species vector")
-    if scale.ndim == 1 and int(scale.size) != 1:
-        raise ValueError("coulomb_finite_kperp requires a single-species nu")
-    return dataclasses.replace(finite, pair_frequency=jnp.reshape(scale, (1, 1)))
+
+
+def finite_wavelength_coulomb_species_matrices(
+    b: jnp.ndarray, nl: int, nm: int, mass: Any, temperature: Any, *, charge: Any = None
+) -> jnp.ndarray:
+    r"""Gyrokinetic multi-species Coulomb ``(test, field)`` matrices ``(2, ns, ns, n, n) + b.shape[1:]``.
+
+    Returns ``[test, field]`` in Hermite-major ``p*Nl + j`` order and
+    signed-Laguerre convention for all ordered pairs ``(a, b)``. ``b`` has
+    leading species axis ``ns`` and holds ``b_s = k_perp^2 rho_s^2`` with
+    ``rho_s = sqrt(m_s T_s) / |q_s|`` and one ``k_perp`` per point. A concrete
+    ``b`` that is negative, not finite or off that ray (beyond round-off of its
+    dtype) is refused. A traced ``b`` is not checked: only its first species is
+    used, and the others follow from it. ``b`` is tested up to 1e9. Derivatives
+    are those along the ray, exact at ``b = 0`` too.
+    """
+
+    checked = _species_on_one_wavenumber(b, mass, temperature, charge)
+    values, masses, temps, _ = checked
+    t0, k = (
+        jnp.asarray(factor, dtype=values.dtype)[(...,) + (None,) * (values.ndim - 1)]
+        for factor in _finite_wavelength_species_test_factors(
+            nl, nm, tuple(map(float, masses)), tuple(map(float, temps))
+        )
+    )
+    field = _finite_wavelength_species_field_matrices(nl, nm, *checked)
+    return jnp.stack([t0 + values[:, None, None, None] * k, field])
 
 
 # ---- Linearized Landau operator at any Hermite-Laguerre resolution ----

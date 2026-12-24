@@ -13,6 +13,7 @@ from typing import Protocol, cast
 import jax
 import jax.numpy as jnp
 import numpy as np
+import solvax  # noqa: F401  # before the first trace: CPU hangs of jax < 0.12
 
 from gkx.config import GeometryConfig
 from gkx.geometry.backend_discovery import _is_traced

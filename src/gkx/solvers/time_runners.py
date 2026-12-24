@@ -43,18 +43,28 @@ def _resolve_config_collision_operator(
     replaces that term.
     """
 
+    import jax
     import jax.numpy as jnp
+    import numpy as np
 
     from gkx.operators.linear.collision_tables import collision_operator_from_config
 
     name = str(time_cfg.collision_operator).strip().lower()
     if name in BUILTIN_COLLISION_OPERATORS:
         return None
+
+    def _species_1d(value: Any) -> Any:
+        # Preserve concrete host arrays so multispecies collision tables can be
+        # built inside jax.jit without turning mass/temperature/charge into tracers.
+        if isinstance(value, jax.core.Tracer):
+            return jnp.atleast_1d(value)
+        return np.atleast_1d(np.asarray(value))
+
     # Single-species LinearParams carries scalar normalizations; the moment
     # operator is assembled from per-species vectors.
-    density, mass, temperature = (
-        jnp.atleast_1d(jnp.asarray(value))
-        for value in (params.density, params.mass, params.temp)
+    density = jnp.atleast_1d(jnp.asarray(params.density))
+    mass, temperature, charge = (
+        _species_1d(value) for value in (params.mass, params.temp, params.charge_sign)
     )
     sizes = {int(value.size) for value in (density, mass, temperature)}
     if len(sizes) != 1:
@@ -62,11 +72,22 @@ def _resolve_config_collision_operator(
             "collision_operator requires matching per-species density, mass, and "
             f"temperature; got sizes {sorted(sizes)}"
         )
+    if int(charge.size) == 1 and int(density.size) > 1:
+        if isinstance(charge, jax.core.Tracer):
+            charge = jnp.broadcast_to(charge, density.shape)
+        else:
+            charge = np.broadcast_to(charge, density.shape)
+    elif int(charge.size) != int(density.size):
+        raise ValueError(
+            "collision_operator requires charge_sign matching species count "
+            f"{int(density.size)}; got {int(charge.size)}"
+        )
     return collision_operator_from_config(
         name,
         density=density,
         mass=mass,
         temperature=temperature,
+        charge=charge,
         # The moment matrices carry only the dimensionless pair scaling, so the
         # run's collisionality has to be applied on top; without it every
         # advanced operator would silently run at nu = 1.
