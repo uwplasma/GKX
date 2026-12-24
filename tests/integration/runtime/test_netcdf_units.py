@@ -19,7 +19,7 @@ from support.paths import REPO_ROOT
 netCDF4 = pytest.importorskip("netCDF4")
 
 # Variables only a VMEC geometry writes; no tokamak run reaches them.
-VMEC_ONLY = {"Rplot", "Zplot", "zeta_plot"}
+VMEC_ONLY = {"Rplot", "Zplot", "zeta_plot", "mboz", "nboz"}
 _ELECTRON = (
     '\n[[species]]\nname = "electron"\ncharge = -1.0\nmass = 0.01\ndensity = 1.0\n'
     "temperature = 1.0\ntprim = 2.49\nfprim = 0.8\nkinetic = true\nNl = 2\nNm = 4\n"

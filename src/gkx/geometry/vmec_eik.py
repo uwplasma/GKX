@@ -69,6 +69,8 @@ class VmecGeometryRequest:
     fprim: tuple[float, ...]
     vnewk: tuple[float, ...]
     species_type: tuple[str, ...]
+    mboz: int | None = None
+    nboz: int | None = None
 
 
 def _infer_vmec_npol(cfg: RuntimeConfig) -> float:
@@ -166,6 +168,8 @@ def build_vmec_geometry_request(cfg: RuntimeConfig) -> VmecGeometryRequest:
         fprim=tuple(fprim),
         vnewk=tuple(vnewk),
         species_type=tuple(species_type),
+        mboz=cfg.geometry.mboz,
+        nboz=cfg.geometry.nboz,
     )
 
 
@@ -287,6 +291,8 @@ _VMEC_EIK_DEFAULT_REQUEST: dict[str, object] = {
     "fprim": (1.0, 0.0),
     "vnewk": (0.0, 0.0),
     "species_type": ("ion", "electron"),
+    "mboz": None,
+    "nboz": None,
 }
 
 

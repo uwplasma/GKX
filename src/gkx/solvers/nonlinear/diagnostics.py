@@ -516,6 +516,7 @@ def _build_explicit_runtime_policies(
         laguerre_velocity_max_fn=_laguerre_velocity_max,
         cfl_frequency_components_fn=cfl_components,
         mesh_operator=mesh_streaming_operator(prepared.G0),
+        hypercollisions=0.0 if collision_split else prepared.term_cfg.hypercollisions,
     )
 
     collision_policy = build_nonlinear_collision_split_policy(

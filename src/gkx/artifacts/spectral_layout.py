@@ -67,6 +67,8 @@ NETCDF_UNITS: dict[str, str] = {
             "igeo",
             "slab",
             "const_curv",
+            "mboz",
+            "nboz",
             "geofile_dum",
             "zero_shat",
         ),

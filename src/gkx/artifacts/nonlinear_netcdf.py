@@ -194,6 +194,9 @@ def _write_input_parameters_group(group: Any, cfg: Any, geom: Any) -> None:
     group.createVariable("geofile_dum", "i4", ())[:] = np.int32(
         1 if getattr(cfg.geometry, "geometry_file", None) else 0
     )
+    modes = getattr(geom, "boozer_modes", None) or ()
+    for name, value in zip(("mboz", "nboz"), modes):
+        group.createVariable(name, "i4", ())[:] = np.int32(value)
     group.createVariable("drhodpsi", "f4", ())[:] = np.float32(1.0)
     group.createVariable("kxfac", "f4", ())[:] = np.float32(geom.kxfac)
     group.createVariable("Rmaj", "f4", ())[:] = np.float32(geom.R0)

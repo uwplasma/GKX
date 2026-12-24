@@ -2899,6 +2899,48 @@ def test_resume_without_the_output_file_continues_the_clock(tmp_path):
     assert any("already reaches" in m for m in messages)
 
 
+@pytest.mark.parametrize("fixed_dt", [True, False])
+def test_restart_with_less_than_half_a_step_left(tmp_path, fixed_dt):
+    """Fixed steps cannot use the remainder and say so; adaptive steps run on."""
+    import gkx
+
+    case = gkx.load("examples/03_nonlinear_tokamak/case.toml")
+    case = replace(
+        case,
+        grid=replace(case.grid, Nx=8, Ny=8, Nz=8, Lx=60.0, y0=3.333),
+        time=replace(
+            case.time, fixed_dt=fixed_dt, dt=0.05, t_max=0.2, method="rk3",
+            sample_stride=1, diagnostics_stride=1,
+        ),
+        output=replace(case.output, save_for_restart=True, restart_if_exists=True),
+        run=replace(case.run, Nl=2, Nm=4),
+    )  # fmt: skip
+    messages: list[str] = []
+
+    def leg(t_max):
+        messages.clear()
+        cfg = replace(case, time=replace(case.time, t_max=t_max))
+        return run_runtime_nonlinear_with_artifacts(
+            cfg, out=tmp_path / "run.out.nc", ky_target=0.3,
+            status_callback=messages.append,
+        )[0]  # fmt: skip
+
+    end = float(leg(0.2).t[-1])
+    short = end + 0.02  # less than half of dt
+    rest = leg(short)
+    if fixed_dt:
+        assert rest.diagnostics is None
+        assert any("within half a step (dt = 0.05)" in m for m in messages)
+        assert not any("already reaches" in m for m in messages)
+    else:
+        assert rest.diagnostics is not None
+        end = float(rest.t[-1])
+        assert end >= short
+    # An end time past the clock only by round-off is reached.
+    assert leg(end * (1.0 + 2.0e-7)).diagnostics is None
+    assert any("already reaches" in m for m in messages)
+
+
 def test_physical_output_cadence_preserves_checkpointed_solver_result(tmp_path):
     from support.paths import REPO_ROOT
     from gkx.workflows.runtime.toml import load_runtime_from_toml

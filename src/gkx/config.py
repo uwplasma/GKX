@@ -381,6 +381,8 @@ class GeometryConfig:
     kperp2_bmag: bool = True
     bessel_bmag_power: float = 0.0
     mirror_ratio: float = 1.0
+    mboz: int | None = None
+    nboz: int | None = None
 
     def __init__(
         self,
@@ -415,6 +417,8 @@ class GeometryConfig:
         kperp2_bmag: bool = True,
         bessel_bmag_power: float = 0.0,
         mirror_ratio: float = 1.0,
+        mboz: int | None = None,
+        nboz: int | None = None,
     ) -> None:
         values = {
             "model": model,
@@ -448,12 +452,21 @@ class GeometryConfig:
             "kperp2_bmag": kperp2_bmag,
             "bessel_bmag_power": bessel_bmag_power,
             "mirror_ratio": mirror_ratio,
+            "mboz": mboz,
+            "nboz": nboz,
         }
         for name, value in values.items():
             object.__setattr__(self, name, value)
         for name in "q s_hat epsilon R0 rhoc shift akappa akappri tri tripri".split():
             if not math.isfinite(float(values[name])):  # type: ignore[arg-type]
                 raise ValueError(f"geometry.{name} must be finite, got {values[name]}")
+        for name, least in (("mboz", 1), ("nboz", 0)):
+            modes = values[name]
+            if modes is not None and (type(modes) is not int or modes < least):
+                raise ValueError(
+                    f"geometry.{name} must be an integer of at least {least}, "
+                    f"got {modes!r}"
+                )
         if q == 0.0:
             raise ValueError("geometry.q must be nonzero")
         if R0 <= 0.0:

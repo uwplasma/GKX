@@ -413,6 +413,7 @@ def _integrate_nonlinear_sheared_scan(
             linear_frequency_bound_fn=_linear_frequency_bound,
             laguerre_velocity_max_fn=_laguerre_velocity_max,
             cfl_frequency_components_fn=_nonlinear_cfl_frequency_components,
+            hypercollisions=term_cfg.hypercollisions,
         )
 
     def coordinates(state: jnp.ndarray, time: jnp.ndarray, previous: jnp.ndarray):

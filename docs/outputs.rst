@@ -340,6 +340,8 @@ the restart file are unchanged. The table below is the source
    "``igeo``","``1``"
    "``slab``","``1``"
    "``const_curv``","``1``"
+   "``mboz``","``1``"
+   "``nboz``","``1``"
    "``geofile_dum``","``1``"
    "``zero_shat``","``1``"
    "``time``","``a/v_ti``"
@@ -547,7 +549,8 @@ Behavior of the main restart controls:
   ``restart_from_file`` names another run's file) the clock continues from the
   ``time`` stored in the restart file. Either way ``t_max`` is the end time on
   that clock, as in GX, not a duration: a restart already at or past it runs
-  nothing; pass ``steps`` to run a given number of steps more. A sheared run
+  nothing, and with fixed steps neither does one within half a step of it; pass
+  ``steps`` to run a given number of steps more. A sheared run
   (``exb_shear != 0``) is the exception: it restarts its clock and shearing
   origin at t = 0, so its ``t_max`` counts from the restart
 - ``save_for_restart``: emit the checkpoint file during nonlinear runs
