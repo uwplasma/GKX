@@ -2639,12 +2639,21 @@ def test_nonlinear_rk4_drift_of_free_energy_has_order_five(streaming):
 MOMENTS_P_HYPER_M = 6.0
 
 
-def _moments_case(Nl, Nm, moments=None, p_hyper_m=MOMENTS_P_HYPER_M, closure=0.0):
+def _moments_case(
+    Nl, Nm, moments=None, p_hyper_m=MOMENTS_P_HYPER_M, closure=0.0, ky="half"
+):
     """Two kinetic species on a linked grid with every dissipation branch on."""
 
     cfg = CycloneBaseCase(
         grid=GridConfig(
-            Nx=8, Ny=16, Nz=8, Lx=6.28, Ly=6.28, boundary="linked", jtwist=1
+            Nx=8,
+            Ny=16,
+            Nz=8,
+            Lx=6.28,
+            Ly=6.28,
+            boundary="linked",
+            jtwist=1,
+            ky_layout=ky,
         )
     )
     grid = build_spectral_grid(cfg.grid)
@@ -2748,6 +2757,62 @@ def test_free_energy_budget_of_a_step_closes_at_the_midpoint_order():
                 assert b[k] < 0.0
         assert abs(residuals[0] / residuals[1] / 2**order - 1.0) < 0.1
     assert np.isnan(np.asarray(budget(G, G, 0.0))[[1, -1]]).all()
+
+
+@pytest.mark.parametrize("layout", ["half", "full"])
+def test_free_energy_budget_rows_are_the_budget_of_each_ky(layout):
+    """Row ``j`` of ``by_ky`` is the budget of ``|ky_j|`` alone: the linear
+    columns from a state masked to it, the transfer as ``dW`` along the bracket
+    restricted to it. The transfer conserves ``W`` summed over ``ky``."""
+
+    from gkx.core_ky_layout import symmetrize_self_conjugate_rows, to_full
+    from gkx.operators.nonlinear.rhs import (
+        free_energy_budget,
+        nonlinear_rhs_cached_impl,
+    )
+
+    cache, params, G = _moments_case(3, 6)
+    ny, nyc = 16, 9
+    G = symmetrize_self_conjugate_rows(1e-2 * G, ny_full=ny)
+    G = G * cache.dealias_mask[..., None]
+    if layout == "full":
+        cache, G = _moments_case(3, 6, ky="full")[0], to_full(G, ny_full=ny)
+    terms = TermConfig(hyperdiffusion=1.0, nonlinear=1.0)
+    linear = replace(terms, nonlinear=0.0)
+    vol = cache.jacobian / jnp.sum(cache.jacobian)
+
+    def budget(g, t=terms, **kw):
+        return free_energy_budget(
+            g, g, 0.0, cache, params, t, vol, laguerre_mode="spectral", **kw
+        )
+
+    def rhs(t):
+        return nonlinear_rhs_cached_impl(G, cache, params, t, laguerre_mode="spectral")[
+            0
+        ]
+
+    table = np.asarray(budget(G, by_ky=True))
+    assert table.shape == (nyc, 13)
+    np.testing.assert_array_equal(table.sum(axis=0), np.asarray(budget(G)))
+    column = table[:, 11]
+    assert np.abs(column).max() > 0.0
+    assert abs(column.sum()) < 1e-11 * np.abs(column).sum()
+    assert np.all(np.asarray(budget(G, linear, by_ky=True))[:, 11] == 0.0)
+    bracket = rhs(terms) - rhs(linear)
+    row = jnp.minimum(jnp.arange(G.shape[3]), ny - jnp.arange(G.shape[3]))
+    for j in range(6):  # the dealiased rows
+        keep = (row == j)[:, None, None]
+        _, transfer = jax.jvp(
+            lambda g: budget(g, linear)[0], (G * keep,), (bracket * keep,)
+        )
+        np.testing.assert_allclose(table[j, 11], transfer, rtol=1e-10)
+        one = np.asarray(budget(G * keep, linear))
+        np.testing.assert_allclose(
+            table[j, [0, *range(2, 11)]],
+            one[[0, *range(2, 11)]],
+            rtol=1e-10,
+            atol=1e-12 * np.nanmax(np.abs(one)),
+        )
 
 
 def test_species_that_keep_everything_are_the_uniform_operator_bitwise():

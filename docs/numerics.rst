@@ -1434,6 +1434,14 @@ an RK4 trajectory closes :math:`W(T)-W(0)` at fourth order. Each
 (``gkx.terms.assemble_rhs_terms_cached``); the budget has no operator of its
 own. ``[output] free_energy_budget`` records it (:doc:`outputs`).
 
+Every column is also recorded by :math:`|k_y|`, and the totals are its sum,
+since :math:`H` does not couple different :math:`k_y`. The ``nonlinear``
+column of a row is the **net** transfer into that :math:`k_y`, so it sums to
+zero over :math:`k_y` as far as the bracket conserves :math:`W`, and its
+:math:`k_y=0` row is the gain of all free energy at :math:`k_y=0`: the zonal
+flow and the corrugations of density and temperature. It does not say which
+:math:`k_y` the free energy came from.
+
 What it shows (tests in ``tests/unit/operators``):
 
 - Streaming, mirror and the drifts contribute round-off on periodic and linked

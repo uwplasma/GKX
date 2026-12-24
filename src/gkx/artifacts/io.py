@@ -21,6 +21,7 @@ from gkx.artifacts.spectral_layout import (
     _condense_kykx,
     _dealiased_kx_count,
     _dealiased_ky_count,
+    _dealiased_ky_indices,
     _dealiased_ky_values,
     _half_ky_publish_factor,
     _require_netcdf4,
@@ -1110,9 +1111,15 @@ def _condense_diagnostics_for_netcdf_output(
     # Drop it when appending from an existing artifact so restart concatenation
     # preserves the exact on-disk layout instead of mixing persisted and transient
     # diagnostics.
+    by_ky = diag.free_energy_budget_ky
+    if by_ky is not None:
+        if ny_full is None:
+            raise ValueError("free_energy_budget_ky needs ny_full to find its ky rows")
+        by_ky = np.asarray(by_ky)[:, _dealiased_ky_indices(ny_full)]
     return replace(
         diag,
         phi_mode_t=None,
+        free_energy_budget_ky=by_ky,
         resolved=_condense_resolved_for_output(diag.resolved, ny_full=ny_full),
     )
 
@@ -1139,6 +1146,7 @@ def load_nonlinear_netcdf_diagnostics(path: str | Path) -> SimulationDiagnostics
         )
         turb_heat_st = _read_optional_var(diag_group, "TurbulentHeating_st")
         budget = _read_optional_var(diag_group, "FreeEnergyBudget_t")
+        budget_ky = _read_optional_var(diag_group, "FreeEnergyBudgetKy_t")
         resolved_payload = {
             field.name: _read_optional_var(diag_group, field.name)
             for field in ResolvedDiagnostics.__dataclass_fields__.values()
@@ -1178,6 +1186,7 @@ def load_nonlinear_netcdf_diagnostics(path: str | Path) -> SimulationDiagnostics
         turbulent_heating_species_t=np.asarray(turb_heat_st, dtype=np.float32),
         phi_mode_t=None,
         free_energy_budget=budget,
+        free_energy_budget_ky=budget_ky,
         resolved=ResolvedDiagnostics(**resolved_payload),
     )
 

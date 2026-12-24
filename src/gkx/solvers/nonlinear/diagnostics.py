@@ -589,6 +589,7 @@ def _budget_fn(
         return None
     return partial(
         step_free_energy_budget,
+        by_ky=True,
         cache=prepared.cache,
         params=params,
         terms=prepared.term_cfg,
@@ -1828,7 +1829,8 @@ def build_nonlinear_simulation_diagnostics(
         turbulent_heating_species_t=turbulent_heat_s_t,
         phi_mode_t=phi_mode_t,
         cfl_scales=cfl_scales,
-        free_energy_budget=None if isinstance(budget_t, tuple) else budget_t,
+        free_energy_budget=None if isinstance(budget_t, tuple) else budget_t.sum(1),
+        free_energy_budget_ky=None if isinstance(budget_t, tuple) else budget_t,
         resolved=resolved,
     )
 
