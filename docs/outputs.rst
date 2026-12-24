@@ -333,6 +333,8 @@ the restart file are unchanged. The table below is the source
    "``igeo``","``1``"
    "``slab``","``1``"
    "``const_curv``","``1``"
+   "``mboz``","``1``"
+   "``nboz``","``1``"
    "``geofile_dum``","``1``"
    "``zero_shat``","``1``"
    "``time``","``a/v_ti``"

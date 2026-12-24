@@ -91,8 +91,14 @@ class _BoozerTrigSamples:
     nsinangle_b: np.ndarray
 
 
-def _load_vmec_boozer_splines(vmec_fname: str | Path) -> tuple[Any, Any]:
-    """Open VMEC data, run Boozer transform, and build radial splines."""
+def _load_vmec_boozer_splines(
+    vmec_fname: str | Path, *, mboz: int | None = None, nboz: int | None = None
+) -> tuple[Any, Any]:
+    """Open VMEC data, run Boozer transform, and build radial splines.
+
+    ``mboz`` and ``nboz`` are the poloidal and toroidal Boozer mode numbers;
+    unset, they are twice the ``mpol`` and ``ntor`` of the file.
+    """
 
     bxform = _import_booz_backend()
     from netCDF4 import Dataset as _NC
@@ -107,8 +113,8 @@ def _load_vmec_boozer_splines(vmec_fname: str | Path) -> tuple[Any, Any]:
         mpol = int(nc_obj.variables["mpol"][:])
         ntor = int(nc_obj.variables["ntor"][:])
         booz_obj = _new_boozer_object_with_auto_fallback(bxform, vmec_fname, nc_obj)
-        booz_obj.mboz = int(2 * mpol)
-        booz_obj.nboz = int(2 * ntor)
+        booz_obj.mboz = 2 * mpol if mboz is None else int(mboz)
+        booz_obj.nboz = 2 * ntor if nboz is None else int(nboz)
         booz_obj.run()
         return nc_obj, _vmec_splines(nc_obj, booz_obj)
     except Exception:
