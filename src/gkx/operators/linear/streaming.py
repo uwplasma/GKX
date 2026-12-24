@@ -52,7 +52,8 @@ def grad_z_periodic(
     """Spectral periodic derivative along the last axis.
 
     ``ny_full`` marks a complete real-FFT layout: see
-    :func:`_real_fft_nyquist_derivative`.
+    :func:`_real_fft_nyquist_derivative`. On the two-sided axis the ``ky < 0``
+    rows take the conjugate Nyquist multiplier, so ``D f`` stays a real field.
     """
 
     if kz is None:
@@ -65,6 +66,8 @@ def grad_z_periodic(
         kz = 2.0 * jnp.pi * jnp.fft.fftfreq(n, d=dz_val)
     f_hat = jnp.fft.fft(f, axis=-1)
     df_hat = _fft_ik_multiplier(kz, f_hat) * f_hat
+    if ny_full is not None and n % 2 == 0 and f.ndim > 2 and f.shape[-3] == ny_full:
+        df_hat = df_hat.at[..., nyc_from_ny(ny_full) :, :, n // 2].multiply(-1)
     return _real_fft_nyquist_derivative(_ifft_last(df_hat), ny_full)
 
 
