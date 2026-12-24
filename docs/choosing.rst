@@ -169,7 +169,7 @@ model.
      - density, momentum, energy per species; cheapest, not a Landau operator
      - every serial path, linear and nonlinear
    * - ``coulomb_finite_kperp``
-     - density, momentum, energy at :math:`k_\perp = 0`; one species, any
+     - density, momentum, energy at :math:`k_\perp = 0`; any species set and
        ``(Nl, Nm)``
      - the fixed-step cached integrator, linear and nonlinear (nonlinear with
        diagnostics off, an explicit method and no flow shear); the other
