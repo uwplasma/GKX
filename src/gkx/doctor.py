@@ -273,6 +273,16 @@ def collect(deck: str | None = None) -> tuple[list[str], list[str], bool]:
             "CPU (jax-ml/jax#33479, fixed in 0.8.2); use JAX 0.8.2 or newer where the Python version allows"
         )
     if (
+        (0, 11, 1) <= version < (0, 12)
+        and backend == "cpu"
+        and os.environ.get("SOLVAX_DISABLE_CPU_HANG_GUARDS", "0") in ("", "0")
+        and "xla_cpu_multi_thread_eigen" not in os.environ.get("XLA_FLAGS", "")
+    ):
+        warnings.append(
+            f"nonlinear runs can be slower on JAX {jax.__version__}, where SOLVAX runs each "
+            "FFT on one CPU thread to avoid a hang; JAX 0.12.2 avoids both"
+        )
+    if (
         backend != "cpu"
         and os.environ.get("XLA_PYTHON_CLIENT_PREALLOCATE", "") != "false"
     ):

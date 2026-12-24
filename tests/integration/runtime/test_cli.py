@@ -158,6 +158,35 @@ def test_doctor_reports_without_private_names_and_fails_only_on_the_self_test(
     assert doctor.main() == 0 and "Unknown backend" not in capsys.readouterr().out
 
 
+@pytest.mark.parametrize(
+    ("version", "backend", "env", "warns"),
+    [
+        ("0.11.0", "cpu", {}, False),
+        ("0.11.1", "cpu", {}, True),
+        ("0.11.2", "cpu", {}, True),
+        ("0.11.2", "gpu", {}, False),
+        ("0.12.2", "cpu", {}, False),
+        ("0.11.2", "cpu", {"SOLVAX_DISABLE_CPU_HANG_GUARDS": "1"}, False),
+        ("0.11.2", "cpu", {"XLA_FLAGS": "--xla_cpu_multi_thread_eigen=true"}, False),
+    ],
+)
+def test_doctor_names_the_jax_releases_with_slow_cpu_ffts(
+    monkeypatch, capsys, version: str, backend: str, env: dict[str, str], warns: bool
+) -> None:
+    import jax
+
+    import gkx.doctor as doctor
+
+    for name in ("SOLVAX_DISABLE_CPU_HANG_GUARDS", "XLA_FLAGS"):
+        monkeypatch.delenv(name, raising=False)
+    for name, value in env.items():
+        monkeypatch.setenv(name, value)
+    monkeypatch.setattr(jax, "__version__", version)
+    monkeypatch.setattr(jax, "default_backend", lambda: backend)
+    assert doctor.main() == 0
+    assert ("FFT on one CPU thread" in capsys.readouterr().out) is warns
+
+
 def test_doctor_reports_cache_plugin_install_and_macos_cpu(
     monkeypatch, capsys, tmp_path
 ) -> None:
