@@ -8,6 +8,7 @@ import jax
 import jax.numpy as jnp
 from jax.scipy.special import gammaln, i0e
 import numpy as np
+import solvax  # noqa: F401  # before the first trace: CPU hangs of jax < 0.12
 
 
 def laguerre(x: jnp.ndarray, l_max: int) -> jnp.ndarray:

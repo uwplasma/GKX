@@ -36,6 +36,7 @@ from typing import Any
 import jax
 import jax.numpy as jnp
 import numpy as np
+import solvax  # noqa: F401  # before the first trace: CPU hangs of jax < 0.12
 
 NODE_AXIS = -4
 # An A100's default float32 contraction is TF32: 1.3% on the wall damping rate.

@@ -10,6 +10,7 @@ from typing import Any
 import jax
 import jax.numpy as jnp
 import numpy as np
+import solvax  # noqa: F401  # before the first trace: CPU hangs of jax < 0.12
 
 from gkx.operators.collision import CollisionContext, CollisionOperator
 from gkx.operators.linear.params import (

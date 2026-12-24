@@ -7,6 +7,7 @@ from typing import Callable, Tuple
 
 import jax
 import jax.numpy as jnp
+import solvax  # noqa: F401  # before the first trace: CPU hangs of jax < 0.12
 
 
 @jax.tree_util.register_pytree_node_class
