@@ -5956,3 +5956,20 @@ def test_rk4_pi_stationary_zero_state():
         assert used == dt
         np.testing.assert_allclose(proposed, 1.3 * dt, rtol=1e-6)
         dt = proposed
+
+
+def test_rk4_pi_preserves_relative_error_when_squared_norms_underflow():
+    """A tiny decaying mode must reject the same oversized step as a unit mode."""
+    from gkx.solvers.nonlinear.explicit import advance_rk4_pi_state
+
+    @jax.jit
+    def step(g):
+        return advance_rk4_pi_state(
+            g, -g, jnp.float32(1), rhs_fn=lambda x: (-x, None),
+            project_state=lambda x: x, state_dtype=g.dtype,
+        )[1:]
+
+    unit = jnp.ones((4,), dtype=jnp.complex64)
+    used, proposed = step(unit)
+    assert used == 0
+    np.testing.assert_allclose(step(unit * 1e-26), (used, proposed), rtol=1e-5)
