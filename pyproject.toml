@@ -89,7 +89,7 @@ dev = [
 ]
 
 [project.scripts]
-gkx = "gkx.cli:main"
+gkx = "gkx.__main__:main"
 
 [tool.setuptools]
 package-dir = {"" = "src"}
