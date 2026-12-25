@@ -5937,17 +5937,25 @@ def test_full_complex_route_projects_a_two_sided_state_onto_the_reality_conditio
     np.testing.assert_allclose(np.asarray(project(G)), np.asarray(G), atol=1e-6)
 
 
-def test_rk4_pi_stationary_zero_state():
+@pytest.mark.parametrize("dtype", [jnp.complex64, jnp.complex128])
+def test_rk4_pi_stationary_zero_state(dtype):
     """The relative estimate must permit a second step at exact rest."""
     from gkx.solvers.nonlinear.explicit import advance_rk4_pi_state
 
+    if dtype == jnp.complex128 and not jax.config.x64_enabled:
+        pytest.skip("requires double precision")
+
     def advance(g, dt):
         return advance_rk4_pi_state(
-            g, jnp.zeros_like(g), dt, rhs_fn=lambda x: (jnp.zeros_like(x), None),
-            project_state=lambda x: x, state_dtype=g.dtype,
+            g,
+            jnp.zeros_like(g),
+            dt,
+            rhs_fn=lambda x: (jnp.zeros_like(x), None),
+            project_state=lambda x: x,
+            state_dtype=g.dtype,
         )
 
-    g = jnp.zeros((4,), dtype=jnp.complex64)
+    g = jnp.zeros((4,), dtype=dtype)
     step = jax.jit(advance)
     dt = jnp.float32(0.01)
     for _ in range(2):
@@ -5958,18 +5966,30 @@ def test_rk4_pi_stationary_zero_state():
         dt = proposed
 
 
-def test_rk4_pi_preserves_relative_error_when_squared_norms_underflow():
+@pytest.mark.parametrize("dtype", [jnp.complex64, jnp.complex128])
+def test_rk4_pi_preserves_relative_error_when_squared_norms_underflow(dtype):
     """A tiny decaying mode must reject the same oversized step as a unit mode."""
     from gkx.solvers.nonlinear.explicit import advance_rk4_pi_state
+
+    if dtype == jnp.complex128 and not jax.config.x64_enabled:
+        pytest.skip("requires double precision")
 
     @jax.jit
     def step(g):
         return advance_rk4_pi_state(
-            g, -g, jnp.float32(1), rhs_fn=lambda x: (-x, None),
-            project_state=lambda x: x, state_dtype=g.dtype,
+            g,
+            -g,
+            jnp.float32(1),
+            rhs_fn=lambda x: (-x, None),
+            project_state=lambda x: x,
+            state_dtype=g.dtype,
         )[1:]
 
-    unit = jnp.ones((4,), dtype=jnp.complex64)
+    unit = jnp.ones((4,), dtype=dtype)
     used, proposed = step(unit)
     assert used == 0
-    np.testing.assert_allclose(step(unit * 1e-26), (used, proposed), rtol=1e-5)
+    np.testing.assert_allclose(
+        step(unit * (1e-26 if dtype == jnp.complex64 else 1e-200)),
+        (used, proposed),
+        rtol=1e-5,
+    )
