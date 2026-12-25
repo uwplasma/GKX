@@ -445,9 +445,7 @@ def _hermite_line_solver(
     alt = jnp.broadcast_to(jnp.asarray((-1.0) ** np.arange(nz)), (ny, 1, nz))
     real = (no_nyq(alt, cache.ny_full)[:, 0, 0] == 0).at[1:].set(False)  # ky = 0
 
-    def kz_rate(
-        kz, rows, rate, top
-    ):  # that wave takes the top rate except where spared
+    def kz_rate(kz, rows, rate, top):  # Nyquist wave takes top rate unless spared
         at = rows & (jnp.arange(kz.shape[0]) == kz.shape[0] // 2)[:, None]
         return jnp.where(at, top, rate) * jnp.abs(kz)[:, None]
 
