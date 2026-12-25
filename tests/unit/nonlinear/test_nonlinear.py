@@ -6056,3 +6056,30 @@ def test_rk4_pi_zero_projection_rejects_with_finite_derivatives():
     value, tangent = jax.jvp(estimate, (0.0,), (1.0,))
     assert value > _PI_REDO
     assert tangent == jax.grad(estimate)(0.0) == 0
+
+
+def test_rk4_pi_nonfinite_and_ordinary_errors():
+    from gkx.solvers.nonlinear.explicit import _PI_RTOL, _rk4_normalized_error
+
+    rng = np.random.default_rng(101)
+    for dtype in (
+        [jnp.complex64, jnp.complex128] if jax.config.x64_enabled else [jnp.complex64]
+    ):
+
+        def sample():
+            return jnp.asarray(
+                rng.normal(size=64) + 1j * rng.normal(size=64), dtype=dtype
+            )
+
+        err, state = sample() * 0.01, sample()
+
+        def original(e, s):
+            return (
+                jnp.sqrt(jnp.sum(jnp.abs(e) ** 2) / jnp.sum(jnp.abs(s) ** 2)) / _PI_RTOL
+            )
+
+        actual = jax.jit(_rk4_normalized_error)
+        np.testing.assert_array_equal(actual(err, state), jax.jit(original)(err, state))
+        for bad in (jnp.nan, jnp.inf):
+            assert jnp.isnan(actual(err.at[1].set(bad), state))
+            assert jnp.isnan(actual(err, state.at[1].set(bad)))

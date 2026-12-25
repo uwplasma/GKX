@@ -181,18 +181,21 @@ def _rk4_normalized_error(err, state):
         jnp.maximum(jnp.max(jnp.abs(err)), jnp.max(jnp.abs(state)))
     )
     finite = jnp.isfinite(scale)
-    divisor = jnp.where(finite & (scale > 0), scale, 1.0)
+    # Scale by an exact power of two to preserve ordinary rounding.
+    _, exponent = jnp.frexp(jnp.where(finite & (scale > 0), scale, 1.0))
+    divisor = jnp.ldexp(jnp.ones_like(scale), exponent - 1)
 
     def squared_norm(x):
         y = x / divisor
-        return jnp.sum(jnp.real(y * jnp.conj(y)))
+        return jnp.sum(jnp.abs(y) ** 2)
 
     e2, s2 = squared_norm(err), squared_norm(state)
     # Relative errors >= 1 already reject at the minimum step factor.
     # Keep division and sqrt regular even on inactive vmap lanes.
     active = finite & (e2 > 0) & (e2 < s2)
     ratio = jnp.sqrt(jnp.where(active, e2, 1.0) / jnp.where(active, s2, 1.0))
-    return jnp.where(finite & (e2 == 0), 0.0, ratio / _PI_RTOL)
+    en = jnp.where(e2 == 0, 0.0, ratio / _PI_RTOL)
+    return jnp.where(finite, en, jnp.nan)
 
 
 def advance_rk4_pi_state(
