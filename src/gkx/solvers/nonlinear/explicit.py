@@ -196,7 +196,13 @@ def advance_rk4_pi_state(
             f = lambda _t, y: _rhs_value(rhs, y)  # noqa: E731
             G_new, err, _ = erk_step(f, 0.0, G, dt, RK4_2, k1=k1, project=project)
         G_new = jnp.asarray(project_state(G_new), dtype=state_dtype)
-        ratio = jnp.sqrt(jnp.sum(jnp.abs(err) ** 2) / jnp.sum(jnp.abs(G_new) ** 2))
+        err_sq = jnp.sum(jnp.abs(err) ** 2)
+        state_sq = jnp.sum(jnp.abs(G_new) ** 2)
+        # At exact rest the embedded pair agrees. Avoid 0/0 and sqrt'(0)
+        # while retaining rejection for a nonzero error at zero state.
+        rest = (err_sq == 0) & (state_sq == 0)
+        ratio = jnp.sqrt(jnp.where(rest, 1.0, err_sq) / jnp.where(rest, 1.0, state_sq))
+        ratio = jnp.where(rest, 0.0, ratio)
         en = ratio / _PI_RTOL
         return G_new, en, step_factor(_PI_CONTROL, en, 1.0, RK4_2.embedded_order)
 

@@ -5935,3 +5935,24 @@ def test_full_complex_route_projects_a_two_sided_state_onto_the_reality_conditio
     flip = np.roll(np.flip(np.asarray(G), axis=(-3, -2)), 1, axis=(-3, -2))
     np.testing.assert_allclose(np.asarray(G), np.conj(flip), atol=1e-6)
     np.testing.assert_allclose(np.asarray(project(G)), np.asarray(G), atol=1e-6)
+
+
+def test_rk4_pi_stationary_zero_state():
+    """The relative estimate must permit a second step at exact rest."""
+    from gkx.solvers.nonlinear.explicit import advance_rk4_pi_state
+
+    def advance(g, dt):
+        return advance_rk4_pi_state(
+            g, jnp.zeros_like(g), dt, rhs_fn=lambda x: (jnp.zeros_like(x), None),
+            project_state=lambda x: x, state_dtype=g.dtype,
+        )
+
+    g = jnp.zeros((4,), dtype=jnp.complex64)
+    step = jax.jit(advance)
+    dt = jnp.float32(0.01)
+    for _ in range(2):
+        g, used, proposed = step(g, dt)
+        np.testing.assert_array_equal(g, 0)
+        assert used == dt
+        np.testing.assert_allclose(proposed, 1.3 * dt, rtol=1e-6)
+        dt = proposed
