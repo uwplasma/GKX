@@ -738,9 +738,10 @@ def nyquist_sink_spared(
 
     The current, global ``m = 1`` on every Laguerre moment: a sink there drives the
     ``k_y = 0`` electron omega_H wave unstable at a rate proportional to the sink
-    (docs/operators.rst, Hypercollisions). Every consumer of the sink (explicit and
-    Hermite-sharded right-hand sides, the implicit line inverse) takes the mask from
-    here, on the global Hermite index.
+    (docs/operators.rst, Hypercollisions). Every consumer of the sink
+    (``_hypercollision_kz_source`` for serial and Hermite-sharded right-hand sides,
+    ``hypercollision_kz_coefficient`` for the implicit line inverse) takes the mask
+    from here, on the global Hermite index.
     """
 
     return hermite_index_of(hermite_window, local_count) == 1

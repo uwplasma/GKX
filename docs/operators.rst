@@ -984,8 +984,10 @@ unstable on that deck (to five digits, :math:`k_x \rho_i \le 0.14`, ``Nl`` up to
 because there :math:`J_{l \ge 1} \approx 0` cuts the higher Laguerre currents off
 from :math:`\phi`; at larger :math:`k_\perp` they couple through :math:`J_l` and the
 mirror force like the :math:`l = 0` current, so the exemption keeps every :math:`l`.
-The explicit and Hermite-sharded right-hand sides and the implicit line inverse take
-it from one mask on the global Hermite index (``nyquist_sink_spared``).
+The serial and Hermite-sharded right-hand sides (through
+``_hypercollision_kz_source``) and the implicit line inverse (through
+``hypercollision_kz_coefficient``) take it from one mask on the global Hermite
+index (``nyquist_sink_spared``).
 Without it turbulence piles free energy into the wave until the zonal flow it carries
 quenches the flux: half the zonal free energy on the ETG deck of Nevins et al.
 (2006, Phys. Plasmas 13, 122306) by ``t ~ 1000 L_T/v_te``, and a third of it on
