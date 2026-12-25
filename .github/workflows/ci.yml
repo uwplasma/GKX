@@ -239,10 +239,10 @@ jobs:
   wide-coverage-shards:
     # The test lane, on every non-draft pull request, push to main, nightly and
     # manual dispatch. Every test not marked ``slow`` runs here exactly once, at
-    # float64, under coverage, in seven static groups of test folders balanced on
-    # measured durations. test_nonlinear.py is split into three contiguous
+    # float64, under coverage, in eight static groups of test folders balanced on
+    # measured durations. test_nonlinear.py is split into four contiguous
     # chunks of its selected tests (``--node-chunk``, tests/conftest.py), and
-    # group 7 takes everything the other groups do not name, so a new test
+    # group 8 takes everything the other groups do not name, so a new test
     # file cannot fall outside the matrix. Each group runs three pytest-xdist
     # workers on a hosted runner (16 GB; four were killed mid-shard) and, on a
     # self-hosted runner, workers sized from the job's memory limit. Group 4
@@ -253,24 +253,22 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3, 4, 5, 6, 7]
+        shard: [1, 2, 3, 4, 5, 6, 7, 8]
         include:
           - shard: 1
             tests: >-
               tests/unit/nonlinear/test_nonlinear.py
-              --node-chunk=tests/unit/nonlinear/test_nonlinear.py:1/3
-              tests/unit/core tests/unit/diagnostics tests/release
-              tests/unit/nonlinear/test_nonlinear_exb.py
+              --node-chunk=tests/unit/nonlinear/test_nonlinear.py:1/4
+              tests/unit/objectives
           - shard: 2
             tests: >-
               tests/unit/nonlinear/test_nonlinear.py
-              --node-chunk=tests/unit/nonlinear/test_nonlinear.py:2/3
-              tests/unit/linear tests/validation/benchmarks
+              --node-chunk=tests/unit/nonlinear/test_nonlinear.py:2/4
+              tests/unit/nonlinear/test_nonlinear_exb.py tests/validation/benchmarks
           - shard: 3
             tests: >-
               tests/unit/nonlinear/test_nonlinear.py
-              --node-chunk=tests/unit/nonlinear/test_nonlinear.py:3/3
-              tests/unit/objectives
+              --node-chunk=tests/unit/nonlinear/test_nonlinear.py:4/4
           - shard: 4
             logical-cpu-devices: 4
             tests: >-
@@ -278,12 +276,16 @@ jobs:
               tests/integration/examples tests/unit/geometry tests/unit/quasilinear
           - shard: 5
             tests: >-
+              tests/unit/nonlinear/test_nonlinear.py
+              --node-chunk=tests/unit/nonlinear/test_nonlinear.py:3/4
               tests/unit/solvers/test_linear_krylov_core.py
-              tests/validation/physics_gates
           - shard: 6
             tests: >-
-              tests/unit/operators
+              tests/unit/operators tests/unit/diagnostics tests/release
           - shard: 7
+            tests: >-
+              tests/unit/core tests/unit/linear tests/validation/physics_gates
+          - shard: 8
             tests: >-
               tests
               --ignore=tests/unit/operators
@@ -305,7 +307,7 @@ jobs:
 
       - uses: ./.github/actions/setup
         with:
-          jax-cache: wide-${{ matrix.shard }}-of-7
+          jax-cache: wide-${{ matrix.shard }}-of-8
 
       # The QHS and QI cases of the adaptive-eigensolver gate read their wouts
       # from examples/vmec, which ships only the vmex inputs. Solve them once
@@ -333,7 +335,7 @@ jobs:
           done
           ls -l wout_*.nc
 
-      - name: Wide package coverage shard ${{ matrix.shard }}/7
+      - name: Wide package coverage shard ${{ matrix.shard }}/8
         # Fails the step, not the job, so the log and the stack dumps survive.
         timeout-minutes: 20
         env:
@@ -426,7 +428,7 @@ jobs:
         run: |
           find coverage-wide-artifacts -name '*.tgz' -print -exec tar -xzf {} \;
           python scripts/check.py test-gates wide-coverage \
-            --shards 7 \
+            --shards 8 \
             --combine-only \
             --require-shard-data \
             --shard-manifest coverage-wide-shard-manifest.json \
