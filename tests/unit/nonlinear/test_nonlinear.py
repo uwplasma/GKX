@@ -5957,7 +5957,7 @@ def test_rk4_pi_stationary_zero_state(dtype):
 
     g = jnp.zeros((4,), dtype=dtype)
     step = jax.jit(advance)
-    dt = jnp.float32(0.01)
+    dt = g.real.dtype.type(0.01)
     for _ in range(2):
         g, used, proposed = step(g, dt)
         np.testing.assert_array_equal(g, 0)
@@ -5979,7 +5979,7 @@ def test_rk4_pi_preserves_relative_error_when_squared_norms_underflow(dtype):
         return advance_rk4_pi_state(
             g,
             -g,
-            jnp.float32(1),
+            g.real.dtype.type(1),
             rhs_fn=lambda x: (-x, None),
             project_state=lambda x: x,
             state_dtype=g.dtype,
@@ -5993,3 +5993,66 @@ def test_rk4_pi_preserves_relative_error_when_squared_norms_underflow(dtype):
         (used, proposed),
         rtol=1e-5,
     )
+
+
+@pytest.mark.parametrize("dtype", [jnp.complex64, jnp.complex128])
+def test_rk4_pi_batched_scale_and_step_derivatives(dtype):
+    from gkx.solvers.nonlinear.explicit import advance_rk4_pi_state
+
+    double = dtype == jnp.complex128
+    if double and not jax.config.x64_enabled:
+        pytest.skip("requires double precision")
+    real = jnp.float64 if double else jnp.float32
+    amps = jnp.array(
+        [0.0, 1.0, 1e-300, 1e-80, 1e300]
+        if double
+        else [0.0, 1.0, 1e-35, 1e-29, 1e-10, 1e15, 1e35],
+        dtype=real,
+    )
+
+    def proposal(rate, amp):
+        g = jnp.full((4,), amp, dtype=dtype)
+        return advance_rk4_pi_state(
+            g,
+            -rate * g,
+            real(1),
+            rhs_fn=lambda x: (-rate * x, None),
+            project_state=lambda x: x,
+            state_dtype=dtype,
+        )[2]
+
+    @jax.jit
+    @jax.vmap
+    def check(amp):
+        def at(rate):
+            y, dy = jax.jvp(lambda r: proposal(r, amp), (rate,), (real(1),))
+            return jnp.stack([y, dy, jax.grad(proposal)(rate, amp)])
+
+        return jax.vmap(at)(jnp.array([0.0, 0.4, 1.0], dtype=real))
+
+    values = np.asarray(check(amps))
+    assert np.isfinite(values).all()
+    np.testing.assert_allclose(
+        values[1:],
+        np.broadcast_to(values[1], values[1:].shape),
+        rtol=1e-10 if double else 1e-4,
+        atol=1e-6,
+    )
+    np.testing.assert_allclose(values[:, :, 1], values[:, :, 2], rtol=1e-5, atol=1e-6)
+    np.testing.assert_allclose(values[1:, 2, 0], 0.5)
+    np.testing.assert_allclose(values[:, 0, 1:], 0.0)
+    h = real(1e-5 if double else 1e-3)
+    fd = (proposal(real(0.4) + h, real(1)) - proposal(real(0.4) - h, real(1))) / (2 * h)
+    assert abs(fd) > 0.1
+    np.testing.assert_allclose(values[1, 1, 1], fd, rtol=1e-7 if double else 2e-3)
+
+
+def test_rk4_pi_zero_projection_rejects_with_finite_derivatives():
+    from gkx.solvers.nonlinear.explicit import _PI_REDO, _rk4_normalized_error
+
+    def estimate(x):
+        return _rk4_normalized_error(jnp.ones(2), jnp.full((2,), x))
+
+    value, tangent = jax.jvp(estimate, (0.0,), (1.0,))
+    assert value > _PI_REDO
+    assert tangent == jax.grad(estimate)(0.0) == 0

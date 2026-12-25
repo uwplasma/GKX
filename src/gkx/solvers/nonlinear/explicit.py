@@ -175,6 +175,26 @@ def _materialized(rhs_fn: RhsFn, project_state: ProjectFn) -> tuple[RhsFn, Proje
     return materialized_rhs, materialized_projection
 
 
+def _rk4_normalized_error(err, state):
+    """Scale both norms together before squaring. The scale cancels in AD."""
+    scale = jax.lax.stop_gradient(
+        jnp.maximum(jnp.max(jnp.abs(err)), jnp.max(jnp.abs(state)))
+    )
+    finite = jnp.isfinite(scale)
+    divisor = jnp.where(finite & (scale > 0), scale, 1.0)
+
+    def squared_norm(x):
+        y = x / divisor
+        return jnp.sum(jnp.real(y * jnp.conj(y)))
+
+    e2, s2 = squared_norm(err), squared_norm(state)
+    # Relative errors >= 1 already reject at the minimum step factor.
+    # Keep division and sqrt regular even on inactive vmap lanes.
+    active = finite & (e2 > 0) & (e2 < s2)
+    ratio = jnp.sqrt(jnp.where(active, e2, 1.0) / jnp.where(active, s2, 1.0))
+    return jnp.where(finite & (e2 == 0), 0.0, ratio / _PI_RTOL)
+
+
 def advance_rk4_pi_state(
     G: jnp.ndarray,
     dG: jnp.ndarray,
@@ -196,26 +216,7 @@ def advance_rk4_pi_state(
             f = lambda _t, y: _rhs_value(rhs, y)  # noqa: E731
             G_new, err, _ = erk_step(f, 0.0, G, dt, RK4_2, k1=k1, project=project)
         G_new = jnp.asarray(project_state(G_new), dtype=state_dtype)
-        err_sq = jnp.sum(jnp.abs(err) ** 2)
-        state_sq = jnp.sum(jnp.abs(G_new) ** 2)
-
-        # Nonzero fields can also give two zero sums after squaring. Recover
-        # the relative error there without imposing an absolute error floor.
-        def rescaled():
-            scale = jnp.asarray(jnp.finfo(state_sq.dtype).tiny ** -0.5, state_sq.dtype)
-            return jnp.sum(jnp.abs(err * scale) ** 2), jnp.sum(
-                jnp.abs(G_new * scale) ** 2
-            )
-
-        err_sq, state_sq = jax.lax.cond(
-            (err_sq == 0) & (state_sq == 0), rescaled, lambda: (err_sq, state_sq)
-        )
-        # At exact rest the embedded pair agrees. Avoid 0/0 and sqrt'(0)
-        # while retaining rejection for a nonzero error at zero state.
-        rest = (err_sq == 0) & (state_sq == 0)
-        ratio = jnp.sqrt(jnp.where(rest, 1.0, err_sq) / jnp.where(rest, 1.0, state_sq))
-        ratio = jnp.where(rest, 0.0, ratio)
-        en = ratio / _PI_RTOL
+        en = _rk4_normalized_error(err, G_new)
         return G_new, en, step_factor(_PI_CONTROL, en, 1.0, RK4_2.embedded_order)
 
     G_new, en, fac = attempt(dt_local, _materialize(dG))
