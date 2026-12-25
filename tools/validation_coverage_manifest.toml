@@ -152,7 +152,7 @@ artifact_paths = ["docs/_static/w7x_eigenfunction_reference_overlay_ky0p3000.png
 [[modules]]
 module = "gkx.operators.linear.collisions"
 path = "src/gkx/operators/linear/collisions.py"
-owner_lane = "linearized collision matrices, finite-wavelength pair interpolation, and runtime application"
+owner_lane = "linearized collision matrices, table interpolation, and runtime application"
 status = "active"
 coverage_priority = "high"
 coverage_target_percent = 95.0
@@ -164,12 +164,13 @@ artifact_paths = ["docs/_static/collision_response_convergence.png", "docs/_stat
 [[modules]]
 module = "gkx.operators.linear.collision_tables"
 path = "src/gkx/operators/linear/collision_tables.py"
-owner_lane = "generic tabulated multispecies collision matrices and interpolation"
+owner_lane = "linearized Landau and Sugama builders, the gyrokinetic like-species Coulomb operator, and tabulated multispecies matrices"
 status = "active"
 coverage_priority = "high"
 coverage_target_percent = 95.0
 fast_tests = [
   "tests/unit/operators/test_operator_kernels.py",
+  "tests/validation/physics_gates/test_collision_physics.py",
 ]
 artifact_paths = []
 
@@ -248,24 +249,6 @@ coverage_priority = "medium"
 coverage_target_percent = 95.0
 fast_tests = [
   "tests/unit/linear/test_linear.py",
-]
-artifact_paths = []
-
-[[modules]]
-module = "gkx.solvers.linear.parallel"
-path = "src/gkx/solvers/linear/parallel.py"
-owned_modules = [
-  "gkx.solvers.linear.parallel_common",
-  "gkx.solvers.linear.parallel_electrostatic",
-  "gkx.solvers.linear.parallel_streaming",
-]
-owner_lane = "gated velocity-parallel linear RHS dispatch and Hermite shard-map helpers"
-status = "active"
-coverage_priority = "medium"
-coverage_target_percent = 95.0
-fast_tests = [
-  "tests/unit/linear/test_linear.py",
-  "tests/unit/parallel/test_parallel_linear_velocity.py",
 ]
 artifact_paths = []
 
@@ -578,9 +561,8 @@ path = "src/gkx/parallel/state.py"
 owned_modules = [
   "gkx.parallel.integrators",
   "gkx.callbacks",
-  "gkx.parallel.velocity",
-  "gkx.parallel.velocity_drive",
   "gkx.parallel.velocity_hermite",
+  "gkx.solvers.linear.parallel_common",
   "gkx.parallel.velocity_plan",
   "gkx.workflows.runtime.parallel_nonlinear",
 ]
@@ -618,6 +600,30 @@ fast_tests = [
   "tests/unit/objectives/test_autodiff_solver_objectives.py",
 ]
 artifact_paths = ["docs/_static/solver_objective_gradient_gate.png"]
+
+[[modules]]
+module = "gkx.objectives.finite_time"
+path = "src/gkx/objectives/finite_time.py"
+owner_lane = "production solver-objective geometry-gradient validation"
+status = "active"
+coverage_priority = "high"
+coverage_target_percent = 95.0
+fast_tests = [
+  "tests/unit/objectives/test_autodiff_solver_objectives.py",
+]
+artifact_paths = []
+
+[[modules]]
+module = "gkx.objectives.tube_reductions"
+path = "src/gkx/objectives/tube_reductions.py"
+owner_lane = "VMEX transport objective configuration, sample tables, reductions, and callback"
+status = "active"
+coverage_priority = "high"
+coverage_target_percent = 95.0
+fast_tests = [
+  "tests/unit/objectives/test_multitube_objective.py",
+]
+artifact_paths = []
 
 [[modules]]
 module = "gkx.objectives.vmec_transport"

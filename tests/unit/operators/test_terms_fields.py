@@ -28,7 +28,6 @@ from gkx.operators.linear.cache_builder import build_linear_cache
 from gkx.operators.linear.moments import build_H, quasineutrality_phi
 from gkx.operators.linear.params import LinearParams, Species, build_linear_params
 from gkx.operators.moments import fieldline_quadrature_weights
-from gkx.parallel.velocity_drive import electrostatic_phi_reference
 from gkx.terms.assembly import assemble_linear_rhs_cached, assemble_rhs_terms_cached
 from gkx.terms.config import TermConfig
 from gkx.terms.fields import _solve_fields_impl, solve_fields
@@ -228,6 +227,7 @@ def test_three_field_dense_system_independent_moments(
         kperp2=jnp.asarray(k2[None, None, :], dtype),
         jacobian=jnp.ones(3, dtype),
         ky=jnp.array([0.2], dtype),
+        kx=jnp.zeros(1, dtype),
         mask0=jnp.zeros((1, 1, 3), dtype=bool),
         kperp2_bmag=False,
     )
@@ -1187,54 +1187,41 @@ def test_adiabatic_zonal_field_solve_uses_cached_jacobian() -> None:
     assert not jnp.allclose(out_base.phi, out_varied.phi)
 
 
-def test_serial_reference_matches_canonical_zonal_value_and_gradient() -> None:
-    cache, params, G, charge, density, temp, mass, tz, vth = _build_case(
-        beta=0.0, fapar=0.0
-    )
-    G = (
-        jnp.zeros_like(G)
-        .at[0, 0, 0, 0, 1, :]
-        .set(jnp.asarray(0.2 + 0.05j * cache.bmag, dtype=G.dtype))
-    )
+@pytest.mark.parametrize("beta", [0.0, 0.05])
+def test_zonal_correction_follows_kx_value_not_index(beta) -> None:
+    """A ky = 0 mode solves the same on a grid whose only kx is that mode's kx.
 
-    def production_phi(G_in: jnp.ndarray) -> jnp.ndarray:
-        return _solve_fields_impl(
-            G_in,
-            cache,
-            params,
-            charge=charge,
-            density=density,
-            temp=temp,
-            mass=mass,
-            tz=tz,
-            vth=vth,
-            fapar=jnp.asarray(0.0, dtype=jnp.float32),
-            w_bpar=jnp.asarray(0.0, dtype=jnp.float32),
-        ).phi
+    The ``<phi>`` subtraction is keyed on ``kx != 0``; keyed on ``kx`` index > 0
+    it was dropped on a one-kx grid holding a nonzero kx (``phi`` ~400x smaller).
+    """
 
-    def reference_phi(G_in: jnp.ndarray) -> jnp.ndarray:
-        return electrostatic_phi_reference(
-            G_in,
-            Jl=cache.Jl,
-            tau_e=params.tau_e,
-            charge=charge,
-            density=density,
-            tz=tz,
-            mask0=cache.mask0,
-            jacobian=cache.jacobian,
-            ky=cache.ky,
+    cfg = CycloneBaseCase(grid=GridConfig(Nx=4, Ny=4, Nz=8, Lx=62.8, Ly=62.8))
+    geom = SAlphaGeometry.from_config(cfg.geometry)
+    params = LinearParams(beta=beta, fapar=0.0, tau_e=1.0, nu=0.0, nu_hyper=0.0)
+    grid = select_ky_grid(build_spectral_grid(cfg.grid), 0)
+    kx1 = float(grid.kx[1])
+    one = select_ky_grid(build_spectral_grid(replace(cfg.grid, Nx=1)), 0)
+    one = replace(one, kx=np.asarray([kx1]), kx_grid=np.full_like(one.kx_grid, kx1))
+    unit = jnp.ones((), jnp.float32)
+    species = dict(charge=unit[None], density=unit[None], temp=unit[None])
+    species |= dict(mass=unit[None], tz=unit[None], vth=unit[None])
+    profile = jnp.asarray(0.2 + 0.05j * jnp.cos(jnp.asarray(grid.z)), jnp.complex64)
+
+    def fields(g, kxi):
+        cache = build_linear_cache(g, geom, params, Nl=3, Nm=4)
+        G = jnp.zeros((1, 3, 4, 1, g.kx.size, 8), jnp.complex64)
+        G = G.at[0, 0, 0, 0, kxi, :].set(profile).at[0, 1, 0, 0, kxi, :].set(profile)
+        out = _solve_fields_impl(
+            G, cache, params, **species, fapar=0.0 * unit, w_bpar=jnp.sign(beta) * unit
         )
+        return cache, G, out
 
-    expected = production_phi(G)
-    observed = jax.jit(reference_phi)(G)
-    assert jnp.allclose(observed, expected, rtol=1.0e-6, atol=1.0e-6)
-
-    def loss(phi_fn, state):
-        return jnp.real(jnp.sum(jnp.abs(phi_fn(state)) ** 2))
-
-    expected_grad = jax.grad(lambda state: loss(production_phi, state))(G)
-    observed_grad = jax.grad(lambda state: loss(reference_phi, state))(G)
-    assert jnp.allclose(observed_grad, expected_grad, rtol=1.0e-5, atol=1.0e-5)
+    cache, _, std = fields(grid, 1)
+    cache_one, G_one, one_kx = fields(one, 0)
+    assert float(cache.kx[0]) == 0.0 and np.all(np.asarray(cache.mask0)[0, 0])
+    np.testing.assert_allclose(one_kx.phi[0, 0], std.phi[0, 1], rtol=1e-5, atol=0)
+    np.testing.assert_allclose(one_kx.bpar[0, 0], std.bpar[0, 1], rtol=1e-5, atol=0)
+    assert float(jnp.abs(std.phi[0, 0]).max()) == 0.0  # kx = ky = 0 stays zeroed
 
 
 # ---- from test_terms_assembly.py ----
@@ -2294,6 +2281,21 @@ def test_parallel_gradient_preserves_real_zonal_field(nz, nx, half, dtype):
             )
 
 
+@pytest.mark.parametrize("ny", [7, 8])
+@pytest.mark.parametrize("nz", [8, 9])
+def test_periodic_parallel_gradient_of_a_real_field_is_real_in_both_ky_layouts(ny, nz):
+    """``D F(-k) = conj(D F(k))`` for a real field with power at the z Nyquist mode."""
+    field = np.random.default_rng(0).normal(size=(ny, 6, nz))
+    f = jnp.asarray(np.fft.fft2(field, axes=(0, 1)))
+    kz = 2 * jnp.pi * jnp.fft.fftfreq(nz, d=2 * np.pi / nz)
+    tol = 1e-12 if jax.config.x64_enabled else 1e-5
+    full = np.asarray(grad_z_periodic(f, kz=kz, ny_full=ny))
+    partner = np.conj(full[-np.arange(ny)][:, -np.arange(6)])
+    np.testing.assert_allclose(full, partner, atol=tol * np.abs(full).max())
+    half = grad_z_periodic(f[: ny // 2 + 1], kz=kz, ny_full=ny)
+    np.testing.assert_allclose(full[: ny // 2 + 1], half, atol=tol * np.abs(full).max())
+
+
 def test_single_radial_mode_self_conjugate_row_is_real():
     value = jnp.ones((8, 1, 2), dtype=jnp.complex64) * (1 + 2j)
     result = symmetrize_self_conjugate_rows(value, ny_full=8)
@@ -2581,17 +2583,78 @@ def test_three_field_nonlinear_bracket_conserves_free_energy(laguerre_mode):
         assert errors[0] > 10 * errors[1]
 
 
+@pytest.mark.parametrize("streaming", [0.0, 1.0])
+@pytest.mark.skipif(not jax.config.x64_enabled, reason="drift reaches 4e-8 of W")
+def test_nonlinear_rk4_drift_of_free_energy_has_order_five(streaming):
+    """Drive and dissipation off, the dealiased bracket and streaming conserve W.
+
+    RK4 scales the energy of a skew system by ``1 - y**6/72``, so W drifts at
+    order 5, not 4. Bracket alone over 0.2: 4.39e-5, 1.41e-6, 4.41e-8 at 10, 20, 40
+    steps, fitted order 4.98; the start-state rate is 4e-17 of W. The Laguerre-grid
+    mode would stall at its J0 truncation, so the spectral mode is used. With
+    streaming the bracket conserves only if the state stays a real field.
+    """
+
+    from gkx.operators.nonlinear.rhs import (
+        free_energy_budget,
+        nonlinear_rhs_cached_impl,
+    )
+
+    case = _hermitian_multimode_case(3, n=(8, 12, 16), length=20.0, dealias=True)
+    G, cache, params, vol = (case[k] for k in ("G", "cache", "params", "vol"))
+    G = 100.0 * G  # strong enough that the drift is far above rounding
+    off = {k: 0.0 for k in ("mirror", "curvature", "gradb", "diamagnetic")}
+    off |= {"streaming": streaming}
+    off |= {k: 0.0 for k in ("collisions", "hypercollisions", "end_damping")}
+    terms = TermConfig(nonlinear=1.0, hyperdiffusion=0.0, **off)
+    rhs = jax.jit(
+        lambda g: nonlinear_rhs_cached_impl(
+            g, cache, params, terms, laguerre_mode="spectral"
+        )[0]
+    )
+    W = jax.jit(
+        lambda g: free_energy_budget(
+            g, g, 1.0, cache, params, terms, vol, laguerre_mode="spectral"
+        )[0]
+    )
+
+    def rk4(g, dt):
+        k1 = rhs(g)
+        k2 = rhs(g + 0.5 * dt * k1)
+        k3 = rhs(g + 0.5 * dt * k2)
+        return g + dt / 6.0 * (k1 + 2.0 * k2 + 2.0 * k3 + rhs(g + dt * k3))
+
+    steps, horizon, w0, drift = (10, 20, 40), 0.2, float(W(G)), []
+    for n in steps:
+        g = G
+        for _ in range(n):
+            g = rk4(g, horizon / n)
+        drift.append(abs(float(W(g)) - w0) / w0)
+    order = np.polyfit(np.log([horizon / n for n in steps]), np.log(drift), 1)[0]
+    assert drift[-1] > 1e-12  # above rounding, so the slope is the stepper's
+    assert abs(order - 5.0) < 0.3
+
+
 # --- per-species Laguerre/Hermite moment counts (LinearParams.moments) ---
 
 MOMENTS_P_HYPER_M = 6.0
 
 
-def _moments_case(Nl, Nm, moments=None, p_hyper_m=MOMENTS_P_HYPER_M, closure=0.0):
+def _moments_case(
+    Nl, Nm, moments=None, p_hyper_m=MOMENTS_P_HYPER_M, closure=0.0, ky="half"
+):
     """Two kinetic species on a linked grid with every dissipation branch on."""
 
     cfg = CycloneBaseCase(
         grid=GridConfig(
-            Nx=8, Ny=16, Nz=8, Lx=6.28, Ly=6.28, boundary="linked", jtwist=1
+            Nx=8,
+            Ny=16,
+            Nz=8,
+            Lx=6.28,
+            Ly=6.28,
+            boundary="linked",
+            jtwist=1,
+            ky_layout=ky,
         )
     )
     grid = build_spectral_grid(cfg.grid)
@@ -2695,6 +2758,62 @@ def test_free_energy_budget_of_a_step_closes_at_the_midpoint_order():
                 assert b[k] < 0.0
         assert abs(residuals[0] / residuals[1] / 2**order - 1.0) < 0.1
     assert np.isnan(np.asarray(budget(G, G, 0.0))[[1, -1]]).all()
+
+
+@pytest.mark.parametrize("layout", ["half", "full"])
+def test_free_energy_budget_rows_are_the_budget_of_each_ky(layout):
+    """Row ``j`` of ``by_ky`` is the budget of ``|ky_j|`` alone: the linear
+    columns from a state masked to it, the transfer as ``dW`` along the bracket
+    restricted to it. The transfer conserves ``W`` summed over ``ky``."""
+
+    from gkx.core_ky_layout import symmetrize_self_conjugate_rows, to_full
+    from gkx.operators.nonlinear.rhs import (
+        free_energy_budget,
+        nonlinear_rhs_cached_impl,
+    )
+
+    cache, params, G = _moments_case(3, 6)
+    ny, nyc = 16, 9
+    G = symmetrize_self_conjugate_rows(1e-2 * G, ny_full=ny)
+    G = G * cache.dealias_mask[..., None]
+    if layout == "full":
+        cache, G = _moments_case(3, 6, ky="full")[0], to_full(G, ny_full=ny)
+    terms = TermConfig(hyperdiffusion=1.0, nonlinear=1.0)
+    linear = replace(terms, nonlinear=0.0)
+    vol = cache.jacobian / jnp.sum(cache.jacobian)
+
+    def budget(g, t=terms, **kw):
+        return free_energy_budget(
+            g, g, 0.0, cache, params, t, vol, laguerre_mode="spectral", **kw
+        )
+
+    def rhs(t):
+        return nonlinear_rhs_cached_impl(G, cache, params, t, laguerre_mode="spectral")[
+            0
+        ]
+
+    table = np.asarray(budget(G, by_ky=True))
+    assert table.shape == (nyc, 13)
+    np.testing.assert_array_equal(table.sum(axis=0), np.asarray(budget(G)))
+    column = table[:, 11]
+    assert np.abs(column).max() > 0.0
+    assert abs(column.sum()) < 1e-11 * np.abs(column).sum()
+    assert np.all(np.asarray(budget(G, linear, by_ky=True))[:, 11] == 0.0)
+    bracket = rhs(terms) - rhs(linear)
+    row = jnp.minimum(jnp.arange(G.shape[3]), ny - jnp.arange(G.shape[3]))
+    for j in range(6):  # the dealiased rows
+        keep = (row == j)[:, None, None]
+        _, transfer = jax.jvp(
+            lambda g: budget(g, linear)[0], (G * keep,), (bracket * keep,)
+        )
+        np.testing.assert_allclose(table[j, 11], transfer, rtol=1e-10)
+        one = np.asarray(budget(G * keep, linear))
+        np.testing.assert_allclose(
+            table[j, [0, *range(2, 11)]],
+            one[[0, *range(2, 11)]],
+            rtol=1e-10,
+            atol=1e-12 * np.nanmax(np.abs(one)),
+        )
 
 
 def test_species_that_keep_everything_are_the_uniform_operator_bitwise():
@@ -3053,6 +3172,29 @@ def test_a_collisionless_species_without_the_nyquist_sink_warns(change):
         warnings.simplefilter("error")
         warn_unsunk_nyquist(params, terms, 7)  # odd Nz has no Nyquist wave
         warn_unsunk_nyquist(replace(params, nu=0.1), replace(terms, collisions=1.0), 8)
+
+
+def test_kz_hypercollisions_warn_where_the_mask_removes_every_moment():
+    from gkx.case_paths import MaskedHypercollisionWarning
+    from gkx.operators.linear.cache_arrays import warn_masked_kz_hypercollisions
+
+    params = LinearParams(hypercollisions_kz=1.0)
+    grid = build_spectral_grid(GridConfig(Nx=1, Ny=4, Nz=8, Lx=6.0, Ly=12.0))
+    geom = SAlphaGeometry(q=1.4, s_hat=0.8, epsilon=0.18)
+    with pytest.warns(MaskedHypercollisionWarning, match="n_hermite = 3"):
+        cache = build_linear_cache(grid, geom, params, 2, 3)
+    assert not np.any(np.asarray(cache.mask_kz))
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        build_linear_cache(grid, geom, params, 2, 4)  # m = 3 is damped
+        for off in ("hypercollisions_kz", "nu_hyper_m"):
+            warn_masked_kz_hypercollisions(3, replace(params, **{off: 0.0}))
+        warn_masked_kz_hypercollisions(3, replace(params, closure=1.0))
+        jax.jit(  # a traced amplitude is not checked
+            lambda kz: warn_masked_kz_hypercollisions(
+                3, replace(params, hypercollisions_kz=kz)
+            )
+        )(1.0)
 
 
 # ---- Electromagnetic and parallel-sign bug classes found in other gyrokinetic codes ----

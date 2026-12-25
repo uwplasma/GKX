@@ -43,6 +43,7 @@ from solvax import KrylovSolution
 from gkx.terms.config import FieldState
 from gkx.terms.config import TermConfig
 from types import SimpleNamespace
+import warnings
 import jax
 import jax.numpy as jnp
 import numpy as np
@@ -4111,14 +4112,16 @@ def test_measured_streaming_frequency_is_the_operator_spectral_radius(
 ):
     """The radius matches a dense eigensolve with the Krylov basis in host memory
     (a CPU backend reports no free memory) or on the device. In host memory each
-    operator call sees no more state-sized device arrays than the first one."""
+    operator call sees no more state-sized device arrays than the first one. The
+    iteration runs on the kept (ky, kx) block, 2 x 3 of the 3 x 4 modes."""
     import gkx.operators.nonlinear.policies as policies
 
     assert policies._krylov_basis_module(1) is np
     _, params, cache, shape = _tiny_kinetic_electron_box()
-    held, apply = [], policies._streaming_operator
+    held, apply, modes = [], policies._streaming_operator, set()
 
     def counting(G, **kw):
+        modes.add(G.shape[3:5])
         held.append(sum(a.shape == G.shape for a in jax.live_arrays()))
         return apply(G, **kw)
 
@@ -4141,6 +4144,7 @@ def test_measured_streaming_frequency_is_the_operator_spectral_radius(
     assert measured > 0.0
     np.testing.assert_allclose(measured, radius, rtol=1e-3)
     assert len(held) == 30 and (max(held) == held[0]) == on_host
+    assert shape[3:5] == (3, 4) and modes == {(2, 3)}
 
 
 def test_measured_streaming_frequency_skips_adiabatic_like_decks():
@@ -4269,7 +4273,7 @@ def test_explicit_step_respects_a_large_end_damping_rate(method):
     d = out.diagnostics
     assert np.isfinite(np.asarray(d.heat_flux_species_t)).all()
     radius = float(np.asarray(d.cfl_scales)[2])  # streaming + absorber, measured
-    assert 600.0 < radius <= 600.0 + stream
+    assert 599.94 < radius <= 600.0 + stream  # dense: 600 (the layer), Arnoldi 1e-5
     cap = 2.785 * (
         2.0 if method.endswith("pi") else 1.0
     )  # rk4-pi may take 2x the CFL step
@@ -4319,7 +4323,7 @@ def test_fixed_step_cfl_bound_counts_the_end_absorber():
         dt=None, steps=1, status=lambda _line: None,
     )  # fmt: skip
     bound, _ratio, omega = _nonlinear_cfl_margin(cfg, ctx, Nl=KE_NL, Nm=KE_NM)
-    assert omega[2] > 600.0
+    np.testing.assert_allclose(omega[2], 600.0, rtol=1e-4)  # the layer's eigenvalue
     for method in ("imex-ars3", "imex"):  # streaming implicit, no absorber term
         imex = cfg.replace(time=replace(cfg.time, method=method))
         assert _nonlinear_cfl_margin(imex, ctx, Nl=KE_NL, Nm=KE_NM)[2][2] == 0.0
@@ -5065,6 +5069,229 @@ def test_lawson_steppers_follow_the_explicit_ones_at_a_small_step(method):
     np.testing.assert_allclose(wg[f"lawson-{method}"], wg[method], rtol=2e-4)
 
 
+def _cyclone_tutorial_box(**collisions):
+    import gkx
+    from support.paths import REPO_ROOT
+
+    case = gkx.load(str(REPO_ROOT / "examples/03_nonlinear_tokamak/case.toml"))
+    return replace(
+        case,
+        grid=replace(case.grid, Nx=8, Ny=8),
+        time=replace(
+            case.time, method="rk4", fixed_dt=False, t_max=1.0, run_to="t_max",
+            sample_stride=1, diagnostics_stride=1,
+        ),
+        collisions=replace(case.collisions, **collisions),
+    )  # fmt: skip
+
+
+def test_adaptive_step_bound_counts_hypercollisions():
+    """rk4 at nu_hyper_m = 16 takes stable steps from the start.
+
+    The bound used to leave the hypercollision rate out: the first chunk blew up
+    and was repeated at a half and then a quarter of the CFL factor.
+    """
+    import gkx
+    from gkx.workflows.nonlinear import _nonlinear_cfl_margin, _prepare_context
+
+    case = _cyclone_tutorial_box(nu_hyper_m=16.0)
+    with warnings.catch_warnings(record=True) as seen:
+        warnings.simplefilter("always")
+        out = gkx.solve(case, ky_target=0.3, Nl=2, Nm=8)
+    assert not [w for w in seen if "unstable" in str(w.message)]
+    assert np.isfinite(np.asarray(out.diagnostics.Wg_t)).all()
+
+    # The report of a fixed step counts it too.
+    omega = {}
+    for nu in (1.0, 16.0):
+        cfg = _cyclone_tutorial_box(nu_hyper_m=nu)
+        cfg = replace(cfg, time=replace(cfg.time, fixed_dt=True, dt=1.0e-3))
+        ctx, cfg = _prepare_context(
+            cfg, ky_target=0.3, kx_target=None, Nl=2, Nm=8,
+            dt=None, steps=1, status=lambda _line: None,
+        )  # fmt: skip
+        omega[nu] = _nonlinear_cfl_margin(cfg, ctx, Nl=2, Nm=8)[2][2]
+    assert omega[16.0] > 2.0 * omega[1.0]
+
+
+@pytest.mark.parametrize(
+    "collisions, species_nm",
+    [
+        ({"nu_hyper_m": 16.0}, None),
+        ({"nu_hyper_m": 0.0, "nu_hyper_l": 2.0, "nu_hyper": 1.0,
+          "hypercollisions_const": 1.0, "hypercollisions_kz": 0.0}, None),
+        ({"nu_hyper_m": 64.0}, 4),  # a species with fewer moments than the state
+    ],
+    ids=["kz", "const", "species_moments"],
+)  # fmt: skip
+def test_max_hypercollision_rate_is_that_of_the_operator(collisions, species_nm):
+    """Power iteration on the hypercollision term alone gives the same rate."""
+    from gkx.operators.nonlinear.policies import max_hypercollision_rate
+    from gkx.terms.assembly import assemble_rhs_cached
+    from gkx.workflows.nonlinear import _prepare_context
+
+    cfg = _cyclone_tutorial_box(**collisions)
+    cfg = replace(cfg, species=tuple(replace(s, Nm=species_nm) for s in cfg.species))
+    ctx, _ = _prepare_context(
+        cfg, ky_target=0.3, kx_target=None, Nl=3, Nm=8,
+        dt=None, steps=1, status=lambda _line: None,
+    )  # fmt: skip
+    geom = ensure_flux_tube_geometry_data(ctx.geom, ctx.grid.z)
+    cache = build_linear_cache(ctx.grid, geom, ctx.params, Nl=3, Nm=8)
+    only = TermConfig(
+        streaming=0.0, mirror=0.0, curvature=0.0, gradb=0.0, diamagnetic=0.0,
+        collisions=0.0, hyperdiffusion=0.0, end_damping=0.0, apar=0.0, bpar=0.0,
+    )  # fmt: skip
+    measured = collision_rate_bound(
+        lambda G: assemble_rhs_cached(G, cache, ctx.params, terms=only)[0],
+        jnp.zeros_like(ctx.G0),
+        iterations=200,
+        margin=1.0,
+    )
+    rate = max_hypercollision_rate(ctx.params, cache)
+    assert measured > 0.0
+    np.testing.assert_allclose(rate, measured, rtol=2e-2)
+    assert max_hypercollision_rate(ctx.params, cache, 0.0) == 0.0
+    both = measured_streaming_frequency(
+        ctx.params, cache, nl=3, nm=8, hypercollisions=1.0, absorber_vs=1.0
+    )
+    assert both > 0.98 * rate
+
+
+def test_step_bound_holds_for_a_mode_that_streams_and_is_damped(monkeypatch):
+    """Periodic slab with Laguerre damping at the streaming estimate: |lambda| of the
+    mode that does both is 1.2 times either rate, outside rk4 at the larger of them.
+    """
+    from gkx.operators.nonlinear import policies
+    from gkx.solvers.nonlinear.diagnostics import _laguerre_velocity_max
+    from gkx.terms.assembly import assemble_rhs_cached
+    from gkx.workflows.nonlinear import _nonlinear_cfl_margin, _prepare_context
+
+    cfg = _cyclone_tutorial_box(
+        nu_hyper_m=0.0, nu_hyper_l=1031.0, hypercollisions_const=1.0,
+        hypercollisions_kz=0.0,
+    )  # fmt: skip
+    cfg = replace(
+        cfg,
+        geometry=replace(cfg.geometry, model="slab", s_hat=0.0, epsilon=0.0),
+        grid=replace(cfg.grid, Nx=1, boundary="periodic", ntheta=96, nperiod=1),
+        time=replace(cfg.time, fixed_dt=True, dt=1.0e-3),
+        terms=replace(cfg.terms, end_damping=0.0),
+    )
+    ctx, cfg = _prepare_context(
+        cfg, ky_target=0.3, kx_target=None, Nl=3, Nm=8,
+        dt=None, steps=1, status=lambda _line: None,
+    )  # fmt: skip
+    geom = ensure_flux_tube_geometry_data(ctx.geom, ctx.grid.z)
+    cache = build_linear_cache(ctx.grid, geom, ctx.params, Nl=3, Nm=8)
+    streaming = _linear_frequency_bound(ctx.grid, geom, ctx.params, 3, 8)[2]
+    damping = policies.max_hypercollision_rate(ctx.params, cache)
+    np.testing.assert_allclose(damping, streaming, rtol=1e-3)
+
+    # Top Hermite streaming vector of l = 2 on parallel harmonic 47.
+    ladder = np.diag(np.sqrt(np.arange(1, 8)), 1)
+    hermite = np.linalg.eigh(ladder + ladder.T)[1][:, -1]
+    wave = np.exp(2j * np.pi * 47 * np.arange(96) / 96)
+    G = jnp.zeros_like(ctx.G0).at[0, 2, :, 0, 0, :].set(hermite[:, None] * wave)
+    only = TermConfig(
+        mirror=0.0, curvature=0.0, gradb=0.0, diamagnetic=0.0, collisions=0.0,
+        hyperdiffusion=0.0, end_damping=0.0, apar=0.0, bpar=0.0,
+    )  # fmt: skip
+    dG = assemble_rhs_cached(G, cache, ctx.params, terms=only)[0]
+    lam = complex(jnp.vdot(G, dG) / jnp.vdot(G, G))
+    assert jnp.linalg.norm(dG - lam * G) < 1e-4 * jnp.linalg.norm(dG)
+
+    bounds = policies._build_nonlinear_cfl_bounds(
+        ctx.grid, geom, ctx.params, cache, real_dtype=jnp.float32,
+        linear_frequency_bound_fn=_linear_frequency_bound,
+        laguerre_velocity_max_fn=_laguerre_velocity_max, hypercollisions=1.0,
+    )  # fmt: skip
+    reported = _nonlinear_cfl_margin(cfg, ctx, Nl=3, Nm=8)[0]
+    for dt in (reported, 0.9 * 2.7 / float(jnp.sum(bounds.linear_omega))):
+        z = lam * dt
+        assert abs(1 + z + z**2 / 2 + z**3 / 6 + z**4 / 24) <= 1.0
+
+    # A mesh without room for the basis still gets a bound, and says so once.
+    def refuse(*_args):
+        raise MemoryError("85 GB per device")
+
+    def mesh(*_args):
+        return None, jax.sharding.SingleDeviceSharding(jax.devices()[0])
+
+    monkeypatch.setattr(policies, "_require_basis_memory", refuse)
+    measure = partial(
+        policies.measured_streaming_frequency,
+        ctx.params, nl=3, nm=8, hypercollisions=1.0, mesh_operator=mesh,
+    )  # fmt: skip
+    with pytest.warns(RuntimeWarning, match="85 GB per device") as record:
+        fallback = measure(cache, absorber_vs=streaming)
+    assert fallback == streaming + damping
+    assert [w.category for w in record] == [RuntimeWarning]
+    # Where the end absorber needs the measurement, running out of memory still raises.
+    absorbing = replace(cache, damp_profile=jnp.ones_like(cache.damp_profile))
+    with pytest.raises(MemoryError):
+        measure(absorbing, absorber_vs=1e-6)
+
+
+@pytest.mark.parametrize("rate", [0.2, 0.75])
+def test_step_bound_holds_for_a_mode_the_fields_lift(rate):
+    """Adiabatic electrons at tau_e = 0.101: the field solve lifts the undamped mode
+    to 1.16 times the streaming estimate and 3 times the Hermite matrix alone.
+
+    At 0.2 of the estimate nothing is measured and the mode stays inside RK4's
+    region; at 0.75 the step needs the measured 1.167 times the estimate.
+    """
+    from gkx.operators.nonlinear.policies import measured_streaming_frequency
+    from gkx.terms.assembly import assemble_rhs_cached
+    from gkx.workflows.nonlinear import _nonlinear_cfl_margin, _prepare_context
+
+    only = TermConfig(
+        mirror=0.0, curvature=0.0, gradb=0.0, diamagnetic=0.0, collisions=0.0,
+        hyperdiffusion=0.0, end_damping=0.0, apar=0.0, bpar=0.0,
+    )  # fmt: skip
+    base = _cyclone_tutorial_box(
+        nu_hyper_m=0.0, hypercollisions_const=0.0, hypercollisions_kz=0.0
+    )
+    base = replace(
+        base,
+        physics=replace(base.physics, tau_e=0.101),
+        geometry=replace(base.geometry, model="slab", s_hat=0.0, epsilon=0.0),
+        grid=replace(base.grid, boundary="periodic", ntheta=31, nperiod=1),
+        time=replace(base.time, fixed_dt=True, dt=1.0e-3),
+        terms=only,
+    )
+    streaming = 42.426407  # the analytic estimate of this box
+    cfg = replace(base, collisions=replace(base.collisions, nu_hyper=rate * streaming))
+    ctx, cfg = _prepare_context(
+        cfg, ky_target=0.02, kx_target=None, Nl=1, Nm=2,
+        dt=None, steps=1, status=lambda _line: None,
+    )  # fmt: skip
+    geom = ensure_flux_tube_geometry_data(ctx.geom, ctx.grid.z)
+    cache = build_linear_cache(ctx.grid, geom, ctx.params, Nl=1, Nm=2)
+    dt, _, omega = _nonlinear_cfl_margin(cfg, ctx, Nl=1, Nm=2)
+
+    # The (ky, kx) = (0.035, 0) harmonic 15 block of the whole RHS, two by two.
+    wave = np.exp(2j * np.pi * 15 * np.arange(31) / 31)
+
+    def rhs(v):
+        G = jnp.zeros_like(ctx.G0).at[0, 0, :, 1, 0, :].set(v[:, None] * wave)
+        return assemble_rhs_cached(G, cache, ctx.params, terms=only)[0]
+
+    block = [rhs(v)[0, 0, :, 1, 0, :] @ wave.conj() / 31 for v in np.eye(2)]
+    lam = np.linalg.eigvals(np.column_stack(block))
+    z = lam[np.argmax(np.abs(lam))] * dt
+    assert abs(1 + z + z**2 / 2 + z**3 / 6 + z**4 / 24) <= 1.0
+
+    measured = measured_streaming_frequency(
+        ctx.params, cache, nl=1, nm=2, hypercollisions=1.0, absorber_vs=streaming
+    )
+    if rate < 0.25:
+        assert measured == 0.0
+        np.testing.assert_allclose(omega[2], streaming, rtol=1e-5)
+    else:
+        np.testing.assert_allclose([measured, omega[2]], 49.52024, rtol=1e-4)
+
+
 def test_lawson_cfl_bound_leaves_out_the_drift_frequencies():
     from gkx.operators.nonlinear.policies import _build_nonlinear_cfl_bounds
     from gkx.solvers.nonlinear.diagnostics import _laguerre_velocity_max
@@ -5326,6 +5553,58 @@ def _compact_modes_deck(method: str = "rk4-pi", **time):
             **{"collision_operator": "lenard_bernstein", "t_max": 3.0, **time},
         ),
     )
+
+
+def test_compact_cache_builds_inside_a_trace() -> None:
+    """A named mesh RHS rebuilds its kept-block closures inside a jitted call, where
+    the chain indices are traced: the cut is the same, the cover check is skipped."""
+    from gkx.geometry import apply_geometry_grid_defaults
+    from gkx.operators.linear.cache_model import compact_cache
+    from gkx.workflows.runtime.startup import (
+        build_runtime_geometry,
+        build_runtime_linear_params,
+    )
+
+    cfg = _compact_modes_deck()
+    geom = build_runtime_geometry(cfg)
+    grid = build_spectral_grid(apply_geometry_grid_defaults(geom, cfg.grid))
+    params = build_runtime_linear_params(cfg, Nm=3, geom=geom, nonlinear=True)
+    geom = ensure_flux_tube_geometry_data(geom, grid.z)
+    cache = build_linear_cache(grid, geom, params, 2, 3)
+    concrete = compact_cache(cache).linked_inverse_permutation
+    traced = jax.jit(lambda c: compact_cache(c).linked_inverse_permutation)(cache)
+    np.testing.assert_array_equal(np.asarray(traced), np.asarray(concrete))
+
+
+def test_a_repeated_collisional_run_compiles_nothing_new() -> None:
+    """The collision-rate power iteration reuses its executable across runs of a
+    deck: the first run compiles (the listener sees it), an identical second run
+    compiles nothing."""
+    from gkx.runtime import run_runtime_nonlinear
+
+    cfg = _compact_modes_deck(method="rk4", fixed_dt=True, dt=0.02)
+    compiles: list[float] = []
+    live = [True]
+
+    def count(event, duration, **_):
+        if live[0] and event == "/jax/core/compile/backend_compile_duration":
+            compiles.append(duration)
+
+    jax.monitoring.register_event_duration_secs_listener(count)
+    jax.clear_caches()  # the first run below must compile
+    seen = []
+    try:
+        for _ in range(2):
+            compiles.clear()
+            run_runtime_nonlinear(cfg, Nl=2, Nm=4, steps=4, return_state=True)
+            seen.append(len(compiles))
+    finally:
+        live[0] = False  # jax < 0.10 has no public unregister
+        unregister = getattr(jax.monitoring, "unregister_event_duration_listener", None)
+        if unregister is not None:
+            unregister(count)
+    assert seen[0] > 0, "the listener saw no compilation on a cold run"
+    assert seen[1] == 0, f"{seen[1]} compilations on a repeated run"
 
 
 def _compact_and_full(cfg, nl=2, nm=4, monkeypatch=None):

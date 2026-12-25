@@ -39,22 +39,32 @@ def _resolve_config_collision_operator(
 
     Returns ``None`` for the operators the linear RHS applies from the cache
     (Lenard-Bernstein, Landau, Sugama, improved Sugama).
-    ``"coulomb_finite_kperp"`` returns the tabulated operator that replaces
-    that term.
+    ``"coulomb_finite_kperp"`` returns the gyrokinetic Coulomb operator that
+    replaces that term.
     """
 
+    import jax
     import jax.numpy as jnp
+    import numpy as np
 
     from gkx.operators.linear.collision_tables import collision_operator_from_config
 
     name = str(time_cfg.collision_operator).strip().lower()
     if name in BUILTIN_COLLISION_OPERATORS:
         return None
+
+    def _species_1d(value: Any) -> Any:
+        # Preserve concrete host arrays so multispecies collision tables can be
+        # built inside jax.jit without turning mass/temperature/charge into tracers.
+        if isinstance(value, jax.core.Tracer):
+            return jnp.atleast_1d(value)
+        return np.atleast_1d(np.asarray(value))
+
     # Single-species LinearParams carries scalar normalizations; the moment
     # operator is assembled from per-species vectors.
-    density, mass, temperature = (
-        jnp.atleast_1d(jnp.asarray(value))
-        for value in (params.density, params.mass, params.temp)
+    density = jnp.atleast_1d(jnp.asarray(params.density))
+    mass, temperature, charge = (
+        _species_1d(value) for value in (params.mass, params.temp, params.charge_sign)
     )
     sizes = {int(value.size) for value in (density, mass, temperature)}
     if len(sizes) != 1:
@@ -62,72 +72,40 @@ def _resolve_config_collision_operator(
             "collision_operator requires matching per-species density, mass, and "
             f"temperature; got sizes {sorted(sizes)}"
         )
-    operator = collision_operator_from_config(
+    if int(charge.size) == 1 and int(density.size) > 1:
+        if isinstance(charge, jax.core.Tracer):
+            charge = jnp.broadcast_to(charge, density.shape)
+        else:
+            charge = np.broadcast_to(charge, density.shape)
+    elif int(charge.size) != int(density.size):
+        raise ValueError(
+            "collision_operator requires charge_sign matching species count "
+            f"{int(density.size)}; got {int(charge.size)}"
+        )
+    return collision_operator_from_config(
         name,
         density=density,
         mass=mass,
         temperature=temperature,
+        charge=charge,
         # The moment matrices carry only the dimensionless pair scaling, so the
         # run's collisionality has to be applied on top; without it every
         # advanced operator would silently run at nu = 1.
         nu=params.nu,
-        # Select the shipped table matching the run's moment count.
-        moments=_moment_count(G0),
+        # The finite-k_perp operator is built for the run's moment basis.
+        nl=_moment_shape(G0)[0],
+        nm=_moment_shape(G0)[1],
     )
-    _check_moment_basis_matches_operator(operator, name, G0)
-    return operator
 
 
-def _moment_count(G0) -> int:
-    """Return the run's Hermite-Laguerre moment count Nl*Nm."""
+def _moment_shape(G0) -> tuple[int, int]:
+    """Return the run's ``(Nl, Nm)``; ``(2, 4)`` when no state is given."""
 
     shape = getattr(G0, "shape", None)
     if shape is None or len(shape) not in {5, 6}:
-        return 8
+        return 2, 4
     offset = 0 if len(shape) == 5 else 1
-    return int(shape[offset]) * int(shape[offset + 1])
-
-
-def _operator_moment_layout(operator) -> tuple[int, int] | None:
-    """Return the ``(Nl, Nm) = (J+1, P+1)`` basis a finite-wavelength table acts on."""
-
-    from gkx.operators.linear.collision_tables import (
-        finite_wavelength_coulomb_metadata,
-    )
-
-    table = getattr(operator, "test_table", None)
-    if table is None:
-        return None
-    meta = finite_wavelength_coulomb_metadata(int(table.shape[-1]))
-    return meta["maximum_laguerre_order"] + 1, meta["maximum_hermite_order"] + 1
-
-
-def _check_moment_basis_matches_operator(operator, name: str, G0) -> None:
-    """Reject a moment basis the tabulated collision matrix cannot act on.
-
-    The finite-wavelength Coulomb tables ship at fixed orders, so each applies
-    to one ``(Nl, Nm)``. The tables are Hermite-major: a transposed basis with
-    the right moment count runs silently on the wrong moments.
-    """
-
-    if operator is None or G0 is None:
-        return
-    shape = getattr(G0, "shape", None)
-    if shape is None or len(shape) not in {5, 6}:
-        return
-    offset = 0 if len(shape) == 5 else 1
-    nl, nm = int(shape[offset]), int(shape[offset + 1])
-    layout = _operator_moment_layout(operator)
-    if layout is None or (nl, nm) == layout:
-        return
-    expected_nl, expected_nm = layout
-    raise ValueError(
-        f"collision_operator={name!r} is tabulated on the "
-        f"{expected_nl * expected_nm}-moment basis (Nl, Nm) = "
-        f"({expected_nl}, {expected_nm}), but the run uses (Nl, Nm) = ({nl}, {nm}). "
-        f"Set Nl={expected_nl}, Nm={expected_nm}, "
-        'or select collision_operator = "lenard_bernstein".'
-    )
+    return int(shape[offset]), int(shape[offset + 1])
 
 
 def _validate_nonlinear_config_state_sharding(spec: str | None) -> None:

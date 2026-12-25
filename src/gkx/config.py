@@ -110,14 +110,7 @@ DECK_CHOICES: dict[tuple[str, str], tuple[tuple[str, ...], str | None]] = {
     ("parallel", "axis"): _one_of(
         "ky species_hermite velocity s_m species m hermite s mixed z", "_"
     ),
-    ("parallel", "backend"): _one_of(
-        "'' auto thread threads process processes electrostatic_species_hermite "
-        "electrostatic_species linear_electrostatic_species streaming_only "
-        "linear_streaming_only streaming_electrostatic "
-        "linear_streaming_electrostatic electrostatic_linear_slices "
-        "linear_electrostatic_slices",
-        "_",
-    ),
+    ("parallel", "backend"): _one_of("'' auto thread threads process processes", "_"),
     **{(s, "solver"): (LINEAR_SOLVERS, "_") for s in ("run", "scan")},
     **{(s, "fit_signal"): _one_of("auto phi density") for s in ("run", "scan", "fit")},
     ("fit", "mode_method"): _one_of("z_index max project svd"),
@@ -388,6 +381,8 @@ class GeometryConfig:
     kperp2_bmag: bool = True
     bessel_bmag_power: float = 0.0
     mirror_ratio: float = 1.0
+    mboz: int | None = None
+    nboz: int | None = None
 
     def __init__(
         self,
@@ -422,6 +417,8 @@ class GeometryConfig:
         kperp2_bmag: bool = True,
         bessel_bmag_power: float = 0.0,
         mirror_ratio: float = 1.0,
+        mboz: int | None = None,
+        nboz: int | None = None,
     ) -> None:
         values = {
             "model": model,
@@ -455,12 +452,21 @@ class GeometryConfig:
             "kperp2_bmag": kperp2_bmag,
             "bessel_bmag_power": bessel_bmag_power,
             "mirror_ratio": mirror_ratio,
+            "mboz": mboz,
+            "nboz": nboz,
         }
         for name, value in values.items():
             object.__setattr__(self, name, value)
         for name in "q s_hat epsilon R0 rhoc shift akappa akappri tri tripri".split():
             if not math.isfinite(float(values[name])):  # type: ignore[arg-type]
                 raise ValueError(f"geometry.{name} must be finite, got {values[name]}")
+        for name, least in (("mboz", 1), ("nboz", 0)):
+            modes = values[name]
+            if modes is not None and (type(modes) is not int or modes < least):
+                raise ValueError(
+                    f"geometry.{name} must be an integer of at least {least}, "
+                    f"got {modes!r}"
+                )
         if q == 0.0:
             raise ValueError("geometry.q must be nonzero")
         if R0 <= 0.0:
@@ -906,7 +912,6 @@ PARALLEL_STRATEGIES = frozenset(
         "batch",
         "combined_ky",
         "shard_map",
-        "state",
         "velocity",
     }
 )
@@ -933,10 +938,18 @@ class RuntimeParallelConfig:
             "combinedky": "combined_ky",
         }
         strategy = strategy_aliases.get(strategy, strategy)
+        axis = str(self.axis).strip().lower().replace("-", "_")
+        if (
+            strategy == "state"
+            or strategy == "velocity"
+            and axis not in {"s", "species"}
+        ):
+            raise ValueError(  # removed linear routes: no gain over a serial solve
+                f"[parallel] strategy='{strategy}', axis='{axis}' was removed; use axis="
+                "'species', `gkx scan --workers N`, or (nonlinear) strategy='shard_map'"
+            )
         if strategy not in PARALLEL_STRATEGIES:
             raise ValueError(f"Unknown parallel strategy '{self.strategy}'")
-
-        axis = str(self.axis).strip().lower().replace("-", "_")
         if not axis:
             raise ValueError("parallel axis must be nonempty")
         if bool(self.auto):

@@ -270,8 +270,8 @@ def _combined_ky_scan_requested(
 # honours it before any worker starts: ``combined_ky`` routes to the combined-ky
 # solver, and the rest resolve through ``runtime_independent_parallel_plan`` into
 # an independent worker pool. Each worker then runs an ordinary single-ky solve,
-# so forwarding the strategy sent that inner solve down the sharded linear-RHS
-# path, which implements only ``strategy="velocity"``. That is how the shipped
+# so forwarding the strategy sent that inner solve down a sharded linear path,
+# which implements only ``strategy="velocity"``. That is how the shipped
 # examples/11_parallel_scan deck died in the worker with NotImplementedError under
 # ``strategy="batch"``. ``combined_ky`` belongs here too and is needed: it
 # routes away only for ``axis="ky"``, so ``axis="hermite"`` reaches this helper
@@ -279,15 +279,12 @@ def _combined_ky_scan_requested(
 _SCAN_LEVEL_WORKER_STRATEGIES = frozenset({"batch", "combined_ky"})
 
 # A SOLVER-level strategy says how one solve is decomposed, so it has to reach
-# the inner solve untouched. ``velocity`` is the one route the linear RHS
-# implements. ``state`` and ``shard_map`` name velocity-space decompositions the
-# linear RHS has no route for yet -- ``shard_map`` with ``axis="species_hermite"``
-# is the production nonlinear route -- so forwarding them makes the solver refuse
-# on its own terms, which reports the limit. Neutralising them would answer a
-# sharding request with an unsharded run and report success.
-_SOLVER_LEVEL_WORKER_STRATEGIES = frozenset(
-    {"serial", "shard_map", "state", "velocity"}
-)
+# the inner solve untouched. ``velocity`` (axis ``species``) is the one linear
+# route. ``shard_map`` names the nonlinear species x Hermite mesh, which a linear
+# solve does not have, so forwarding it makes the solver refuse on its own
+# terms, which reports the limit. Neutralising it would answer a sharding
+# request with an unsharded run and report success.
+_SOLVER_LEVEL_WORKER_STRATEGIES = frozenset({"serial", "shard_map", "velocity"})
 
 
 def _worker_parallel_strategy(strategy: str) -> str:

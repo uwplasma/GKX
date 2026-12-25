@@ -216,6 +216,7 @@ def slice_runtime_diagnostics(
         turbulent_heating_species_t=_slice_optional(diag.turbulent_heating_species_t),
         phi_mode_t=_slice_optional(diag.phi_mode_t),
         free_energy_budget=_slice_optional(diag.free_energy_budget),
+        free_energy_budget_ky=_slice_optional(diag.free_energy_budget_ky),
         # Run-constant, so it survives slicing/striding untouched.
         cfl_scales=diag.cfl_scales,
         rejected_steps=diag.rejected_steps,
@@ -360,6 +361,7 @@ def _take_runtime_diagnostics(
         turbulent_heating_species_t=_stride_optional(diag.turbulent_heating_species_t),
         phi_mode_t=_stride_optional(diag.phi_mode_t),
         free_energy_budget=_stride_optional(diag.free_energy_budget),
+        free_energy_budget_ky=_stride_optional(diag.free_energy_budget_ky),
         cfl_scales=diag.cfl_scales,
         rejected_steps=diag.rejected_steps,
         chain_residual=diag.chain_residual,
@@ -400,11 +402,11 @@ def concat_runtime_diagnostics(
         values = [getattr(diag, name) for diag in diags]
         if all(value is None for value in values):
             return None
-        if any(value is None for value in values) and name == "free_energy_budget":
+        if any(value is None for value in values) and "free_energy_budget" in name:
             # a leg that switched the budget on: earlier rows are unknown, not zero
-            width = next(np.shape(v)[1] for v in values if v is not None)
+            row = next(np.shape(v)[1:] for v in values if v is not None)
             values = [
-                np.full((np.size(d.t), width), np.nan) if v is None else v
+                np.full((np.size(d.t), *row), np.nan) if v is None else v
                 for d, v in zip(diags, values, strict=True)
             ]
         if any(value is None for value in values):
@@ -467,6 +469,7 @@ def concat_runtime_diagnostics(
         turbulent_heating_species_t=_concat_optional("turbulent_heating_species_t"),
         phi_mode_t=_concat_optional("phi_mode_t"),
         free_energy_budget=_concat_optional("free_energy_budget"),
+        free_energy_budget_ky=_concat_optional("free_energy_budget_ky"),
         cfl_scales=next(
             (d.cfl_scales for d in diags if d.cfl_scales is not None), None
         ),

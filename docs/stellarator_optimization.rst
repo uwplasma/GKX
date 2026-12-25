@@ -50,6 +50,13 @@ derivative path, not a converged growth rate, and a linear growth rate is not
 transport: see [Kim24]_ for a nonlinear-transport objective and the VMEX
 examples below for larger runs.
 
+``VMEXTransportObjectiveConfig`` and the solver objectives of
+``gkx.objectives`` default to ``n_laguerre = 2``, ``n_hermite = 3`` and one
+poloidal turn (``npol = 1``). That is a screening resolution: check an
+optimised boundary at ``(4, 10)`` and ``npol >= 3`` on sheared surfaces
+(:doc:`quasilinear`, "Tube length and velocity resolution of the VMEX
+objective").
+
 Independent transport validation
 --------------------------------
 

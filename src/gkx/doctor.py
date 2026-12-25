@@ -194,12 +194,19 @@ def collect(deck: str | None = None) -> tuple[list[str], list[str], bool]:
         *(f"  {name:<18}{_version(name)}" for name in _PACKAGES),
         "",
     ]
+    failed = "import failed"
     try:
         import jax
 
-        import gkx  # noqa: F401 - installs the compilation cache as a run does
+        import gkx.cli  # noqa: F401 - what every command loads, compilation cache included
+
+        failed = (
+            f"no backend starts, JAX_PLATFORMS={os.environ.get('JAX_PLATFORMS', '')}"
+        )
+        jax.default_backend()
     except Exception as exc:  # the finding itself
-        return lines + [f"JAX: import failed: {exc}"], [str(exc)], False
+        cause = f"{failed}: {type(exc).__name__}: {exc}".rstrip(": ")
+        return lines + [f"Start: {cause}"], [cause], False
     lines += [
         f"JAX backend: {jax.default_backend()}, x64 {'on' if jax.config.read('jax_enable_x64') else 'off'}",
         "JAX devices:",
@@ -271,6 +278,16 @@ def collect(deck: str | None = None) -> tuple[list[str], list[str], bool]:
         warnings.append(
             f"JAX {jax.__version__} constant-folds some gathers to wrong values on "
             "CPU (jax-ml/jax#33479, fixed in 0.8.2); use JAX 0.8.2 or newer where the Python version allows"
+        )
+    if (
+        (0, 11, 1) <= version < (0, 12)
+        and backend == "cpu"
+        and os.environ.get("SOLVAX_DISABLE_CPU_HANG_GUARDS", "0") in ("", "0")
+        and "xla_cpu_multi_thread_eigen" not in os.environ.get("XLA_FLAGS", "")
+    ):
+        warnings.append(
+            f"nonlinear runs can be slower on JAX {jax.__version__}, where SOLVAX runs each "
+            "FFT on one CPU thread to avoid a hang; JAX 0.12.2 avoids both"
         )
     if (
         backend != "cpu"

@@ -8,6 +8,7 @@ from typing import TYPE_CHECKING, Any, Callable, Iterable
 import jax
 import jax.numpy as jnp
 import numpy as np
+import solvax  # noqa: F401  # before the first trace: CPU hangs of jax < 0.12
 
 if TYPE_CHECKING:
     from gkx.terms.config import TermConfig
@@ -289,7 +290,11 @@ def linear_params_for_geometry(geometry, **overrides) -> LinearParams:
     """
 
     if "kpar_scale" not in overrides:
-        overrides["kpar_scale"] = float(np.asarray(geometry.gradpar()))
+        gradpar = geometry.gradpar()
+        # A traced gradpar (jax.grad over geometry parameters) stays traced.
+        overrides["kpar_scale"] = (
+            gradpar if _is_tracer(gradpar) else float(np.asarray(gradpar))
+        )
     return LinearParams(**overrides)
 
 

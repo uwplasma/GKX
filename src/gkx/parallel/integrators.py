@@ -15,11 +15,9 @@ from gkx.operators.moments import (
     distribution_free_energy,
     electrostatic_field_energy,
 )
-from gkx.operators.linear.rhs import linear_rhs_cached
 from gkx.operators.linear.cache_model import LinearCache
 from gkx.operators.linear.params import (
     LinearParams,
-    LinearTerms,
     _SPECIES_PARAM_NAMES,
 )
 from gkx.config import method_error
@@ -92,59 +90,6 @@ def _validate_explicit_method(method: str) -> str:
     if method_key not in _EXPLICIT_METHODS:
         raise method_error(method, _EXPLICIT_METHODS)
     return method_key
-
-
-def integrate_linear_sharded(
-    G0: jnp.ndarray,
-    cache: LinearCache,
-    params: LinearParams,
-    *,
-    dt: float,
-    steps: int,
-    terms: LinearTerms | None = None,
-    state_sharding: Any | None = None,
-) -> jnp.ndarray:
-    """Integrate the linear system with a pjit-sharded RK2 loop.
-
-    This is intentionally minimal: it returns the final state only and avoids
-    saving time histories to focus on strong scaling of the RHS.
-    """
-
-    if terms is None:
-        terms = LinearTerms()
-    _validate_steps(steps)
-
-    state_dtype = jnp.result_type(G0, jnp.complex64)
-    G0 = jnp.asarray(G0, dtype=state_dtype)
-    dt_val = _dt_array(dt, state_dtype)
-
-    def _maybe_shard(state: jnp.ndarray) -> jnp.ndarray:
-        if state_sharding is None:
-            return state
-        return jax.lax.with_sharding_constraint(state, state_sharding)
-
-    def step(G, _):
-        G = _maybe_shard(G)
-        dG, _ = linear_rhs_cached(G, cache, params, terms=terms)
-        G_half = G + 0.5 * dt_val * dG
-        dG_half, _ = linear_rhs_cached(G_half, cache, params, terms=terms)
-        G_next = G + dt_val * dG_half
-        return _maybe_shard(G_next), None
-
-    def run(G_init):
-        G_final, _ = jax.lax.scan(step, G_init, xs=None, length=steps)
-        return G_final
-
-    run_pjit = pjit(
-        run,
-        in_shardings=state_sharding,
-        out_shardings=state_sharding,
-    )
-
-    if state_sharding is not None:
-        G0 = jax.device_put(G0, state_sharding)
-        G0 = _maybe_shard(G0)
-    return run_pjit(G0)
 
 
 @dataclass(frozen=True)
@@ -609,6 +554,7 @@ def _species_hermite_local_rhs(
     )
     from gkx.terms.assembly import assemble_rhs_cached_with_fields
     from gkx.terms.fields import _solve_fields_impl
+    from gkx.terms.linear_terms import mu_energy
     from gkx.terms.nonlinear import nonlinear_em_contribution
 
     # ``index`` covers the *extended* slab; the head is built from the rows the
@@ -672,6 +618,7 @@ def _species_hermite_local_rhs(
         kx_grid=cache.kx_grid,
         ky_grid=cache.ky_grid,
         ny_full=getattr(cache, "ny_full", None),
+        nx_full=getattr(cache, "nx_full", None),
         dealias_mask=cache.dealias_mask,
         kxfac=cache.kxfac,
         weight=jnp.asarray(term_cfg.nonlinear, dtype=real_dtype),
@@ -679,7 +626,11 @@ def _species_hermite_local_rhs(
         bpar_weight=float(term_cfg.bpar),
         laguerre_to_grid=cache.laguerre_to_grid,
         laguerre_to_spectral=cache.laguerre_to_spectral,
-        laguerre_roots=cache.laguerre_roots,
+        laguerre_roots=(
+            mu_energy(cache, 2)
+            if getattr(cache, "mu_grid", False)
+            else cache.laguerre_roots
+        ),
         laguerre_j0=cache.laguerre_j0,
         laguerre_j1_over_alpha=cache.laguerre_j1_over_alpha,
         b=cache.b,
@@ -836,6 +787,8 @@ def _species_hermite_mapped(
     ns = int(G0.shape[0])
     hermite_count = int(G0.shape[2])
     real_dtype = jnp.real(jnp.empty((), dtype=G0.dtype)).dtype
+    rate = params.end_damping_rate(cache.dz * cache.damp_profile.shape[-1], real_dtype)
+    params = replace(params, damp_ends_rate=rate)  # fastest species, as in serial
     nm_chunks = int(plan.chunks.get("m", 1))
     ghost_depth = int(plan.hermite_ghost_depth)
     (
@@ -1181,7 +1134,6 @@ def _project_local(value, projector, dtype):
 __all__ = [
     "SpeciesHermiteRun",
     "stage_from_host",
-    "integrate_linear_sharded",
     "integrate_nonlinear_sharded",
     "integrate_nonlinear_species_hermite",
 ]

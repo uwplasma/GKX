@@ -10,7 +10,7 @@ import jax
 import jax.numpy as jnp
 import numpy as np
 
-from gkx.operators.collision import CollisionOperator
+from gkx.operators.collision import CollisionOperator, bind_collision_operator
 from gkx.geometry import FluxTubeGeometryLike
 from gkx.core_grid import (
     SpectralGrid,
@@ -21,7 +21,9 @@ from gkx.operators.linear.moments import build_H
 from gkx.operators.linear.open_boundary import refuse_open, wall_fluxes
 from gkx.operators.linear.cache_builder import build_linear_cache
 from gkx.operators.linear.cache_arrays import (
+    SpectralDamping,
     collision_damping,
+    combine_spectral_damping,
     hypercollision_damping,
 )
 from gkx.operators.linear.params import (
@@ -41,10 +43,7 @@ from gkx.solvers.linear.implicit import (
     _build_implicit_solve_step,
     _empty_implicit_solve_stats,
 )
-from gkx.solvers.linear.parallel import (
-    _is_electrostatic_field_terms,
-    linear_rhs_parallel_cached,
-)
+from gkx.solvers.linear.parallel_common import _is_electrostatic_field_terms
 from gkx.config import method_error
 from gkx.solvers.nonlinear.explicit import cached_jit
 from gkx.solvers.nonlinear.imex import (
@@ -199,29 +198,33 @@ def _prepared_linear_state_and_damping(
     *,
     include_collisions: bool = True,
     terms: LinearTerms | None = None,
-) -> tuple[jnp.ndarray, jnp.ndarray]:
-    base_dtype = jnp.complex128 if _x64_enabled() else jnp.complex64
-    state_dtype = jnp.result_type(G0, base_dtype)
-    G0 = jnp.asarray(G0, dtype=state_dtype)
-    real_dtype = jnp.real(jnp.empty((), dtype=state_dtype)).dtype
-    terms = LinearTerms() if terms is None else terms
-    hyper_damp = terms.hypercollisions * hypercollision_damping(
-        cache, params, real_dtype
+) -> tuple[jnp.ndarray, jnp.ndarray | SpectralDamping]:
+    G0, real_dtype = _initial_state(G0)
+    return G0, _linear_damping(
+        G0,
+        cache,
+        params,
+        real_dtype,
+        include_collisions=include_collisions,
+        terms=terms,
     )
-    if G0.ndim == 5 and hyper_damp.ndim == 6:
-        hyper_damp = hyper_damp[0]
-    damping = hyper_damp
-    if include_collisions:
-        damping = damping + terms.collisions * collision_damping(
-            cache, params, real_dtype, squeeze_species=G0.ndim == 5
-        )
-    return G0, damping.astype(real_dtype)
 
 
 def _linear_parallel_strategy(parallel: Any | None) -> str:
+    """``serial`` or ``species`` (one species per device); anything else raises."""
     if parallel is None:
         return "serial"
-    return str(getattr(parallel, "strategy", "serial")).lower().replace("-", "_")
+    strategy = str(getattr(parallel, "strategy", "serial")).lower().replace("-", "_")
+    axis = str(getattr(parallel, "axis", "species")).lower().replace("-", "_")
+    if strategy == "serial":
+        return strategy
+    if strategy == "velocity" and axis in {"s", "species"}:
+        return "species"
+    raise NotImplementedError(
+        f"[parallel] strategy='{strategy}', axis='{axis}' has no linear route. A "
+        "linear solve runs serially or with strategy='velocity', axis='species' "
+        "(one species per device); run independent k_y with `gkx scan --workers N`"
+    )
 
 
 def _linear_rhs_callable(
@@ -229,23 +232,17 @@ def _linear_rhs_callable(
     cache: LinearCache,
     params: LinearParams,
     terms: LinearTerms,
-    parallel: Any | None,
-    parallel_strategy: str,
     force_electrostatic_fields: bool,
     collision_operator: CollisionOperator | None = None,
 ) -> Callable[[jnp.ndarray], tuple[jnp.ndarray, jnp.ndarray]]:
     def rhs(G_in: jnp.ndarray) -> tuple[jnp.ndarray, jnp.ndarray]:
-        if parallel_strategy == "serial":
-            return linear_rhs_cached(
-                G_in,
-                cache,
-                params,
-                terms=terms,
-                force_electrostatic_fields=force_electrostatic_fields,
-                collision_operator=collision_operator,
-            )
-        return linear_rhs_parallel_cached(
-            G_in, cache, params, terms=terms, parallel=parallel
+        return linear_rhs_cached(
+            G_in,
+            cache,
+            params,
+            terms=terms,
+            force_electrostatic_fields=force_electrostatic_fields,
+            collision_operator=collision_operator,
         )
 
     return rhs
@@ -257,19 +254,11 @@ def _linear_phi_callable(
     params: LinearParams,
     terms: LinearTerms,
     rhs: Callable[[jnp.ndarray], tuple[jnp.ndarray, jnp.ndarray]],
-    parallel_strategy: str,
-    parallel: Any | None = None,
     custom_vjp: bool = True,
 ) -> Callable[[jnp.ndarray], jnp.ndarray]:
     """Return the cheapest field-only diagnostic path for an updated state."""
 
-    parallel_axis = str(getattr(parallel, "axis", "")).lower().replace("-", "_")
-    mixed_velocity_route = parallel_axis in {"species_hermite", "s_m", "mixed"}
-    if (
-        parallel_strategy != "serial"
-        and not mixed_velocity_route
-        or not isinstance(cache, LinearCache)
-    ):
+    if not isinstance(cache, LinearCache):
         return lambda value: rhs(value)[1]
 
     from gkx.operators.linear.params import linear_terms_to_term_config
@@ -331,7 +320,6 @@ def _integrate_linear_cached_impl(
     terms: LinearTerms | None = None,
     sample_stride: int = 1,
     show_progress: bool = False,
-    parallel: Any | None = None,
     force_electrostatic_fields: bool = False,
     collision_operator: CollisionOperator | None = None,
     factor: ChainFactor | None = None,
@@ -349,13 +337,10 @@ def _integrate_linear_cached_impl(
     )
     real_dtype = jnp.real(jnp.empty((), dtype=G0.dtype)).dtype
     dt_val = jnp.asarray(dt, dtype=real_dtype)
-    parallel_strategy = _linear_parallel_strategy(parallel)
     rhs = _linear_rhs_callable(
         cache=cache,
         params=params,
         terms=terms,
-        parallel=parallel,
-        parallel_strategy=parallel_strategy,
         force_electrostatic_fields=force_electrostatic_fields,
         collision_operator=collision_operator,
     )
@@ -364,8 +349,6 @@ def _integrate_linear_cached_impl(
         params=params,
         terms=terms,
         rhs=rhs,
-        parallel_strategy=parallel_strategy,
-        parallel=parallel,
         custom_vjp=factor is None,  # the chain step supports forward mode
     )
 
@@ -504,63 +487,31 @@ def _dispatch_parallel_linear(
     parallel: Any,
     force_electrostatic_fields: bool,
 ) -> tuple[jnp.ndarray, jnp.ndarray]:
-    """Route explicit non-serial linear integration."""
+    """Advance one species per device (``strategy='velocity', axis='species'``)."""
 
     refuse_open(cache, "parallel linear integration")
     if donate:
         raise NotImplementedError(
             "parallel linear integration does not currently support donated input buffers"
         )
-    route_axis = str(getattr(parallel, "axis", "hermite")).lower().replace("-", "_")
-    if route_axis in {"species_hermite", "s_m", "mixed"} and method != "rk2":
-        raise NotImplementedError(
-            "mixed species-Hermite integration is currently gated for RK2"
-        )
-    if route_axis in {"s", "species"}:
-        from gkx.solvers.linear.parallel_electrostatic import (
-            prepare_electrostatic_species_inputs,
-        )
+    from gkx.solvers.linear.parallel_common import prepare_electrostatic_species_inputs
 
-        G0, cache, params = prepare_electrostatic_species_inputs(
-            G0,
-            cache,
-            params,
-            num_devices=getattr(parallel, "num_devices", None),
-            replicate_cache=False,
-        )
-        return _integrate_species_sharded_explicit(
-            G0,
-            cache,
-            params,
-            dt=dt,
-            steps=steps,
-            method=method,
-            terms=terms,
-            checkpoint=checkpoint,
-            sample_stride=sample_stride,
-            show_progress=show_progress,
-            parallel=parallel,
-            force_electrostatic_fields=force_electrostatic_fields,
-        )
-    if route_axis in {"species_hermite", "s_m", "mixed"}:
-        from gkx.solvers.linear.parallel_streaming import (
-            prepare_electrostatic_species_hermite_state,
-        )
-
-        G0 = prepare_electrostatic_species_hermite_state(
-            G0,
-            species_chunks=int(G0.shape[0]),
-            hermite_chunks=2,
-        )
-    return _integrate_linear_cached_impl(
+    G0, cache, params = prepare_electrostatic_species_inputs(
         G0,
         cache,
         params,
-        dt,
-        steps,
+        num_devices=getattr(parallel, "num_devices", None),
+        replicate_cache=False,
+    )
+    return _integrate_species_sharded_explicit(
+        G0,
+        cache,
+        params,
+        dt=dt,
+        steps=steps,
         method=method,
-        checkpoint=checkpoint,
         terms=terms,
+        checkpoint=checkpoint,
         sample_stride=sample_stride,
         show_progress=show_progress,
         parallel=parallel,
@@ -622,6 +573,8 @@ def _integrate_species_sharded_explicit(
         _as_species_array(getattr(params, name), ns, name).astype(real_dtype)
         for name in species_names
     )
+    rate = params.end_damping_rate(cache.dz * cache.damp_profile.shape[-1], real_dtype)
+    params = replace(params, damp_ends_rate=rate)  # fastest species, as in serial
     term_config = linear_terms_to_term_config(terms)
     electrostatic_fields = force_electrostatic_fields or _is_electrostatic_field_terms(
         terms
@@ -796,6 +749,8 @@ def integrate_linear(
     cache = _linear_cache_or_build(
         G0, grid, geom, params, cache, cache_builder=build_linear_cache
     )
+    if getattr(parallel, "strategy", "serial") != "serial":
+        refuse_open(cache, "parallel linear integration")  # its reason comes first
     parallel_strategy = _linear_parallel_strategy(parallel)
     force_electrostatic_fields = _is_electrostatic_field_terms(terms)
     if method in IMEX_CHAIN_METHODS:
@@ -822,6 +777,7 @@ def integrate_linear(
             raise NotImplementedError(
                 "custom collision operators currently do not support donated state buffers"
             )
+        collision_operator = bind_collision_operator(collision_operator, cache)
         return _integrate_linear_cached_impl(
             G0,
             cache,
@@ -923,19 +879,24 @@ def _linear_damping(
     *,
     include_collisions: bool = True,
     terms: LinearTerms | None = None,
-) -> jnp.ndarray:
+) -> jnp.ndarray | SpectralDamping:
     terms = LinearTerms() if terms is None else terms
-    hyper_damp = terms.hypercollisions * hypercollision_damping(
-        cache, params, real_dtype
-    )
-    if G.ndim == 5 and hyper_damp.ndim == 6:
-        hyper_damp = hyper_damp[0]
-    damping = hyper_damp
+    squeeze = G.ndim == 5
+    damping = terms.hypercollisions * hypercollision_damping(cache, params, real_dtype)
+    if squeeze and damping.ndim == 6:
+        damping = damping[0]
     if include_collisions:
         damping = damping + terms.collisions * collision_damping(
-            cache, params, real_dtype, squeeze_species=G.ndim == 5
+            cache, params, real_dtype, squeeze_species=squeeze
         )
-    return damping.astype(real_dtype)
+    return combine_spectral_damping(
+        damping.astype(real_dtype),
+        cache,
+        params,
+        terms.hypercollisions,
+        real_dtype,
+        squeeze_species=squeeze,
+    )
 
 
 def _rhs(
@@ -1178,6 +1139,7 @@ def integrate_linear_diagnostics(
     cache_use = _linear_cache_or_build(
         G0, grid, geom, params, cache, cache_builder=build_linear_cache
     )
+    collision_operator = bind_collision_operator(collision_operator, cache_use)
     G, real_dtype = _initial_state(G0)
     dt_val = jnp.asarray(dt, dtype=real_dtype)
     squeeze_species = False

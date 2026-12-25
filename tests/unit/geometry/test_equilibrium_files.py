@@ -92,7 +92,7 @@ def _write(node, group: nc.Dataset) -> None:
     """DESC's HDF5 layout: one group per object, ``__class__`` naming it."""
 
     cls = f"desc.module.{type(node).__name__}"
-    group.createVariable("__class__", str)[0] = cls
+    group.createVariable("__class__", str)[...] = cls
     for name, value in vars(node).items():
         if isinstance(value, SimpleNamespace):
             _write(value, group.createGroup(name))
@@ -101,7 +101,7 @@ def _write(node, group: nc.Dataset) -> None:
             for i, member in enumerate(value):
                 _write(member, fam.createGroup(str(i)))
         elif value is None or isinstance(value, str):
-            group.createVariable(name, str)[0] = str(value)
+            group.createVariable(name, str)[...] = str(value)
         else:
             value = np.asarray(value)
             value = value.astype(np.int8) if value.dtype == bool else value
@@ -207,20 +207,21 @@ def test_reversed_field_and_one_field_period_keep_the_flux_tube(
     cfg, _ = load_runtime_from_toml(deck)
     names = ("bmag", "bgrad", "gds2", "gds21", "gds22", "cv", "gb", "cv0", "gb0")
     tubes = []
+    grid_unlinked = replace(cfg.grid, boundary="periodic")
     for k, source in enumerate((eq, flipped, one)):
         wout = desc_to_wout(source, tmp_path / f"w{k}.nc", ns=16)
         geo = replace(cfg.geometry, model="vmec", vmec_file=str(wout), alpha=0.4)
-        g = build_runtime_geometry(replace(cfg, geometry=geo))
+        g = build_runtime_geometry(replace(cfg, grid=grid_unlinked, geometry=geo))
         tubes.append({n: np.asarray(getattr(g, f"{n}_profile")) for n in names})
     base, reversed_b, one_period = tubes
     for n in names:
         peak = np.abs(base[n]).max()
         sign = -1 if n in ("gds21", "cv0", "gb0") else 1
         np.testing.assert_allclose(reversed_b[n], sign * base[n], atol=1e-11 * peak)
-        # 6e-6 measured (the derivative bgrad): |B| and B_u, B_v are sampled on a
+        # 2.9e-5 on a fine line (the derivative bgrad): |B| and B_u, B_v are sampled on a
         # zeta grid of 4 N + 2 points per period, which one period of 4 N nfp + 2
         # points does not reproduce, so their non-band-limited parts alias apart.
-        np.testing.assert_allclose(one_period[n], base[n], atol=2e-5 * peak)
+        np.testing.assert_allclose(one_period[n], base[n], atol=5e-5 * peak)
     assert np.abs(base["gds21"]).max() > 1e-3  # the mirror is visible on this line
 
 

@@ -10,9 +10,8 @@
 #   "coulomb_finite_kperp"  gyrokinetic Coulomb           (Frei 2021, 3.47-3.50)
 #
 # The first four run at any (Nl, Nm) on every solver (time, krylov, ...).
-# "coulomb_finite_kperp" is tabulated, so it needs (Nl, Nm) = (J+1, P+1) of a
-# shipped table, (2, 4) or (3, 6) (the transposed (4, 2) is refused), and the
-# fixed-step integrator: solver = "time".
+# "coulomb_finite_kperp" runs at any (Nl, Nm) and species set, on the
+# fixed-step integrator only: solver = "time".
 # Starts from examples/common_input.toml: the species, geometry, grid, resolution and horizon
 # below are the case; a departure from its stepper or end-damping choice has its own comment.
 

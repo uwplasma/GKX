@@ -104,6 +104,8 @@ drift_scale = 1.0  # Magnetic-drift convention: 1 standard, 2 doubled
 kperp2_bmag = true  # Include the 1/B^2 factor in k_perp^2
 bessel_bmag_power = 0.0  # Power of 1/B in the Bessel argument
 mirror_ratio = 1.0  # mirror: throat over midplane field strength
+# mboz = (unset)  Poloidal Boozer modes of a VMEC, DESC or GVEC tube; twice the mpol of the file when unset
+# nboz = (unset)  Toroidal Boozer modes of a VMEC, DESC or GVEC tube; twice the ntor of the file when unset
 
 [init]
 init_field = "density"  # Seeded field: density, upar, tpar, tperp, qpar, qperp, phi or all
@@ -216,12 +218,12 @@ channels = ["es"]  # Transport channels; only es
 # output_path = (unset)  Prefix of the quasilinear output files; [output] path when unset
 
 [parallel]
-strategy = "serial"  # serial, batch, combined_ky, shard_map, state or velocity
+strategy = "serial"  # serial, batch, combined_ky, shard_map or velocity (axis = "species")
 axis = "ky"  # Decomposed axis: ky or species_hermite
 # batch_size = (unset)  Points per batch
 # num_devices = (unset)  Workers or devices to use
 strict_identity = true  # Check the parallel result against the serial one
-backend = "auto"  # Worker kind (thread, process) or velocity route; auto picks
+backend = "auto"  # Worker kind (thread, process); auto picks
 auto = false  # Resolve to shard_map over species_hermite from the visible devices
 
 [run]

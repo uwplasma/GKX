@@ -236,77 +236,6 @@ jobs:
             -m "integration or not integration" \
             -k "adaptive or biorthogonal or experimental_solvax_eigen_contract or banded"
 
-  fast-coverage:
-    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
-    # Heaviest fast lane. Hosted runner for every event: no pull-request or
-    # push job uses a self-hosted runner.
-    runs-on: ubuntu-latest
-    timeout-minutes: 20
-    permissions:
-      contents: read
-
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
-        with:
-          persist-credentials: false
-
-      - uses: ./.github/actions/setup
-        with:
-          jax-cache: fast-coverage
-
-      - name: Release-surface coverage (>=95% of lines)
-        env:
-          MPLBACKEND: Agg
-          JAX_ENABLE_X64: "true"
-          GKX_X64: "1"
-        run: |
-          pytest -q \
-            tests/integration/runtime/test_cli.py \
-            tests/integration/runtime/test_runtime_artifacts.py \
-            tests/unit/nonlinear/test_nonlinear_exb.py \
-            tests/unit/diagnostics/test_analysis.py \
-            tests/validation/benchmarks/test_benchmarking.py \
-            --maxfail=1 --disable-warnings \
-            --cov=gkx \
-            --cov-report=xml:coverage-fast.xml \
-            --cov-report=term
-          python - <<'PY'
-          import sys
-          import xml.etree.ElementTree as ET
-
-          thresholds = {
-              "cli.py": 95.0,
-              "plotting.py": 95.0,
-              "workflows/runtime/artifacts.py": 95.0,
-              "analysis.py": 95.0,
-          }
-
-          root = ET.parse("coverage-fast.xml").getroot()
-          found = {}
-          for cls in root.findall(".//class"):
-              filename = cls.attrib.get("filename", "")
-              for target in thresholds:
-                  if filename.endswith(target):
-                      found[target] = float(cls.attrib["line-rate"]) * 100.0
-
-          missing = [name for name in thresholds if name not in found]
-          if missing:
-              print(f"Missing coverage entries for: {missing}")
-              sys.exit(1)
-
-          failed = []
-          for target, threshold in thresholds.items():
-              cov = found[target]
-              print(f"{target}: {cov:.2f}% (required {threshold:.1f}%)")
-              if cov < threshold:
-                  failed.append((target, cov, threshold))
-
-          if failed:
-              for target, cov, threshold in failed:
-                  print(f"FAIL: {target}={cov:.2f}% < {threshold:.1f}%")
-              sys.exit(1)
-          PY
-
   wide-coverage-shards:
     # The test lane, on every non-draft pull request, push to main, nightly and
     # manual dispatch. Every test not marked ``slow`` runs here exactly once, at
@@ -512,6 +441,47 @@ jobs:
             --enforce-package-coverage \
             --out-json docs/_static/validation_coverage_manifest_summary.json
 
+      # The release-surface files keep a per-file line floor, read from the
+      # combined suite rather than a second run of the five files that cover them.
+      - name: Release-surface coverage (>=95% of lines)
+        run: |
+          python - <<'PY'
+          import sys
+          import xml.etree.ElementTree as ET
+
+          thresholds = {
+              "cli.py": 95.0,
+              "plotting.py": 95.0,
+              "workflows/runtime/artifacts.py": 95.0,
+              "analysis.py": 95.0,
+          }
+
+          root = ET.parse("coverage-wide.xml").getroot()
+          found = {}
+          for cls in root.findall(".//class"):
+              filename = cls.attrib.get("filename", "")
+              for target in thresholds:
+                  if filename.endswith(target):
+                      found[target] = float(cls.attrib["line-rate"]) * 100.0
+
+          missing = [name for name in thresholds if name not in found]
+          if missing:
+              print(f"Missing coverage entries for: {missing}")
+              sys.exit(1)
+
+          failed = []
+          for target, threshold in thresholds.items():
+              cov = found[target]
+              print(f"{target}: {cov:.2f}% (required {threshold:.1f}%)")
+              if cov < threshold:
+                  failed.append((target, cov, threshold))
+
+          if failed:
+              for target, cov, threshold in failed:
+                  print(f"FAIL: {target}={cov:.2f}% < {threshold:.1f}%")
+              sys.exit(1)
+          PY
+
       # On a pull request the checkout is the merge commit, so HEAD^1 is the
       # base the shards' line numbers were measured against.
       - name: Changed-line coverage (>=95% of added lines)
@@ -657,7 +627,6 @@ jobs:
       - python-floor
       - mypy
       - adaptive-eigensolver
-      - fast-coverage
       - wide-coverage-shards
       - wide-coverage
       - docs-and-packaging
@@ -692,7 +661,9 @@ jobs:
     # the tier runs in four groups balanced on the 12-02 durations: the three
     # collisional TEM operators (1890 s), the other physics gates (1800 s), the
     # four-device parallel tests, and the rest. The last group names ``tests``
-    # minus the others, so a new slow test cannot fall outside the matrix.
+    # minus the others, so a new slow test cannot fall outside the matrix. The
+    # ``serial`` test runs alone after the ``-n 2`` pass: its dense QI operator
+    # assembly peaks near 7 GB.
     if: github.event_name == 'workflow_dispatch' && inputs.run_nightly || github.event.schedule == '17 7 * * *'
     runs-on: ubuntu-latest
     timeout-minutes: 60
@@ -709,6 +680,7 @@ jobs:
             tests: tests/unit/parallel
           - group: rest
             tests: tests --ignore=tests/validation/physics_gates --ignore=tests/unit/parallel
+            serial: tests/unit/solvers/test_linear_krylov_core.py::test_qi_sparse_shift_invert_matches_dense_dominant_mode
 
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
@@ -719,13 +691,51 @@ jobs:
         with:
           jax-cache: slow-${{ matrix.group }}
 
+      # The serial QI test reads its wout from examples/vmec. Restore it from
+      # the key wide shard 5 uses, or solve it with the same steps on a miss.
+      - name: Restore the QHS and QI wouts
+        if: matrix.group == 'rest'
+        id: wouts
+        uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25  # v5
+        with:
+          path: |
+            examples/vmec/wout_NuhrenbergZille_1988_QHS.nc
+            examples/vmec/wout_nfp3_QI_fixed_resolution_final.nc
+          key: wouts-vmex-0.15.0-${{ hashFiles('examples/vmec/input.NuhrenbergZille_1988_QHS', 'examples/vmec/input.nfp3_QI_fixed_resolution_final') }}
+
+      - name: Solve the QHS and QI wouts with vmex
+        if: matrix.group == 'rest' && steps.wouts.outputs.cache-hit != 'true'
+        timeout-minutes: 10
+        working-directory: examples/vmec
+        run: |
+          uv venv "$RUNNER_TEMP/vmex"
+          uv pip install --python "$RUNNER_TEMP/vmex" vmex==0.15.0
+          for name in NuhrenbergZille_1988_QHS nfp3_QI_fixed_resolution_final; do
+            "$RUNNER_TEMP/vmex/bin/vmex" "input.$name"
+          done
+          ls -l wout_*.nc
+
       - name: Tests marked slow (${{ matrix.group }})
         env:
           MPLBACKEND: Agg
           JAX_ENABLE_X64: "true"
           GKX_X64: "1"
           XLA_FLAGS: ${{ matrix.logical-cpu-devices && format('--xla_force_host_platform_device_count={0}', matrix.logical-cpu-devices) || '' }}
-        run: pytest -q -n 2 -o addopts= -m slow --durations=0 ${{ matrix.tests }}
+        run: >-
+          pytest -q -n 2 -o addopts= -m slow --durations=0 ${{ matrix.tests }}
+          ${{ matrix.serial && format('--deselect {0}', matrix.serial) || '' }}
+
+      - name: Serial slow test (${{ matrix.group }})
+        if: matrix.serial
+        # Measured 6.2 to 6.6 min on two local CPU threads.
+        timeout-minutes: 15
+        env:
+          MPLBACKEND: Agg
+          JAX_ENABLE_X64: "true"
+          GKX_X64: "1"
+          # A missing wout or VMEC backend fails here instead of skipping.
+          GKX_REQUIRE_VMEC_GEOMETRY: "1"
+        run: pytest -q -o addopts= -m slow --durations=0 ${{ matrix.serial }}
 
   nightly-required:
     # A nightly group that hit its time limit reads "cancelled", which GitHub

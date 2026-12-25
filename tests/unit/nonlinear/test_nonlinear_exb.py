@@ -1521,3 +1521,114 @@ def test_zonal_flow_deck_key(tmp_path):
     linear = replace(case, physics=replace(case.physics, linear=True, nonlinear=False))
     with pytest.raises(ValueError, match="zonal_flow needs physics.nonlinear"):
         linear.validate()
+
+
+def test_compressed_real_fft_sheared_bracket_matches_full_complex_across_remaps():
+    """Sheared real-FFT bracket must apply radial_phase when integer shifts vary with ky."""
+
+    with jax.enable_x64():
+        cfg = GridConfig(
+            Nx=16,
+            Ny=16,
+            Nz=4,
+            Lx=2.0 * np.pi * 10.0,
+            Ly=2.0 * np.pi * 10.0,
+            ky_layout="full",
+        )
+        grid = build_spectral_grid(cfg)
+        rng = np.random.default_rng(42)
+        G_hat = (
+            jnp.fft.fft2(
+                jnp.asarray(rng.normal(size=(1, 1, 1, 16, 16, 4))), axes=(-3, -2)
+            )
+            / 256.0
+        )
+        chi_hat = (
+            jnp.fft.fft2(
+                jnp.asarray(rng.normal(size=(1, 1, 1, 16, 16, 4))), axes=(-3, -2)
+            )
+            / 256.0
+        )
+        mask = grid.dealias_mask
+        G_hat = G_hat * mask[None, None, None, :, :, None]
+        chi_hat = chi_hat * mask[None, None, None, :, :, None]
+
+        upd_G = advance_shearing_coordinates(
+            G_hat,
+            kx=grid.kx,
+            ky=grid.ky,
+            x0=grid.x0,
+            shear_rate=1.0,
+            previous_time=0.0,
+            time=0.4,
+            dealias_mask=mask,
+        )
+        upd_chi = advance_shearing_coordinates(
+            chi_hat,
+            kx=grid.kx,
+            ky=grid.ky,
+            x0=grid.x0,
+            shear_rate=1.0,
+            previous_time=0.0,
+            time=0.4,
+            dealias_mask=mask,
+        )
+        # Verify distinct integer remaps across ky rows so residual_kx is nonlinear in ky.
+        shifts = np.asarray(upd_G.cumulative_mode_shift)
+        assert int(shifts[1]) != int(shifts[2])
+
+        b_full = _spectral_bracket(
+            upd_G.state,
+            upd_chi.state,
+            compressed_real_fft=False,
+            kx_grid=upd_G.effective_kx,
+            ky_grid=grid.ky_grid,
+            dealias_mask=mask,
+            kxfac=jnp.asarray(1.0),
+            radial_phase=upd_G.phase,
+            ny_full=16,
+        )
+        b_rfft_full = _spectral_bracket(
+            upd_G.state,
+            upd_chi.state,
+            compressed_real_fft=True,
+            kx_grid=upd_G.effective_kx,
+            ky_grid=grid.ky_grid,
+            dealias_mask=mask,
+            kxfac=jnp.asarray(1.0),
+            radial_phase=upd_G.phase,
+            ny_full=16,
+        )
+        with pytest.raises(ValueError, match="compact nx_full"):
+            _spectral_bracket(
+                upd_G.state[..., :9, :, :],
+                upd_chi.state[..., :9, :, :],
+                compressed_real_fft=True,
+                kx_grid=upd_G.effective_kx[:9],
+                ky_grid=jnp.abs(grid.ky_grid[:9]),
+                dealias_mask=mask[:9],
+                kxfac=jnp.asarray(1.0),
+                radial_phase=upd_G.phase[:9],
+                ny_full=16,
+                nx_full=16,
+            )
+        b_rfft_half = _spectral_bracket(
+            upd_G.state[..., :9, :, :],
+            upd_chi.state[..., :9, :, :],
+            compressed_real_fft=True,
+            kx_grid=upd_G.effective_kx[:9],
+            ky_grid=jnp.abs(grid.ky_grid[:9]),
+            dealias_mask=mask[:9],
+            kxfac=jnp.asarray(1.0),
+            radial_phase=upd_G.phase[:9],
+            ny_full=16,
+        )
+        rel_full = float(
+            jnp.linalg.norm(b_full - b_rfft_full) / jnp.linalg.norm(b_full)
+        )
+        rel_half = float(
+            jnp.linalg.norm(b_full[..., :9, :, :] - b_rfft_half)
+            / jnp.linalg.norm(b_full[..., :9, :, :])
+        )
+        assert rel_full < 1.0e-13
+        assert rel_half < 1.0e-13

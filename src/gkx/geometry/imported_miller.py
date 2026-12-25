@@ -524,8 +524,10 @@ def _metric_profiles(
 
     c = center.center
     q = center.qfac[c]
-    gds22 = (center.diffq[c] / center.diffrho[c]) ** 2 * np.abs(ext.dpsi_dr) ** 2
-    gds21 = center.diffq[c] / center.diffrho[c] * (-ext.dpsi_dr) * bishop.aprime
+    dqdrho = center.diffq[c] / center.diffrho[c]
+    dqdrho_eff = q / params.rhoc if params.shat == 0.0 else dqdrho
+    gds22 = dqdrho_eff**2 * np.abs(ext.dpsi_dr) ** 2
+    gds21 = dqdrho_eff * (-ext.dpsi_dr) * bishop.aprime
     dt_st_l_dl = nperiod_data_extend(
         np.asarray(straight_state["dt_st_l_dl_center"], dtype=float),
         params.nperiod,
@@ -543,6 +545,7 @@ def _metric_profiles(
 
 
 def _drift_profiles(
+    params: MillerCoreParams,
     center: _MillerCenterData,
     ext: _MillerExtendedData,
     bishop: _BishopProfiles,
@@ -551,14 +554,23 @@ def _drift_profiles(
 ) -> _DriftProfiles:
     """Compute extended grad-rho and magnetic-drift coefficients."""
 
+    c = center.center
     d_b2_l = np.asarray(derm(ext.b**2, "l", "e"), dtype=float)
     d_b2_l_over_dl = d_b2_l / _safe_denom(ext.dl)
+    dqdr_eff = (
+        (center.qfac[c] / params.rhoc)
+        * center.diffrho[c]
+        * ext.dpsi_dr
+        / center.psi_diff[c]
+        if params.shat == 0.0
+        else bishop.dqdr
+    )
     gbdrift0 = (
         (1.0 / _safe_denom(ext.b2**2))
         * dpsidrho
         * center.f_const
         / _safe_denom(ext.r)
-        * (bishop.dqdr * d_b2_l_over_dl)
+        * (dqdr_eff * d_b2_l_over_dl)
     )
     d_bdr_bish = (
         ext.bpol
@@ -733,7 +745,7 @@ def assemble_miller_profiles(
         theta_st_ex=theta_st_ex,
         straight_state=straight_state,
     )
-    drifts = _drift_profiles(center, ext, bishop, dpsidrho=dpsidrho)
+    drifts = _drift_profiles(params, center, ext, bishop, dpsidrho=dpsidrho)
     interpolated = _interpolate_to_target_grid(
         theta_target_ex=theta_target_ex,
         theta_source_ex=theta_source_ex,

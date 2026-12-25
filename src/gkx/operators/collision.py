@@ -31,4 +31,16 @@ class SplitCollisionOperator(CollisionOperator, Protocol):
         """Advance the unit-weight collision model by ``dt``."""
 
 
-__all__ = ["CollisionContext", "CollisionOperator", "SplitCollisionOperator"]
+def bind_collision_operator(operator: Any, cache: Any) -> Any:
+    """Evaluate an operator's cache-dependent part once, before time stepping."""
+
+    bind = getattr(operator, "bind", None)
+    return operator if bind is None else bind(cache)
+
+
+__all__ = [
+    "CollisionContext",
+    "CollisionOperator",
+    "SplitCollisionOperator",
+    "bind_collision_operator",
+]

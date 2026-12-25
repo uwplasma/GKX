@@ -11,7 +11,7 @@ from typing import Any, Callable
 from gkx.config import method_error, resolve_nonlinear_cfl_fac
 from gkx.core_grid import SpectralGrid, _gyrokinetic_moment_shape
 from gkx.geometry import FluxTubeGeometryLike, ensure_flux_tube_geometry_data
-from gkx.operators.collision import CollisionOperator
+from gkx.operators.collision import CollisionOperator, bind_collision_operator
 from gkx.operators.fluxes import (
     heat_flux_species,
     heat_flux_total,
@@ -99,6 +99,7 @@ def _nonlinear_heat_flux_window_total(
     flux_factor: jnp.ndarray,
     initial_heat: jnp.ndarray,
     indices: jnp.ndarray,
+    bound_operator: CollisionOperator | None = None,
     *,
     dt: float,
     count: int,
@@ -137,7 +138,9 @@ def _nonlinear_heat_flux_window_total(
             term_cfg,
             compressed_real_fft=compressed_real_fft,
             laguerre_mode=laguerre_mode,
-            collision_operator=collision_operator,
+            collision_operator=(
+                collision_operator if bound_operator is None else bound_operator
+            ),
             differentiable=True,
         )
 
@@ -266,6 +269,11 @@ def nonlinear_heat_flux_window(
     heat_dtype = jnp.result_type(
         jnp.real(initial_state), flux_factor, *jax.tree_util.tree_leaves(params)
     )
+    # A cache-dependent operator is evaluated here once; its matrices are operands.
+    bound = None
+    if hasattr(collision_operator, "bind"):
+        bound = bind_collision_operator(collision_operator, cache)
+        collision_operator = None
     total_heat = _nonlinear_heat_flux_window_total(
         initial_state,
         cache,
@@ -274,6 +282,7 @@ def nonlinear_heat_flux_window(
         flux_factor,
         jnp.zeros((), dtype=heat_dtype),
         jnp.arange(count),
+        bound,
         dt=dt,
         count=count,
         tail=tail,
@@ -346,6 +355,12 @@ def _integrate_nonlinear_sheared_scan(
         raise ValueError("adaptive sheared integration requires a transport trace")
     if method_key == "imex" and not fixed_dt:
         raise ValueError("sheared IMEX integration currently requires fixed_dt=True")
+    if hasattr(collision_operator, "bind"):
+        raise NotImplementedError(
+            "flow shear changes k_perp at every stage, so an operator evaluated "
+            "once per run from the cache (coulomb_finite_kperp) cannot follow it; "
+            "use collision_operator='landau'"
+        )
     if method_key == "imex" and collision_operator is not None:
         raise NotImplementedError(
             "sheared IMEX does not yet support custom collision operators"
@@ -398,6 +413,7 @@ def _integrate_nonlinear_sheared_scan(
             linear_frequency_bound_fn=_linear_frequency_bound,
             laguerre_velocity_max_fn=_laguerre_velocity_max,
             cfl_frequency_components_fn=_nonlinear_cfl_frequency_components,
+            hypercollisions=term_cfg.hypercollisions,
         )
 
     def coordinates(state: jnp.ndarray, time: jnp.ndarray, previous: jnp.ndarray):

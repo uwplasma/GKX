@@ -24,7 +24,11 @@ from gkx.geometry.vmec_field_line_sampling import (
     _fieldline_metric_drifts,
     _Struct,
 )
-from gkx.geometry.numerics import _interp_radial, _radial_derivative_profile
+from gkx.geometry.numerics import (
+    _effective_shat,
+    _interp_radial,
+    _radial_derivative_profile,
+)
 
 
 @dataclass(frozen=True)
@@ -303,17 +307,18 @@ def _axisym_flip_required(
     )
 
 
-def _safe_mode_denominator(
-    xm_b: np.ndarray, xn_b: np.ndarray, iota: np.ndarray
-) -> np.ndarray:
-    """Guard resonant Boozer denominators without changing resolved modes."""
+def _safe_mode_denominator(denom: Any, *, active: Any | None = None) -> Any:
+    """Guard resonant Boozer denominators ``m * iota - n`` against zero division."""
 
-    denom_mn = xm_b[1:] * iota[:, None] - xn_b[1:]
-    return np.where(
-        np.abs(denom_mn) < 1.0e-30,
-        np.sign(denom_mn + 1.0e-300) * 1.0e-30,
-        denom_mn,
-    )
+    if isinstance(denom, np.ndarray):
+        np_g = np.where(
+            np.abs(denom) < 1.0e-30, np.where(denom >= 0.0, 1.0e-30, -1.0e-30), denom
+        )
+        return np_g if active is None else np.where(active, np_g, 1.0)
+    arr = jnp.asarray(denom)
+    eps = jnp.asarray(1.0e-30, dtype=arr.dtype)
+    jax_g = jnp.where(jnp.abs(arr) < eps, jnp.where(arr >= 0.0, eps, -eps), arr)
+    return jax_g if active is None else jnp.where(active, jax_g, 1.0)
 
 
 def _surface_average_2d(
@@ -362,12 +367,10 @@ def _input_iota_shear(
     iota_input: float | None,
     s_hat_input: float | None,
 ) -> tuple[float, float]:
-    """Resolve user iota/shear overrides and protect the zero-shear limit."""
+    """Resolve user iota/shear overrides, preserving exact zero shear."""
 
     iota_input_val = float(iota[0]) if iota_input is None else float(iota_input)
     s_hat_input_val = float(shat[0]) if s_hat_input is None else float(s_hat_input)
-    if abs(s_hat_input_val) < 1.0e-30:
-        s_hat_input_val = 1.0e-8
     return iota_input_val, s_hat_input_val
 
 
@@ -380,10 +383,15 @@ def _hngc_shear_correction(
     s_hat_input_val: float,
     include_shear_variation: bool,
 ) -> tuple[np.ndarray, float]:
-    """Return the Hegna-Nakajima shear correction and scale factor."""
+    """Return the HNGC shear correction; refuses s_hat_input==0 (singular sfac)."""
 
     if not include_shear_variation:
         return np.zeros_like(np.asarray(iota, dtype=float)), 1.0
+    if abs(s_hat_input_val) == 0.0:
+        raise ValueError(
+            "include_shear_variation=True forbids s_hat_input == 0.0 (singular "
+            "sfac = shat / s_hat_input); disable it for native zero shear."
+        )
     d_iota_d_s_1 = (
         -(iota_input_val / (2.0 * s_val)) * s_hat_input_val
         + (float(iota[0]) / (2.0 * s_val)) * float(shat[0])
@@ -450,12 +458,12 @@ def _flux_surface_boozer_geometry(
         lambda_b=_boozer_mode_sum(lambmnc_b, cosangle),
         R_b=_boozer_mode_sum(rmnc_b, cosangle),
         d_R_b_d_theta_b=-_boozer_mode_sum(rmnc_b, msinangle),
-        d_R_b_d_phi_b=_boozer_mode_sum(rmnc_b, ncosangle),
+        d_R_b_d_phi_b=_boozer_mode_sum(rmnc_b, nsinangle),
         d_Z_b_d_theta_b=_boozer_mode_sum(zmns_b, mcosangle),
         d_Z_b_d_phi_b=-_boozer_mode_sum(zmns_b, ncosangle),
         nu_b=_boozer_mode_sum(numns_b, sinangle),
         d_nu_b_d_theta_b=_boozer_mode_sum(numns_b, mcosangle),
-        d_nu_b_d_phi_b=-_boozer_mode_sum(numns_b, nsinangle),
+        d_nu_b_d_phi_b=-_boozer_mode_sum(numns_b, ncosangle),
         sqrt_g_booz=_boozer_mode_sum(gmnc_b, cosangle),
     )
 
@@ -579,7 +587,9 @@ def _hngc_mode_corrections(
     delmnc_b = np.zeros((scalars.ns, samples.mnmax_b))
     lambmnc_b = np.zeros((scalars.ns, samples.mnmax_b))
     betamns_b = np.zeros((scalars.ns, samples.mnmax_b))
-    safe_denom_mn = _safe_mode_denominator(samples.xm_b, samples.xn_b, scalars.iota)
+    safe_denom_mn = _safe_mode_denominator(
+        samples.xm_b[1:] * scalars.iota[:, None] - samples.xn_b[1:]
+    )
     delmnc_b[:, 1:] = samples.gmnc_b[:, 1:] / samples.Vprime[:, None]
     betamns_b[:, 1:] = (
         delmnc_b[:, 1:]
@@ -809,6 +819,7 @@ def _assemble_fieldline_struct(
         Z_b=samples.Z_b,
         betaprim=betaprim,
         bmag=coeffs.bmag,
+        bgrad=coeffs.bgrad,
         gradpar_theta_b=coeffs.gradpar_theta_b,
         gradpar_phi=coeffs.gradpar_phi,
         gds2=coeffs.gds2,
@@ -831,7 +842,7 @@ def _assemble_fieldline_struct(
 
 @dataclass(frozen=True)
 class RawDriftProfiles:
-    """Drift coefficients on the Boozer theta grid, before the equal-arc remap."""
+    """Drift coefficients at the equal-arc points."""
 
     cvdrift: jnp.ndarray
     cvdrift0: jnp.ndarray
@@ -880,6 +891,39 @@ def boozer_pressure_gradient(
     )
 
 
+def boozer_pfirsch_schluter_beta(
+    out: dict[str, Any],
+    *,
+    theta_closed: jnp.ndarray,
+    alpha: float,
+    iota_safe: jnp.ndarray,
+    gmnc_b: jnp.ndarray | None,
+    d_pressure_ds: jnp.ndarray,
+    etf_safe: jnp.ndarray,
+    base_dtype: Any,
+) -> jnp.ndarray:
+    """Evaluate the equilibrium Pfirsch-Schluter covariant radial field ``beta_*``.
+
+    Solves ``B . grad beta_* = -mu0 p'(psi) (1 - sqrt(g) / <sqrt(g)>)`` in
+    Boozer harmonics while keeping ``(m, n) = (0, 0)`` free of singular AD.
+    """
+
+    if gmnc_b is None:
+        return jnp.zeros_like(theta_closed, dtype=base_dtype)
+    m = jnp.asarray(out["ixm_b"], dtype=base_dtype)
+    n = jnp.asarray(out["ixn_b"], dtype=base_dtype)
+    phi_b = (theta_closed - jnp.asarray(float(alpha), dtype=base_dtype)) / iota_safe
+    phase = m[:, None] * theta_closed[None, :] - n[:, None] * phi_b[None, :]
+    nonzero = (m != 0.0) | (n != 0.0)
+    denom_safe = _safe_mode_denominator(m * iota_safe - n, active=nonzero)
+    betamns_b = jnp.where(
+        nonzero,
+        gmnc_b * (_MU_0 * d_pressure_ds) / (etf_safe * denom_safe),
+        0.0,
+    )
+    return jnp.sum(betamns_b[:, None] * jnp.sin(phase), axis=0)
+
+
 def _normal_curvature_pressure_term(
     *,
     d_pressure_ds: jnp.ndarray,
@@ -902,7 +946,7 @@ def raw_drift_profiles(
     equal_arc: Any,
     state: Any,
 ) -> RawDriftProfiles:
-    """Compute curvature and grad-B drift coefficients before the equal-arc remap.
+    """Compute curvature and grad-B drift coefficients at the equal-arc points.
 
     ``profiles.d_pressure_ds`` enters twice and with opposite effect: it is the
     finite-beta part of ``kappa_n`` that makes ``cvdrift`` the curvature drift,
@@ -912,8 +956,8 @@ def raw_drift_profiles(
 
     dtype = request.base_Rcos.dtype
     s_arr = jnp.asarray(request.torflux, dtype=dtype)
-    L = jnp.asarray(float(scales.length), dtype=dtype)
-    Bref = jnp.asarray(float(scales.magnetic_field), dtype=dtype)
+    L = jnp.asarray(scales.length, dtype=dtype)
+    Bref = jnp.asarray(scales.magnetic_field, dtype=dtype)
     boozer_current_sum = profiles.boozer_g + profiles.iota_safe * profiles.boozer_i
     d_sqrt_g_booz_d_theta = (
         -2.0
@@ -941,6 +985,12 @@ def raw_drift_profiles(
     local_shear_l0 = -(
         state.local_shear_l1 + profiles.d_iota_ds / state.etf_safe * state.shear_phase
     )
+    beta_b = getattr(state, "beta_b", None)
+    beta_b_term = (
+        jnp.zeros_like(equal_arc.mod_b_safe)
+        if beta_b is None
+        else -beta_b * d_sqrt_g_booz_d_phi / curvature_denom_safe
+    )
     kappa_n = (
         state.spectral.d_mod_b_d_s / (equal_arc.mod_b_safe * state.etf_safe)
         + _normal_curvature_pressure_term(
@@ -948,6 +998,7 @@ def raw_drift_profiles(
             metric_bmag_sq=state.metric_bmag_sq,
             etf_safe=state.etf_safe,
         )
+        + beta_b_term
         + local_shear_l0 * kappa_g
     )
     b_cross_kappa_dot_grad_alpha = (
@@ -956,10 +1007,11 @@ def raw_drift_profiles(
     b_cross_kappa_dot_grad_psi = kappa_g * state.metric_bmag_sq
     toroidal_flux_sign = jnp.sign(state.etf)
     sqrt_s = jnp.sqrt(s_arr)
+    s_hat_eff = _effective_shat(profiles.s_hat)
     cvdrift0 = (
         -b_cross_kappa_dot_grad_psi
         * 2.0
-        * profiles.s_hat
+        * s_hat_eff
         / jnp.maximum(state.metric_bmag_sq * sqrt_s, state.eps)
         * toroidal_flux_sign
     )
@@ -1002,6 +1054,7 @@ __all__ = [
     "boozer_coordinate_gradients",
     "evaluate_boozer_field_line_derivatives",
     "RawDriftProfiles",
+    "boozer_pfirsch_schluter_beta",
     "boozer_pressure_gradient",
     "raw_drift_profiles",
 ]

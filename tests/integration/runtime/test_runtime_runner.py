@@ -1384,6 +1384,172 @@ def test_runtime_phi_init_inverts_adiabatic_zonal_quasineutrality(
     assert not np.allclose(seeded_density.real, expected_phi)
 
 
+@pytest.mark.parametrize("boundary", ["periodic", "open"])
+def test_runtime_phi_init_zonal_correction_follows_kx_value_not_index(
+    boundary: str,
+) -> None:
+    base = _base_runtime_cfg()
+    cfg = replace(
+        base,
+        geometry=(
+            replace(base.geometry, s_hat=0.0) if boundary == "open" else base.geometry
+        ),
+        collisions=(
+            replace(base.collisions, hypercollisions_kz=0.0)
+            if boundary == "open"
+            else base.collisions
+        ),
+        grid=GridConfig(Nx=4, Ny=4, Nz=16, Lx=62.8, Ly=2.0 * np.pi, boundary=boundary),
+        init=InitializationConfig(
+            init_field="phi",
+            init_amp=0.25,
+            init_single=True,
+            gaussian_init=True,
+            gaussian_width=1.0,
+        ),
+        physics=RuntimePhysicsConfig(adiabatic_electrons=True, tau_e=1.0),
+        species=(
+            RuntimeSpeciesConfig(
+                name="ion", charge=1.0, density=1.0, temperature=1.0, kinetic=True
+            ),
+        ),
+    )
+    std = build_spectral_grid(cfg.grid)
+    kx1 = float(std.kx[1])
+    one_base = build_spectral_grid(replace(cfg.grid, Nx=1))
+    one = replace(
+        one_base,
+        kx=np.asarray([kx1]),
+        kx_grid=np.full_like(one_base.kx_grid, kx1),
+    )
+    geom = SAlphaGeometry.from_config(cfg.geometry)
+    params = build_runtime_linear_params(cfg, Nm=2, geom=geom)
+
+    g_std = _build_initial_condition(
+        std, geom, cfg, ky_index=0, kx_index=1, Nl=2, Nm=2, nspecies=1
+    )
+    g_one = _build_initial_condition(
+        one, geom, cfg, ky_index=0, kx_index=0, Nl=2, Nm=2, nspecies=1
+    )
+    cache_one = build_linear_cache(one, geom, params, Nl=2, Nm=2)
+    fields_one = compute_fields_cached(
+        jnp.asarray(g_one), cache_one, params, use_custom_vjp=False
+    )
+
+    z = np.asarray(one.z, dtype=float)
+    expected_phi = cfg.init.init_amp * np.exp(-((z / cfg.init.gaussian_width) ** 2))
+    np.testing.assert_allclose(
+        np.asarray(g_one)[0, 0, 0, 0, 0, :],
+        np.asarray(g_std)[0, 0, 0, 0, 1, :],
+        rtol=1.0e-5,
+        atol=1.0e-6,
+    )
+    np.testing.assert_allclose(
+        np.asarray(fields_one.phi[0, 0, :]).real,
+        expected_phi,
+        rtol=1.0e-5,
+        atol=1.0e-6,
+    )
+    np.testing.assert_allclose(
+        np.asarray(fields_one.phi[0, 0, :]).imag, 0.0, atol=1.0e-7
+    )
+
+    algebra = startup._phi_moment_algebra(
+        cache=cache_one, params=params, nspecies=1, ky_i=0, kx_i=0
+    )
+    phi_c = expected_phi.astype(np.complex64)
+    uncorrected = algebra.denom.astype(np.complex64) * phi_c
+    nbar_one = startup._density_average_for_target_phi(
+        phi_c, algebra=algebra, cache=cache_one, ky_i=0, kx_i=0
+    )
+    if boundary == "open":
+        assert cache_one.open_ends
+        np.testing.assert_allclose(nbar_one, uncorrected, rtol=1.0e-6, atol=0.0)
+        return
+
+    assert not cache_one.open_ends
+    assert not np.allclose(nbar_one, uncorrected)
+    # Zero kx at a nonzero index keeps the uncorrected density average.
+    zero_at_one = SimpleNamespace(
+        ky=np.asarray([0.0]),
+        kx=np.asarray([kx1, 0.0]),
+    )
+    nbar_zero = startup._density_average_for_target_phi(
+        phi_c, algebra=algebra, cache=zero_at_one, ky_i=0, kx_i=1
+    )
+    np.testing.assert_allclose(nbar_zero, uncorrected, rtol=1.0e-6, atol=0.0)
+
+
+def test_runtime_phi_init_tiny_nonzero_ky_skips_zonal_correction() -> None:
+    base = _base_runtime_cfg()
+    cfg = replace(
+        base,
+        geometry=replace(base.geometry, s_hat=0.0),
+        grid=GridConfig(
+            Nx=1,
+            Ny=4,
+            Nz=16,
+            Lx=62.8,
+            Ly=2.0 * np.pi * 1.0e9,
+            boundary="periodic",
+        ),
+        init=InitializationConfig(
+            init_field="phi",
+            init_amp=0.25,
+            init_single=True,
+            gaussian_init=True,
+            gaussian_width=1.0,
+        ),
+        physics=RuntimePhysicsConfig(adiabatic_electrons=True, tau_e=1.0),
+        species=(
+            RuntimeSpeciesConfig(
+                name="ion", charge=1.0, density=1.0, temperature=1.0, kinetic=True
+            ),
+        ),
+    )
+    kx1 = 0.1
+    one_base = build_spectral_grid(cfg.grid)
+    one = replace(
+        one_base,
+        kx=np.asarray([kx1]),
+        kx_grid=np.full_like(one_base.kx_grid, kx1),
+    )
+    assert float(one.ky[1]) != 0.0
+    assert np.isclose(float(one.ky[1]), 0.0)
+
+    geom = SAlphaGeometry.from_config(cfg.geometry)
+    params = build_runtime_linear_params(cfg, Nm=2, geom=geom)
+    g_one = _build_initial_condition(
+        one, geom, cfg, ky_index=1, kx_index=0, Nl=2, Nm=2, nspecies=1
+    )
+    cache_one = build_linear_cache(one, geom, params, Nl=2, Nm=2)
+    fields_one = compute_fields_cached(
+        jnp.asarray(g_one), cache_one, params, use_custom_vjp=False
+    )
+
+    z = np.asarray(one.z, dtype=float)
+    expected_phi = cfg.init.init_amp * np.exp(-((z / cfg.init.gaussian_width) ** 2))
+    algebra = startup._phi_moment_algebra(
+        cache=cache_one, params=params, nspecies=1, ky_i=1, kx_i=0
+    )
+    phi_c = expected_phi.astype(np.complex64)
+    nbar = startup._density_average_for_target_phi(
+        phi_c, algebra=algebra, cache=cache_one, ky_i=1, kx_i=0
+    )
+    np.testing.assert_allclose(
+        nbar, algebra.denom.astype(np.complex64) * phi_c, rtol=1.0e-6, atol=0.0
+    )
+    np.testing.assert_allclose(
+        np.asarray(fields_one.phi[1, 0, :]).real,
+        expected_phi,
+        rtol=1.0e-5,
+        atol=1.0e-6,
+    )
+    np.testing.assert_allclose(
+        np.asarray(fields_one.phi[1, 0, :]).imag, 0.0, atol=1.0e-7
+    )
+
+
 def test_runtime_phi_init_rejects_masked_gauge_mode() -> None:
     cfg = replace(
         _base_runtime_cfg(),
@@ -2235,14 +2401,18 @@ def test_run_command_uses_toml_output_path_for_a_linear_case(
     assert (tmp_path / "linear_case.summary.json").exists()
 
 
-def test_solve_toml_velocity_auto_reaches_parallel_rhs(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+@pytest.mark.parametrize(
+    ("strategy", "axis"),
+    [("velocity", "hermite"), ("velocity", "species_hermite"), ("state", "ky")],
+)
+def test_removed_linear_routes_are_refused_by_name(
+    tmp_path: Path, strategy: str, axis: str
 ) -> None:
-    import gkx.solvers.linear.integrators as linear_integrators
+    """The removed Hermite, species x Hermite and state routes name what to use."""
 
     cfg_path = tmp_path / "velocity_auto.toml"
     cfg_path.write_text(
-        """
+        f"""
 [grid]
 Nx = 1
 Ny = 4
@@ -2287,8 +2457,8 @@ apar = 0.0
 bpar = 0.0
 
 [parallel]
-strategy = "velocity"
-axis = "hermite"
+strategy = "{strategy}"
+axis = "{axis}"
 backend = "auto"
 num_devices = 1
 
@@ -2303,24 +2473,21 @@ fit_signal = "phi"
 """,
         encoding="utf-8",
     )
-    calls: list[str] = []
-
-    def _fake_parallel_rhs(G, cache, params, **kwargs):
-        parallel = kwargs["parallel"]
-        calls.append(f"{parallel.strategy}:{parallel.axis}:{parallel.backend}")
-        return jnp.zeros_like(G), jnp.ones(G.shape[-3:], dtype=G.dtype)
-
-    monkeypatch.setattr(
-        linear_integrators, "linear_rhs_parallel_cached", _fake_parallel_rhs
-    )
-
     import gkx
 
-    result = gkx.solve(gkx.load(cfg_path), fit_signal="phi")
-
-    assert result.ky == pytest.approx(0.1)
-    assert calls
-    assert set(calls) == {"velocity:hermite:auto"}
+    with pytest.raises(ValueError, match="was removed.*scan --workers"):
+        gkx.load(cfg_path)
+    with pytest.raises(ValueError, match="was removed.*axis='species'"):
+        RuntimeParallelConfig(strategy=strategy, axis=axis)
+    deck = cfg_path.read_text(encoding="utf-8")
+    cfg_path.write_text(
+        deck.replace(f'strategy = "{strategy}"', 'strategy = "velocity"')
+        .replace(f'axis = "{axis}"', 'axis = "species"')
+        .replace('backend = "auto"', 'backend = "streaming_only"'),
+        encoding="utf-8",
+    )
+    with pytest.raises(ValueError, match="removed deck key.*backend = .*thread"):
+        gkx.load(cfg_path)
 
 
 def test_run_command_uses_toml_output_path_for_a_nonlinear_case(
@@ -2394,14 +2561,14 @@ def test_run_runtime_scan_batch_ky_rejects_krylov() -> None:
 
 # ---- which [parallel] strategies a per-ky worker may inherit ----
 # strategy="batch" once reached the worker's own solve and killed the shipped
-# examples/11_parallel_scan deck with NotImplementedError, because the sharded
-# linear RHS implements only strategy="velocity". combined_ky (on the axes where
+# examples/11_parallel_scan deck with NotImplementedError, because a linear
+# solve splits only with strategy="velocity". combined_ky (on the axes where
 # it does not route to the combined-ky solver) was then measured failing in that
 # worker with the identical error. These pin the classification that keeps both
 # out of the inner solve, and that keeps the solver-level strategies in it.
 
 _SCAN_LEVEL_STRATEGIES = ("batch", "combined_ky")
-_SOLVER_LEVEL_STRATEGIES = ("serial", "shard_map", "state", "velocity")
+_SOLVER_LEVEL_STRATEGIES = ("serial", "shard_map", "velocity")
 
 
 def _scan_worker_strategies(cfg: RuntimeConfig, ky_values: list[float]) -> list[str]:
@@ -2448,10 +2615,36 @@ def test_solver_level_strategy_reaches_the_per_ky_worker_untouched(
     """
 
     cfg = replace(
-        _ion_cfg(), parallel=RuntimeParallelConfig(strategy=strategy, axis="hermite")
+        _ion_cfg(), parallel=RuntimeParallelConfig(strategy=strategy, axis="species")
     )
 
     assert _scan_worker_strategies(cfg, [0.15, 0.35]) == [strategy, strategy]
+
+
+@pytest.mark.parametrize(
+    ("strategy", "axis"),
+    [("velocity", "species"), ("shard_map", "species_hermite")],
+)
+def test_explicit_time_refuses_a_sharded_linear_request(strategy, axis) -> None:
+    """The CFL-controlled integrator has no sharded route; it must not run serial."""
+
+    parallel = RuntimeParallelConfig(strategy=strategy, axis=axis)
+    cfg = replace(_ion_cfg(), parallel=parallel)
+    with pytest.raises(NotImplementedError, match="explicit_time"):
+        run_runtime_linear(
+            cfg, ky_target=0.3, Nl=2, Nm=3, solver="explicit_time", fit_signal="phi"
+        )
+
+
+@pytest.mark.parametrize(
+    "parallel", [RuntimeParallelConfig(), RuntimeParallelConfig(auto=True)]
+)
+def test_explicit_time_accepts_serial_and_auto_placement(parallel) -> None:
+    from gkx.workflows.linear import _validate_parallel_linear_time_path
+
+    cfg = replace(_ion_cfg(), parallel=parallel)
+    ctx = SimpleNamespace(cfg=cfg, solver_key="explicit_time", fit_key="phi")
+    assert _validate_parallel_linear_time_path(ctx, None) is None
 
 
 def test_every_allowed_parallel_strategy_is_classified_for_ky_workers() -> None:
@@ -2556,6 +2749,24 @@ def test_combined_ky_on_its_fall_through_axis_still_reaches_the_worker() -> None
     serial = run_runtime_scan(cfg, ky_values=ky_values, **shared)
     np.testing.assert_array_equal(dispatched.gamma, serial.gamma)
     np.testing.assert_array_equal(dispatched.omega, serial.omega)
+
+
+def test_process_scan_workers_match_a_serial_scan_bitwise() -> None:
+    """The default on a CPU: two spawned workers give the serial digits."""
+
+    cfg = replace(
+        _base_runtime_cfg(),
+        species=(RuntimeSpeciesConfig(name="ion", tprim=3.0, fprim=1.0),),
+        normalization=RuntimeNormalizationConfig(contract="cyclone"),
+    )
+    shared = dict(
+        ky_values=[1.0, 2.0], Nl=2, Nm=4, solver="time", method="rk4",
+        dt=0.025, steps=400, sample_stride=4, fit_signal="phi",
+    )  # fmt: skip
+    serial = run_runtime_scan(cfg, **shared)
+    spawned = run_runtime_scan(cfg, workers=2, parallel_executor="process", **shared)
+    np.testing.assert_array_equal(spawned.gamma, serial.gamma)
+    np.testing.assert_array_equal(spawned.omega, serial.omega)
 
 
 def test_a_process_scan_says_what_it_runs(monkeypatch, capsys) -> None:

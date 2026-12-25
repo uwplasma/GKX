@@ -97,4 +97,5 @@ Nl = 11
 Nm = 25
 dt = 0.005
 steps = 120020
+solver = "time"  # the response is a time history; "auto" can return an eigenpair without one
 sample_stride = 10

@@ -1,5 +1,5 @@
 # Cyclone base case nonlinear ITG, tutorial resolution: a 16x16x16 box with
-# (Nl, Nm) = (2, 4) and 200 fixed steps. The run shows
+# (Nl, Nm) = (2, 4), CFL-adaptive steps to t = 10. The run shows
 # the linear growth phase and the onset of the nonlinear transfer, not a
 # saturated heat flux. case_full.toml is the 64x64x24 production deck.
 # Starts from examples/common_input.toml: the species, geometry, grid, resolution and horizon

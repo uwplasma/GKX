@@ -429,31 +429,10 @@ Linear Integrators
    :members:
    :private-members:
 
-Linear Parallel RHS
--------------------
-
-.. automodule:: gkx.solvers.linear.parallel
-   :members:
-   :private-members:
-
-Linear Parallel Policy
-----------------------
+Linear Species-Parallel Inputs
+------------------------------
 
 .. automodule:: gkx.solvers.linear.parallel_common
-   :members:
-   :private-members:
-
-Linear Parallel Streaming
--------------------------
-
-.. automodule:: gkx.solvers.linear.parallel_streaming
-   :members:
-   :private-members:
-
-Linear Parallel Electrostatic Slices
-------------------------------------
-
-.. automodule:: gkx.solvers.linear.parallel_electrostatic
    :members:
    :private-members:
 
@@ -469,7 +448,7 @@ Linear Eigenmode Solver Internals
 
 ``gkx.solvers.linear.krylov`` owns ``KrylovConfig`` and the public
 status-reporting wrapper; ``gkx.solvers.linear.krylov_algorithms`` owns operator
-application, branch selection, shift-invert preconditioning, and the Arnoldi
+application, branch selection, shifted-system preconditioning, and the Arnoldi
 iterations.
 
 .. automodule:: gkx.solvers.linear.krylov_algorithms
@@ -611,21 +590,13 @@ Parallel Independent Tasks
    :members:
    :private-members:
 
-Velocity Sharding Plans
------------------------
-
-.. automodule:: gkx.parallel.velocity
-   :members:
-   :no-index:
+Species x Hermite Mesh Plans
+----------------------------
 
 .. automodule:: gkx.parallel.velocity_plan
    :members:
 
 .. automodule:: gkx.parallel.velocity_hermite
-   :members:
-   :private-members:
-
-.. automodule:: gkx.parallel.velocity_drive
    :members:
    :private-members:
 
@@ -850,6 +821,19 @@ Solver Objective Core
 ---------------------
 
 .. automodule:: gkx.objectives.core
+   :members:
+
+Finite-Time Propagator Objectives
+---------------------------------
+
+.. automodule:: gkx.objectives.finite_time
+   :members:
+   :private-members:
+
+Multi-Tube Reductions
+---------------------
+
+.. automodule:: gkx.objectives.tube_reductions
    :members:
 
 VMEX Transport Objective

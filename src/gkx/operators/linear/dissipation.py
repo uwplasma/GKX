@@ -360,18 +360,24 @@ def _mu_conserving(base, H, Jl, JlB, b, nu, x):
 
     nu_s = nu[:, None, None, None, None]
     coeff_t = (x - 1.0) * Jl
-    h0, h1, h2 = H[:, :, 0], H[:, :, 1], H[:, :, 2]
+    nm = H.shape[2]
+    h0 = H[:, :, 0]
+    h1 = H[:, :, 1] if nm > 1 else jnp.zeros_like(h0)
+    h2 = H[:, :, 2] if nm > 2 else jnp.zeros_like(h0)
     t_bar = (jnp.sqrt(2.0) / 3.0) * jnp.sum(Jl * h2, axis=1) + (2.0 / 3.0) * jnp.sum(
         coeff_t * h0, axis=1
     )
     b_s = jnp.asarray(b, dtype=jnp.real(H).dtype)[:, None]
     uperp = jnp.sum(JlB * h0, axis=1)
-    upar = jnp.sum(Jl * h1, axis=1)
     out = base.at[:, :, 0].add(
         nu_s * b_s * JlB * uperp[:, None] + 2.0 * nu_s * coeff_t * t_bar[:, None]
     )
-    out = out.at[:, :, 1].add(nu_s * Jl * upar[:, None])
-    return out.at[:, :, 2].add(nu_s * jnp.sqrt(2.0) * Jl * t_bar[:, None])
+    if nm > 1:
+        upar = jnp.sum(Jl * h1, axis=1)
+        out = out.at[:, :, 1].add(nu_s * Jl * upar[:, None])
+    if nm > 2:
+        out = out.at[:, :, 2].add(nu_s * jnp.sqrt(2.0) * Jl * t_bar[:, None])
+    return out
 
 
 def collisions_contribution(
@@ -1096,14 +1102,9 @@ def end_damping_contribution(
         damp = weight * damp_amp * linked_damp_profile[None, None, None, ...]
         return -(damp * G)
     damp = weight * damp_amp * damp_profile[None, None, None, None, None, :]
-    # ``ky > 0`` is the non-zonal set in both layouts, and the rule is written
-    # on the representatives: the zonal row carries no end damping, every other
-    # physical mode does. On the two-sided axis that leaves the stored ``ky < 0``
-    # rows undamped, which is invisible in every shipped route because they are
-    # the conjugates of the damped ones and are rewritten from them; on a
-    # half-spectrum state there are no such rows and the mask selects exactly
-    # the non-zonal modes.
-    ky_mask = (ky > 0.0).astype(damp.dtype)[None, None, None, :, None, None]
+    # Mask all non-zonal rows (ky != 0) in both half and full ky layouts so the
+    # zonal row carries no end damping while every non-zonal mode is damped.
+    ky_mask = (ky != 0.0).astype(damp.dtype)[None, None, None, :, None, None]
     return -(ky_mask * damp * G)
 
 

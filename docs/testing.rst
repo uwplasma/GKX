@@ -62,7 +62,7 @@ Representative contracts and where they live:
   hierarchy, geometry conventions: ``tests/validation/physics_gates/``.
 - Growth-rate fit windows (``gkx.diagnostics.growth_rates``):
   ``tests/unit/diagnostics/test_analysis.py``.
-- Krylov/shift-invert internals, mode-family targeting, fallback policy:
+- Krylov internals, banded and sparse shift-invert, mode-family targeting:
   ``tests/unit/solvers/test_linear_krylov_core.py``.
 - Nonlinear bracket sign, real-FFT path, flutter, electromagnetic split:
   ``tests/unit/nonlinear/test_nonlinear_exb.py``; Hermitian projection, RK

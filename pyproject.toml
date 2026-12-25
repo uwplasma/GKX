@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "gkx"
-version = "2.11.0"
+version = "2.12.1"
 description = "JAX gyrokinetic solver with Hermite-Laguerre velocity space"
 readme = "README.md"
 requires-python = ">=3.10"
@@ -44,7 +44,8 @@ dependencies = [
   # adds solvax.ode (erk_step, RK4_2, step_factor), which rk4-pi imports.
   # 0.37.0 is the tested floor: same results as 0.35.0 for every symbol GKX
   # uses, and the release that vmex>=0.15 resolves against.
-  "solvax>=0.37.0",
+  # Importing 0.44.1 or later works around three CPU hangs of jax before 0.12.
+  "solvax>=0.44.1",
   # The VMEC geometry path hard-requires the booz_xform_jax bridge
   # (gkx.geometry.backend_discovery); 0.4.1 is the first with a jax floor.
   "booz_xform_jax>=0.4.3",
@@ -88,7 +89,7 @@ dev = [
 ]
 
 [project.scripts]
-gkx = "gkx.cli:main"
+gkx = "gkx.__main__:main"
 
 [tool.setuptools]
 package-dir = {"" = "src"}

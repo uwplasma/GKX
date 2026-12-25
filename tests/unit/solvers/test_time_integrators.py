@@ -57,10 +57,7 @@ from gkx.core_grid import build_spectral_grid
 from gkx.geometry import SAlphaGeometry
 from gkx.operators.linear.params import LinearParams
 from gkx.parallel import integrators as integrator_module
-from gkx.parallel.integrators import (
-    integrate_linear_sharded,
-    integrate_nonlinear_sharded,
-)
+from gkx.parallel.integrators import integrate_nonlinear_sharded
 from gkx.solvers.time_runners import (
     integrate_linear_from_config,
     integrate_nonlinear_from_config,
@@ -1465,12 +1462,8 @@ def test_integrate_linear_from_config_applies_selected_collision_operator():
     assert jnp.all(jnp.isfinite(evolve("sugama", 2, 4)))  # Appendix C basis too
 
 
-def test_integrate_linear_from_config_requires_the_table_moment_basis():
-    """Only the Coulomb table's (Nl, Nm) = (J+1, P+1) = (2, 4) may run.
-
-    The transposed (4, 2) has the right moment count, so without the check it
-    ran silently on the wrong moments (the state is packed m*Nl + l).
-    """
+def test_coulomb_finite_kperp_is_built_for_the_run_moment_basis():
+    """The gyrokinetic Coulomb operator follows the run's (Nl, Nm), transposed too."""
 
     cfg = CycloneBaseCase(
         grid=GridConfig(Nx=1, Ny=4, Nz=8, Lx=6.0, Ly=6.0, ky_layout="full"),
@@ -1482,34 +1475,49 @@ def test_integrate_linear_from_config_requires_the_table_moment_basis():
     geom = SAlphaGeometry.from_config(cfg.geometry)
     params = LinearParams(nu=0.05)
 
-    def run(nl, nm):
+    for nl, nm in ((2, 4), (4, 2), (3, 3)):
         G = jnp.zeros((nl, nm, cfg.grid.Ny, cfg.grid.Nx, cfg.grid.Nz), jnp.complex128)
+        operator = runners._resolve_config_collision_operator(cfg.time, params, G)
+        assert (operator.nl, operator.nm) == (nl, nm)
         G = G.at[0, 0, 1, 0, :].set(1.0e-3)
-        return integrate_linear_from_config(G, grid, geom, params, cfg.time)[0]
-
-    with pytest.raises(ValueError, match="no shipped finite-wavelength Coulomb table"):
-        run(3, 3)
-    with pytest.raises(ValueError, match=r"8-moment basis \(Nl, Nm\) = \(2, 4\)"):
-        run(4, 2)
-    with pytest.raises(ValueError, match="Set Nl=2, Nm=4"):
-        run(4, 2)
-    assert jnp.all(jnp.isfinite(run(2, 4)))
-
-
-def test_check_moment_basis_names_the_finite_wavelength_table_layout():
-    """Each shipped finite-Larmor table accepts only its own (J+1, P+1)."""
-
-    from gkx.operators.linear.collision_tables import collision_operator_from_config
-
-    species = {name: jnp.ones(1) for name in ("density", "mass", "temperature")}
-    check = runners._check_moment_basis_matches_operator
-    for (nl, nm), bad in (((2, 4), (4, 2)), ((3, 6), (6, 3))):
-        op = collision_operator_from_config(
-            "coulomb_finite_kperp", moments=nl * nm, **species
+        assert jnp.all(
+            jnp.isfinite(
+                integrate_linear_from_config(G, grid, geom, params, cfg.time)[0]
+            )
         )
-        check(op, "coulomb_finite_kperp", jnp.zeros((nl, nm, 1, 1, 1)))
-        with pytest.raises(ValueError, match=f"Set Nl={nl}, Nm={nm}"):
-            check(op, "coulomb_finite_kperp", jnp.zeros(bad + (1, 1, 1)))
+
+
+def test_coulomb_finite_kperp_resolves_scalar_and_traced_species_parameters():
+    """Scalars mean one value per species; a traced set gives the concrete result."""
+
+    cfg = TimeConfig(collision_operator="coulomb_finite_kperp")
+
+    def resolve(species, density, mass, temp, charge, nu):
+        params = LinearParams(
+            density=density, mass=mass, temp=temp, charge_sign=charge, nu=nu
+        )
+        state = jnp.zeros((species, 2, 4, 1, 1, 1), jnp.complex128)
+        return runners._resolve_config_collision_operator(cfg, params, state)
+
+    # One species, scalars: nu_aa = nu whatever the normalizations.
+    values = (0.5, 4.0, 2.0, -2.0, 0.3)
+    concrete = resolve(1, *values).pair_frequency
+    traced = jax.jit(lambda args: resolve(1, *args).pair_frequency)(values)
+    np.testing.assert_allclose(concrete, [[0.3]], rtol=1e-6)
+    np.testing.assert_allclose(traced, concrete, rtol=1e-6)
+
+    # Two species, one charge: nu_ab = nu_a n_b / n_a, and both species carry it.
+    density, mass, temp = jnp.asarray([1.0, 0.5]), np.array([1.0, 4.0]), np.ones(2)
+    nu = jnp.asarray([0.2, 0.05])
+    scalar = resolve(2, density, mass, temp, -2.0, nu)
+    assert scalar.charge == (-2.0, -2.0)
+    np.testing.assert_allclose(
+        scalar.pair_frequency, [[0.2, 0.1], [0.1, 0.05]], rtol=1e-6
+    )
+    with pytest.raises(ValueError, match="requires concrete mass, temperature, and"):
+        jax.jit(lambda q: resolve(2, density, mass, temp, q, nu).pair_frequency)(-2.0)
+    with pytest.raises(ValueError, match="matching species count 2; got 3"):
+        resolve(2, density, mass, temp, np.ones(3), nu)
 
 
 def test_krylov_and_explicit_runtime_refuse_a_moment_collision_operator():
@@ -1565,13 +1573,6 @@ def test_config_collision_operator_rejects_unsupported_solver_paths(monkeypatch)
 # ---- from test_sharded_integrators.py ----
 
 
-def test_integrate_linear_sharded_rejects_nonpositive_steps() -> None:
-    with pytest.raises(ValueError):
-        integrate_linear_sharded(
-            jnp.zeros((1, 1, 1, 1, 1), dtype=jnp.complex64), None, None, dt=0.1, steps=0
-        )
-
-
 def test_integrate_linear_forward_and_reverse_derivatives_agree() -> None:
     """jvp == grad == central difference of a late log-amplitude in a/L_T.
 
@@ -1602,54 +1603,6 @@ def test_integrate_linear_forward_and_reverse_derivatives_agree() -> None:
     central = (log_amplitude(x + 1e-4) - log_amplitude(x - 1e-4)) / 2e-4
     assert float(forward) == pytest.approx(float(reverse), rel=1e-10)
     assert float(reverse) == pytest.approx(float(central), rel=1e-6)
-
-
-def test_integrate_linear_sharded_runs_with_mocked_pjit(monkeypatch) -> None:
-    calls = {"rhs": 0, "shard": 0, "put": 0}
-
-    def fake_rhs(G, cache, params, terms=None, dt=None):
-        calls["rhs"] += 1
-        return jnp.ones_like(G), None
-
-    monkeypatch.setattr("gkx.parallel.integrators.linear_rhs_cached", fake_rhs)
-    monkeypatch.setattr("gkx.parallel.integrators.pjit", lambda fn, **kwargs: fn)
-    monkeypatch.setattr(
-        "gkx.parallel.integrators.jax.lax.with_sharding_constraint",
-        lambda state, sharding: calls.__setitem__("shard", calls["shard"] + 1) or state,
-    )
-    monkeypatch.setattr(
-        "gkx.parallel.integrators.jax.device_put",
-        lambda state, sharding: calls.__setitem__("put", calls["put"] + 1) or state,
-    )
-
-    G0 = jnp.zeros((1, 1, 1, 1, 1), dtype=jnp.complex64)
-    out = integrate_linear_sharded(
-        G0, SimpleNamespace(), SimpleNamespace(), dt=0.5, steps=2, state_sharding="mesh"
-    )
-    assert out.shape == G0.shape
-    assert calls["rhs"] >= 2
-    assert calls["put"] == 1
-    assert calls["shard"] >= 3
-
-
-def test_integrate_linear_sharded_no_sharding_path(monkeypatch) -> None:
-    calls = {"rhs": 0}
-
-    def fake_rhs(G, cache, params, terms=None, dt=None):
-        calls["rhs"] += 1
-        return jnp.ones_like(G), None
-
-    monkeypatch.setattr("gkx.parallel.integrators.linear_rhs_cached", fake_rhs)
-    monkeypatch.setattr("gkx.parallel.integrators.pjit", lambda fn, **kwargs: fn)
-
-    G0 = jnp.zeros((1, 1, 1, 1, 1), dtype=jnp.complex64)
-    out = integrate_linear_sharded(
-        G0, SimpleNamespace(), SimpleNamespace(), dt=0.25, steps=2
-    )
-
-    assert out.shape == G0.shape
-    assert calls["rhs"] == 2
-    assert jnp.allclose(out, 0.5)
 
 
 def _cache_stub() -> SimpleNamespace:
@@ -2141,3 +2094,173 @@ def test_linear_chain_imex_step_bound_counts_explicit_collisions() -> None:
     assert dt < 0.5 * bound(params)
     _, phi = integrate_linear(G0, grid, geom, collisional, dt, 20, "imex-ars3")
     assert np.all(np.isfinite(np.asarray(phi)))
+
+
+def test_integrate_linear_explicit_from_config_honors_time_cfg_method() -> None:
+    """integrate_linear_explicit_from_config must pass time_cfg.method to ExplicitTimeConfig."""
+
+    from gkx.operators.linear.cache_builder import build_linear_cache
+
+    with jax.enable_x64():
+        geom = SAlphaGeometry(q=1.4, s_hat=0.0, epsilon=0.3, R0=2.77778)
+        grid = build_spectral_grid(
+            GridConfig(Nx=1, Ny=4, Nz=8, boundary="periodic", ky_layout="half")
+        )
+        params = LinearParams(kpar_scale=float(geom.gradpar()))
+        G0 = (
+            jnp.zeros((1, 2, 4, grid.ky.size, 1, 8), dtype=jnp.complex128)
+            .at[0, 0, 0, 1, 0, :]
+            .set(1.0e-5)
+        )
+        _, phi_fc_rk2 = eti.integrate_linear_explicit_from_config(
+            G0.copy(),
+            grid,
+            geom,
+            params,
+            TimeConfig(t_max=0.2, dt=0.1, method="rk2", fixed_dt=True),
+            Nl=2,
+            Nm=4,
+        )
+        _, phi_fc_rk4 = eti.integrate_linear_explicit_from_config(
+            G0.copy(),
+            grid,
+            geom,
+            params,
+            TimeConfig(t_max=0.2, dt=0.1, method="rk4", fixed_dt=True),
+            Nl=2,
+            Nm=4,
+        )
+        cache = build_linear_cache(grid, geom, params, Nl=2, Nm=4)
+        _, phi_dir_rk2, _, _ = eti.integrate_linear_explicit(
+            G0.copy(),
+            grid,
+            cache,
+            params,
+            geom,
+            eti.ExplicitTimeConfig(t_max=0.2, dt=0.1, method="rk2", fixed_dt=True),
+        )
+        np.testing.assert_allclose(phi_fc_rk2, phi_dir_rk2, rtol=1.0e-14, atol=1.0e-15)
+        assert float(np.max(np.abs(phi_fc_rk2 - phi_fc_rk4))) > 1.0e-11
+
+
+def test_coulomb_finite_kperp_is_evaluated_once_per_run_on_every_integrator(
+    monkeypatch,
+):
+    """Each integrator evaluates the operator's matrices once per run.
+
+    A second nonlinear run reuses the compiled scan (the matrices are operands),
+    and the sheared integrator, whose k_perp changes every stage, refuses it.
+    """
+
+    from gkx.operators.linear import collision_tables
+    from gkx.operators.linear.collision_tables import collision_operator_from_config
+    from gkx.solvers.linear.integrators import (
+        integrate_linear,
+        integrate_linear_diagnostics,
+    )
+    from gkx.solvers.nonlinear.diagnostics import integrate_nonlinear
+    from gkx.solvers.nonlinear.explicit import integrate_nonlinear_scan
+    from gkx.solvers.nonlinear.transport_window import (
+        integrate_nonlinear_sheared,
+        nonlinear_heat_flux_window,
+    )
+    from gkx.terms.config import TermConfig
+
+    builds = []
+    evaluate = collision_tables._finite_wavelength_species_field_matrices
+    monkeypatch.setattr(
+        collision_tables,
+        "_finite_wavelength_species_field_matrices",
+        lambda *args, **kwargs: builds.append(1) or evaluate(*args, **kwargs),
+    )
+    grid = build_spectral_grid(GridConfig(Nx=4, Ny=4, Nz=8, Lx=6.0, Ly=6.0))
+    geom = SAlphaGeometry.from_config(CycloneBaseCase().geometry)
+    params = LinearParams(nu=0.05)
+    operator = collision_operator_from_config(
+        "coulomb_finite_kperp",
+        density=jnp.ones(1),
+        mass=jnp.ones(1),
+        temperature=jnp.ones(1),
+        nu=0.05,
+    )
+    shape = (2, 4, grid.ky.size, grid.kx.size, grid.z.size)
+    state = np.zeros(shape, np.complex128)
+    state[0, 0, 1, 1, :] = 1.0e-3
+    # The nonlinear scan donates its state, so every run gets a fresh buffer.
+    runs = {
+        "integrate_linear": lambda: integrate_linear(
+            jnp.asarray(state),
+            grid,
+            geom,
+            params,
+            0.05,
+            3,
+            method="rk2",
+            collision_operator=operator,
+        ),
+        "integrate_linear_diagnostics": lambda: integrate_linear_diagnostics(
+            jnp.asarray(state),
+            grid,
+            geom,
+            params,
+            0.05,
+            3,
+            method="rk2",
+            collision_operator=operator,
+        ),
+        "integrate_nonlinear": lambda: integrate_nonlinear(
+            jnp.asarray(state),
+            grid,
+            geom,
+            params,
+            0.05,
+            3,
+            method="rk2",
+            collision_operator=operator,
+        ),
+        "nonlinear_heat_flux_window": lambda: nonlinear_heat_flux_window(
+            jnp.asarray(state), grid, geom, params, 0.05, 3, collision_operator=operator
+        ),
+    }
+    for name, run in runs.items():
+        for _ in range(2):
+            builds.clear()
+            jax.block_until_ready(run())
+            assert len(builds) == 1, name
+        if name == "integrate_nonlinear":
+            compiled = integrate_nonlinear_scan._cache_size()
+            jax.block_until_ready(run())
+            assert integrate_nonlinear_scan._cache_size() == compiled
+    with pytest.raises(NotImplementedError, match="flow shear"):
+        integrate_nonlinear_sheared(
+            jnp.asarray(state),
+            grid,
+            geom,
+            params,
+            0.05,
+            2,
+            shear_rate=0.1,
+            terms=TermConfig(),
+            collision_operator=operator,
+        )
+
+
+def test_nonlinear_runtime_refuses_a_moment_operator_it_cannot_apply():
+    """The diagnostic nonlinear path has no moment operator: refuse, not run as LB."""
+
+    from gkx.config import RuntimeConfig, RuntimeSpeciesConfig
+    from gkx.runtime import run_runtime_nonlinear
+
+    base = RuntimeConfig()
+    cfg = dataclasses.replace(
+        base,
+        grid=dataclasses.replace(base.grid, Nx=4, Ny=4, Nz=8, boundary="periodic"),
+        time=dataclasses.replace(base.time, collision_operator="coulomb_finite_kperp"),
+        species=(RuntimeSpeciesConfig(name="ion"),),
+    )
+    with pytest.raises(NotImplementedError, match="nonlinear diagnostic"):
+        run_runtime_nonlinear(cfg, Nl=2, Nm=4, steps=2, diagnostics=True)
+    with pytest.raises(NotImplementedError, match="an explicit method"):
+        run_runtime_nonlinear(
+            cfg, Nl=2, Nm=4, steps=2, diagnostics=False, method="imex-ars3"
+        )

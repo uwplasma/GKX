@@ -15,6 +15,7 @@ import jax
 import jax.numpy as jnp
 import numpy as np
 from jax import tree_util
+from jax.sharding import NamedSharding, PartitionSpec
 
 from gkx.callbacks import local_cpu_device
 from gkx.compilation_cache import enable_persistent_compilation_cache
@@ -37,6 +38,7 @@ from gkx.solvers.nonlinear.imex import (
 from gkx.solvers.time_explicit import (
     FIXED_DT_CFL_WARN_RATIO,
     _laguerre_velocity_max,
+    _reject_unsupported_config_collision_operator,
 )
 from gkx.case_paths import warn_below_minimum_resolution
 from gkx.config import (
@@ -66,6 +68,7 @@ from gkx.workflows.runtime.diagnostic_arrays import (
 from gkx.workflows.runtime.parallel_nonlinear import (
     NonlinearParallelPlan,
     _integrate_species_hermite_final_state,
+    _supports_species_hermite_final_state,
     _supports_species_hermite_policy,
     _species_hermite_diagnostic_rhs,
     assert_nonlinear_parallel_identity,
@@ -601,14 +604,18 @@ def _nonlinear_cfl_margin(
 ) -> tuple[float, float, np.ndarray] | None:
     """Estimate the no-diamagnetic-drive CFL bound of the explicit terms.
 
-    Every IMEX method steps streaming implicitly; a fixed explicit step adds the end
-    absorber. If its measured frequency fails, the reason goes to ``skipped`` and
-    the analytic bound is kept; without ``skipped`` there is no margin.
+    Every IMEX method steps streaming implicitly; a fixed explicit step adds the
+    hypercollisions and the end absorber. If their estimate fails, the reason goes
+    to ``skipped`` and the analytic bound is kept; without ``skipped`` there is no
+    margin.
     """
 
     from gkx.geometry import ensure_flux_tube_geometry_data
     from gkx.operators.linear.cache_builder import build_linear_cache
-    from gkx.operators.nonlinear.policies import measured_streaming_frequency
+    from gkx.operators.nonlinear.policies import (
+        max_hypercollision_rate,
+        measured_streaming_frequency,
+    )
     from gkx.parallel.integrators import mesh_streaming_operator
     from gkx.solvers.time_explicit import _linear_frequency_bound
 
@@ -624,17 +631,20 @@ def _nonlinear_cfl_margin(
         omega[2] *= explicit
     except Exception:
         return None
-    if cfg.time.fixed_dt and explicit and float(ctx.terms.end_damping) != 0.0:
+    hyper = 0.0 if cfg.time.collision_split else float(ctx.terms.hypercollisions)
+    absorber = float(ctx.terms.end_damping) != 0.0
+    if cfg.time.fixed_dt and explicit and (absorber or hyper != 0.0):
         try:  # without the estimate the analytic bound is still a margin
             cache = build_linear_cache(ctx.grid, geom, ctx.params, Nl=Nl, Nm=Nm)
             omega[2] = max(
                 omega[2],
                 measured_streaming_frequency(
-                    ctx.params, cache, nl=Nl, nm=Nm,
+                    ctx.params, cache, nl=Nl, nm=Nm, hypercollisions=hyper,
                     absorber_vs=float(omega[2]), absorber_only=True,
                     mesh_operator=mesh_streaming_operator(ctx.G0),
                 ),
             )  # fmt: skip
+            omega[2] = max(omega[2], max_hypercollision_rate(ctx.params, cache, hyper))
         except Exception as exc:
             if skipped is None:
                 return None
@@ -1193,6 +1203,9 @@ def _run_once(
     ):
         result, G_final = _run_final_state(cfg, ctx, policy, status=status)
         return replace(result, integrator=cfg.time.method), G_final
+    _reject_unsupported_config_collision_operator(
+        cfg.time, "nonlinear diagnostic", remedy="[time] diagnostics = false"
+    )
 
     if str(cfg.time.state_sharding or "none").lower() not in {"none", "off"}:
         raise ValueError(
@@ -1239,6 +1252,37 @@ def _run_once(
     if not cfg.time.fixed_dt and used.endswith("rk4-pi") and "next_dt" in controller:
         result = replace(result, dt_next=float(controller["next_dt"]))
     return replace(result, integrator=used), G_final
+
+
+def _mesh_refusal(cfg, ctx, policy, method) -> list[str]:
+    """The settings that sent a species x Hermite request to whole-state placement.
+
+    Mirrors ``_run_sharded``: with diagnostics on or an adaptive dt only the
+    policy check can refuse; with neither, the final-state check can too."""
+    t, (nl, nm), m = cfg.time, ctx.G0.shape[1:3], method or cfg.time.method
+    name = "rk4-pi" if t.method == "auto" else t.method
+    why = [w for w, bad in (
+        ("a fixed mode", policy.fixed_mode_on), ("a source", policy.source_on),
+        ("checkpoint", t.checkpoint), ("collision_split", t.collision_split),
+        ("state_sharding", t.state_sharding), (f"method='{m}'", m != t.method),
+        (f"method='{t.method}'", name not in {"rk2", "rk3", "rk4", "sspx3", "rk4-pi"}),
+        ("per-species Nl/Nm or closure", any(
+            sp.Nl not in (None, nl) or sp.Nm not in (None, nm)
+            or sp.hermite_closure != "hypercollision" for sp in cfg.species if sp.kinetic)),
+        ("collisions with nu != 0", float(ctx.terms.collisions) != 0.0
+            and bool(np.any(np.asarray(ctx.params.nu) != 0.0))),
+    ) if bad]  # fmt: skip
+    if not _supports_species_hermite_policy(
+        cfg, policy, method=method, moments=(nl, nm), params=ctx.params, terms=ctx.terms
+    ):
+        return why or ["a setting the named mesh does not run"]
+    if policy.diagnostics_on or not t.fixed_dt:
+        return []  # the named diagnostic route ran
+    final = [w for w, bad in (
+        (f"method='{t.method}' (use a fixed-step method)", t.method in {"auto", "rk4-pi"}),
+        (f"run_to='{t.run_to}' (set 't_max')", str(t.run_to).strip().lower() != "t_max"),
+    ) if bad]  # fmt: skip
+    return final if not _supports_species_hermite_final_state(cfg, policy) else []
 
 
 def _run_sharded(
@@ -1292,10 +1336,33 @@ def _run_sharded(
                 raise ValueError("unsupported fixed-step parallel preparation policy")
             return named
         if named is None:
+            if plan.axis == "species_hermite":
+                why = (
+                    ", ".join(_mesh_refusal(cfg, ctx, policy, method))
+                    or "these settings"
+                )
+                warnings.warn(
+                    f"[parallel] asked for the species x Hermite mesh, but {why} route "
+                    "the run to whole-state placement (correct, not the mesh)",
+                    RuntimeWarning,
+                    stacklevel=2,
+                )
             status(
                 "using whole-state placement; named collectives do not support these settings"
             )
-            sharded_ctx = replace(ctx, G0=shard_nonlinear_state(ctx.G0, plan))
+            placed = shard_nonlinear_state(ctx.G0, plan)
+            if (
+                plan.axis == "species_hermite"
+                and plan.mesh_shape[1] > 1
+                and all(d.platform == "cpu" for d in plan.devices)
+            ):
+                # XLA:CPU lays out an SPMD all-gather on a non-leading axis with that
+                # axis major, tripping fft_thunk (IsMonotonicWithDim0Major) on JAX 0.10.
+                placed = jax.device_put(
+                    host_copy(placed),
+                    NamedSharding(placed.sharding.mesh, PartitionSpec()),
+                )
+            sharded_ctx = replace(ctx, G0=placed)
             result, sharded_state = _run_once(
                 cfg, sharded_ctx, policy, method=method, status=status
             )
@@ -1410,6 +1477,21 @@ def run_runtime_nonlinear(
         return_state=return_state,
         show_progress=show_progress,
     )
+    if (
+        policy.requires_diagnostic_path
+        or not cfg.time.fixed_dt
+        or cfg.time.method in IMEX_CHAIN_METHODS
+        or cfg.physics.exb_shear != 0.0
+        or prepare_only
+        or plan is not None
+    ):
+        # Only the final-state fixed-step run carries a moment operator; refuse
+        # rather than run Lenard-Bernstein under its label.
+        _reject_unsupported_config_collision_operator(
+            cfg.time,
+            "nonlinear diagnostic, adaptive, IMEX chain, sheared or sharded",
+            remedy="[time] diagnostics = false, fixed_dt = true, an explicit method",
+        )
     ctx, cfg = _prepare_context(
         cfg,
         ky_target=ky_target,

@@ -971,6 +971,28 @@ Kinetic electrons
 - Use a small finite :math:`\beta` with :math:`A_\parallel`
   (:math:`\beta = 10^{-4}`). At :math:`\beta = 0` the electrostatic
   :math:`\omega_H` mode cuts the step a further 6 times.
+- Check that the chosen :math:`\beta` is electrostatic-equivalent for the
+  case. On the Cyclone deck with kinetic electrons (96x32x24, (4, 8),
+  ``rk4-pi``, one A100, float32) :math:`\beta = 10^{-4}` took 2.9 times larger
+  steps than :math:`\beta = 0` (median 1.29e-3 against 4.4e-4) and 2.7 times
+  less wall time; over t = 80-140 its fluxes matched two electrostatic seeds
+  within their errors (:math:`Q_i` 13.7 +- 1.4 against 12.0 +- 0.8 and
+  11.1 +- 1.4; :math:`Q_e` 4.0 +- 0.4 against 3.5 +- 0.2 and 3.1 +- 0.4).
+  :math:`\beta = 10^{-3}` took 6 times larger steps but raised :math:`Q_e`
+  and :math:`\Gamma` by 40-75%: not equivalent. Past t = 140 both electrostatic
+  runs had bursts (:math:`Q_i` up to 300) that neither finite :math:`\beta`
+  run showed, so the comparison window ends there. Those bursts come from a
+  linear instability of the :math:`k_y = 0` electron :math:`\omega_H` wave
+  driven by the real-row hypercollision z-Nyquist sink on the current moment
+  (:math:`m = 1`); in a :math:`\beta = 0` run, watch for the :math:`k_y = 0`
+  row's electron free energy growing until the flux spikes and the time step
+  collapses (with :math:`A_\parallel` at :math:`\beta = 10^{-4}` the wave
+  becomes a shear Alfven wave and stays stable). Linear growth rates move by
+  at most 0.6% at :math:`10^{-4}` and 3-7% at :math:`10^{-3}`. To check
+  another case, compare windowed :math:`Q_i`, :math:`Q_e` and :math:`\Gamma`
+  (batch-mean errors) between :math:`\beta` and :math:`\beta/3`, or against
+  :math:`\beta = 0` over a short saturated window, and keep the largest
+  :math:`\beta` whose fluxes agree within the errors.
 - For growth rates use ``solver = "krylov"`` or ``"adaptive"``.
 - Time: allow :math:`10/\gamma` for the linear phase, saturation by
   :math:`t\approx 60`-100, then 100-200 for the average, or
@@ -1001,8 +1023,8 @@ Electromagnetic and KBM
 - The end layer damps :math:`g`, so it adds its own rate to the explicit
   spectrum and no more; the adaptive explicit steppers measure streaming plus
   the layer and stay inside it (:ref:`end-damping`).
-- Eigenvalues: ``auto`` (banded, else ``adaptive``) certifies KBM; a shift-invert
-  with a poor shift can certify a non-dominant branch.
+- Eigenvalues: ``auto`` (banded, else ``adaptive``) certifies KBM; a
+  ``sparse_shift_invert`` solve with a poor shift can certify a non-dominant branch.
 
 End damping
 -----------
@@ -1374,5 +1396,5 @@ Eigensolver
 ``auto`` (default) runs the Hermite-banded direct shift-invert where its blocks
 fit in memory and ``adaptive`` otherwise; ``adaptive`` is Arnoldi on the
 time-advance map, as GS2 does with SLEPc. Both certify the pair against the full
-operator. Use matrix-free shift-invert only for a chosen interior branch
-(:doc:`algorithms`).
+operator. Use ``sparse_shift_invert`` with a ``shift`` for a chosen interior
+branch (:doc:`solvers`).

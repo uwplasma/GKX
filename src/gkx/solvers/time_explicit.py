@@ -18,7 +18,12 @@ from gkx.core_ky_layout import HALF, half_ky_values, source_ky_layout, source_ny
 from gkx.diagnostics_contract import SimulationDiagnostics
 from gkx.geometry import FluxTubeGeometryLike, ensure_flux_tube_geometry_data
 from gkx.operators.fluxes import heat_flux_total, particle_flux_total
-from gkx.operators.linear.cache_arrays import collision_damping
+from gkx.operators.linear.cache_arrays import (
+    SpectralDamping,
+    apply_damping_operator,
+    collision_damping,
+    solve_damping_operator,
+)
 from gkx.operators.linear.cache_builder import build_linear_cache
 from gkx.operators.linear.cache_model import LinearCache
 from gkx.operators.linear.params import (
@@ -525,6 +530,7 @@ def integrate_linear_explicit_from_config(
         dt=float(time_cfg.dt),
         t_max=float(time_cfg.t_max),
         sample_stride=max(int(time_cfg.sample_stride), 1),
+        method=str(time_cfg.method),
         fixed_dt=bool(time_cfg.fixed_dt),
         use_dealias_mask=bool(getattr(time_cfg, "use_dealias_mask", False)),
         dt_min=float(time_cfg.dt_min),
@@ -1623,37 +1629,31 @@ def _linear_explicit_stage_update(
 
 def _linear_native_step(
     G: jnp.ndarray,
-    damping: jnp.ndarray,
+    damping: jnp.ndarray | SpectralDamping,
     dt_val: jnp.ndarray,
     *,
     method_key: str,
     rhs: LinearStageRhsFn,
 ) -> jnp.ndarray:
-    """Advance one native explicit or diagonal-IMEX linear step."""
+    """Advance one native explicit or diagonal/spectral-IMEX linear step."""
 
     if method_key == "imex":
-        dG = rhs(G)
-        dG_explicit = dG + damping * G
-        return (G + dt_val * dG_explicit) / (1.0 + dt_val * damping)
+        dG_explicit = rhs(G) + apply_damping_operator(G, damping)
+        return solve_damping_operator(G + dt_val * dG_explicit, damping, dt_val)
     if method_key == "imex2":
-        dG = rhs(G)
-        dG_explicit = dG + damping * G
-        G_stage = (G + _IMEX2_GAMMA * dt_val * dG_explicit) / (
-            1.0 + _IMEX2_GAMMA * dt_val * damping
-        )
-        dG_stage_explicit = rhs(G_stage) + damping * G_stage
-        return (
+        dG_explicit = rhs(G) + apply_damping_operator(G, damping)
+        g_dt = _IMEX2_GAMMA * dt_val
+        G_stage = solve_damping_operator(G + g_dt * dG_explicit, damping, g_dt)
+        dG_stage_damp = apply_damping_operator(G_stage, damping)
+        dG_stage_explicit = rhs(G_stage) + dG_stage_damp
+        rhs_final = (
             G
             + dt_val
             * (_IMEX2_DELTA * dG_explicit + (1.0 - _IMEX2_DELTA) * dG_stage_explicit)
-            - (1.0 - _IMEX2_GAMMA) * dt_val * damping * G_stage
-        ) / (1.0 + _IMEX2_GAMMA * dt_val * damping)
-    return _linear_explicit_stage_update(
-        G,
-        dt_val,
-        method_key=method_key,
-        rhs=rhs,
-    )
+            - (1.0 - _IMEX2_GAMMA) * dt_val * dG_stage_damp
+        )
+        return solve_damping_operator(rhs_final, damping, g_dt)
+    return _linear_explicit_stage_update(G, dt_val, method_key=method_key, rhs=rhs)
 
 
 def _linear_explicit_step_impl(

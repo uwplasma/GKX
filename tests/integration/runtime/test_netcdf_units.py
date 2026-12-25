@@ -5,6 +5,7 @@ from __future__ import annotations
 import re
 import sys
 from collections import Counter
+from dataclasses import replace
 
 import numpy as np
 import pytest
@@ -12,12 +13,13 @@ import pytest
 from gkx.artifacts.io import load_nonlinear_netcdf_diagnostics
 from gkx.artifacts.spectral_layout import NETCDF_UNITS, write_netcdf_units
 from gkx.cli import main
+from gkx.workflows.runtime.diagnostic_arrays import concat_runtime_diagnostics
 from support.paths import REPO_ROOT
 
 netCDF4 = pytest.importorskip("netCDF4")
 
 # Variables only a VMEC geometry writes; no tokamak run reaches them.
-VMEC_ONLY = {"Rplot", "Zplot", "zeta_plot"}
+VMEC_ONLY = {"Rplot", "Zplot", "zeta_plot", "mboz", "nboz"}
 _ELECTRON = (
     '\n[[species]]\nname = "electron"\ncharge = -1.0\nmass = 0.01\ndensity = 1.0\n'
     "temperature = 1.0\ntprim = 2.49\nfprim = 0.8\nkinetic = true\nNl = 2\nNm = 4\n"
@@ -174,12 +176,22 @@ def test_a_restart_appends_the_free_energy_budget(tmp_path) -> None:
             diag = load_nonlinear_netcdf_diagnostics(tmp_path / "run.out.nc")
             if not extra:
                 assert diag.free_energy_budget is None
+                assert diag.free_energy_budget_ky is None
                 first = len(diag.t)
     finally:
         sys.argv = old
     budget = np.asarray(diag.free_energy_budget)
     assert budget.shape[0] == len(diag.t) > first
     assert np.isnan(budget[:first]).all() and np.isfinite(budget[first:, 0]).all()
+    by_ky = np.asarray(diag.free_energy_budget_ky)
+    assert by_ky.shape == (len(diag.t), np.size(diag.resolved.Wg_kyst, -1), 13)
+    assert np.isnan(by_ky[:first]).all()
+    np.testing.assert_allclose(by_ky[first:].sum(axis=1), budget[first:], rtol=1e-12)
+    # a history written with the totals only
+    older = replace(diag, free_energy_budget_ky=None)
+    joined = concat_runtime_diagnostics([older, diag]).free_energy_budget_ky
+    np.testing.assert_array_equal(joined[len(diag.t) :], by_ky)
+    assert np.isnan(joined[: len(diag.t)]).all()
 
 
 def test_units_table_and_outputs_page_list_the_same_names() -> None:

@@ -80,6 +80,7 @@ from pathlib import Path
 from support.paths import REPO_ROOT
 from types import SimpleNamespace
 import argparse
+import os
 import subprocess
 import gkx.workflows.runtime.commands as runtime_commands
 import gkx.workflows.runtime.artifacts as runtime_artifacts
@@ -156,6 +157,74 @@ def test_doctor_reports_without_private_names_and_fails_only_on_the_self_test(
 
     monkeypatch.setattr(jax, "devices", no_cpu)
     assert doctor.main() == 0 and "Unknown backend" not in capsys.readouterr().out
+
+
+@pytest.mark.parametrize(
+    ("version", "backend", "env", "warns"),
+    [
+        ("0.11.0", "cpu", {}, False),
+        ("0.11.1", "cpu", {}, True),
+        ("0.11.2", "cpu", {}, True),
+        ("0.11.2", "gpu", {}, False),
+        ("0.12.2", "cpu", {}, False),
+        ("0.11.2", "cpu", {"SOLVAX_DISABLE_CPU_HANG_GUARDS": "1"}, False),
+        ("0.11.2", "cpu", {"XLA_FLAGS": "--xla_cpu_multi_thread_eigen=true"}, False),
+    ],
+)
+def test_doctor_names_the_jax_releases_with_slow_cpu_ffts(
+    monkeypatch, capsys, version: str, backend: str, env: dict[str, str], warns: bool
+) -> None:
+    import jax
+
+    import gkx.doctor as doctor
+
+    for name in ("SOLVAX_DISABLE_CPU_HANG_GUARDS", "XLA_FLAGS"):
+        monkeypatch.delenv(name, raising=False)
+    for name, value in env.items():
+        monkeypatch.setenv(name, value)
+    monkeypatch.setattr(jax, "__version__", version)
+    monkeypatch.setattr(jax, "default_backend", lambda: backend)
+    assert doctor.main() == 0
+    assert ("FFT on one CPU thread" in capsys.readouterr().out) is warns
+
+
+@pytest.mark.parametrize(
+    ("broken", "cause"),
+    [
+        ("import", "import failed: ImportError: jaxlib is missing"),
+        ("backend", "no backend starts, JAX_PLATFORMS=no_such_backend: "),
+    ],
+)
+def test_doctor_names_the_cause_when_jax_cannot_start(
+    tmp_path, broken: str, cause: str
+) -> None:
+    path = [str(REPO_ROOT / "src"), os.environ.get("PYTHONPATH", "")]
+    env = {**os.environ, "JAX_PLATFORMS": "no_such_backend"}
+    if broken == "import":
+        (tmp_path / "jax.py").write_text("raise ImportError('jaxlib is missing')\n")
+        path.insert(0, str(tmp_path))
+    env["PYTHONPATH"] = os.pathsep.join(path)
+
+    def gkx(*args: str) -> subprocess.CompletedProcess[str]:
+        cmd = [sys.executable, "-m", "gkx", *args]
+        return subprocess.run(cmd, env=env, capture_output=True, text=True, timeout=300)
+
+    done = gkx("doctor")
+    assert done.returncode == 1 and "Traceback" not in done.stderr, done.stderr
+    assert "Packages:" in done.stdout and "Warnings:\n  - " + cause in done.stdout
+    if broken == "import":  # every other command still fails as Python does
+        assert "ImportError: jaxlib is missing" in gkx("--help").stderr
+
+
+def test_doctor_alone_survives_a_broken_command_line(monkeypatch, capsys) -> None:
+    from gkx.__main__ import main
+
+    monkeypatch.setitem(sys.modules, "gkx.cli", None)  # importing it now fails
+    monkeypatch.setattr(sys, "argv", ["gkx", "doctor"])
+    assert main() == 1 and "Start: import failed: " in capsys.readouterr().out
+    monkeypatch.setattr(sys, "argv", ["gkx", "run"])
+    with pytest.raises(ImportError):
+        main()
 
 
 def test_doctor_reports_cache_plugin_install_and_macos_cpu(
@@ -603,8 +672,12 @@ def test_cpu_scan_defaults_to_one_pinned_process_per_cache_domain(
     assert workers() == (1, "process") and pinned == [4]
     assert "opt in: --workers 8" in capsys.readouterr().err
     assert workers(no_progress=True) == (1, "process") and not capsys.readouterr().err
-    monkeypatch.setattr(parallel, "_affinity", lambda: None)  # macOS: never processes
-    assert workers() == (1, "thread") and workers(workers=4) == (4, "thread")
+    monkeypatch.setattr(
+        parallel, "_affinity", lambda: None
+    )  # macOS: unpinned processes
+    assert workers() == (1, "process") and workers(workers=4) == (4, "process")
+    monkeypatch.setattr(parallel, "jax_runs_on_cpu", lambda: False)  # one accelerator
+    assert workers(workers=4) == (4, "thread")
     # gkx run never places itself; --cpu-threads N does, 0 keeps every CPU.
     cfg = type("Cfg", (), {"physics": type("Phys", (), {"nonlinear": False})()})()
     patch_runtime(monkeypatch, "load_runtime_from_toml", lambda _path: (cfg, {}))
@@ -2505,6 +2578,37 @@ def test_set_overrides_replace_deck_values(tmp_path):
     assert load_toml(deck)["run"]["Nl"] == 4
 
 
+def test_set_overrides_end_with_the_command(tmp_path, monkeypatch):
+    """An in-process command neither leaves its ``--set`` values nor drops the caller's."""
+
+    from gkx.workflows.runtime.toml import extract_set_overrides, load_toml
+
+    deck = tmp_path / "case.toml"
+    deck.write_text("[run]\nNl = 4\n", encoding="utf-8")
+    monkeypatch.setattr(sys, "argv", ["gkx", "no-such-command", "--set", "run.Nl=2"])
+    assert main() == 2
+    assert load_toml(deck)["run"]["Nl"] == 4
+    extract_set_overrides(["--set", "run.Nl=8"])
+    try:
+        assert main() == 2
+        assert load_toml(deck)["run"]["Nl"] == 8
+    finally:
+        extract_set_overrides([])
+
+
+def test_a_command_with_set_leaves_a_later_load_of_another_deck_alone(monkeypatch):
+    import gkx
+
+    deck = "examples/03_nonlinear_tokamak/case.toml"
+    before = gkx.load(deck)
+    argv = ["gkx", "run", "missing.toml", "--set", "physics.adiabatic_electrons=false"]
+    monkeypatch.setattr(sys, "argv", [*argv, "--set", "time.method=rk3"])
+    assert main() == 2
+    after = gkx.load(deck)
+    assert (after.physics, after.time) == (before.physics, before.time)
+    assert after.physics.adiabatic_electrons and after.time.method != "rk3"
+
+
 def _physics_values(summary: dict) -> dict:
     """Summary minus what differs between two runs: wall time, load, command."""
 
@@ -2692,6 +2796,8 @@ def test_cli_distributed_startup_and_rank0_output_guard(monkeypatch) -> None:
     monkeypatch.setenv("SLURM_STEP_NUM_TASKS", "4")  # srun -n 4
     monkeypatch.setenv("GKX_DISTRIBUTED", "0")
     _start_distributed()
+    monkeypatch.setenv("GKX_DISTRIBUTED", "false")  # read like GKX_JAX_CACHE
+    _start_distributed()
     assert calls == []
     monkeypatch.delenv("GKX_DISTRIBUTED")
     _start_distributed()  # every GPU visible: JAX binds task k to SLURM_LOCALID
@@ -2727,6 +2833,23 @@ from gkx.cli import main
 sys.argv = ["gkx", *sys.argv[1:]]
 sys.exit(main())
 """
+
+
+def test_multi_task_step_runs_without_the_persistent_cache() -> None:
+    from gkx.compilation_cache import compilation_cache_enabled as enabled
+
+    assert enabled({}) and enabled({"SLURM_STEP_NUM_TASKS": "1"})
+    assert not enabled({"SLURM_STEP_NUM_TASKS": "2"})
+    assert not enabled({"OMPI_COMM_WORLD_SIZE": "4"})
+    assert enabled({"SLURM_STEP_NUM_TASKS": "2", "GKX_JAX_CACHE": "1"})
+    assert enabled({"SLURM_STEP_NUM_TASKS": "2", "GKX_DISTRIBUTED": "0"})
+    assert enabled({"SLURM_STEP_NUM_TASKS": "2", "GKX_DISTRIBUTED": " False "})
+    assert not enabled(
+        {"SLURM_STEP_NUM_TASKS": "2", "GKX_DISTRIBUTED": "0", "GKX_JAX_CACHE": "0"}
+    )
+    assert enabled({"OMPI_COMM_WORLD_SIZE": "1"})
+    # any launcher that reports more than one task counts
+    assert not enabled({"SLURM_STEP_NUM_TASKS": "1", "OMPI_COMM_WORLD_SIZE": "4"})
 
 
 def test_species_hermite_mesh_across_two_processes_matches_serial(tmp_path) -> None:

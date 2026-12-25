@@ -19,8 +19,8 @@ each at every collisionality in ``NU``.
     al. 2021, equations 3.47-3.50).
 
 The first four models use the Krylov eigensolver at ``(Nl, Nm) = (4, 8)``; the
-tabulated finite-k_perp operator needs its table's ``(2, 4)`` basis and the
-fixed-step integrator. ``case_full.toml`` runs the same physics to t_max = 120.
+finite-k_perp operator has no eigensolver path and runs on the fixed-step
+integrator, at ``(2, 4)`` to keep the example quick. ``case_full.toml`` runs the same physics to t_max = 120.
 
 Prints gamma and omega per model and collisionality. Writes ``summary.json`` and
 ``collisions.png`` to ``outputs/07_collisions``. A few minutes on a laptop CPU.
@@ -49,7 +49,7 @@ MODELS = (
 )
 NU = (0.05, 0.5)  # ion collisionality nu a / v_ti
 BASIS = (4, 8)  # (Nl, Nm) of the eigenvalue solves
-TABULATED = {"coulomb_finite_kperp": (2, 4, "time")}  # (Nl, Nm, solver)
+TIME_ONLY = {"coulomb_finite_kperp": (2, 4, "time")}  # (Nl, Nm, solver)
 
 # ---- Fast path ----
 case = gkx.load(CASE)
@@ -62,7 +62,7 @@ print(
 rows = []
 for nu in NU:
     for model in MODELS:
-        nl, nm, solver = TABULATED.get(model, (*BASIS, "krylov"))
+        nl, nm, solver = TIME_ONLY.get(model, (*BASIS, "krylov"))
         local = case.replace(
             species=tuple(replace(species, nu=nu) for species in case.species),
             time=replace(case.time, collision_operator=model),

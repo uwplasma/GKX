@@ -194,6 +194,9 @@ def _write_input_parameters_group(group: Any, cfg: Any, geom: Any) -> None:
     group.createVariable("geofile_dum", "i4", ())[:] = np.int32(
         1 if getattr(cfg.geometry, "geometry_file", None) else 0
     )
+    modes = getattr(geom, "boozer_modes", None) or ()
+    for name, value in zip(("mboz", "nboz"), modes):
+        group.createVariable(name, "i4", ())[:] = np.int32(value)
     group.createVariable("drhodpsi", "f4", ())[:] = np.float32(1.0)
     group.createVariable("kxfac", "f4", ())[:] = np.float32(geom.kxfac)
     group.createVariable("Rmaj", "f4", ())[:] = np.float32(geom.R0)
@@ -869,6 +872,17 @@ def _write_diagnostics_group(
         diag_group.createVariable("FreeEnergyBudget_t", "f8", ("time", "budget"))[
             :, :
         ] = budget
+    if (by_ky := getattr(diag, "free_energy_budget_ky", None)) is not None:
+        by_ky = _condense_ky_for_output(  # each row already holds both signs of ky
+            np.moveaxis(np.asarray(by_ky, dtype=np.float64), 1, -1),
+            full_ny=full_ny,
+            active_ny=active_ny,
+            ky_weighting=KY_WEIGHTING_PAIR,
+        )
+        dims = ("time", "ky", "budget")
+        diag_group.createVariable("FreeEnergyBudgetKy_t", "f8", dims)[:] = np.moveaxis(
+            by_ky, -1, 1
+        )
     resolved = diag.resolved
     phi2_t, phi2_kx_out, phi2_ky_out, phi2_kykx_out = _phi2_outputs_for_netcdf(
         resolved,

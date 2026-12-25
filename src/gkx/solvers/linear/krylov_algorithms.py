@@ -2,16 +2,15 @@
 
 from __future__ import annotations
 
-import math
 from functools import partial
-from typing import Any, Callable, NamedTuple
+from typing import Any, Callable
 
 import jax
 import jax.numpy as jnp
-from solvax import gmres
 
 from gkx.operators.linear.cache_arrays import (
     collision_damping,
+    combine_spectral_damping,
     hypercollision_damping,
 )
 from gkx.operators.linear.cache_model import LinearCache
@@ -69,24 +68,6 @@ def _project_to_linked_cover(v: jnp.ndarray, mask: jnp.ndarray | None) -> jnp.nd
     return project_to_linked_cover(v, mask)
 
 
-def _projected_flat_operator(
-    op: Callable[[jnp.ndarray], jnp.ndarray] | None,
-    mask: jnp.ndarray | None,
-    shape: tuple[int, ...],
-) -> Callable[[jnp.ndarray], jnp.ndarray] | None:
-    """Compose a flat-vector operator with the linked-cover projection."""
-
-    if op is None or mask is None:
-        return op
-    inner = op
-
-    def projected(x_flat: jnp.ndarray) -> jnp.ndarray:
-        image = _project_to_linked_cover(inner(x_flat).reshape(shape), mask)
-        return image.reshape(x_flat.shape)
-
-    return projected
-
-
 def _require_linked_cover_seed(v: jnp.ndarray) -> None:
     """Refuse a host seed that projection onto the linked chains made zero."""
 
@@ -107,9 +88,10 @@ def _compute_damping(
     hyper_damp = hypercollision_damping(cache, params, real_dtype)
     if v.ndim == 5 and hyper_damp.ndim == 6:
         hyper_damp = hyper_damp[0]
+    hyper_w = 1.0 if term_cfg is None else term_cfg.hypercollisions
     damping = (1.0 if term_cfg is None else term_cfg.collisions) * collision_damping(
         cache, params, real_dtype, squeeze_species=v.ndim == 5
-    ) + (1.0 if term_cfg is None else term_cfg.hypercollisions) * hyper_damp
+    ) + hyper_w * hyper_damp
     return damping.astype(real_dtype)
 
 
@@ -120,7 +102,15 @@ def _advance_imex2(
     term_cfg: TermConfig,
     dt: jnp.ndarray,
 ) -> jnp.ndarray:
-    damping = _compute_damping(v, cache, params, term_cfg)
+    real_dtype = jnp.real(v).dtype
+    damping = combine_spectral_damping(
+        _compute_damping(v, cache, params, term_cfg),
+        cache,
+        params,
+        getattr(term_cfg, "hypercollisions", 1.0),
+        real_dtype,
+        squeeze_species=v.ndim == 5,
+    )
     return _linear_native_step(
         v,
         damping,
@@ -251,9 +241,8 @@ def build_shift_invert_preconditioner(
     ``None``/``"none"`` are the explicit opt-outs; any other unrecognized name
     raises.
     ``"auto"`` must not arrive here -- it is a real policy resolved one level up
-    by :func:`gkx.solvers.linear.krylov._automatic_shift_preconditioner`, and
-    mapping it to ``"damping"`` would hand a damping diagonal to a caller that
-    asked for a physics-aware line solve.
+    by the caller, and mapping it to ``"damping"`` would hand a damping diagonal
+    to a caller that asked for a physics-aware line solve.
 
     ``pr3-cm`` takes its factors from
     :func:`gkx.solvers.linear.preconditioner.build_pr3_factors`, built once per
@@ -267,8 +256,7 @@ def build_shift_invert_preconditioner(
         if factors is None:
             raise ValueError(
                 "the pr3-cm shift-invert preconditioner needs the "
-                "factors from build_pr3_factors; reaching here without them "
-                "means the caller bypassed _shift_invert_branch"
+                "factors from build_pr3_factors"
             )
         from gkx.solvers.linear.preconditioner import build_pr3_apply
 
@@ -277,8 +265,7 @@ def build_shift_invert_preconditioner(
         raise ValueError(
             f"unknown shift-invert preconditioner {mode!r}; accepted names are "
             f"{', '.join(repr(n) for n in sorted(SHIFT_PRECOND_NAMES))}, or None to "
-            "disable preconditioning. 'auto' is resolved above this layer by "
-            "_automatic_shift_preconditioner; reaching here means it was bypassed."
+            "disable preconditioning. 'auto' is resolved by the caller."
         )
     if mode_key == "damping":
         damping = _compute_damping(v, cache, params, term_cfg)
@@ -367,39 +354,6 @@ def dominant_eigenpair_power(
     return eig, v
 
 
-class InnerSolveStats(NamedTuple):
-    """Aggregate of the shifted GMRES solves inside a shift-invert Arnoldi build.
-
-    ``max_relative_residual`` is the largest true residual
-    ``||b - (A - sigma I) x|| / ||b||`` that SOLVAX recomputes after each solve,
-    and ``unconverged_solves`` counts solves that exhausted their iteration
-    budget above the relative tolerance. A converged first right-hand side does
-    not certify the later ones, so every solve of the build is folded in.
-    """
-
-    max_relative_residual: jnp.ndarray
-    total_iterations: jnp.ndarray
-    solves: jnp.ndarray
-    unconverged_solves: jnp.ndarray
-
-
-def _empty_inner_solve_stats(dtype: Any) -> InnerSolveStats:
-    zero = jnp.asarray(0, dtype=jnp.int32)
-    real_dtype = jnp.real(jnp.empty((), dtype=dtype)).dtype
-    return InnerSolveStats(jnp.asarray(0.0, dtype=real_dtype), zero, zero, zero)
-
-
-def _merge_inner_solve_stats(
-    total: InnerSolveStats, new: InnerSolveStats
-) -> InnerSolveStats:
-    return InnerSolveStats(
-        jnp.maximum(total.max_relative_residual, new.max_relative_residual),
-        total.total_iterations + new.total_iterations,
-        total.solves + new.solves,
-        total.unconverged_solves + new.unconverged_solves,
-    )
-
-
 def _arnoldi(
     v0: jnp.ndarray,
     apply_op,
@@ -408,31 +362,7 @@ def _arnoldi(
     term_cfg: TermConfig,
     krylov_dim: int,
 ) -> tuple[jnp.ndarray, jnp.ndarray]:
-    V, H, _stats = _arnoldi_with_stats(
-        v0,
-        lambda value, *args: (apply_op(value, *args), ()),
-        cache,
-        params,
-        term_cfg,
-        krylov_dim,
-        stats0=(),
-        merge=lambda total, _new: total,
-    )
-    return V, H
-
-
-def _arnoldi_with_stats(
-    v0: jnp.ndarray,
-    apply_op,
-    cache: LinearCache,
-    params: LinearParams,
-    term_cfg: TermConfig,
-    krylov_dim: int,
-    *,
-    stats0: Any,
-    merge: Callable[[Any, Any], Any],
-) -> tuple[jnp.ndarray, jnp.ndarray, Any]:
-    """Arnoldi build whose operator returns ``(w, stats)`` for each application.
+    """Arnoldi build of ``apply_op`` from ``v0``.
 
     On a linked cache every basis vector is projected onto the chain modes, so
     decoupled modes outside every chain never enter the Ritz problem.
@@ -445,10 +375,8 @@ def _arnoldi_with_stats(
     V = V.at[0].set(v0)
 
     def outer(i, carry):
-        V, H, stats = carry
-        w, applied = apply_op(V[i], cache, params, term_cfg)
-        w = _project_to_linked_cover(w, covered)
-        stats = merge(stats, applied)
+        V, H = carry
+        w = _project_to_linked_cover(apply_op(V[i], cache, params, term_cfg), covered)
         operator_scale = jnp.linalg.norm(w)
 
         def inner(j, inner_carry):
@@ -475,146 +403,9 @@ def _arnoldi_with_stats(
         safe_norm = jnp.where(resolved, h_next, 1.0)
         v_next = jnp.where(resolved, w / safe_norm, jnp.zeros_like(w))
         V = V.at[i + 1].set(v_next)
-        return V, H, stats
+        return V, H
 
-    V, H, stats = jax.lax.fori_loop(0, krylov_dim, outer, (V, H, stats0))
-    return V, H, stats
-
-
-def _shift_invert_apply_factory(
-    v0: jnp.ndarray,
-    cache: LinearCache,
-    params: LinearParams,
-    term_cfg: TermConfig,
-    *,
-    sigma_val: jnp.ndarray,
-    gmres_tol: float,
-    gmres_maxiter: int,
-    gmres_restart: int,
-    shift_preconditioner: str | None,
-    precond_factors: Pr3Factors | None = None,
-) -> Callable[..., tuple[jnp.ndarray, InnerSolveStats]]:
-    shape = v0.shape
-    size = v0.size
-    _precond, precond_raw = build_shift_invert_preconditioner(
-        v0, cache, params, term_cfg, sigma_val, shift_preconditioner, precond_factors
-    )
-    covered = _linked_covered_mode_mask(cache)
-    precond_op = _projected_flat_operator(precond_raw, covered, shape)
-
-    def matvec(x_flat: jnp.ndarray) -> jnp.ndarray:
-        x = x_flat.reshape(shape)
-        return (_apply_operator(x, cache, params, term_cfg) - sigma_val * x).reshape(
-            size
-        )
-
-    def apply_shift_invert(
-        x: jnp.ndarray, _cache, _params, _term_cfg
-    ) -> tuple[jnp.ndarray, InnerSolveStats]:
-        b = x.reshape(size)
-        # SOLVAX FGMRES applies the structured inverse on the right, so its
-        # least-squares norm is the physical residual ||b - (A-sigma I)x||.
-        restart = min(max(gmres_restart, 1), gmres_maxiter, size)
-        max_restarts = max(1, math.ceil(gmres_maxiter / restart))
-        # A zero initial guess includes the preconditioned right-hand side
-        # in the first Krylov search space.
-        solution = gmres(
-            matvec,
-            b,
-            precond=precond_op,
-            rtol=gmres_tol,
-            restart=restart,
-            max_restarts=max_restarts,
-        )
-        b_norm = jnp.linalg.norm(b)
-        relative = solution.residual_norm / jnp.where(b_norm > 0.0, b_norm, 1.0)
-        stats = InnerSolveStats(
-            max_relative_residual=jnp.asarray(relative, dtype=b_norm.dtype),
-            total_iterations=jnp.asarray(solution.iterations, dtype=jnp.int32),
-            solves=jnp.asarray(1, dtype=jnp.int32),
-            unconverged_solves=jnp.where(solution.converged, 0, 1).astype(jnp.int32),
-        )
-        # Commutes with the block-diagonal operator, so it cannot raise the
-        # recorded residual; it only removes roundoff outside the chains.
-        return _project_to_linked_cover(solution.x.reshape(shape), covered), stats
-
-    return apply_shift_invert
-
-
-def _shift_invert_spectrum(
-    eigvals: jnp.ndarray,
-    sigma_val: jnp.ndarray,
-) -> tuple[jnp.ndarray, jnp.ndarray, jnp.ndarray, jnp.ndarray]:
-    real_dtype = jnp.real(eigvals).dtype
-    scale = jnp.maximum(jnp.max(jnp.abs(eigvals)), 1.0)
-    valid = jnp.abs(eigvals) > 100.0 * jnp.finfo(real_dtype).eps * scale
-    safe = jnp.where(valid, eigvals, 1.0 + 0.0j)
-    lam = sigma_val + 1.0 / safe
-    lam = jnp.where(valid, lam, jnp.asarray(jnp.nan + 1j * jnp.nan, lam.dtype))
-    real_part = jnp.real(lam)
-    imag_part = jnp.imag(lam)
-    finite = valid & jnp.isfinite(real_part) & jnp.isfinite(imag_part)
-    return lam, real_part, imag_part, finite
-
-
-def _shift_invert_nearest_shift_index(
-    *,
-    lam: jnp.ndarray,
-    sigma_val: jnp.ndarray,
-    finite: jnp.ndarray,
-    mask: jnp.ndarray,
-) -> jnp.ndarray:
-    dist = jnp.abs(lam - sigma_val)
-    dist = jnp.where(finite, dist, jnp.inf)
-    dist_masked = jnp.where(mask, dist, jnp.inf)
-    idx_masked = jnp.argmin(dist_masked)
-    idx_all = jnp.argmin(dist)
-    return jnp.where(jnp.any(mask), idx_masked, idx_all)
-
-
-def _shift_invert_mode_index(
-    *,
-    eigvecs: jnp.ndarray,
-    V: jnp.ndarray,
-    v_ref: jnp.ndarray,
-    lam: jnp.ndarray,
-    sigma_val: jnp.ndarray,
-    real_part: jnp.ndarray,
-    imag_part: jnp.ndarray,
-    finite: jnp.ndarray,
-    mask: jnp.ndarray,
-    omega_scale: jnp.ndarray,
-    omega_target_factor: float,
-    omega_sign: int,
-    select_growth: bool,
-    select_targeted: bool,
-    select_overlap: bool,
-    krylov_dim: int,
-) -> jnp.ndarray:
-    idx = _shift_invert_nearest_shift_index(
-        lam=lam,
-        sigma_val=sigma_val,
-        finite=finite,
-        mask=mask,
-    )
-    real_masked = jnp.where(mask, real_part, -jnp.inf)
-    if select_growth:
-        idx_growth = jnp.argmax(real_masked)
-        has_growth = jnp.any(mask & (real_part >= 0.0))
-        idx = jnp.where(has_growth, idx_growth, idx)
-    if select_targeted:
-        idx = _select_by_target(
-            real_part,
-            imag_part,
-            mask,
-            omega_scale,
-            omega_target_factor,
-            omega_sign,
-            idx,
-        )
-    if select_overlap:
-        idx = _select_by_overlap(eigvecs, V[:krylov_dim], v_ref, mask, idx)
-    return idx
+    return jax.lax.fori_loop(0, krylov_dim, outer, (V, H))
 
 
 def _frequency_masks_from_imaginary_part(
@@ -839,161 +630,6 @@ def _propagator_arnoldi_restart_step(
         fallback_to_growth_when_no_mask=False,
     )
     return _ritz_vector_from_index(V, eigvecs, idx, krylov_dim=krylov_dim), lam[idx]
-
-
-def _shift_invert_restart_step(
-    v: jnp.ndarray,
-    v_ref: jnp.ndarray,
-    apply_shift_invert,
-    cache: LinearCache,
-    params: LinearParams,
-    term_cfg: TermConfig,
-    *,
-    krylov_dim: int,
-    sigma_val: jnp.ndarray,
-    omega_min_factor: float,
-    omega_target_factor: float,
-    omega_cap_factor: float,
-    omega_sign: int,
-    select_targeted: bool,
-    select_growth: bool,
-    select_overlap: bool,
-) -> tuple[jnp.ndarray, jnp.ndarray, InnerSolveStats]:
-    V, H, inner_stats = _arnoldi_with_stats(
-        v,
-        apply_shift_invert,
-        cache,
-        params,
-        term_cfg,
-        krylov_dim,
-        stats0=_empty_inner_solve_stats(v.dtype),
-        merge=_merge_inner_solve_stats,
-    )
-    Hk = H[:krylov_dim, :krylov_dim]
-    eigvals, eigvecs = jnp.linalg.eig(Hk)
-    lam, real_part, imag_part, finite = _shift_invert_spectrum(eigvals, sigma_val)
-    mask0, mask, omega_scale = _frequency_masks_from_imaginary_part(
-        imag_part=imag_part,
-        finite=finite,
-        cache=cache,
-        params=params,
-        omega_min_factor=omega_min_factor,
-        omega_cap_factor=omega_cap_factor,
-        omega_sign=omega_sign,
-    )
-    idx = _shift_invert_mode_index(
-        eigvecs=eigvecs,
-        V=V,
-        v_ref=v_ref,
-        lam=lam,
-        sigma_val=sigma_val,
-        real_part=real_part,
-        imag_part=imag_part,
-        finite=finite,
-        mask=mask,
-        omega_scale=omega_scale,
-        omega_target_factor=omega_target_factor,
-        omega_sign=omega_sign,
-        select_growth=select_growth,
-        select_targeted=select_targeted,
-        select_overlap=select_overlap,
-        krylov_dim=krylov_dim,
-    )
-    v_next = _ritz_vector_from_index(V, eigvecs, idx, krylov_dim=krylov_dim)
-    # Inexact inner solves make sigma + 1/mu less accurate than the physical
-    # Rayleigh quotient for the same Ritz vector. The latter minimizes the
-    # two-norm residual over scalar eigenvalues and cannot weaken the outer gate.
-    eig_refined = _rayleigh_quotient(v_next, cache, params, term_cfg)
-    eig_out = jnp.where(jnp.any(mask0), eig_refined, jnp.nan + 1.0j * jnp.nan)
-    return v_next, eig_out, inner_stats
-
-
-@partial(
-    jax.jit,
-    static_argnames=(
-        "krylov_dim",
-        "restarts",
-        "shift_preconditioner",
-        "gmres_restart",
-        "gmres_maxiter",
-        "select_targeted",
-        "select_growth",
-        "select_overlap",
-    ),
-)
-def _shift_invert_eigenpair_with_inner_stats(
-    v0: jnp.ndarray,
-    v_ref: jnp.ndarray,
-    cache: LinearCache,
-    params: LinearParams,
-    term_cfg: TermConfig,
-    *,
-    krylov_dim: int,
-    restarts: int,
-    sigma: jnp.ndarray,
-    omega_min_factor: float,
-    omega_target_factor: float,
-    omega_cap_factor: float,
-    omega_sign: int,
-    gmres_tol: float,
-    gmres_maxiter: int,
-    gmres_restart: int,
-    shift_preconditioner: str | None,
-    select_targeted: bool,
-    select_growth: bool,
-    select_overlap: bool,
-    precond_factors: Pr3Factors | None = None,
-) -> tuple[jnp.ndarray, jnp.ndarray, InnerSolveStats]:
-    """Restarted shift-invert Arnoldi; also folds every inner GMRES solve.
-
-    ``precond_factors`` is a traced argument, not a captured constant: the
-    ``pr3-cm`` factors are built once per shift and handed in, so
-    the compiled graph carries them as operands rather than as literals.
-    """
-
-    sigma_val = jnp.asarray(sigma, dtype=v0.dtype)
-    apply_shift_invert = _shift_invert_apply_factory(
-        v0,
-        cache,
-        params,
-        term_cfg,
-        sigma_val=sigma_val,
-        gmres_tol=gmres_tol,
-        gmres_maxiter=gmres_maxiter,
-        gmres_restart=gmres_restart,
-        shift_preconditioner=shift_preconditioner,
-        precond_factors=precond_factors,
-    )
-
-    def restart_body(i, state):
-        del i
-        v, _eig_prev, stats = state
-        v_next, eig_out, build_stats = _shift_invert_restart_step(
-            v,
-            v_ref,
-            apply_shift_invert,
-            cache,
-            params,
-            term_cfg,
-            krylov_dim=krylov_dim,
-            sigma_val=sigma_val,
-            omega_min_factor=omega_min_factor,
-            omega_target_factor=omega_target_factor,
-            omega_cap_factor=omega_cap_factor,
-            omega_sign=omega_sign,
-            select_targeted=select_targeted,
-            select_growth=select_growth,
-            select_overlap=select_overlap,
-        )
-        return v_next, eig_out, _merge_inner_solve_stats(stats, build_stats)
-
-    initial = (
-        v0,
-        jnp.asarray(0.0, dtype=v0.dtype),
-        _empty_inner_solve_stats(v0.dtype),
-    )
-    v, eig, stats = jax.lax.fori_loop(0, restarts, restart_body, initial)
-    return eig, v, stats
 
 
 @partial(jax.jit, static_argnames=("krylov_dim", "restarts", "select_overlap"))

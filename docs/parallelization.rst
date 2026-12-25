@@ -30,6 +30,15 @@ Spawned workers re-import the calling script, so guard its entry point with
 (for example one ``srun`` task per GPU). Choose worker counts that fit both
 device memory and host resources.
 
+One linear solve
+----------------
+
+A linear solve runs on one device, or with one species per device:
+``strategy = "velocity"``, ``axis = "species"``, ``solver = "time"``. The
+linear Hermite and species--Hermite routes and ``strategy = "state"`` were
+removed; a deck that asks for them is refused at load with the alternatives.
+Independent ``k_y`` points run in parallel with ``gkx scan --workers N``.
+
 Nonlinear species--Hermite mesh
 -------------------------------
 
@@ -185,8 +194,8 @@ Limits and verification
 The ``ky`` nonlinear axis is a routing diagnostic. It does not establish
 distributed perpendicular FFT execution. A whole-state ``z`` split is
 unsupported because the production streaming operator uses a spectral FFT
-along that coordinate. Diagnostic split/reassemble and linear-slice helpers
-do not establish nonlinear transport accuracy or multi-device speedup.
+along that coordinate. Diagnostic split/reassemble helpers do not establish
+nonlinear transport accuracy or multi-device speedup.
 
 For each new mesh, compare the same initial state, timestep policy, precision,
 collision model and output sampling against serial execution. Check final
@@ -211,17 +220,17 @@ The JAX image has no GKX: install it once into the user base, on a login node.
 The multi-task start-up and ``python -m gkx`` need a GKX newer than 2.10.0,
 which the repository provides:
 ``shifter --image=nvcr.io/nvidia/jax:26.10-py3 python -m pip install --user
-"gkx @ git+https://github.com/uwplasma/GKX"``. Give each job its own compile
-cache: tasks that share the default ``~/.cache/gkx/jax`` with each other and
-with other jobs read entries another task is still writing, warn about
-truncated entries and compile again.
+"gkx @ git+https://github.com/uwplasma/GKX"``. A multi-task step runs
+without the persistent compilation cache: only the first task writes entries,
+and with JAX 0.12.1 a second run of a two-task CPU mesh that read them hung in
+its collectives. ``GKX_JAX_CACHE=1`` turns it back on; then give each job its
+own ``GKX_JAX_CACHE_DIR``.
 
 .. code-block:: bash
 
    #SBATCH -N 2 --ntasks-per-node=4 --gpus-per-node=4 -C gpu
    #SBATCH --image=nvcr.io/nvidia/jax:26.10-py3 --module=gpu,nccl-cu13-plugin
    export XLA_PYTHON_CLIENT_PREALLOCATE=false
-   export GKX_JAX_CACHE_DIR=$SCRATCH/gkx-cache/$SLURM_JOB_ID
    srun -N 2 -n 8 --gpus-per-node=4 --gpu-bind=none shifter python -m gkx case.toml --out run
 
 With every GPU of the node visible (``--gpu-bind=none``) each task takes the

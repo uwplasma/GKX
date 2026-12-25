@@ -231,8 +231,9 @@ largest linear frequency on the grid. With kinetic electrons that is electron
 parallel streaming, :math:`\sim v_{te}k_{z,\max}`, about
 :math:`\sqrt{m_i/m_e}\approx 60` times the ion rate. For decks with a light
 kinetic species the controller measures the largest eigenvalue of streaming
-plus the field solve by a 30-step Arnoldi at startup (its 31 Krylov vectors
-stay on the device when they and eight working states fit in its free memory, otherwise in host
+plus the field solve by a 30-step Arnoldi at startup (on a half-``ky`` linked
+grid, where the operator vanishes outside the kept 2/3 modes, its vectors hold only
+those, about 0.45 of the state; its 31 Krylov vectors stay on the device when they and eight working states fit in its free memory, otherwise in host
 memory with one state on the device) and takes it when it
 exceeds the GX-parity estimate :math:`v_t k_{z,\max}\max(2\sqrt{N_m},
 \omega_H)`. The estimate misses an electromagnetic electron :math:`m=1` mode

@@ -8,6 +8,7 @@ import jax
 import jax.numpy as jnp
 from jax.scipy.special import gammaln, i0e
 import numpy as np
+import solvax  # noqa: F401  # before the first trace: CPU hangs of jax < 0.12
 
 
 def laguerre(x: jnp.ndarray, l_max: int) -> jnp.ndarray:
@@ -604,6 +605,18 @@ def _laguerre_to_spectral(
     return _laguerre_contract_axis1(g_mu, laguerre_to_spectral)
 
 
+def _broadcast_roots(roots: jnp.ndarray) -> jnp.ndarray:
+    """Broadcast 1-D Laguerre roots ``(Nl,)`` or 2-D nodal energies ``(Nmu, Nz)``."""
+    roots = jnp.asarray(roots)
+    if roots.ndim == 0:
+        return roots[None, None, None, None, None]
+    if roots.ndim == 1:
+        return roots[None, :, None, None, None]
+    if roots.ndim == 2:
+        return roots[None, :, None, None, :]
+    raise ValueError(f"unexpected laguerre_roots rank {roots.ndim}; expected 1 or 2")
+
+
 def _laguerre_j0_field(
     field: jnp.ndarray,
     b: jnp.ndarray,
@@ -612,13 +625,10 @@ def _laguerre_j0_field(
 ) -> jnp.ndarray:
     """Apply J0(field) on the Laguerre quadrature grid."""
     b = jnp.asarray(b)
-    roots = jnp.asarray(roots)
     field = jnp.asarray(field)
     if b.ndim == 3:
         b = b[None, ...]
-    if roots.ndim == 0:
-        roots = roots[None]
-    alpha2 = jnp.maximum(0.0, 2.0 * roots[None, :, None, None, None] * b[:, None, ...])
+    alpha2 = jnp.maximum(0.0, 2.0 * _broadcast_roots(roots) * b[:, None, ...])
     j0, _j1_over_alpha = _gyro_bessel_factors(alpha2)
     field_b = field[None, None, ...]
     return j0 * field_b * jnp.asarray(factor, dtype=field.dtype)
@@ -643,23 +653,16 @@ def _laguerre_bpar_correction(
 ) -> jnp.ndarray:
     """Return the bpar correction term on the Laguerre quadrature grid."""
     b = jnp.asarray(b)
-    roots = jnp.asarray(roots)
     bpar = jnp.asarray(bpar)
     if b.ndim == 3:
         b = b[None, ...]
-    if roots.ndim == 0:
-        roots = roots[None]
     tz_arr = jnp.asarray(tz)
     if tz_arr.ndim == 0:
         tz_arr = tz_arr[None]
-    alpha2 = jnp.maximum(0.0, 2.0 * roots[None, :, None, None, None] * b[:, None, ...])
+    roots_b = _broadcast_roots(roots)
+    alpha2 = jnp.maximum(0.0, 2.0 * roots_b * b[:, None, ...])
     _j0, j1_over_alpha = _gyro_bessel_factors(alpha2)
-    coeff = (
-        tz_arr[:, None, None, None, None]
-        * 2.0
-        * roots[None, :, None, None, None]
-        * j1_over_alpha
-    )
+    coeff = tz_arr[:, None, None, None, None] * 2.0 * roots_b * j1_over_alpha
     bpar_b = bpar[None, None, ...]
     return coeff * bpar_b * jnp.asarray(factor, dtype=bpar.dtype)
 
@@ -678,7 +681,7 @@ def _laguerre_bpar_correction_precomputed(
     coeff = (
         tz_arr[:, None, None, None, None]
         * 2.0
-        * roots[None, :, None, None, None]
+        * _broadcast_roots(roots)
         * j1_over_alpha
     )
     bpar_b = bpar[None, None, ...]

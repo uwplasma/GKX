@@ -5,6 +5,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from functools import partial
 from typing import Any, Callable
+import warnings
 
 import jax.numpy as jnp
 import jax
@@ -14,7 +15,16 @@ from gkx.config import LAWSON_METHODS
 from gkx.core_grid import SpectralGrid, _gyrokinetic_moment_shape, real_fft_mesh
 from gkx.core_ky_layout import HALF, source_ky_layout, source_ny_full
 from gkx.solvers.linear.implicit import _build_implicit_operator
-from gkx.operators.linear.cache_model import LinearCache
+from gkx.operators.linear.cache_arrays import (
+    SpectralDamping,
+    combine_spectral_damping,
+    hypercollision_damping,
+)
+from gkx.operators.linear.cache_model import (
+    LinearCache,
+    compact_cache,
+    kept_block_chains,
+)
 from gkx.operators.linear.params import (
     PR3_PRECOND_NAMES,
     LinearParams,
@@ -197,6 +207,10 @@ def _build_time_step_limits(
 # reproduce ARPACK's largest |lambda| to 1e-4 on the kinetic-electron Cyclone
 # box (702.15 against 702.15; 20 steps give 701.2, 10 give 666).
 _STREAMING_ARNOLDI_STEPS = 30
+# Hypercollision rate, in units of the streaming estimate, above which the two are
+# measured together. The rule adds no RK4 instability to a mode the undamped step
+# holds: shown for |k_z| and electrostatic Hermite damping, tested for Laguerre.
+_STIFF_DAMPING = 0.25
 
 
 # TermConfig float leaves are traced here: no Python branches on them.
@@ -258,6 +272,14 @@ def _krylov_basis_module(nbytes: int) -> Any:
     return jnp if nbytes <= free else np
 
 
+@jax.jit  # one compile: op by op this costs a few tenths of a second per start
+def _hypercollision_parts(cache: LinearCache, params: LinearParams, weight: Any) -> Any:
+    """The hypercollision damping as the RHS applies it (:class:`SpectralDamping`)."""
+    dtype = cache.kz.dtype
+    local = weight * hypercollision_damping(cache, params, dtype)
+    return combine_spectral_damping(local, cache, params, weight, dtype)
+
+
 def measured_streaming_frequency(
     params: LinearParams,
     cache: LinearCache,
@@ -287,12 +309,15 @@ def measured_streaming_frequency(
     peak rate stays below that bound: a layer slower than streaming lowers the
     radius (0.995 to 0.952 of it at rate / radius 0.25 to 0.9 on a 4x4x8
     kinetic-electron box, dense spectrum).
-    Otherwise only for decks with a light kinetic species (v_t ratio > 4), and
-    not even then with ``absorber_only``; returns 0 otherwise or when the cache
-    is traced.
+    A hypercollision rate above ``_STIFF_DAMPING`` times ``absorber_vs`` is
+    measured too: a mode that streams and is damped can exceed both. Otherwise only
+    for decks with a light kinetic species (v_t ratio > 4), and not even then
+    with ``absorber_only``; returns 0 otherwise or when the cache is traced.
     ``mesh_operator`` (``gkx.parallel.integrators.mesh_streaming_operator``) applies
     the operator on the run's device mesh, so each device keeps only its shards of
-    the Krylov basis (31 state-sized vectors).
+    the Krylov basis (31 state-sized vectors). Without memory for them, a run that
+    is measured for the damping alone takes ``absorber_vs`` plus the rate, with a
+    warning; otherwise ``MemoryError``.
     """
 
     vth = np.abs(np.atleast_1d(np.asarray(params.vth, dtype=float)))
@@ -308,8 +333,21 @@ def measured_streaming_frequency(
             params.end_damping_rate(z_extent, cache.damp_profile.dtype)
         )
         absorber = rate > 0.0 and 2.0 * rate >= absorber_vs
-    if not (absorber or (light and not absorber_only)):
+    needed = absorber or (light and not absorber_only)
+    damp, streaming = 0.0, 0.0
+    if absorber_vs is not None:
+        streaming = float(absorber_vs)
+        damp = max_hypercollision_rate(params, cache, hypercollisions)
+    if not (needed or (damp and damp > _STIFF_DAMPING * streaming)):
         return 0.0
+    if (
+        cache.use_twist_shift and cache.ntft_m0 is None and cache.ky.size < (cache.ny_full or 0)
+        and all(c.linked_indices and kept_block_chains(c)[2] for c in (cache, *(cache.groups or ())))
+    ):  # fmt: skip
+        # The operator vanishes off the linked chains: where they cover exactly
+        # the kept 2/3 block of a half-ky grid, the same nonzero spectrum lives
+        # in about 0.45 of the state.
+        cache = compact_cache(cache)
     terms = TermConfig(
         mirror=0.0,
         curvature=0.0,
@@ -357,7 +395,20 @@ def measured_streaming_frequency(
         xp = _krylov_basis_module((k + 9) * v.nbytes)  # basis + 8 working states
     else:  # a mesh keeps its shards on the devices, if every process can
         xp = jnp
-        _require_basis_memory(shape, dtype, sharding, k)
+        try:
+            _require_basis_memory(shape, dtype, sharding, k)
+        except MemoryError as exc:
+            if needed:
+                raise
+            # Wanted for the damping only, so the run is not refused: add the two.
+            warnings.warn(
+                f"streaming with hypercollisions was not measured ({exc}); the step "
+                "bound adds the two instead and the time step may be too large: use a "
+                "smaller cfl or dt, or more memory per device",
+                RuntimeWarning,
+                stacklevel=2,
+            )
+            return streaming + damp
     inner = np.vdot if xp is np else _inner
     basis = [xp.asarray(v / jnp.linalg.norm(v))]
     hess = np.zeros((k + 1, k), dtype=complex)
@@ -380,6 +431,36 @@ def measured_streaming_frequency(
     return float(np.max(np.abs(np.linalg.eigvals(hess[:k, :k]))))
 
 
+def max_hypercollision_rate(
+    params: LinearParams, cache: LinearCache, weight: Any = 1.0
+) -> float:
+    """Largest hypercollision damping rate of the moments, ``|k_z|`` part included.
+
+    A real negative eigenvalue of this size limits an explicit step like a
+    frequency. ``weight`` is ``TermConfig.hypercollisions``; returns 0 when it
+    is zero, and when it, the parameters or the cache are traced.
+    """
+
+    if any(
+        isinstance(x, jax.core.Tracer)
+        for x in jax.tree_util.tree_leaves((cache, params, weight))
+    ) or not np.any(weight):
+        return 0.0
+    if cache.groups:  # each group is damped at its own moment counts, as in the RHS
+        rates, a = [], 0
+        for c in cache.groups:
+            b = a + c.Jl.shape[0]
+            rates.append(max_hypercollision_rate(params.species_slice(a, b), c, weight))
+            a = b
+        return max(rates)
+    damping = _hypercollision_parts(cache, params, weight)
+    if not isinstance(damping, SpectralDamping):
+        return float(jnp.max(jnp.abs(damping)))
+    kz = max(float(jnp.max(jnp.abs(k))) for k in (damping.kz, *damping.linked_kz))
+    rate = max(float(jnp.max(jnp.abs(r))) for r in (damping.rate, damping.top))
+    return float(jnp.max(jnp.abs(damping.local))) + kz * rate
+
+
 def _build_nonlinear_cfl_bounds(
     grid: SpectralGrid,
     geom: Any,
@@ -391,6 +472,7 @@ def _build_nonlinear_cfl_bounds(
     laguerre_velocity_max_fn: Callable[..., float],
     drift_exact: bool = False,
     mesh_operator: Callable[..., Any] | None = None,
+    hypercollisions: Any = 0.0,
 ) -> _NonlinearCFLBounds:
     nl, nm = int(cache.l.shape[0]), int(cache.m.shape[1])
     linear_omega = np.array(
@@ -400,6 +482,12 @@ def _build_nonlinear_cfl_bounds(
         dtype=float,
     )
     # The end absorber adds -nu_end d(z) to the streaming spectrum: measure the sum.
+    # Hypercollisions enter as in the linear path; their largest rate is a floor.
+    if any(
+        isinstance(x, jax.core.Tracer)
+        for x in jax.tree_util.tree_leaves((params, hypercollisions))
+    ):
+        hypercollisions = 0.0  # traced: no estimate, as for a traced cache
     linear_omega[2] = max(
         linear_omega[2],
         measured_streaming_frequency(
@@ -407,9 +495,11 @@ def _build_nonlinear_cfl_bounds(
             cache,
             nl=nl,
             nm=nm,
+            hypercollisions=hypercollisions,
             absorber_vs=linear_omega[2],
             mesh_operator=mesh_operator,
         ),
+        max_hypercollision_rate(params, cache, hypercollisions),
     )
     if drift_exact:  # the drift is advanced exactly: no explicit limit
         linear_omega[:2] = 0.0
@@ -516,8 +606,13 @@ def build_nonlinear_time_step_policy(
     laguerre_velocity_max_fn: Callable[..., float],
     cfl_frequency_components_fn: Callable[..., tuple[jnp.ndarray, jnp.ndarray]],
     mesh_operator: Callable[..., Any] | None = None,
+    hypercollisions: Any = 0.0,
 ) -> NonlinearTimeStepPolicy:
-    """Build the fixed/adaptive nonlinear time-step update policy."""
+    """Build the fixed/adaptive nonlinear time-step update policy.
+
+    ``hypercollisions`` is the term weight of the explicit stages (0 when the
+    hypercollisions are split off and applied implicitly).
+    """
 
     limits = _build_time_step_limits(
         method=method,
@@ -552,6 +647,7 @@ def build_nonlinear_time_step_policy(
         laguerre_velocity_max_fn=laguerre_velocity_max_fn,
         drift_exact=method in LAWSON_METHODS,
         mesh_operator=mesh_operator,
+        hypercollisions=hypercollisions,
     )
     update_dt = _make_nonlinear_dt_update(
         grid,

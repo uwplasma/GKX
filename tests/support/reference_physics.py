@@ -382,292 +382,6 @@ def _legendre_to_hermite_laguerre_mp(
     )
 
 
-def _associated_spherical_polynomial_mp(
-    legendre_order: int,
-    radial_order: int,
-    bessel_order: int,
-    mp: Any,
-    *,
-    associated_laguerre: Callable[[int, Any, int], Any] | None = None,
-    legendre_monomial: Callable[[int, int], Any] | None = None,
-) -> tuple[tuple[int, int, Any], ...]:
-    """Expand the finite-m spherical basis after factoring ``s_perp**m``."""
-
-    if associated_laguerre is None:
-        associated_laguerre = lambda n, alpha, power: (  # noqa: E731
-            _associated_laguerre_monomial_coefficient_mp(n, alpha, power, mp)
-        )
-    if legendre_monomial is None:
-        legendre_monomial = lambda n, power: _legendre_monomial_coefficient_mp(  # noqa: E731
-            n, power, mp
-        )
-    coefficients: dict[tuple[int, int], Any] = {}
-    for legendre_power in range(bessel_order, legendre_order + 1):
-        legendre = legendre_monomial(legendre_order, legendre_power)
-        if legendre == 0:
-            continue
-        derivative = (
-            (-1) ** bessel_order
-            * legendre
-            * mp.factorial(legendre_power)
-            / mp.factorial(legendre_power - bessel_order)
-        )
-        for radial_power in range(radial_order + 1):
-            total_radial_power = (legendre_order - legendre_power) // 2 + radial_power
-            common = derivative * associated_laguerre(
-                radial_order,
-                legendre_order,
-                radial_power,
-            )
-            for parallel_radial_power in range(total_radial_power + 1):
-                key = (
-                    legendre_power - bessel_order + 2 * parallel_radial_power,
-                    total_radial_power - parallel_radial_power,
-                )
-                coefficients[key] = coefficients.get(key, mp.mpf(0)) + (
-                    common * math.comb(total_radial_power, parallel_radial_power)
-                )
-    return tuple(
-        (parallel_power, perpendicular_power, coefficient)
-        for (parallel_power, perpendicular_power), coefficient in sorted(
-            coefficients.items()
-        )
-        if coefficient != 0
-    )
-
-
-def _associated_legendre_to_hermite_laguerre_mp(
-    legendre_order: int,
-    radial_order: int,
-    bessel_order: int,
-    hermite_order: int,
-    laguerre_order: int,
-    mp: Any,
-    *,
-    associated_spherical_polynomial: Callable[
-        [int, int, int], tuple[tuple[int, int, Any], ...]
-    ]
-    | None = None,
-    hermite_gaussian_moment: Callable[[int, int], Any] | None = None,
-    laguerre_exponential_moment: Callable[[int, int], Any] | None = None,
-) -> Any:
-    """Transform the factored finite-m basis by exact polynomial projection."""
-
-    left_degree = legendre_order + 2 * radial_order - bessel_order
-    right_degree = hermite_order + 2 * laguerre_order
-    if right_degree > left_degree or (left_degree - right_degree) % 2:
-        return mp.mpf(0)
-    if associated_spherical_polynomial is None:
-        associated_spherical_polynomial = lambda p, j, m: (  # noqa: E731
-            _associated_spherical_polynomial_mp(p, j, m, mp)
-        )
-    if hermite_gaussian_moment is None:
-        hermite_gaussian_moment = lambda g, power: (  # noqa: E731
-            _hermite_gaussian_moment_mp(g, power, mp)
-        )
-    if laguerre_exponential_moment is None:
-        laguerre_exponential_moment = lambda h, power: (  # noqa: E731
-            _laguerre_exponential_moment_mp(h, power, mp)
-        )
-    projection = sum(
-        coefficient
-        * hermite_gaussian_moment(hermite_order, parallel_power)
-        * laguerre_exponential_moment(laguerre_order, perpendicular_power)
-        for parallel_power, perpendicular_power, coefficient in associated_spherical_polynomial(
-            legendre_order,
-            radial_order,
-            bessel_order,
-        )
-    )
-    return projection / (
-        mp.sqrt(mp.pi) * mp.power(2, hermite_order) * mp.factorial(hermite_order)
-    )
-
-
-def _laguerre_product_expansion_coefficient_mp(
-    associated_order: int,
-    associated_polynomial_order: int,
-    laguerre_order: int,
-    output_order: int,
-    radial_power: int,
-    mp: Any,
-    *,
-    monomial_coefficient: Callable[[int, Any, int], Any] | None = None,
-    laguerre_moment: Callable[[int, int], Any] | None = None,
-) -> Any:
-    if output_order > associated_polynomial_order + laguerre_order + radial_power:
-        return mp.mpf(0)
-
-    half = mp.mpf("0.5")
-    if monomial_coefficient is None:
-
-        def monomial_coefficient(order: int, alpha: Any, power: int) -> Any:
-            return _associated_laguerre_monomial_coefficient_mp(order, alpha, power, mp)
-
-    associated = tuple(
-        monomial_coefficient(
-            associated_polynomial_order,
-            associated_order - half,
-            power,
-        )
-        for power in range(associated_polynomial_order + 1)
-    )
-    ordinary = tuple(
-        monomial_coefficient(laguerre_order, -half, power)
-        for power in range(laguerre_order + 1)
-    )
-    convolution = [mp.mpf(0)] * (len(associated) + len(ordinary) - 1)
-    for associated_power, associated_value in enumerate(associated):
-        for laguerre_power, laguerre_value in enumerate(ordinary):
-            convolution[associated_power + laguerre_power] += (
-                associated_value * laguerre_value
-            )
-    if laguerre_moment is None:
-
-        def laguerre_moment(order: int, power: int) -> Any:
-            return sum(
-                monomial_coefficient(order, -half, monomial_order)
-                * mp.factorial(power + monomial_order)
-                for monomial_order in range(order + 1)
-            )
-
-    return sum(
-        product_value * laguerre_moment(output_order, product_power + radial_power)
-        for product_power, product_value in enumerate(convolution)
-    )
-
-
-def _hermite_laguerre_to_associated_legendre_mp(
-    hermite_order: int,
-    laguerre_order: int,
-    spherical_order: int,
-    spherical_radial_order: int,
-    bessel_order: int,
-    mp: Any,
-    *,
-    associated_spherical_polynomial: Callable[
-        [int, int, int], tuple[tuple[int, int, Any], ...]
-    ]
-    | None = None,
-    hermite_gaussian_moment: Callable[[int, int], Any] | None = None,
-    laguerre_exponential_moment: Callable[[int, int], Any] | None = None,
-) -> Any:
-    if hermite_order > spherical_order + bessel_order + 2 * spherical_radial_order:
-        return mp.mpf(0)
-    if (hermite_order - spherical_order - bessel_order) % 2:
-        return mp.mpf(0)
-
-    # The Hermite normalization in equation (3.33) cancels exactly between
-    # the inverse-basis prefactor and the velocity-space projection.
-    prefactor = (
-        mp.factorial(spherical_radial_order)
-        * (spherical_order + mp.mpf("0.5"))
-        / mp.gamma(spherical_radial_order + spherical_order + mp.mpf("1.5"))
-        * mp.factorial(spherical_order - bessel_order)
-        / mp.factorial(spherical_order + bessel_order)
-    )
-    if associated_spherical_polynomial is None:
-        associated_spherical_polynomial = lambda p, j, m: (  # noqa: E731
-            _associated_spherical_polynomial_mp(p, j, m, mp)
-        )
-    if hermite_gaussian_moment is None:
-        hermite_gaussian_moment = lambda g, power: (  # noqa: E731
-            _hermite_gaussian_moment_mp(g, power, mp)
-        )
-    if laguerre_exponential_moment is None:
-        laguerre_exponential_moment = lambda k, power: (  # noqa: E731
-            _laguerre_exponential_moment_mp(k, power, mp)
-        )
-
-    polynomial = associated_spherical_polynomial(
-        spherical_order,
-        spherical_radial_order,
-        bessel_order,
-    )
-    if not polynomial:
-        return mp.mpf(0)
-    if hermite_order > max(term[0] for term in polynomial):
-        return mp.mpf(0)
-    if laguerre_order > max(term[1] + bessel_order for term in polynomial):
-        return mp.mpf(0)
-
-    # Equation (3.33) expands x**m L_k in ordinary Laguerre modes and then
-    # projects each mode.  Laguerre orthogonality collapses that sum to this
-    # single weighted projection of the factored spherical polynomial.
-    contraction = sum(
-        coefficient
-        * hermite_gaussian_moment(hermite_order, parallel_power)
-        * laguerre_exponential_moment(
-            laguerre_order,
-            perpendicular_power + bessel_order,
-        )
-        for parallel_power, perpendicular_power, coefficient in polynomial
-    )
-    return prefactor * contraction
-
-
-def _bessel_laguerre_kernels_mp(
-    bessel_argument: Any,
-    bessel_order: int,
-    count: int,
-    mp: Any,
-) -> tuple[Any, ...]:
-    """Return the finite-m Poisson weights shared by collision projections."""
-
-    half_argument = mp.mpf(bessel_argument) / 2
-    radial_argument = half_argument**2
-    exponential = mp.exp(-radial_argument)
-    return tuple(
-        exponential
-        * radial_argument**order
-        * half_argument**bessel_order
-        / mp.factorial(order + bessel_order)
-        for order in range(count)
-    )
-
-
-def _radial_poisson_kernels_mp(
-    bessel_argument: Any,
-    count: int,
-    mp: Any,
-) -> tuple[Any, ...]:
-    """Return radial Poisson weights used by the polarization contraction."""
-
-    radial_argument = (mp.mpf(bessel_argument) / 2) ** 2
-    exponential = mp.exp(-radial_argument)
-    return tuple(
-        exponential * radial_argument**order / mp.factorial(order)
-        for order in range(count)
-    )
-
-
-def _bessel_weighted_laguerre_products_mp(
-    bessel_order: int,
-    output_laguerre: int,
-    expansion_orders: tuple[int, ...],
-    bessel_weights: tuple[Any, ...],
-    laguerre_product: Callable[[int, int, int, int], Any],
-    mp: Any,
-) -> tuple[Any, ...]:
-    """Contract the Bessel index before applying inverse basis transforms."""
-
-    maximum_product = output_laguerre + max(expansion_orders)
-    weights = [mp.mpf(0)] * (maximum_product + 1)
-    for expansion_order, bessel_weight in zip(
-        expansion_orders, bessel_weights, strict=True
-    ):
-        if bessel_weight == 0:
-            continue
-        for product_order in range(output_laguerre + expansion_order + 1):
-            weights[product_order] += bessel_weight * laguerre_product(
-                bessel_order,
-                expansion_order,
-                output_laguerre,
-                product_order,
-            )
-    return tuple(weights)
-
-
 def _forked_ordered_map(
     builder: Callable[[int], Any],
     item_count: int,
@@ -720,879 +434,6 @@ def _forked_ordered_map(
             if process.is_alive():
                 process.terminate()
     return sorted(results, key=lambda result: result[0])
-
-
-def _resolve_collision_angular_orders(
-    angular_limit: int,
-    included_angular_orders: tuple[int, ...] | None,
-    *,
-    drift_kinetic: bool,
-) -> tuple[int, ...]:
-    """Return a validated, deterministic angular-harmonic subset."""
-
-    if included_angular_orders is None:
-        return (0,) if drift_kinetic else tuple(range(angular_limit + 1))
-    orders = tuple(included_angular_orders)
-    if not orders or orders != tuple(sorted(set(orders))):
-        raise ValueError("included_angular_orders must be nonempty, unique, and sorted")
-    if any(order < 0 or order > angular_limit for order in orders):
-        raise ValueError("included_angular_orders exceed the angular truncation")
-    if drift_kinetic and orders != (0,):
-        raise ValueError("drift-kinetic generation supports only angular order zero")
-    return orders
-
-
-def _gyroaveraged_spherical_moment_coefficient_mp(
-    spherical_order: int,
-    spherical_radial_order: int,
-    bessel_order: int,
-    hermite_order: int,
-    laguerre_order: int,
-    bessel_argument: Any,
-    maximum_bessel_laguerre_order: int,
-    mp: Any,
-    *,
-    associated_transform: Callable[[int, int, int, int, int], Any] | None = None,
-    laguerre_product: Callable[[int, int, int, int, int], Any] | None = None,
-    bessel_kernels: tuple[Any, ...] | None = None,
-    bessel_product_projection: Callable[[int, int], Any] | None = None,
-    float64_final_contraction: bool = False,
-) -> Any:
-    b = mp.mpf(bessel_argument)
-    coefficient = 0.0 if float64_final_contraction else mp.mpf(0)
-    remaining_degree = (
-        spherical_order + 2 * spherical_radial_order - bessel_order - hermite_order
-    )
-    if remaining_degree < 0 or remaining_degree % 2:
-        return coefficient
-    maximum_auxiliary_laguerre = remaining_degree // 2
-    if associated_transform is None:
-
-        def associated_transform(p: int, j: int, m: int, g: int, s: int) -> Any:
-            return _associated_legendre_to_hermite_laguerre_mp(p, j, m, g, s, mp)
-
-    if laguerre_product is None:
-
-        def laguerre_product(m: int, n: int, k: int, output: int, radial: int) -> Any:
-            return _laguerre_product_expansion_coefficient_mp(
-                m, n, k, output, radial, mp
-            )
-
-    if bessel_kernels is None:
-        bessel_kernels = _bessel_laguerre_kernels_mp(
-            b,
-            bessel_order,
-            maximum_bessel_laguerre_order + 1,
-            mp,
-        )
-
-    for auxiliary_laguerre_order in range(maximum_auxiliary_laguerre + 1):
-        transform = associated_transform(
-            spherical_order,
-            spherical_radial_order,
-            bessel_order,
-            hermite_order,
-            auxiliary_laguerre_order,
-        )
-        if transform == 0:
-            continue
-        if bessel_product_projection is not None:
-            coefficient += float(transform) * float(
-                bessel_product_projection(auxiliary_laguerre_order, laguerre_order)
-            )
-            continue
-        for bessel_laguerre_order in range(maximum_bessel_laguerre_order + 1):
-            product = laguerre_product(
-                bessel_order,
-                bessel_laguerre_order,
-                auxiliary_laguerre_order,
-                laguerre_order,
-                bessel_order,
-            )
-            if product == 0:
-                continue
-            if float64_final_contraction:
-                coefficient += (
-                    float(transform)
-                    * float(product)
-                    * float(bessel_kernels[bessel_laguerre_order])
-                )
-            else:
-                coefficient += (
-                    transform * product * bessel_kernels[bessel_laguerre_order]
-                )
-    normalization = mp.sqrt(mp.power(2, hermite_order) * mp.factorial(hermite_order))
-    coefficient *= float(normalization) if float64_final_contraction else normalization
-    return coefficient
-
-
-def _gyroaveraged_polarization_coefficient_mp(
-    spherical_order: int,
-    spherical_radial_order: int,
-    bessel_order: int,
-    bessel_argument: Any,
-    maximum_bessel_laguerre_order: int,
-    mp: Any,
-    *,
-    associated_transform: Callable[[int, int, int, int, int], Any] | None = None,
-    laguerre_product: Callable[[int, int, int, int, int], Any] | None = None,
-    bessel_kernels: tuple[Any, ...] | None = None,
-    radial_kernels: tuple[Any, ...] | None = None,
-    float64_final_contraction: bool = False,
-) -> Any:
-    b = mp.mpf(bessel_argument)
-    total = 0.0 if float64_final_contraction else mp.mpf(0)
-    remaining_degree = spherical_order + 2 * spherical_radial_order - bessel_order
-    if remaining_degree % 2:
-        return total
-    maximum_auxiliary_laguerre = remaining_degree // 2
-    kernel_count = (
-        2 * maximum_bessel_laguerre_order
-        + bessel_order
-        + maximum_auxiliary_laguerre
-        + 1
-    )
-    if radial_kernels is None:
-        radial_kernels = _radial_poisson_kernels_mp(
-            b,
-            kernel_count,
-            mp,
-        )
-    if bessel_kernels is None:
-        bessel_kernels = _bessel_laguerre_kernels_mp(
-            b,
-            bessel_order,
-            maximum_bessel_laguerre_order + 1,
-            mp,
-        )
-    if associated_transform is None:
-
-        def associated_transform(p: int, j: int, m: int, g: int, s: int) -> Any:
-            return _associated_legendre_to_hermite_laguerre_mp(p, j, m, g, s, mp)
-
-    if laguerre_product is None:
-
-        def laguerre_product(m: int, n: int, k: int, output: int, radial: int) -> Any:
-            return _laguerre_product_expansion_coefficient_mp(
-                m, n, k, output, radial, mp
-            )
-
-    for auxiliary_laguerre_order in range(maximum_auxiliary_laguerre + 1):
-        transform = associated_transform(
-            spherical_order,
-            spherical_radial_order,
-            bessel_order,
-            0,
-            auxiliary_laguerre_order,
-        )
-        if transform == 0:
-            continue
-        for bessel_laguerre_order in range(maximum_bessel_laguerre_order + 1):
-            leading = (
-                float(transform) * float(bessel_kernels[bessel_laguerre_order])
-                if float64_final_contraction
-                else transform * bessel_kernels[bessel_laguerre_order]
-            )
-            if leading == 0:
-                continue
-            for output_order in range(
-                bessel_laguerre_order + bessel_order + auxiliary_laguerre_order + 1
-            ):
-                product = laguerre_product(
-                    bessel_order,
-                    bessel_laguerre_order,
-                    auxiliary_laguerre_order,
-                    output_order,
-                    bessel_order,
-                )
-                if float64_final_contraction:
-                    total += (
-                        float(leading)
-                        * float(radial_kernels[output_order])
-                        * float(product)
-                    )
-                else:
-                    total += leading * radial_kernels[output_order] * product
-    return total
-
-
-def _coulomb_coefficient_functions(
-    mp: Any,
-    sigma: Any,
-    tau: Any,
-) -> tuple[Callable[..., Any], ...]:
-    """Cache the kperp-independent basis algebra for one species pair."""
-
-    coulomb_e, coulomb_E = _cached_coulomb_integrals_mp(mp.sqrt(tau / sigma), mp)
-
-    @cache
-    def associated_laguerre(
-        polynomial_order: int,
-        tensor_order: Any,
-        monomial_order: int,
-    ) -> Any:
-        return _associated_laguerre_monomial_coefficient_mp(
-            polynomial_order,
-            tensor_order,
-            monomial_order,
-            mp,
-        )
-
-    @cache
-    def legendre_monomial(order: int, power: int) -> Any:
-        return _legendre_monomial_coefficient_mp(order, power, mp)
-
-    @cache
-    def spherical_polynomial(
-        legendre_order: int,
-        radial_order: int,
-    ) -> tuple[tuple[int, int, Any], ...]:
-        return _spherical_polynomial_mp(
-            legendre_order,
-            radial_order,
-            mp,
-            associated_laguerre=associated_laguerre,
-            legendre_monomial=legendre_monomial,
-        )
-
-    @cache
-    def hermite_gaussian_moment(hermite_order: int, power: int) -> Any:
-        return _hermite_gaussian_moment_mp(hermite_order, power, mp)
-
-    @cache
-    def laguerre_exponential_moment(laguerre_order: int, power: int) -> Any:
-        return _laguerre_exponential_moment_mp(
-            laguerre_order,
-            power,
-            mp,
-            associated_laguerre=associated_laguerre,
-        )
-
-    @cache
-    def base_transform(
-        legendre_order: int,
-        radial_order: int,
-        hermite_order: int,
-        laguerre_order: int,
-    ) -> Any:
-        return _legendre_to_hermite_laguerre_mp(
-            legendre_order,
-            radial_order,
-            hermite_order,
-            laguerre_order,
-            mp,
-            spherical_polynomial=spherical_polynomial,
-            hermite_gaussian_moment=hermite_gaussian_moment,
-            laguerre_exponential_moment=laguerre_exponential_moment,
-        )
-
-    @cache
-    def associated_spherical_polynomial(
-        spherical_order: int,
-        spherical_radial_order: int,
-        bessel_order: int,
-    ) -> tuple[tuple[int, int, Any], ...]:
-        return _associated_spherical_polynomial_mp(
-            spherical_order,
-            spherical_radial_order,
-            bessel_order,
-            mp,
-            associated_laguerre=associated_laguerre,
-            legendre_monomial=legendre_monomial,
-        )
-
-    @cache
-    def inverse_associated(
-        spherical_order: int,
-        spherical_radial_order: int,
-        bessel_order: int,
-        hermite_order: int,
-        laguerre_order: int,
-    ) -> Any:
-        return _associated_legendre_to_hermite_laguerre_mp(
-            spherical_order,
-            spherical_radial_order,
-            bessel_order,
-            hermite_order,
-            laguerre_order,
-            mp,
-            associated_spherical_polynomial=associated_spherical_polynomial,
-            hermite_gaussian_moment=hermite_gaussian_moment,
-            laguerre_exponential_moment=laguerre_exponential_moment,
-        )
-
-    @cache
-    def inverse_product(
-        associated_order: int,
-        associated_polynomial_order: int,
-        laguerre_order: int,
-        output_order: int,
-        radial_power: int,
-    ) -> Any:
-        return _laguerre_product_expansion_coefficient_mp(
-            associated_order,
-            associated_polynomial_order,
-            laguerre_order,
-            output_order,
-            radial_power,
-            mp,
-            monomial_coefficient=associated_laguerre,
-            laguerre_moment=laguerre_exponential_moment,
-        )
-
-    @cache
-    def speed_moment(p: int, j: int, speed_power: int) -> tuple[Any, Any]:
-        return _coulomb_speed_moments_mp(
-            p,
-            j,
-            speed_power,
-            sigma,
-            tau,
-            1,
-            mp,
-            coulomb_e=coulomb_e,
-            coulomb_E=coulomb_E,
-        )
-
-    return (
-        base_transform,
-        associated_laguerre,
-        legendre_monomial,
-        inverse_associated,
-        inverse_product,
-        speed_moment,
-        associated_spherical_polynomial,
-        hermite_gaussian_moment,
-        laguerre_exponential_moment,
-    )
-
-
-def coulomb_nonpolarized_moment_matrices(
-    maximum_hermite_order: int,
-    maximum_laguerre_order: int,
-    target_bessel_argument: float,
-    mass_ratio: float,
-    temperature_ratio: float,
-    *,
-    source_bessel_argument: float | None = None,
-    maximum_spherical_order: int | None = None,
-    maximum_spherical_radial_order: int | None = None,
-    maximum_angular_bessel_order: int | None = None,
-    included_angular_orders: tuple[int, ...] | None = None,
-    maximum_bessel_laguerre_order: int = 24,
-    digits: int = 80,
-    float64_final_contraction: bool = False,
-    worker_count: int = 1,
-    _coefficient_functions: tuple[Callable[..., Any], ...] | None = None,
-    _assembly_cache: dict[str, dict[tuple[Any, ...], Any]] | None = None,
-) -> tuple[np.ndarray, np.ndarray]:
-    r"""Generate finite-``b`` Coulomb test and field moment matrices.
-
-    This contracts equations (3.48)--(3.49) of Frei et al. (2021), excluding
-    the electrostatic polarization terms in equation (3.50).  Rows and columns
-    use Hermite-major ``p * Nl + j`` ordering and the paper's Laguerre
-    convention. ``target_bessel_argument`` enters the outer gyroaverage and
-    the test moments; ``source_bessel_argument`` enters the field-particle
-    source moments and defaults to the target value for like species. Both are
-    :math:`B=k_\perp v_{\mathrm{th}}/\Omega`. Every finite truncation is
-    explicit so convergence can be assessed before a table is promoted.
-    ``maximum_angular_bessel_order`` truncates the angular Bessel harmonic
-    :math:`m` independently from the radial Bessel--Laguerre expansion.  The
-    default retains every harmonic allowed by the spherical basis.
-    ``included_angular_orders`` selects a sorted subset for resumable offline
-    generation; summing all single-harmonic blocks recovers the full operator.
-    ``worker_count`` partitions angular moment-vector blocks and then complete
-    output-Hermite rows; one worker is the portable default and multiple
-    workers require POSIX ``fork``.
-    ``float64_final_contraction`` retains multiprecision coefficient generation
-    but performs the final projection-vector products in the archive's float64
-    precision. The exact path remains the default verification oracle.
-    """
-
-    if maximum_hermite_order < 0:
-        raise ValueError("maximum_hermite_order must be >= 0")
-    if maximum_laguerre_order < 0:
-        raise ValueError("maximum_laguerre_order must be >= 0")
-    if not math.isfinite(target_bessel_argument) or target_bessel_argument < 0.0:
-        raise ValueError("target_bessel_argument must be finite and >= 0")
-    source_bessel_argument = (
-        target_bessel_argument
-        if source_bessel_argument is None
-        else source_bessel_argument
-    )
-    if not math.isfinite(source_bessel_argument) or source_bessel_argument < 0.0:
-        raise ValueError("source_bessel_argument must be finite and >= 0")
-    if mass_ratio <= 0.0 or not math.isfinite(mass_ratio):
-        raise ValueError("mass_ratio must be finite and > 0")
-    if temperature_ratio <= 0.0 or not math.isfinite(temperature_ratio):
-        raise ValueError("temperature_ratio must be finite and > 0")
-    if maximum_bessel_laguerre_order < 0:
-        raise ValueError("maximum_bessel_laguerre_order must be >= 0")
-    if maximum_angular_bessel_order is not None and maximum_angular_bessel_order < 0:
-        raise ValueError("maximum_angular_bessel_order must be >= 0")
-    if digits < 16:
-        raise ValueError("digits must be >= 16")
-    if worker_count < 1:
-        raise ValueError("worker_count must be >= 1")
-
-    maximum_degree = maximum_hermite_order + 2 * maximum_laguerre_order
-    spherical_limit = (
-        maximum_degree if maximum_spherical_order is None else maximum_spherical_order
-    )
-    radial_limit = (
-        maximum_degree // 2
-        if maximum_spherical_radial_order is None
-        else maximum_spherical_radial_order
-    )
-    if spherical_limit < 0:
-        raise ValueError("maximum_spherical_order must be >= 0")
-    if radial_limit < 0:
-        raise ValueError("maximum_spherical_radial_order must be >= 0")
-    angular_limit = (
-        spherical_limit
-        if maximum_angular_bessel_order is None
-        else min(spherical_limit, maximum_angular_bessel_order)
-    )
-
-    import mpmath as mp
-
-    n_laguerre = maximum_laguerre_order + 1
-    n_modes = (maximum_hermite_order + 1) * n_laguerre
-    with mp.workdps(digits):
-        target_b = mp.mpf(target_bessel_argument)
-        source_b = mp.mpf(source_bessel_argument)
-        sigma = mp.mpf(mass_ratio)
-        tau = mp.mpf(temperature_ratio)
-        half_b = target_b / 2
-        quarter_b_squared = half_b * half_b
-        drift_kinetic = target_b == 0
-        active_angular_orders = _resolve_collision_angular_orders(
-            angular_limit,
-            included_angular_orders,
-            drift_kinetic=drift_kinetic,
-        )
-        bessel_orders = (
-            (0,) if drift_kinetic else tuple(range(maximum_bessel_laguerre_order + 1))
-        )
-        assembly_cache = {} if _assembly_cache is None else _assembly_cache
-        moment_cache = assembly_cache.setdefault("spherical_moment", {})
-        bessel_kernel_cache = assembly_cache.setdefault("spherical_bessel_kernel", {})
-        bessel_projection_cache = assembly_cache.setdefault(
-            "spherical_bessel_projection", {}
-        )
-        speed_cache = assembly_cache.setdefault("integrated_speed", {})
-        product_cache = assembly_cache.setdefault("laguerre_product", {})
-        inverse_cache = assembly_cache.setdefault("inverse_transform", {})
-
-        coefficient_functions = (
-            _coulomb_coefficient_functions(mp, sigma, tau)
-            if _coefficient_functions is None
-            else _coefficient_functions
-        )
-        (
-            _base_transform,
-            associated_laguerre,
-            _legendre_monomial,
-            inverse_associated,
-            inverse_product,
-            speed_moment,
-            associated_spherical_polynomial,
-            hermite_gaussian_moment,
-            laguerre_exponential_moment,
-        ) = coefficient_functions
-
-        def spherical_moment(
-            p: int,
-            j: int,
-            m: int,
-            g: int,
-            s: int,
-            *,
-            source: bool,
-        ) -> Any:
-            wavelength = source_b if source else target_b
-            key = (float(wavelength), p, j, m, g, s)
-            if key not in moment_cache:
-                kernel_key = (
-                    float(wavelength),
-                    m,
-                    maximum_bessel_laguerre_order,
-                )
-                if kernel_key not in bessel_kernel_cache:
-                    bessel_kernel_cache[kernel_key] = _bessel_laguerre_kernels_mp(
-                        wavelength,
-                        m,
-                        maximum_bessel_laguerre_order + 1,
-                        mp,
-                    )
-
-                def projected_product(
-                    auxiliary_laguerre_order: int,
-                    input_laguerre_order: int,
-                ) -> float:
-                    projection_key = (
-                        float(wavelength),
-                        m,
-                        auxiliary_laguerre_order,
-                        input_laguerre_order,
-                    )
-                    if projection_key not in bessel_projection_cache:
-                        bessel_projection_cache[projection_key] = sum(
-                            float(
-                                inverse_product(
-                                    m,
-                                    bessel_laguerre_order,
-                                    auxiliary_laguerre_order,
-                                    input_laguerre_order,
-                                    m,
-                                )
-                            )
-                            * float(
-                                bessel_kernel_cache[kernel_key][bessel_laguerre_order]
-                            )
-                            for bessel_laguerre_order in range(
-                                maximum_bessel_laguerre_order + 1
-                            )
-                        )
-                    return float(bessel_projection_cache[projection_key])
-
-                moment_cache[key] = _gyroaveraged_spherical_moment_coefficient_mp(
-                    p,
-                    j,
-                    m,
-                    g,
-                    s,
-                    source_b if source else target_b,
-                    maximum_bessel_laguerre_order,
-                    mp,
-                    associated_transform=inverse_associated,
-                    laguerre_product=inverse_product,
-                    bessel_kernels=bessel_kernel_cache[kernel_key],
-                    bessel_product_projection=(
-                        projected_product if float64_final_contraction else None
-                    ),
-                    float64_final_contraction=float64_final_contraction,
-                )
-            return moment_cache[key]
-
-        def integrated_speed(p: int, j: int, t: int) -> tuple[Any, Any]:
-            key = (p, j, t)
-            if key not in speed_cache:
-                test_speed = mp.mpf(0)
-                field_speed = mp.mpf(0)
-                for speed_power in range(t + 1):
-                    laguerre_coefficient = associated_laguerre(
-                        t,
-                        p,
-                        speed_power,
-                    )
-                    test_term, field_term = speed_moment(p, j, speed_power)
-                    test_speed += laguerre_coefficient * test_term
-                    field_speed += laguerre_coefficient * field_term
-                speed_cache[key] = (test_speed, field_speed)
-            return speed_cache[key]
-
-        def laguerre_product(
-            m: int,
-            n: int,
-            output_laguerre: int,
-            product_order: int,
-        ) -> Any:
-            key = (m, n, output_laguerre, product_order)
-            if key not in product_cache:
-                product_cache[key] = inverse_product(
-                    m,
-                    n,
-                    output_laguerre,
-                    product_order,
-                    0,
-                )
-            return product_cache[key]
-
-        def inverse_transform(
-            output_hermite: int,
-            product_order: int,
-            p: int,
-            speed_order: int,
-            m: int,
-        ) -> Any:
-            key = (output_hermite, product_order, p, speed_order, m)
-            if key not in inverse_cache:
-                inverse_cache[key] = _hermite_laguerre_to_associated_legendre_mp(
-                    output_hermite,
-                    product_order,
-                    p,
-                    speed_order,
-                    m,
-                    mp,
-                    associated_spherical_polynomial=associated_spherical_polynomial,
-                    hermite_gaussian_moment=hermite_gaussian_moment,
-                    laguerre_exponential_moment=laguerre_exponential_moment,
-                )
-            return inverse_cache[key]
-
-        moment_orders = tuple(
-            (p, j, m)
-            for p in range(spherical_limit + 1)
-            for j in range(radial_limit + 1)
-            for m in active_angular_orders
-            if m <= p
-        )
-
-        def build_moment_vector(p: int, j: int, m: int) -> tuple[Any, Any]:
-            return (
-                tuple(
-                    spherical_moment(
-                        p,
-                        j,
-                        m,
-                        input_hermite,
-                        input_laguerre,
-                        source=False,
-                    )
-                    for input_hermite in range(maximum_hermite_order + 1)
-                    for input_laguerre in range(n_laguerre)
-                ),
-                tuple(
-                    spherical_moment(
-                        p,
-                        j,
-                        m,
-                        input_hermite,
-                        input_laguerre,
-                        source=True,
-                    )
-                    for input_hermite in range(maximum_hermite_order + 1)
-                    for input_laguerre in range(n_laguerre)
-                ),
-            )
-
-        if float64_final_contraction and worker_count > 1 and not drift_kinetic:
-            if len(active_angular_orders) == 1:
-                angular_order = active_angular_orders[0]
-                for wavelength in {target_b, source_b}:
-                    kernel_key = (
-                        float(wavelength),
-                        angular_order,
-                        maximum_bessel_laguerre_order,
-                    )
-                    bessel_kernel_cache.setdefault(
-                        kernel_key,
-                        _bessel_laguerre_kernels_mp(
-                            wavelength,
-                            angular_order,
-                            maximum_bessel_laguerre_order + 1,
-                            mp,
-                        ),
-                    )
-                moment_worker_count = min(worker_count, len(moment_orders))
-                moment_tasks = tuple(
-                    tuple(moment_orders[index::moment_worker_count])
-                    for index in range(moment_worker_count)
-                )
-            else:
-                moment_worker_count = len(active_angular_orders)
-                moment_tasks = tuple(
-                    tuple(
-                        orders for orders in moment_orders if orders[2] == angular_order
-                    )
-                    for angular_order in active_angular_orders
-                )
-
-            def build_moment_vectors(
-                task_index: int,
-            ) -> tuple[int, tuple[tuple[tuple[int, int, int], tuple[Any, Any]], ...]]:
-                return task_index, tuple(
-                    ((p, j, m), build_moment_vector(p, j, m))
-                    for p, j, m in moment_tasks[task_index]
-                )
-
-            moment_blocks = _forked_ordered_map(
-                build_moment_vectors,
-                len(moment_tasks),
-                moment_worker_count,
-            )
-            moment_vectors = {
-                key: values
-                for _task_index, block in moment_blocks
-                for key, values in block
-            }
-        else:
-            moment_vectors = {
-                (p, j, m): build_moment_vector(p, j, m) for p, j, m in moment_orders
-            }
-        angular_weights = {}
-        for p, j, m in moment_orders:
-            sigma_pj = (
-                mp.factorial(p)
-                * mp.gamma(p + j + mp.mpf("1.5"))
-                / (mp.power(2, p) * mp.gamma(p + mp.mpf("1.5")) * mp.factorial(j))
-            )
-            angular_weights[(p, j, m)] = (
-                (1 if m == 0 else 2)
-                * mp.power(2, p)
-                * mp.factorial(p) ** 2
-                / (sigma_pj * mp.factorial(2 * p) * (2 * p + 1))
-            )
-        exponential = mp.exp(-quarter_b_squared)
-        bessel_factors = {
-            m: tuple(
-                exponential * quarter_b_squared**n * half_b**m / mp.factorial(n + m)
-                for n in bessel_orders
-            )
-            for m in active_angular_orders
-        }
-        weighted_products = {
-            (m, output_laguerre): _bessel_weighted_laguerre_products_mp(
-                m,
-                output_laguerre,
-                bessel_orders,
-                bessel_factors[m],
-                laguerre_product,
-                mp,
-            )
-            for m in active_angular_orders
-            for output_laguerre in range(n_laguerre)
-        }
-        grouped_moments: dict[tuple[int, int], list[tuple[Any, ...]]] = {}
-        for p, j, m in moment_orders:
-            test_vector, field_vector = moment_vectors[(p, j, m)]
-            if not any(
-                value != 0 for vector in (test_vector, field_vector) for value in vector
-            ):
-                continue
-            grouped_moments.setdefault((p, m), []).append(
-                (
-                    j,
-                    (
-                        np.asarray(test_vector, dtype=np.float64)
-                        if float64_final_contraction
-                        else test_vector
-                    ),
-                    (
-                        np.asarray(field_vector, dtype=np.float64)
-                        if float64_final_contraction
-                        else field_vector
-                    ),
-                    angular_weights[(p, j, m)],
-                )
-            )
-        active_moment_groups = tuple(
-            (p, m, tuple(entries)) for (p, m), entries in grouped_moments.items()
-        )
-
-        def build_hermite_rows(
-            output_hermite: int,
-        ) -> tuple[int, np.ndarray, np.ndarray]:
-            test_rows = (
-                np.zeros((n_laguerre, n_modes), dtype=np.float64)
-                if float64_final_contraction
-                else mp.matrix(n_laguerre, n_modes)
-            )
-            field_rows = (
-                np.zeros((n_laguerre, n_modes), dtype=np.float64)
-                if float64_final_contraction
-                else mp.matrix(n_laguerre, n_modes)
-            )
-            output_normalization = mp.sqrt(
-                mp.power(2, output_hermite) * mp.factorial(output_hermite)
-            )
-            for output_laguerre in range(n_laguerre):
-                for p, m, radial_moments in active_moment_groups:
-                    speed_weights: dict[int, Any] = {}
-                    for product_order, weighted_product in enumerate(
-                        weighted_products[(m, output_laguerre)]
-                    ):
-                        if weighted_product == 0:
-                            continue
-                        if p > output_hermite + m + 2 * product_order:
-                            continue
-                        maximum_speed_order = product_order + (output_hermite + m) // 2
-                        for speed_order in range(maximum_speed_order + 1):
-                            inverse = inverse_transform(
-                                output_hermite,
-                                product_order,
-                                p,
-                                speed_order,
-                                m,
-                            )
-                            if inverse == 0:
-                                continue
-                            common = weighted_product * inverse / output_normalization
-                            speed_weights[speed_order] = (
-                                speed_weights.get(
-                                    speed_order,
-                                    mp.mpf(0),
-                                )
-                                + common
-                            )
-                    for (
-                        j,
-                        test_moment_vector,
-                        field_moment_vector,
-                        angular,
-                    ) in radial_moments:
-                        test_output_coefficient = mp.mpf(0)
-                        field_output_coefficient = mp.mpf(0)
-                        for speed_order, weight in speed_weights.items():
-                            test_speed, field_speed = integrated_speed(
-                                p,
-                                j,
-                                speed_order,
-                            )
-                            test_output_coefficient += weight * test_speed
-                            field_output_coefficient += weight * field_speed
-                        test_output_coefficient *= angular
-                        field_output_coefficient *= angular
-                        if test_output_coefficient != 0:
-                            if float64_final_contraction:
-                                test_rows[output_laguerre] += float(
-                                    test_output_coefficient
-                                ) * np.asarray(test_moment_vector)
-                            else:
-                                for column, moment in enumerate(test_moment_vector):
-                                    test_rows[output_laguerre, column] += (
-                                        test_output_coefficient * moment
-                                    )
-                        if field_output_coefficient != 0:
-                            if float64_final_contraction:
-                                field_rows[output_laguerre] += float(
-                                    field_output_coefficient
-                                ) * np.asarray(field_moment_vector)
-                            else:
-                                for column, moment in enumerate(field_moment_vector):
-                                    field_rows[output_laguerre, column] += (
-                                        field_output_coefficient * moment
-                                    )
-            return (
-                output_hermite,
-                (
-                    test_rows
-                    if float64_final_contraction
-                    else np.asarray(test_rows.tolist(), dtype=np.float64)
-                ),
-                (
-                    field_rows
-                    if float64_final_contraction
-                    else np.asarray(field_rows.tolist(), dtype=np.float64)
-                ),
-            )
-
-        row_blocks = _forked_ordered_map(
-            build_hermite_rows,
-            maximum_hermite_order + 1,
-            min(worker_count, maximum_hermite_order + 1),
-        )
-        test = np.empty((n_modes, n_modes))
-        field = np.empty((n_modes, n_modes))
-        for output_hermite, test_rows, field_rows in row_blocks:
-            row_slice = slice(
-                output_hermite * n_laguerre,
-                (output_hermite + 1) * n_laguerre,
-            )
-            test[row_slice] = test_rows
-            field[row_slice] = field_rows
-    return test, field
 
 
 def coulomb_drift_kinetic_moment_matrices(
@@ -1838,628 +679,133 @@ def coulomb_drift_kinetic_moment_matrices(
     return test, field
 
 
-def coulomb_polarization_vectors(
-    maximum_hermite_order: int,
-    maximum_laguerre_order: int,
-    target_bessel_argument: float,
-    source_bessel_argument: float,
-    mass_ratio: float,
-    temperature_ratio: float,
-    *,
-    maximum_spherical_order: int | None = None,
-    maximum_spherical_radial_order: int | None = None,
-    maximum_angular_bessel_order: int | None = None,
-    included_angular_orders: tuple[int, ...] | None = None,
-    maximum_bessel_laguerre_order: int = 24,
-    digits: int = 80,
-    float64_final_contraction: bool = False,
-    worker_count: int = 1,
-    _coefficient_functions: tuple[Callable[..., Any], ...] | None = None,
-    _assembly_cache: dict[str, dict[tuple[Any, ...], Any]] | None = None,
-) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
-    r"""Generate the four Coulomb polarization vectors in equation (3.50).
+# --- gyrokinetic like-species Coulomb operator: independent quadratures ---
+def _gyrokinetic_basis(nl: int, nm: int, par: np.ndarray, perp2: np.ndarray):
+    """Signed Hermite-Laguerre functions and their gradient factors."""
 
-    The result is ``(test_phi1, field_phi1, test_phi2, field_phi2)`` in the
-    paper's Laguerre convention.  Test vectors multiply ``q_a phi / T_a``;
-    field vectors multiply ``q_b phi / T_b``.  Target and source gyroradii are
-    separate because unlike-species polarization uses both.
-    ``included_angular_orders`` selects a sorted subset for resumable offline
-    generation; only the order-zero block owns the ``phi1`` contribution.
-    On the float64 archive path, ``worker_count > 1`` partitions the additive
-    equation-(3.50) contraction by independent angular harmonic ``m``.
+    from scipy.special import eval_genlaguerre, eval_hermite, gammaln
+
+    values, perp_factor, par_derivative = [], [], []
+    for p in range(nm):
+        norm = np.exp(-0.5 * (p * np.log(2.0) + gammaln(p + 1)))
+        h = norm * eval_hermite(p, par)
+        dh = norm * 2 * p * eval_hermite(p - 1, par) if p else 0 * par
+        for j in range(nl):
+            lag = (-1) ** j * eval_genlaguerre(j, 0, perp2)
+            dlag = (
+                (-1) ** (j + 1) * eval_genlaguerre(j - 1, 1, perp2) if j else 0 * perp2
+            )
+            values.append(h * lag)
+            perp_factor.append(2 * h * dlag)  # d/dx1 = x1 * this
+            par_derivative.append(dh * lag)
+    return np.array(values), np.array(perp_factor), np.array(par_derivative)
+
+
+def _spherical_rule(nx: int, nxi: int, nth: int, xmax: float = 8.0, panels: int = 4):
+    from scipy.special import roots_legendre
+
+    edges = np.linspace(0.0, xmax, panels + 1)
+    t, w = roots_legendre(nx)
+    x = np.concatenate(
+        [(a + b) / 2 + (b - a) / 2 * t for a, b in zip(edges, edges[1:])]
+    )
+    wx = np.concatenate([(b - a) / 2 * w for a, b in zip(edges, edges[1:])])
+    xi, wxi = roots_legendre(nxi)
+    theta = 2 * np.pi * np.arange(nth) / nth
+    X, XI, TH = np.meshgrid(x, xi, theta, indexing="ij")
+    W = (wx * x**2)[:, None, None] * wxi[None, :, None] * (2 * np.pi / nth)
+    return X, XI, TH, W * np.pi**-1.5 * np.exp(-(X**2))
+
+
+def gyrokinetic_coulomb_test_part_quadrature(
+    nl: int, nm: int, bessel_argument: float, nx: int = 16, nxi: int = 12, nth: int = 32
+) -> np.ndarray:
+    """Brute-force gyroaveraged linearized Landau test part in the moment basis.
+
+    ``-int F_M (grad psi_i + i q psi_i) . D . (grad psi_j - i q psi_j) d^3x`` with
+    ``q = B e_1``, ``D = D_par xx + D_perp (I - xx)``, ``D_par = G(x)/x`` and
+    ``D_perp = (erf x - G)/(2x)``; 3D product rule in (x, xi, gyroangle). The
+    imaginary part vanishes by symmetry and is returned for checking.
     """
 
-    if maximum_hermite_order < 0:
-        raise ValueError("maximum_hermite_order must be >= 0")
-    if maximum_laguerre_order < 0:
-        raise ValueError("maximum_laguerre_order must be >= 0")
-    for value, name in (
-        (target_bessel_argument, "target_bessel_argument"),
-        (source_bessel_argument, "source_bessel_argument"),
-    ):
-        if not math.isfinite(value) or value < 0.0:
-            raise ValueError(f"{name} must be finite and >= 0")
-    if mass_ratio <= 0.0 or not math.isfinite(mass_ratio):
-        raise ValueError("mass_ratio must be finite and > 0")
-    if temperature_ratio <= 0.0 or not math.isfinite(temperature_ratio):
-        raise ValueError("temperature_ratio must be finite and > 0")
-    if maximum_bessel_laguerre_order < 0:
-        raise ValueError("maximum_bessel_laguerre_order must be >= 0")
-    if maximum_angular_bessel_order is not None and maximum_angular_bessel_order < 0:
-        raise ValueError("maximum_angular_bessel_order must be >= 0")
-    if digits < 16:
-        raise ValueError("digits must be >= 16")
-    if worker_count < 1:
-        raise ValueError("worker_count must be >= 1")
+    from scipy.special import erf
 
-    maximum_degree = maximum_hermite_order + 2 * maximum_laguerre_order
-    spherical_limit = (
-        maximum_degree if maximum_spherical_order is None else maximum_spherical_order
-    )
-    radial_limit = (
-        maximum_degree // 2
-        if maximum_spherical_radial_order is None
-        else maximum_spherical_radial_order
-    )
-    if spherical_limit < 0:
-        raise ValueError("maximum_spherical_order must be >= 0")
-    if radial_limit < 0:
-        raise ValueError("maximum_spherical_radial_order must be >= 0")
-    angular_limit = (
-        spherical_limit
-        if maximum_angular_bessel_order is None
-        else min(spherical_limit, maximum_angular_bessel_order)
-    )
-    active_angular_orders = _resolve_collision_angular_orders(
-        angular_limit,
-        included_angular_orders,
-        drift_kinetic=(target_bessel_argument == 0.0),
-    )
-
-    import mpmath as mp
-
-    n_laguerre = maximum_laguerre_order + 1
-    n_modes = (maximum_hermite_order + 1) * n_laguerre
-    with mp.workdps(digits):
-        target_b = mp.mpf(target_bessel_argument)
-        source_b = mp.mpf(source_bessel_argument)
-        sigma = mp.mpf(mass_ratio)
-        tau = mp.mpf(temperature_ratio)
-        half_target_b = target_b / 2
-        target_argument = half_target_b * half_target_b
-        test_phi1 = mp.matrix(n_modes, 1)
-        field_phi1 = mp.matrix(n_modes, 1)
-        test_phi2 = mp.matrix(n_modes, 1)
-        field_phi2 = mp.matrix(n_modes, 1)
-        assembly_cache = {} if _assembly_cache is None else _assembly_cache
-        speed_cache = assembly_cache.setdefault("integrated_speed", {})
-        polarization_cache = assembly_cache.setdefault("polarization", {})
-        polarization_bessel_cache = assembly_cache.setdefault(
-            "polarization_bessel_kernel", {}
-        )
-        polarization_radial_cache = assembly_cache.setdefault(
-            "polarization_radial_kernel", {}
-        )
-        product_cache = assembly_cache.setdefault("laguerre_product", {})
-        inverse_cache = assembly_cache.setdefault("inverse_transform", {})
-        coefficient_functions = (
-            _coulomb_coefficient_functions(mp, sigma, tau)
-            if _coefficient_functions is None
-            else _coefficient_functions
-        )
-        (
-            _base_transform,
-            associated_laguerre,
-            _legendre_monomial,
-            inverse_associated,
-            inverse_product,
-            speed_moment,
-            associated_spherical_polynomial,
-            hermite_gaussian_moment,
-            laguerre_exponential_moment,
-        ) = coefficient_functions
-
-        def integrated_speed(p: int, j: int, t: int) -> tuple[Any, Any]:
-            key = (p, j, t)
-            if key not in speed_cache:
-                test_speed = mp.mpf(0)
-                field_speed = mp.mpf(0)
-                for speed_power in range(t + 1):
-                    coefficient = associated_laguerre(
-                        t,
-                        p,
-                        speed_power,
-                    )
-                    test_term, field_term = speed_moment(p, j, speed_power)
-                    test_speed += coefficient * test_term
-                    field_speed += coefficient * field_term
-                speed_cache[key] = (test_speed, field_speed)
-            return speed_cache[key]
-
-        def polarization(p: int, j: int, m: int, *, source: bool) -> Any:
-            wavelength = source_b if source else target_b
-            key = (float(wavelength), p, j, m)
-            if key not in polarization_cache:
-                bessel_key = (
-                    float(wavelength),
-                    m,
-                    maximum_bessel_laguerre_order,
-                )
-                if bessel_key not in polarization_bessel_cache:
-                    polarization_bessel_cache[bessel_key] = _bessel_laguerre_kernels_mp(
-                        wavelength,
-                        m,
-                        maximum_bessel_laguerre_order + 1,
-                        mp,
-                    )
-                radial_count = (
-                    2 * maximum_bessel_laguerre_order
-                    + 2 * spherical_limit
-                    + radial_limit
-                    + 1
-                )
-                radial_key = (float(wavelength), radial_count)
-                if radial_key not in polarization_radial_cache:
-                    polarization_radial_cache[radial_key] = _radial_poisson_kernels_mp(
-                        wavelength,
-                        radial_count,
-                        mp,
-                    )
-                polarization_cache[key] = _gyroaveraged_polarization_coefficient_mp(
-                    p,
-                    j,
-                    m,
-                    wavelength,
-                    maximum_bessel_laguerre_order,
-                    mp,
-                    associated_transform=inverse_associated,
-                    laguerre_product=inverse_product,
-                    bessel_kernels=polarization_bessel_cache[bessel_key],
-                    radial_kernels=polarization_radial_cache[radial_key],
-                    float64_final_contraction=float64_final_contraction,
-                )
-            return polarization_cache[key]
-
-        def laguerre_product(
-            m: int,
-            n: int,
-            output_laguerre: int,
-            product_order: int,
-        ) -> Any:
-            key = (m, n, output_laguerre, product_order)
-            if key not in product_cache:
-                product_cache[key] = inverse_product(
-                    m,
-                    n,
-                    output_laguerre,
-                    product_order,
-                    0,
-                )
-            return product_cache[key]
-
-        def inverse_transform(
-            output_hermite: int,
-            product_order: int,
-            p: int,
-            speed_order: int,
-            m: int,
-        ) -> Any:
-            key = (output_hermite, product_order, p, speed_order, m)
-            if key not in inverse_cache:
-                inverse_cache[key] = _hermite_laguerre_to_associated_legendre_mp(
-                    output_hermite,
-                    product_order,
-                    p,
-                    speed_order,
-                    m,
-                    mp,
-                    associated_spherical_polynomial=associated_spherical_polynomial,
-                    hermite_gaussian_moment=hermite_gaussian_moment,
-                    laguerre_exponential_moment=laguerre_exponential_moment,
-                )
-            return inverse_cache[key]
-
-        bessel_orders = tuple(range(maximum_bessel_laguerre_order + 1))
-        exponential = mp.exp(-target_argument)
-        bessel_factors = {
-            m: tuple(
-                exponential
-                * target_argument**n
-                * half_target_b**m
-                / mp.factorial(n + m)
-                for n in bessel_orders
-            )
-            for m in active_angular_orders
-        }
-        weighted_products = {
-            (m, output_laguerre): _bessel_weighted_laguerre_products_mp(
-                m,
-                output_laguerre,
-                bessel_orders,
-                bessel_factors[m],
-                laguerre_product,
-                mp,
-            )
-            for m in active_angular_orders
-            for output_laguerre in range(n_laguerre)
-        }
-        if float64_final_contraction and worker_count > 1:
-            angular_tasks: list[tuple[int, tuple[int, ...], bool]] = []
-            if len(active_angular_orders) == 1:
-                angular_order = active_angular_orders[0]
-                p_values = tuple(range(angular_order, spherical_limit + 1))
-                task_count = min(worker_count, len(p_values))
-                angular_tasks.extend(
-                    (
-                        angular_order,
-                        tuple(p_values[index::task_count]),
-                        angular_order == 0 and index == 0,
-                    )
-                    for index in range(task_count)
-                )
-            else:
-                angular_tasks.extend(
-                    (
-                        angular_order,
-                        tuple(range(angular_order, spherical_limit + 1)),
-                        angular_order == 0,
-                    )
-                    for angular_order in active_angular_orders
-                )
-
-            def build_angular_contribution(
-                task_index: int,
-            ) -> tuple[int, tuple[np.ndarray, ...]]:
-                angular_order, p_values, owns_phi1 = angular_tasks[task_index]
-                local_vectors = [mp.matrix(n_modes, 1) for _ in range(4)]
-                radial_groups: list[tuple[int, tuple[tuple[Any, ...], ...]]] = []
-                for p in p_values:
-                    entries = []
-                    for j in range(radial_limit + 1):
-                        sigma_pj = (
-                            mp.factorial(p)
-                            * mp.gamma(p + j + mp.mpf("1.5"))
-                            / (
-                                mp.power(2, p)
-                                * mp.gamma(p + mp.mpf("1.5"))
-                                * mp.factorial(j)
-                            )
-                        )
-                        angular = (
-                            (1 if angular_order == 0 else 2)
-                            * mp.power(2, p)
-                            * mp.factorial(p) ** 2
-                            / (sigma_pj * mp.factorial(2 * p) * (2 * p + 1))
-                        )
-                        target_value = polarization(p, j, angular_order, source=False)
-                        source_value = polarization(p, j, angular_order, source=True)
-                        if target_value != 0 or source_value != 0:
-                            entries.append((j, target_value, source_value, angular))
-                    if entries:
-                        radial_groups.append((p, tuple(entries)))
-
-                for output_hermite in range(maximum_hermite_order + 1):
-                    output_normalization = mp.sqrt(
-                        mp.power(2, output_hermite) * mp.factorial(output_hermite)
-                    )
-                    for output_laguerre in range(n_laguerre):
-                        row = output_hermite * n_laguerre + output_laguerre
-                        if owns_phi1:
-                            for product_order, weighted_product in enumerate(
-                                weighted_products[(0, output_laguerre)]
-                            ):
-                                if weighted_product == 0:
-                                    continue
-                                for speed_order in range(
-                                    product_order + output_hermite // 2 + 1
-                                ):
-                                    inverse = inverse_transform(
-                                        output_hermite,
-                                        product_order,
-                                        0,
-                                        speed_order,
-                                        0,
-                                    )
-                                    if inverse == 0:
-                                        continue
-                                    test_speed, field_speed = integrated_speed(
-                                        0, 0, speed_order
-                                    )
-                                    common = (
-                                        weighted_product
-                                        * inverse
-                                        / output_normalization
-                                    )
-                                    local_vectors[0][row] -= common * test_speed
-                                    local_vectors[1][row] -= common * field_speed
-
-                        for p, radial_moments in radial_groups:
-                            speed_weights: dict[int, Any] = {}
-                            for product_order, weighted_product in enumerate(
-                                weighted_products[(angular_order, output_laguerre)]
-                            ):
-                                if (
-                                    weighted_product == 0
-                                    or p
-                                    > output_hermite + angular_order + 2 * product_order
-                                ):
-                                    continue
-                                maximum_speed_order = (
-                                    product_order
-                                    + (output_hermite + angular_order) // 2
-                                )
-                                for speed_order in range(maximum_speed_order + 1):
-                                    inverse = inverse_transform(
-                                        output_hermite,
-                                        product_order,
-                                        p,
-                                        speed_order,
-                                        angular_order,
-                                    )
-                                    if inverse != 0:
-                                        speed_weights[speed_order] = (
-                                            speed_weights.get(speed_order, mp.mpf(0))
-                                            + weighted_product
-                                            * inverse
-                                            / output_normalization
-                                        )
-                            for (
-                                j,
-                                target_value,
-                                source_value,
-                                angular,
-                            ) in radial_moments:
-                                test_coefficient = mp.mpf(0)
-                                field_coefficient = mp.mpf(0)
-                                for speed_order, weight in speed_weights.items():
-                                    test_speed, field_speed = integrated_speed(
-                                        p, j, speed_order
-                                    )
-                                    test_coefficient += weight * test_speed
-                                    field_coefficient += weight * field_speed
-                                local_vectors[2][row] += (
-                                    angular * target_value * test_coefficient
-                                )
-                                local_vectors[3][row] += (
-                                    angular * source_value * field_coefficient
-                                )
-                return task_index, tuple(
-                    np.asarray(vector.tolist(), dtype=np.float64).reshape(n_modes)
-                    for vector in local_vectors
-                )
-
-            contributions = _forked_ordered_map(
-                build_angular_contribution,
-                len(angular_tasks),
-                min(worker_count, len(angular_tasks)),
-            )
-            vectors = [np.zeros(n_modes, dtype=np.float64) for _ in range(4)]
-            for _angular_order, components in contributions:
-                for vector, component in zip(vectors, components, strict=True):
-                    vector += component
-            return tuple(vectors)  # type: ignore[return-value]
-
-        grouped_polarization: dict[tuple[int, int], list[tuple[Any, ...]]] = {}
-        for p in range(spherical_limit + 1):
-            for j in range(radial_limit + 1):
-                sigma_pj = (
-                    mp.factorial(p)
-                    * mp.gamma(p + j + mp.mpf("1.5"))
-                    / (mp.power(2, p) * mp.gamma(p + mp.mpf("1.5")) * mp.factorial(j))
-                )
-                angular_base = (
-                    mp.power(2, p)
-                    * mp.factorial(p) ** 2
-                    / (sigma_pj * mp.factorial(2 * p) * (2 * p + 1))
-                )
-                for m in active_angular_orders:
-                    if m > p:
-                        continue
-                    target_polarization = polarization(p, j, m, source=False)
-                    source_polarization = polarization(p, j, m, source=True)
-                    if target_polarization == 0 and source_polarization == 0:
-                        continue
-                    grouped_polarization.setdefault((p, m), []).append(
-                        (
-                            j,
-                            target_polarization,
-                            source_polarization,
-                            (1 if m == 0 else 2) * angular_base,
-                        )
-                    )
-        active_polarization_groups = tuple(
-            (p, m, tuple(entries)) for (p, m), entries in grouped_polarization.items()
-        )
-
-        for output_hermite in range(maximum_hermite_order + 1):
-            output_normalization = mp.sqrt(
-                mp.power(2, output_hermite) * mp.factorial(output_hermite)
-            )
-            for output_laguerre in range(n_laguerre):
-                row = output_hermite * n_laguerre + output_laguerre
-                if 0 in active_angular_orders:
-                    for product_order, weighted_product in enumerate(
-                        weighted_products[(0, output_laguerre)]
-                    ):
-                        if weighted_product == 0:
-                            continue
-                        for speed_order in range(
-                            product_order + output_hermite // 2 + 1
-                        ):
-                            inverse = inverse_transform(
-                                output_hermite,
-                                product_order,
-                                0,
-                                speed_order,
-                                0,
-                            )
-                            if inverse == 0:
-                                continue
-                            test_speed, field_speed = integrated_speed(
-                                0,
-                                0,
-                                speed_order,
-                            )
-                            common = weighted_product * inverse / output_normalization
-                            test_phi1[row] -= common * test_speed
-                            field_phi1[row] -= common * field_speed
-
-                for p, m, radial_moments in active_polarization_groups:
-                    speed_weights: dict[int, Any] = {}
-                    for product_order, weighted_product in enumerate(
-                        weighted_products[(m, output_laguerre)]
-                    ):
-                        if (
-                            weighted_product == 0
-                            or p > output_hermite + m + 2 * product_order
-                        ):
-                            continue
-                        maximum_speed_order = product_order + (output_hermite + m) // 2
-                        for speed_order in range(maximum_speed_order + 1):
-                            inverse = inverse_transform(
-                                output_hermite,
-                                product_order,
-                                p,
-                                speed_order,
-                                m,
-                            )
-                            if inverse == 0:
-                                continue
-                            common = weighted_product * inverse / output_normalization
-                            speed_weights[speed_order] = (
-                                speed_weights.get(
-                                    speed_order,
-                                    mp.mpf(0),
-                                )
-                                + common
-                            )
-                    for (
-                        j,
-                        target_polarization,
-                        source_polarization,
-                        angular,
-                    ) in radial_moments:
-                        test_coefficient = mp.mpf(0)
-                        field_coefficient = mp.mpf(0)
-                        for speed_order, weight in speed_weights.items():
-                            test_speed, field_speed = integrated_speed(
-                                p,
-                                j,
-                                speed_order,
-                            )
-                            test_coefficient += weight * test_speed
-                            field_coefficient += weight * field_speed
-                        test_phi2[row] += (
-                            angular * target_polarization * test_coefficient
-                        )
-                        field_phi2[row] += (
-                            angular * source_polarization * field_coefficient
-                        )
-
-        vectors = tuple(
-            np.asarray(vector.tolist(), dtype=np.float64).reshape(n_modes)
-            for vector in (test_phi1, field_phi1, test_phi2, field_phi2)
-        )
-    return vectors
-
-
-def build_finite_wavelength_coulomb_pair_tables(
-    bessel_arguments: tuple[float, ...],
-    maximum_hermite_order: int,
-    maximum_laguerre_order: int,
-    mass_ratio: float,
-    temperature_ratio: float,
-    *,
-    maximum_spherical_order: int | None = None,
-    maximum_spherical_radial_order: int | None = None,
-    maximum_angular_bessel_order: int | None = None,
-    maximum_bessel_laguerre_order: int = 24,
-    digits: int = 80,
-    worker_count: int = 1,
-) -> tuple[np.ndarray, ...]:
-    r"""Build one ordered-pair table for the JAX finite-wavelength operator.
-
-    The returned test/field matrices and four polarization vectors have
-    independent target/source :math:`B=k_\perp v_{\mathrm{th}}/\Omega` axes.
-    All wavelength-independent multiprecision basis algebra is shared across
-    the scan. Unlike the two
-    equation-level generators, these tables use the runtime's signed Laguerre
-    convention and can therefore be inserted directly below target/source
-    species axes in :class:`FiniteWavelengthCoulombOperator`. Polarization is
-    assembled first so forked matrix rows inherit its exact transform caches.
-    """
-
-    grid = np.asarray(bessel_arguments, dtype=float)
-    if grid.ndim != 1 or grid.size < 2:
-        raise ValueError("bessel_arguments must contain at least two points")
-    if not np.all(np.isfinite(grid)) or np.any(grid < 0.0):
-        raise ValueError("bessel_arguments must be finite and >= 0")
-    if np.any(np.diff(grid) <= 0.0):
-        raise ValueError("bessel_arguments must be strictly increasing")
-    if worker_count < 1:
-        raise ValueError("worker_count must be >= 1")
-
-    import mpmath as mp
-
-    mode_count = (maximum_hermite_order + 1) * (maximum_laguerre_order + 1)
-    matrices = [
-        np.empty((grid.size, grid.size, mode_count, mode_count)) for _ in range(2)
-    ]
-    vectors = [np.empty((grid.size, grid.size, mode_count)) for _ in range(4)]
-    laguerre_sign = np.asarray(
+    X, XI, TH, W = _spherical_rule(nx, nxi, nth)
+    par, perp = X * XI, X * np.sqrt(1 - XI**2)
+    x1, x2 = perp * np.cos(TH), perp * np.sin(TH)
+    G = (erf(X) - 2 * X * np.exp(-X * X) / np.sqrt(np.pi)) / (2 * X * X)
+    d_par, d_perp = G / X, (erf(X) - G) / (2 * X)
+    unit = np.stack([x1, x2, par]) / X
+    value, perp_factor, par_derivative = _gyrokinetic_basis(nl, nm, par, perp**2)
+    phase = np.exp(-1j * bessel_argument * x1)
+    grad = np.stack(
         [
-            (-1.0) ** laguerre_order
-            for _hermite_order in range(maximum_hermite_order + 1)
-            for laguerre_order in range(maximum_laguerre_order + 1)
-        ]
+            phase * (perp_factor * x1 - 1j * bessel_argument * value),
+            phase * perp_factor * x2,
+            phase * par_derivative,
+        ],
+        axis=1,
     )
-    matrix_convention = laguerre_sign[:, None] * laguerre_sign[None, :]
+    along = np.einsum("c...,nc...->n...", unit, grad)
+    flux = d_perp * grad + (d_par - d_perp) * unit[None] * along[:, None]
+    n = grad.shape[0]
+    return -(np.conj(grad) * W).reshape(n, -1) @ flux.reshape(n, -1).T
 
-    with mp.workdps(digits):
-        coefficient_functions = _coulomb_coefficient_functions(
-            mp,
-            mp.mpf(mass_ratio),
-            mp.mpf(temperature_ratio),
-        )
-        assembly_cache: dict[str, dict[tuple[Any, ...], Any]] = {}
-        for target_index, target_argument in enumerate(grid):
-            for source_index, source_argument in enumerate(grid):
-                pair_vectors = coulomb_polarization_vectors(
-                    maximum_hermite_order,
-                    maximum_laguerre_order,
-                    float(target_argument),
-                    float(source_argument),
-                    mass_ratio,
-                    temperature_ratio,
-                    maximum_spherical_order=maximum_spherical_order,
-                    maximum_spherical_radial_order=maximum_spherical_radial_order,
-                    maximum_angular_bessel_order=maximum_angular_bessel_order,
-                    maximum_bessel_laguerre_order=maximum_bessel_laguerre_order,
-                    digits=digits,
-                    _coefficient_functions=coefficient_functions,
-                    _assembly_cache=assembly_cache,
-                )
-                pair_matrices = coulomb_nonpolarized_moment_matrices(
-                    maximum_hermite_order,
-                    maximum_laguerre_order,
-                    float(target_argument),
-                    mass_ratio,
-                    temperature_ratio,
-                    source_bessel_argument=float(source_argument),
-                    maximum_spherical_order=maximum_spherical_order,
-                    maximum_spherical_radial_order=maximum_spherical_radial_order,
-                    maximum_angular_bessel_order=maximum_angular_bessel_order,
-                    maximum_bessel_laguerre_order=maximum_bessel_laguerre_order,
-                    digits=digits,
-                    worker_count=worker_count,
-                    _coefficient_functions=coefficient_functions,
-                    _assembly_cache=assembly_cache,
-                )
-                for table, values in zip(matrices, pair_matrices, strict=True):
-                    table[target_index, source_index] = matrix_convention * values
-                for table, values in zip(vectors, pair_vectors, strict=True):
-                    table[target_index, source_index] = laguerre_sign * values
-    return (*matrices, *vectors)
+
+def gyrokinetic_coulomb_field_part_projection(
+    nl: int, nm: int, bessel_argument: float, degree: int
+) -> np.ndarray:
+    """Field part from the spherical-harmonic expansion of ``exp(-i q.x) psi_j``.
+
+    Each ``psi_j exp(-i B x1)`` is projected on orthonormal
+    ``N_lk x^l L_k^(l+1/2)(x^2) sqrt(4 pi/(2l+1)) Y_lm`` up to total degree
+    ``degree`` by (x, xi) quadrature, the gyroangle integral giving
+    ``(-i)^m J_m(B x_perp)``; GKX's drift-kinetic Legendre-Sonine field blocks
+    act on each ``(l, m)``.
+    """
+
+    from scipy.special import eval_genlaguerre, gammaln, jv, lpmv, roots_legendre
+
+    from gkx.operators.linear.collision_tables import (
+        _hermite_laguerre_to_legendre_sonine,
+        _landau_parts,
+    )
+
+    edges = np.linspace(0.0, 8.0, 9)
+    t, w = roots_legendre(20)
+    x = np.concatenate(
+        [(a + b) / 2 + (b - a) / 2 * t for a, b in zip(edges, edges[1:])]
+    )
+    wx = np.concatenate([(b - a) / 2 * w for a, b in zip(edges, edges[1:])])
+    xi, wxi = roots_legendre(degree + 12)
+    X, XI = np.meshgrid(x, xi, indexing="ij")
+    weight = (wx * x**2)[:, None] * wxi[None, :] * 2 * np.pi**-0.5 * np.exp(-(X**2))
+    perp = X * np.sqrt(1 - XI**2)
+    psi = _gyrokinetic_basis(nl, nm, X * XI, perp**2)[0].reshape(nl * nm, -1)
+    field = _landau_parts(1, degree + 1, 1.0, 1.0, True)[2]
+    labels = np.asarray(_hermite_laguerre_to_legendre_sonine(1, degree + 1)[1])
+    out = np.zeros((nl * nm, nl * nm))
+    for m in range(degree + 1):
+        bessel = jv(m, bessel_argument * perp) * weight
+        for l in range(m, degree + 1):  # noqa: E741
+            k = np.arange((degree - l) // 2 + 1)
+            norm = np.exp(
+                0.5 * (0.5 * np.log(np.pi) + np.log(2 * l + 1) + gammaln(k + 1))
+                - 0.5 * (np.log(2.0) + gammaln(k + l + 1.5))
+            )
+            ylm = np.sqrt(np.exp(gammaln(l - m + 1) - gammaln(l + m + 1))) * lpmv(
+                m, l, XI
+            )
+            rows = np.stack(
+                [
+                    n * X**l * eval_genlaguerre(kk, l + 0.5, X**2) * ylm
+                    for n, kk in zip(norm, k)
+                ]
+            ).reshape(len(k), -1)
+            projection = rows @ (bessel.ravel() * psi).T
+            block = field[np.ix_(labels == l, labels == l)]
+            out += (1 if m == 0 else 2) * projection.T @ block @ projection
+    return out
 
 
 # --- from scripts/campaigns/vmec_state_sensitivity.py (removed; see plan/log.md) ---
@@ -4011,3 +2357,80 @@ def kaw_alfven_root(
             )
         root = new
     return root
+
+
+def gyrokinetic_coulomb_pair_field_part_fourier(
+    nl: int,
+    nm: int,
+    bessel_a: float,
+    bessel_b: float,
+    mass_ratio: float,
+    temperature_ratio: float,
+    charge_sign: float,
+):
+    r"""Independent Fourier-space unlike-species field matrix ``C^F_{ab}(B_a, B_b)``.
+
+    Evaluates ``<e^{-i q_a.x} psi_a, C^F_{ab}[F_{Mb} e^{-i q_b.x'} psi_b]>`` from
+    the Landau Rosenbluth potentials in Fourier space (``-8 pi / k^4`` and
+    ``4 pi / k^2``) with ``s = sqrt(mass_ratio / temperature_ratio)`` and
+    ``q_a = B_a e_1``, ``q_b = charge_sign * B_b e_1``. Uses no GKX collision code.
+    """
+
+    import jax
+    import jax.numpy as jnp
+    from scipy.special import roots_legendre
+
+    ba, bb = float(bessel_a), float(bessel_b)
+    mu, tau, sig = float(mass_ratio), float(temperature_ratio), float(charge_sign)
+    s = math.sqrt(mu / tau)
+
+    def panels(edges):
+        x, w = roots_legendre(16)
+        lo, hi = np.asarray(edges[:-1])[:, None], np.asarray(edges[1:])[:, None]
+        return ((hi - lo) / 2 * x + (hi + lo) / 2).ravel(), ((hi - lo) / 2 * w).ravel()
+
+    kmax = max(ba, bb / s) + 16.0 / min(1.0, s)
+    r, wr = panels(np.linspace(0.0, kmax, int(np.ceil(2 * kmax)) + 1))
+    cone = min(np.pi, 6.0 / max(ba, bb / s, 1.0))
+    edges = np.concatenate(
+        [np.arange(0.0, cone, cone / 8), np.arange(cone, np.pi, cone / 4), [np.pi]]
+    )
+    theta, wtheta = panels(np.unique(edges))
+    phi = 2 * np.pi * np.arange(48) / 48
+    R, PHI = np.meshgrid(r, phi, indexing="ij")
+
+    def g_species(cx, cy, cz):
+        perp2 = cx**2 + cy**2
+        gauss = jnp.exp(-(perp2 + cz**2) / 4.0)
+        out = []
+        for p in range(nm):
+            a = 1.0 / math.sqrt(2.0**p * math.factorial(p))
+            par = a * (-1j * cz) ** p
+            for j in range(nl):
+                lag = (-perp2 / 4.0) ** j / math.factorial(j)
+                out.append(par * lag * gauss)
+        return jnp.stack(out)
+
+    def dir_derivs(kx, ky, kz):
+        fn = lambda t: g_species(kx + ba + t * kx, ky + t * ky, kz + t * kz)  # noqa: E731
+        g0, g1 = jax.jvp(fn, (0.0,), (1.0,))
+        _, g2 = jax.jvp(lambda t: jax.jvp(fn, (t,), (1.0,))[1], (0.0,), (1.0,))
+        return g0, g1, g2
+
+    dir_derivs_jit = jax.jit(dir_derivs)
+    gb_jit = jax.jit(lambda kx, ky, kz: g_species(s * kx + sig * bb, s * ky, s * kz))
+
+    matrix = np.zeros((nl * nm, nl * nm), complex)
+    for angle, weight in zip(theta, wtheta):
+        kx = -R * np.cos(angle)
+        ky, kz = R * np.sin(angle) * np.cos(PHI), R * np.sin(angle) * np.sin(PHI)
+        ga, d1, d2 = (np.asarray(x) for x in dir_derivs_jit(kx, ky, kz))
+        gb = np.asarray(gb_jit(kx, ky, kz))
+        lhs = (
+            (mu * R**2 - 2.0) * ga.conj()
+            + 2.0 * (mu - 1.0) * d1.conj()
+            - 4.0 * d2.conj() / R**2
+        )
+        w = wr[:, None] * (2 * np.pi / 48) * np.sin(angle) * weight
+        matrix += np.einsum("iab,jab,ab->ij", lhs, gb, w)
+    return matrix.real / (2 * np.pi**2)

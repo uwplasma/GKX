@@ -147,6 +147,75 @@ NetCDF record; rows from a leg that ran without the budget are NaN. The cost is 
 right-hand side per diagnostic row, which is why it is off by default; an
 adaptive run diagnoses every step (see "Physical-time" above).
 
+**Worked example.** Add the switch to ``examples/03_nonlinear_tokamak/case_full.toml``
+(Cyclone without collisions, 64 x 64 x 24, ``(Nl, Nm) = (4, 8)``), run it to
+``t = 200`` and average the second half, where the free energy is steady to 0.5% of the
+drive. The run takes about four minutes on a laptop CPU.
+
+.. code-block:: toml
+
+   [time]
+   t_max = 200.0
+   run_to = "t_max"
+
+   [output]
+   free_energy_budget = true
+
+.. code-block:: bash
+
+   gkx run --config case_full.toml --out runs/budget.out.nc
+
+.. code-block:: python
+
+   import numpy as np
+   from gkx.diagnostics_contract import FREE_ENERGY_BUDGET_LABELS as LABELS
+   from netCDF4 import Dataset
+
+   with Dataset("runs/budget.out.nc") as file:
+       t = np.array(file["Grids/time"][:])
+       rows = np.array(file["Diagnostics/FreeEnergyBudget_t"][:])
+
+   late = t > 100.0  # the saturated part of the run
+   mean = np.average(rows[late], axis=0, weights=np.gradient(t)[late])
+   drive = mean[LABELS.index("drive")]
+   for name, value in zip(LABELS[1:], mean[1:]):
+       print(f"{name:16s} {100 * value / drive:7.2f} %")
+
+.. code-block:: text
+
+   dWdt                0.53 %
+   drive             100.00 %
+   streaming          -0.00 %
+   mirror             -0.00 %
+   curvature           0.00 %
+   gradb               0.00 %
+   collisions          0.00 %
+   hypercollisions   -58.01 %
+   hyperdiffusion     -9.68 %
+   end_damping       -31.74 %
+   nonlinear          -0.00 %
+   residual           -0.04 %
+
+The gradients put free energy in. Hypercollisions, which end the cascade in
+:math:`v_\parallel`, take 58% of it, the end layers of the linked field line 32% and
+perpendicular hyperdiffusion 10%. The bracket and the parallel terms exchange free
+energy between modes and moments without changing the total. All the losses of this
+deck are numerical, because it has no collisions: with collisions on they take 40% of
+the drive on the finer Cyclone deck of :ref:`free-energy-budget`.
+
+**What to check.**
+
+- Average over a saturated window: ``dWdt`` is then small against the drive.
+- The residual should be small against the drive. If it is not, reduce the step.
+- If hypercollisions carry most of the loss, repeat with more Hermite moments and
+  another ``nu_hyper_m`` to see whether the heat flux depends on them.
+- If the end layers carry much of it, repeat with a longer line.
+
+**Limits.** The budget is recorded for nonlinear runs only. ``FreeEnergyBudget_t`` and
+the CSV give totals over the box; ``FreeEnergyBudgetKy_t`` in the NetCDF file says at
+which :math:`|k_y|` the free energy goes in or out. Neither resolves :math:`k_x`, nor
+which :math:`k_y` the bracket takes the energy from.
+
 Nonlinear NetCDF bundle
 -----------------------
 
@@ -188,6 +257,11 @@ The diagnostic group includes the main history series:
 - ``TurbulentHeating_st`` when available
 - ``FreeEnergyBudget_t`` (``time``, ``budget``) with ``[output] free_energy_budget``,
   columns in the order of the ``budget_*`` CSV columns
+- ``FreeEnergyBudgetKy_t`` (``time``, ``ky``, ``budget``), the same by
+  :math:`|k_y|` (``SimulationDiagnostics.free_energy_budget_ky``). Each row
+  holds both signs of :math:`k_y`, so the rows add to the totals without a
+  weight; with ``nonlinear_dealias = false`` the rows past the dealiased block
+  are not written
 
 It also carries resolved reductions used by the parity tooling, including
 ``*_kxst``, ``*_kyst``, ``*_kxkyst``, ``*_zst``, and ``Wg_lmst``.
@@ -198,12 +272,29 @@ publishes the pair sum, twice these values for ``ky > 0``), so their totals
 are the sum with weight 2 on every ``ky > 0`` row; the ``kx`` spectra, the
 flux spectra and every ``*_t``/``*_st`` total already include both partners.
 
-``Wg + Wphi`` (plus ``Wapar`` when electromagnetic) is not a conserved
-functional: ``Wphi`` weights :math:`|\phi|^2` by :math:`1-\Gamma_0` only and
-leaves out the Boltzmann-electron energy, so the drifts move free energy in and
-out of the sum (bounded excursions of 30--40 per cent with no secular
-production). A zero-drive configuration has exactly ``gamma = 0``. The
+GKX weights the electrostatic energy of species :math:`s` by
+:math:`n_s Z_s^2 [1-\Gamma_0(b_s)]/(2T_s)` times :math:`|\phi|^2`.
+The field solve supplies :math:`b_s`, including its magnetic-field
+scaling. GX omits the species factor in this diagnostic. For example,
+:math:`n_s=0.2, Z_s=3, T_s=0.5` gives a factor of 3.6 at fixed
+:math:`b_s`. The diagnostic evaluates :math:`\Gamma_0` exactly. The field
+solve uses the finite Laguerre sum :math:`\sum_\ell J_\ell^2`. At two
+Laguerre modes and :math:`b=2` or 5, the diagnostic gives about 5% or 14%
+less polarization energy, respectively. This difference persists even
+with kinetic electrons. The quasilinear ``field_energy`` normalization
+uses the same diagnostic.
+
+With Boltzmann electrons, ``Wg + Wphi`` (plus ``Wapar`` when electromagnetic)
+omits their response energy and is not conserved. The unit-species
+zero-drive benchmark has bounded excursions of 30--40 per cent with
+no secular production and exactly ``gamma = 0``. The
 :ref:`free-energy-budget` tracks the discrete balance.
+
+For radial transport spectra, GX places a conjugate pair in the bin of
+its positive-``ky`` representative. GKX assigns half of that pair to each
+of ``kx`` and ``-kx`` so the radial spectrum is symmetric for real fields.
+Self-conjugate rows keep their own contributions. Compare pair sums or total fluxes
+across codes. Individual signed radial bins can differ.
 
 ``*.big.nc``
 ^^^^^^^^^^^^
@@ -249,6 +340,8 @@ the restart file are unchanged. The table below is the source
    "``igeo``","``1``"
    "``slab``","``1``"
    "``const_curv``","``1``"
+   "``mboz``","``1``"
+   "``nboz``","``1``"
    "``geofile_dum``","``1``"
    "``zero_shat``","``1``"
    "``time``","``a/v_ti``"
@@ -260,6 +353,7 @@ the restart file are unchanged. The table below is the source
    "``theta``","``1``"
    "``dt_t``","``a/v_ti``"
    "``FreeEnergyBudget_t``","``W_gB (W), W_gB v_ti/a (rates)``"
+   "``FreeEnergyBudgetKy_t``","``W_gB (W), W_gB v_ti/a (rates)``"
    "``bmag``","``1``"
    "``bgrad``","``1``"
    "``gbdrift``","``1``"
@@ -455,7 +549,8 @@ Behavior of the main restart controls:
   ``restart_from_file`` names another run's file) the clock continues from the
   ``time`` stored in the restart file. Either way ``t_max`` is the end time on
   that clock, as in GX, not a duration: a restart already at or past it runs
-  nothing; pass ``steps`` to run a given number of steps more. A sheared run
+  nothing, and with fixed steps neither does one within half a step of it; pass
+  ``steps`` to run a given number of steps more. A sheared run
   (``exb_shear != 0``) is the exception: it restarts its clock and shearing
   origin at t = 0, so its ``t_max`` counts from the restart
 - ``save_for_restart``: emit the checkpoint file during nonlinear runs

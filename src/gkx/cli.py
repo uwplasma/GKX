@@ -14,11 +14,13 @@ from gkx.workflows.runtime import (
     wout as runtime_wout,
 )
 from gkx.workflows.runtime.toml import (
+    _SET_OVERRIDES,
     extract_set_overrides,
     load_runtime_from_toml,
     load_toml,
 )
 from gkx._version import __version__
+from gkx.compilation_cache import switched_off
 from gkx.config import LINEAR_SOLVERS
 from gkx.geometry.miller_eik import generate_runtime_miller_eik
 from gkx.geometry.vmec_eik import generate_runtime_vmec_eik
@@ -642,7 +644,11 @@ def _start_distributed() -> None:
     """
     env = os.environ
     tasks = env.get("SLURM_STEP_NUM_TASKS") or env.get("OMPI_COMM_WORLD_SIZE") or "1"
-    if env.get("GKX_DISTRIBUTED") != "0" and tasks.isdecimal() and int(tasks) > 1:
+    if (
+        not switched_off(env.get("GKX_DISTRIBUTED"))
+        and tasks.isdecimal()
+        and int(tasks) > 1
+    ):
         import jax
 
         if not jax.distributed.is_initialized():
@@ -696,6 +702,17 @@ def _refuse_removed_or_missing(argv: list[str], commands: Sequence[str]) -> int 
 
 
 def main() -> int:
+    """Run one command. Its ``--set`` overrides end with it: an in-process call
+    (a script, a notebook, a test) leaves later deck loads the caller's."""
+
+    outer = _SET_OVERRIDES[:]
+    try:
+        return _main()
+    finally:
+        _SET_OVERRIDES[:] = outer
+
+
+def _main() -> int:
     _start_distributed()  # before any JAX computation
     argv = extract_set_overrides(sys.argv[1:])
     if not argv or argv == ["--plot"]:
