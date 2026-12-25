@@ -80,6 +80,7 @@ from pathlib import Path
 from support.paths import REPO_ROOT
 from types import SimpleNamespace
 import argparse
+import os
 import subprocess
 import gkx.workflows.runtime.commands as runtime_commands
 import gkx.workflows.runtime.artifacts as runtime_artifacts
@@ -156,6 +157,74 @@ def test_doctor_reports_without_private_names_and_fails_only_on_the_self_test(
 
     monkeypatch.setattr(jax, "devices", no_cpu)
     assert doctor.main() == 0 and "Unknown backend" not in capsys.readouterr().out
+
+
+@pytest.mark.parametrize(
+    ("version", "backend", "env", "warns"),
+    [
+        ("0.11.0", "cpu", {}, False),
+        ("0.11.1", "cpu", {}, True),
+        ("0.11.2", "cpu", {}, True),
+        ("0.11.2", "gpu", {}, False),
+        ("0.12.2", "cpu", {}, False),
+        ("0.11.2", "cpu", {"SOLVAX_DISABLE_CPU_HANG_GUARDS": "1"}, False),
+        ("0.11.2", "cpu", {"XLA_FLAGS": "--xla_cpu_multi_thread_eigen=true"}, False),
+    ],
+)
+def test_doctor_names_the_jax_releases_with_slow_cpu_ffts(
+    monkeypatch, capsys, version: str, backend: str, env: dict[str, str], warns: bool
+) -> None:
+    import jax
+
+    import gkx.doctor as doctor
+
+    for name in ("SOLVAX_DISABLE_CPU_HANG_GUARDS", "XLA_FLAGS"):
+        monkeypatch.delenv(name, raising=False)
+    for name, value in env.items():
+        monkeypatch.setenv(name, value)
+    monkeypatch.setattr(jax, "__version__", version)
+    monkeypatch.setattr(jax, "default_backend", lambda: backend)
+    assert doctor.main() == 0
+    assert ("FFT on one CPU thread" in capsys.readouterr().out) is warns
+
+
+@pytest.mark.parametrize(
+    ("broken", "cause"),
+    [
+        ("import", "import failed: ImportError: jaxlib is missing"),
+        ("backend", "no backend starts, JAX_PLATFORMS=no_such_backend: "),
+    ],
+)
+def test_doctor_names_the_cause_when_jax_cannot_start(
+    tmp_path, broken: str, cause: str
+) -> None:
+    path = [str(REPO_ROOT / "src"), os.environ.get("PYTHONPATH", "")]
+    env = {**os.environ, "JAX_PLATFORMS": "no_such_backend"}
+    if broken == "import":
+        (tmp_path / "jax.py").write_text("raise ImportError('jaxlib is missing')\n")
+        path.insert(0, str(tmp_path))
+    env["PYTHONPATH"] = os.pathsep.join(path)
+
+    def gkx(*args: str) -> subprocess.CompletedProcess[str]:
+        cmd = [sys.executable, "-m", "gkx", *args]
+        return subprocess.run(cmd, env=env, capture_output=True, text=True, timeout=300)
+
+    done = gkx("doctor")
+    assert done.returncode == 1 and "Traceback" not in done.stderr, done.stderr
+    assert "Packages:" in done.stdout and "Warnings:\n  - " + cause in done.stdout
+    if broken == "import":  # every other command still fails as Python does
+        assert "ImportError: jaxlib is missing" in gkx("--help").stderr
+
+
+def test_doctor_alone_survives_a_broken_command_line(monkeypatch, capsys) -> None:
+    from gkx.__main__ import main
+
+    monkeypatch.setitem(sys.modules, "gkx.cli", None)  # importing it now fails
+    monkeypatch.setattr(sys, "argv", ["gkx", "doctor"])
+    assert main() == 1 and "Start: import failed: " in capsys.readouterr().out
+    monkeypatch.setattr(sys, "argv", ["gkx", "run"])
+    with pytest.raises(ImportError):
+        main()
 
 
 def test_doctor_reports_cache_plugin_install_and_macos_cpu(
