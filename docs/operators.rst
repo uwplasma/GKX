@@ -378,7 +378,9 @@ with :math:`H_b`, :math:`G_b` the potentials of the perturbation :math:`f_b`
 (Helander & Sigmar 2002, ch. 3). The operator is rotationally invariant, so in
 the Legendre-Sonine basis :math:`x^lL_k^{(l+1/2)}(x^2)P_l(\xi)` it is block
 diagonal in :math:`l` and each block is a pair of radial integrals. GKX
-evaluates them by composite Gauss quadrature once per run, for the run's
+evaluates them by composite Gauss quadrature once per run, with the integrals
+inside the potentials in closed form (incomplete gamma functions and Laguerre
+polynomials), for the run's
 ``(Nl, Nm)`` and species mass and temperature ratios, and maps them to the
 Hermite-Laguerre box with an exact orthogonal transform
 (:func:`gkx.operators.linear.collision_tables.linearized_landau_pair_matrices`). The
