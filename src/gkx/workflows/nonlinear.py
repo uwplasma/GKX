@@ -291,6 +291,7 @@ class _RunContext:
     # The controller's next step read from a restart file; None without one.
     dt_restart: float | None = None
     gamma_max: float | None = None  # analytic CFL frequency of a fixed-step run
+    growth: Any = None  # GrowthSum: the growth check after the previous leg
     placement: NonlinearParallelPlan | None = None
 
 
@@ -740,6 +741,7 @@ def _run_chunked_diagnostics(
         "dt": min(ctx.dt, float(cfg.time.dt_max or ctx.dt)),
         "next_dt": jnp.asarray(ctx.dt_restart or 0.0, dtype=jnp.real(ctx.G0).dtype),
         "cfl_scale": 1.0,
+        "growth": ctx.growth,
     }
     continue_pi = not cfg.time.fixed_dt and (method or cfg.time.method).endswith(
         "rk4-pi"
@@ -822,7 +824,9 @@ def _run_chunked_diagnostics(
             ok = bool(jnp.isfinite(G_next).all())
             if not imex:
                 ok = ok and not _chunk_runaway(np.asarray(diag_chunk.Wg_t))
-                validate_runtime_growth(diag_chunk, ctx.gamma_max)
+                control["growth"] = validate_runtime_growth(
+                    diag_chunk, ctx.gamma_max, before=control["growth"]
+                )
                 if ok or cfg.time.fixed_dt:
                     break
                 if control["cfl_scale"] <= CFL_RETRY_FLOOR:
@@ -940,7 +944,7 @@ def _run_diagnostics(
     method: str | None,
     status: Callable[[str], None],
     rhs_factory: Callable[..., Any] | None = None,
-    controller: dict[str, Any] | None = None,
+    controller: dict[str, Any],
 ) -> tuple[Any, Any, Any, Any, dict[str, Any] | None]:
     status(
         f"integrator={method or cfg.time.method} sample_stride={policy.sample_stride} "
@@ -987,11 +991,7 @@ def _run_diagnostics(
         fixed_dt=bool(cfg.time.fixed_dt),
         show_progress=policy.show_progress,
     )
-    if (
-        controller is not None
-        and rhs_factory is None
-        and (method or cfg.time.method).endswith("rk4-pi")
-    ):
+    if rhs_factory is None and (method or cfg.time.method).endswith("rk4-pi"):
         (t, diag, G_final, fields_final), controller["next_dt"] = (
             _continue_nonlinear_diagnostics(
                 ctx.G0,
@@ -1021,7 +1021,9 @@ def _run_diagnostics(
             raise RuntimeError("named diagnosed integration requires diagnostics")
         diag = named_diag
     validate_finite_runtime_diagnostics(diag, label="fixed-step nonlinear run")
-    validate_runtime_growth(diag, ctx.gamma_max)
+    controller["growth"] = validate_runtime_growth(
+        diag, ctx.gamma_max, before=ctx.growth
+    )
     return t, diag, G_final, fields_final, None
 
 
@@ -1271,7 +1273,7 @@ def _run_once(
     )
     if not cfg.time.fixed_dt and used.endswith("rk4-pi") and "next_dt" in controller:
         result = replace(result, dt_next=float(controller["next_dt"]))
-    return replace(result, integrator=used), G_final
+    return replace(result, integrator=used, growth=controller.get("growth")), G_final
 
 
 def _mesh_refusal(cfg, ctx, policy, method) -> list[str]:
@@ -1457,6 +1459,7 @@ def run_runtime_nonlinear(
     initial_dt: float | None = None,
     _progress: tuple[float, float] | None = None,
     _saturation_axis: tuple[float, float] | None = None,
+    _growth: Any = None,
     _auto_place_untuned: bool = False,
     warn_resolution: bool = True,
 ) -> Any:
@@ -1554,7 +1557,9 @@ def run_runtime_nonlinear(
         )
     if method == "auto":
         method = cfg.time.method
-    ctx = replace(ctx, progress=_progress, saturation_axis=_saturation_axis)
+    ctx = replace(
+        ctx, progress=_progress, saturation_axis=_saturation_axis, growth=_growth
+    )
     if initial_state is not None:  # a restart is placed like the initial condition
         dtype = ctx.G0.dtype
         G0 = (
