@@ -754,13 +754,50 @@ def test_flux_labels_leave_uniform_meshes_alone_and_warn_without_flux() -> None:
         warnings.simplefilter("error")
         assert labels(uniform, 33) is None
         assert labels(uniform.astype(np.float32), 33) is None
-    for phi in (None, uniform[:5], np.zeros(33), _nonuniform_phi(33, (2.0, -2.5))):
+    backward = _nonuniform_phi(33, (2.0, -2.5))
+    for phi in (None, "unread", uniform[:5], np.zeros(33), backward):
         with pytest.warns(UserWarning, match="uniform in flux"):
             assert labels(phi, 33) is None
     with pytest.raises(ValueError, match="static under a JAX trace"):
         jax.jit(lambda p: labels(p, 33) or p)(jnp.asarray(uniform))
     with pytest.raises(ValueError, match="not finite"):
         labels(np.r_[uniform[:-1], np.nan], 33)
+
+
+def test_flux_labels_stay_static_in_a_derivative_by_the_edge_flux(monkeypatch) -> None:
+    ns, x = 17, np.linspace(0.0, 1.0, 17)
+    ring, zero = jnp.ones((ns, 1)), jnp.zeros((ns, 1))
+    chain = types.SimpleNamespace(
+        R_even=ring, R_odd=zero, dZ_dtheta_even=ring, dZ_dtheta_odd=zero
+    )
+    fields = types.SimpleNamespace(pressure=jnp.ones(ns))
+    vmec = types.SimpleNamespace(_field_chain=lambda *_: (chain, 0, 0, fields, 0))
+    monkeypatch.setitem(sys.modules, "vmex", types.ModuleType("vmex"))
+    monkeypatch.setitem(sys.modules, "vmex.core", types.ModuleType("vmex.core"))
+    monkeypatch.setitem(sys.modules, "vmex.core.statephysics", vmec)
+    slope = jnp.asarray(np.r_[0.0, 0.2 + 1.6 * (x[1:] - 0.5 / (ns - 1))])
+
+    def wout(phiedge, **aphi):
+        setup = types.SimpleNamespace(phips=phiedge * slope, sqrts=x, signgs=1, **aphi)
+        runtime = types.SimpleNamespace(
+            setup=setup, trig=types.SimpleNamespace(wint=jnp.ones(1))
+        )
+        state = types.SimpleNamespace(R_cos=ring)
+        return vmec_boozer_core.vmex_reference_wout_from_state(state, runtime, None)
+
+    def edge(phiedge):
+        out = wout(phiedge, aphi=(0.2, 0.8))
+        return out.phi[-1], vmec_boozer_core._flux_labels(out.flux, ns)
+
+    slope_of_edge, labels = jax.grad(edge, has_aux=True)(0.5)
+    expected = 0.2 * x + 0.8 * x**2  # the flux that APHI = 0.2, 0.8 prescribes
+    np.testing.assert_allclose(labels, expected, atol=1e-6)
+    np.testing.assert_allclose(edge(0.5)[1], expected, atol=1e-6)
+    assert float(slope_of_edge) == pytest.approx(2.0 * np.pi, rel=1e-6)
+    with pytest.raises(ValueError, match="static under a JAX trace"):
+        jax.grad(
+            lambda p: vmec_boozer_core._flux_labels(wout(p).flux, ns) is None or p
+        )(0.5)
 
 
 @pytest.mark.parametrize("edge", (0.0, np.nan, np.inf))
