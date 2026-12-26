@@ -3349,6 +3349,106 @@ def test_sonine_radial_finite_at_high_order_and_large_argument():
     assert np.abs(value[:, 0]).max() == 0.0
 
 
+@pytest.mark.parametrize(
+    ("nl", "nm", "entries"),
+    [
+        (
+            8,
+            16,
+            {
+                (11, 9, 9): 3.144144915016741788e-41,
+                (13, 8, 8): 1.316262134256314674e-41,
+                (14, 7, 7): 1.530355920759949254e-40,
+            },
+        ),
+        (
+            8,
+            24,
+            {
+                (13, 12, 12): 1.329516931829725116e-45,
+                (15, 11, 11): -3.777407173554284996e-48,
+                (11, 13, 13): -1.543641861263849119e-45,
+            },
+        ),
+    ],
+)
+def test_electron_ion_field_entries_match_high_precision(nl, nm, entries) -> None:
+    """Entries (l, k, q) of the electron-ion Landau field part against 70-digit
+    quadrature, for m_e/m_i = 1/1836 and equal temperatures, relative to the
+    largest entry of their block."""
+
+    from gkx.operators.linear.collision_tables import (
+        _hermite_laguerre_to_legendre_sonine,
+        linearized_landau_factors,
+    )
+
+    field = linearized_landau_factors(nl, nm, 1.0 / 1836.0, 1.0)[2]
+    labels = np.asarray(_hermite_laguerre_to_legendre_sonine(nl, nm)[1])
+    for (degree, k, q), exact in entries.items():
+        index = np.flatnonzero(labels == degree)
+        block = field[np.ix_(index, index)]
+        assert abs(block[k, q] - exact) < 1e-11 * np.abs(block).max()
+
+
+@pytest.mark.parametrize("s", [1.0 / 43.0, 1.0, 43.0])
+@pytest.mark.parametrize("degree", [0, 1, 5, 20])
+def test_multipole_integrals_match_adaptive_quadrature(degree, s) -> None:
+    """The closed forms on both sides of the switch of the incomplete gamma function."""
+
+    from scipy.integrate import quad
+
+    from gkx.operators.linear.collision_tables import (
+        _multipole_integrals,
+        _sonine_radial,
+    )
+
+    turn = np.sqrt(degree + 1.5)
+    u = np.array([0.3, 0.98 * turn, 1.02 * turn, turn + 1.5])
+    closed = _multipole_integrals(s * u, degree, 5, s)
+    for k in range(5):
+
+        def integrand(v, x, inside, power):
+            radial = _sonine_radial(np.array([v]), degree, 5, 1.0)[0][k, 0]
+            ratio = (v / x) ** (degree + 1) if inside else (x / v) ** degree
+            return (
+                radial * np.exp(-0.5 * v * v) * np.pi**-1.5 * ratio * v ** (1 + power)
+            )
+
+        for part, (inside, power) in enumerate(
+            ((True, 0), (True, 2), (False, 0), (False, 2))
+        ):
+            direct = np.array(
+                [
+                    quad(
+                        integrand,
+                        0.0 if inside else x,
+                        x if inside else x + 12.0,
+                        args=(x, inside, power),
+                        epsabs=0.0,
+                        epsrel=1e-11,
+                        limit=200,
+                    )[0]
+                    for x in u
+                ]
+            ) * s ** (power - 1)
+            np.testing.assert_allclose(
+                closed[part][k], direct, rtol=0, atol=1e-10 * np.abs(direct).max()
+            )
+
+
+def test_multipole_integrals_keep_small_values_at_high_degree() -> None:
+    """At l = 109 and x/s = 0.1 the incomplete gamma function itself underflows."""
+
+    from gkx.operators.linear.collision_tables import _multipole_integrals, _sonine_norm
+
+    below = _multipole_integrals(np.array([0.1]), 109, 1, 1.0)[0][0, 0]
+    # Two terms of the series: gamma(b, z) = z^b e^-z / b (1 + z / (b + 1) + ...).
+    z, b = 0.01, 110.5
+    series = 0.1**111 * np.exp(-z) / b * (1.0 + z / (b + 1.0))
+    expected = _sonine_norm(109, np.array([0]))[0] / (2.0 * np.pi**1.5) * series
+    np.testing.assert_allclose(below, expected, rtol=1e-7)
+
+
 def test_species_closure_replaces_that_species_kz_hypercollisions() -> None:
     """``closure = 1`` swaps one species' hypercollisions for the Kanekar sink.
 
