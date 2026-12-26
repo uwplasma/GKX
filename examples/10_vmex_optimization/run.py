@@ -115,14 +115,27 @@ print(
 print(f"relative error {fd_error:.2e}")
 
 # ---- Optimize ----
-cost = []
+cost, last = [], {}
+
+
+def residual(x):
+    """Residual rows of the problem, kept for the record of the objective."""
+    last["rows"] = np.asarray(problem.residual(x))
+    return last["rows"]
+
+
+def jacobian(x):
+    """Record the objective: SciPy calls this at the seed and after each accepted step."""
+    cost.append(float(last["rows"] @ last["rows"]))
+    return problem.residual_jac(x)
+
+
 result = least_squares(
-    problem.residual,
+    residual,
     x0,
-    jac=problem.residual_jac,
+    jac=jacobian,
     x_scale=STEP,
     max_nfev=MAX_NFEV,
-    callback=lambda intermediate_result: cost.append(2 * intermediate_result.cost),
 )
 final = problem.equilibrium_from_x(result.x)
 gamma1 = float(growth_rate(final.state, final.runtime))
