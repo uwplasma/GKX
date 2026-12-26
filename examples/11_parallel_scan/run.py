@@ -8,6 +8,9 @@ the parallel rates are identical to the serial ones. Device path, when JAX sees
 more than one device (several GPUs): each thread pins its ``k_y`` to one device
 with ``jax.default_device``, so the solves run on different GPUs at once.
 
+The deck's ``(Nl, Nm) = (2, 4)`` keeps the scan short; its growth rates are 55 to
+115% above those at ``(12, 32)``, a grid that is not settled either.
+
 Prints gamma and omega per ``k_y``, the worker summary and the identity check.
 Writes ``summary.json`` and ``parallel_scan.png`` to ``outputs/11_parallel_scan``.
 About ten seconds on a laptop CPU.
@@ -39,6 +42,8 @@ print(
     f"strategy = {info.get('strategy')}, executor = {info.get('executor')}, "
     f"workers = {info.get('effective_workers')}",
 )
+
+print("coarse velocity grid: these growth rates are not converged, see case.toml")
 
 # ---- Research path: the serial scan as a reference ----
 serial = gkx.scan(case.replace(parallel=replace(case.parallel, strategy="serial")), KY)

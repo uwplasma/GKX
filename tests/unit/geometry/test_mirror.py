@@ -142,8 +142,7 @@ def test_mirror_growth_needs_curvature_and_an_outward_gradient() -> None:
     assert abs(_growth(mirror_ratio=1.0)) < 1e-5  # uniform field: shear-free slab
     assert _growth(tprim=-6.0) < 0.15 * base  # gradient reversed
     assert _growth(terms=LinearTerms(curvature=0.0, gradb=0.0)) < 0.15 * base
-    # No drive: the |kz| hypercollisions damp the grid-scale streaming-mirror mode
-    # that grows at ~1 v_ti/a without them.
+    # No drive: neutral without the |kz| hypercollisions, which leave about 1e-3.
     assert _growth(tprim=0.0) < 0.025 * base
 
 
