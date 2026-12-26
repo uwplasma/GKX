@@ -1283,7 +1283,8 @@ def test_runtime_nonlinear_disable_diagnostics(method, fixed_dt, tmp_path) -> No
     assert tuple(saved["n_state_shape"]) == reference.state.shape
     assert res.fields.phi.shape == reference.fields.phi.shape
     phi = reference.fields.phi
-    # Two compiled versions round differently; rtol alone is below float32 rounding.
+    # Two compiled versions round differently: rtol = 1e-7 allows nothing where phi is
+    # zero and is just below float32 rounding.
     np.testing.assert_allclose(res.fields.phi, phi, atol=_rounding_of(phi))
     assert res.phi2 == pytest.approx(float(np.mean(np.abs(reference.fields.phi) ** 2)))
 
