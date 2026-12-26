@@ -777,7 +777,7 @@ def run_runtime_nonlinear_with_artifacts(
         dt_run = float(cfg.time.dt if dt is None else dt)
         t_max = float(cfg.time.t_max)
         t_left = t_max - t_start
-        roundoff = 8.0 * float(np.finfo(np.float32).eps) * max(t_max, 1.0)
+        roundoff = 8.0 * float(np.finfo(np.float32).eps) * t_max
         short_of_half = bool(cfg.time.fixed_dt) and round(t_left / dt_run) < 1
         if t_left <= roundoff or short_of_half:
             reason = (

@@ -153,6 +153,40 @@ def _nonlinear_ion_cfg() -> RuntimeConfig:
     )
 
 
+def _two_mode_case(
+    kinetic_electrons: bool = False, **time
+) -> tuple[RuntimeConfig, np.ndarray]:
+    """A small 2D box and a start whose nonlinear term acts from the first step.
+
+    Two modes with different moments, at (ky, kx) indices (1, 0) and (1, 1). Their
+    sum, (2, 1), starts empty, and only the nonlinear term can fill it.
+    """
+    base = _nonlinear_ion_cfg()
+    cfg = replace(
+        base,
+        grid=replace(base.grid, Nx=8, Ny=8, Nz=16, Lx=62.8, Ly=62.8),
+        time=replace(base.time, **time),
+    )
+    if kinetic_electrons:
+        cfg = replace(
+            cfg,
+            species=(_ion_species(), _electron_species()),
+            physics=replace(cfg.physics, adiabatic_electrons=False),
+        )
+    grid = build_spectral_grid(cfg.grid)
+    z = np.asarray(grid.z)
+    shape = (len(cfg.species), 2, 4, grid.ky.size, grid.kx.size, z.size)
+    state = np.zeros(shape, dtype=complex)
+    state[0, 0, 0, 1, 0] = 5.0 + 1.5j * np.cos(z)
+    state[0, 0, 1, 1, 1] = 3.0j + np.sin(z)
+    state[0, 1, 0, 1, 1] = 2.0 + 0.5 * np.cos(z)
+    return cfg, state
+
+
+def _sum_mode(state) -> float:
+    return float(np.abs(np.asarray(state)[..., 2, 1, :]).max())
+
+
 def _patch_linear_start(monkeypatch, geom, grid) -> None:
     patch_runtime(monkeypatch, "build_runtime_geometry", lambda _cfg: geom)
     patch_runtime(
@@ -3245,6 +3279,126 @@ def _chunk_with_dt(times, dts, value):
     return t, replace(diag, dt_t=np.asarray(dts)), state, fields
 
 
+@pytest.mark.parametrize(
+    ("times", "dts", "rows", "rejected"),
+    [
+        ([0.99, 0.99], [0.99, 0.0], 2, 1),  # a rejected attempt before the end
+        ([np.nextafter(1.0, 0.0)] * 2, [1.0, 0.0], 2, 1),  # the same, one ulp before
+        ([1.0, 1.0], [1.0, 0.0], 1, 0),  # an idle row after the end
+        ([0.8, 1.0, 1.0], [0.8, 0.2, 0.0], 2, 0),
+        ([0.8, 1.0, 1.2], [0.8, 0.2, 0.2], 3, 0),  # a step taken is never cut
+    ],
+)
+def test_chunk_loop_cuts_only_idle_rows(times, dts, rows, rejected) -> None:
+    result = run_adaptive_runtime_chunk_loop(
+        integrate_chunk=lambda _show, _remaining: _chunk_with_dt(times, dts, 1.0),
+        t_max=1.0,
+        chunk_steps=len(times),
+        label="test",
+        stop_condition=lambda *_: {"stop": True},
+    )
+    assert len(result.diagnostics.t) == rows
+    assert result.diagnostics.rejected_steps == rejected
+
+
+def test_chunk_loop_without_t_max_keeps_every_row_and_ends_on_the_stop() -> None:
+    chunks = iter(
+        [
+            _chunk_with_dt([1.0, 1.0], [1.0, 0.0], 1.0),
+            _chunk_with_dt([1.0, 2.0], [1.0, 1.0], 2.0),
+        ]
+    )
+    result = run_adaptive_runtime_chunk_loop(
+        integrate_chunk=lambda _show, _remaining: next(chunks),
+        t_max=float("inf"),
+        progress_t_max=3.0,
+        chunk_steps=2,
+        label="test",
+        stop_condition=lambda t, _q, final: {"stop": final or len(t) >= 4},
+    )
+    np.testing.assert_allclose(result.diagnostics.t, [1.0, 1.0, 2.0, 3.0])
+    assert result.diagnostics.rejected_steps == 1
+
+
+def _count_only_integrator(monkeypatch, dt) -> list[int]:
+    """Replace the integrator by steps of ``dt`` on a float32 clock; list its chunks."""
+    from gkx.workflows import nonlinear
+
+    taken: list[int] = []
+
+    def integrate(G, *_args, **kwargs):
+        n = kwargs["steps"]
+        taken.append(n)
+        assert kwargs["time_horizon"] == float("inf")
+        clock = np.cumsum(np.full(n, dt, dtype=np.float32), dtype=np.float32)
+        diag = replace(_diag(clock), t=clock, dt_t=np.full(n, dt))
+        fields = FieldState(phi=np.ones((1, 1, 1), dtype=complex))
+        return diag.t, diag, G, fields
+
+    monkeypatch.setattr(
+        nonlinear, "integrate_nonlinear_explicit_diagnostics_state", integrate
+    )
+    return taken
+
+
+@pytest.mark.parametrize("fixed_dt", [False, True])
+def test_a_saturation_stop_ends_a_run_with_a_step_count(monkeypatch, fixed_dt) -> None:
+    from gkx.workflows import nonlinear
+
+    taken, finals = _count_only_integrator(monkeypatch, 0.05), []
+
+    def check(t, _q, final):
+        finals.append(final)
+        return {"saturated": len(t) >= 256}
+
+    monkeypatch.setattr(nonlinear, "_saturation_check", lambda *_a: check)
+    base = _nonlinear_ion_cfg()
+    time = replace(
+        base.time, method="rk3", fixed_dt=fixed_dt, dt=0.05, dt_max=0.05,
+        run_to="saturation", sample_stride=1, diagnostics_stride=1,
+    )  # fmt: skip
+    out = run_runtime_nonlinear(
+        replace(base, time=time), ky_target=0.2, Nl=2, Nm=4, steps=512
+    )
+    assert taken == [128, 128] and finals == [False, False]
+    assert len(out.t) == 256 and out.saturation["saturated"]
+
+
+@pytest.mark.parametrize("fixed_dt", [False, True])
+@pytest.mark.parametrize(
+    ("dt", "steps", "chunk"),
+    [
+        (0.05, 25123, 25122),  # the float32 clock reads steps * dt one step early
+        (1.0, 2**20 + 1, 2**20),  # exact clock; one step is within its rounding
+    ],
+)
+def test_a_step_count_is_not_cut_short_by_the_clock(
+    monkeypatch, dt, steps, chunk, fixed_dt
+) -> None:
+    from gkx.workflows import nonlinear
+
+    taken, progress = _count_only_integrator(monkeypatch, dt), []
+    loop = nonlinear.run_adaptive_runtime_chunk_loop
+    monkeypatch.setattr(
+        nonlinear,
+        "run_adaptive_runtime_chunk_loop",
+        lambda **kw: progress.append(kw["progress_t_max"]) or loop(**kw),
+    )
+    base = _nonlinear_ion_cfg()
+    time = replace(
+        base.time, method="rk3", fixed_dt=fixed_dt, dt=dt, dt_max=dt,
+        chunk_steps=chunk, run_to="t_max", sample_stride=1, diagnostics_stride=1,
+    )  # fmt: skip
+    with warnings.catch_warnings():
+        warnings.filterwarnings("error", message="the run took")
+        out = run_runtime_nonlinear(
+            replace(base, time=time), ky_target=0.2, Nl=2, Nm=4, steps=steps
+        )
+    assert taken == [chunk, 1]
+    assert len(out.t) == steps
+    assert progress == [pytest.approx(steps * dt)]
+
+
 def _count_rejected(chunks, t_max=0.4):
     chunks = iter(chunks)
     return run_adaptive_runtime_chunk_loop(
@@ -3336,12 +3490,15 @@ def test_concatenated_chunks_add_rejected_steps_and_keep_the_worst_residual(
 def test_a_single_chunk_run_keeps_the_chain_residual_through_the_terminal_slice() -> (
     None
 ):
-    # The only chunk reaches t_max, so it is sliced at the terminal sample; the
+    # The only chunk reaches t_max and idles for one row (dt 0), which is cut; the
     # residual measured when the factor was built must survive the slice.
     result = run_adaptive_runtime_chunk_loop(
         integrate_chunk=lambda _p, _r: (
             np.asarray([0.2, 0.4]),
-            _with_status([0.2, 0.4, 0.6], None, 2.0e-3),
+            replace(
+                _with_status([0.2, 0.4, 0.4], None, 2.0e-3),
+                dt_t=np.asarray([0.2, 0.2, 0.0]),
+            ),
             np.asarray([1.0]),
             FieldState(phi=np.asarray([1.0 + 0.0j])),
         ),
@@ -3349,6 +3506,7 @@ def test_a_single_chunk_run_keeps_the_chain_residual_through_the_terminal_slice(
         chunk_steps=4,
         label="test",
     )
+    assert result.diagnostics.t.tolist() == [0.2, 0.4]
     assert float(result.diagnostics.chain_residual) == pytest.approx(2.0e-3)
     assert int(result.diagnostics.rejected_steps) == 0
 
@@ -4436,6 +4594,291 @@ def test_chunked_nonlinear_run_ends_at_its_step_cap_or_at_t_max(monkeypatch) -> 
         cfg, Nl=2, Nm=4, steps=12, dt=1.0, status_callback=status()
     )
     assert out.saturation is None and out.t[-1] > 0.1
+
+
+@pytest.mark.parametrize(
+    ("method", "fixed_dt", "dt_max"),
+    [
+        *((m, True, None) for m in ("rk2", "rk3", "rk4", "sspx3")),
+        *((m, True, None) for m in ("lawson-rk3", "lawson-rk4", "imex-ark3")),
+        *((m, False, None) for m in ("rk3", "rk4", "rk4-pi", "lawson-rk4-pi")),
+        *((m, False, 0.02) for m in ("rk4", "rk4-pi")),
+    ],
+)
+def test_progress_does_not_change_a_run_with_a_step_count(method, fixed_dt, dt_max):
+    # Showing progress must change neither the steps taken nor where the run ends.
+    cfg, start = _two_mode_case(
+        # The implicit factor refuses adiabatic electrons with a zonal kx != 0.
+        kinetic_electrons=method == "imex-ark3",
+        method=method, fixed_dt=fixed_dt, dt=0.01, dt_max=dt_max,
+        t_max=0.2, sample_stride=1, diagnostics_stride=1, run_to="t_max",
+    )  # fmt: skip
+    quiet = _assert_same_run(cfg, steps=8, initial_state=start)
+    linear = run_runtime_nonlinear(
+        replace(cfg, terms=replace(cfg.terms, nonlinear=0.0)),
+        Nl=2, Nm=4, steps=8, initial_state=start, return_state=True,
+    )  # fmt: skip
+    assert _sum_mode(linear.state) == 0.0
+    assert _sum_mode(quiet.state) > 1e-3
+    assert np.abs(quiet.state - start)[..., 1, :, :].max() > 1e-3
+    # The documented end: ``steps`` steps or steps * dt_max (dt), whichever is first.
+    assert 0.0 < quiet.t[-1] <= 8 * (dt_max or 0.01) * (1 + 1e-6)
+    assert len(quiet.t) <= 8
+
+
+def _assert_equal_runs(quiet, shown, *, exact) -> None:
+    """Bit for bit, or to float32 rounding when two loops take the same fixed steps."""
+    pairs = [
+        (quiet.t, shown.t),
+        (quiet.state, shown.state),
+        # On its own: a large constant ky = 0 part would hide an error here.
+        (quiet.state[..., 1:, :, :], shown.state[..., 1:, :, :]),
+        (quiet.diagnostics.heat_flux_t, shown.diagnostics.heat_flux_t),
+    ]
+    for a, b in pairs:
+        a, b = np.asarray(a), np.asarray(b)
+        scale = float(np.abs(a).max())
+        if exact:
+            np.testing.assert_array_equal(a, b)
+        else:
+            np.testing.assert_allclose(a, b, rtol=0, atol=1e-5 * scale)
+    # The single scan of a fixed step has no count, the chunk loop reports 0.
+    counts = [run.diagnostics.rejected_steps for run in (quiet, shown)]
+    assert counts[0] == counts[1] if exact else not any(counts)
+    assert quiet.dt_next == shown.dt_next
+
+
+def _assert_same_run(cfg, **options):
+    """Run without and with progress; adaptive runs must agree bit for bit."""
+    quiet, shown = (
+        run_runtime_nonlinear(
+            cfg, Nl=2, Nm=4, return_state=True, show_progress=show, **options
+        )
+        for show in (False, True)
+    )
+    # A fixed step runs one scan, or chunks of it when progress is shown.
+    one_scan = cfg.time.collision_interval != 1
+    _assert_equal_runs(quiet, shown, exact=one_scan or not cfg.time.fixed_dt)
+    return quiet
+
+
+@pytest.mark.parametrize(
+    ("dt", "initial_dt", "dt_max", "rows"),
+    [
+        (0.01, 0.076, None, 2),  # 0.004 left after the first step
+        (0.01, 0.079, None, 2),  # 0.001 left, a tenth of dt
+        (1.0e-7, 1.0e-7, None, None),  # the whole run is below float32 eps
+        (0.01, 0.079, 1000.0, 8),  # the count ends the run, far from 8 * dt_max
+    ],
+)
+def test_adaptive_step_count_returns_time_state_and_next_step_together(
+    dt, initial_dt, dt_max, rows
+) -> None:
+    base = _nonlinear_ion_cfg()
+    time = replace(
+        base.time, method="rk4-pi", fixed_dt=False, dt=dt, dt_max=dt_max,
+        t_max=50.0, run_to="t_max", sample_stride=1, diagnostics_stride=1,
+    )  # fmt: skip
+    cfg = replace(base, time=time, init=replace(base.init, init_amp=1.0e-2))
+    whole, single = (
+        _assert_same_run(
+            replace(cfg, time=replace(time, chunk_steps=chunk)),
+            steps=8, ky_target=0.2, initial_dt=initial_dt,
+        )
+        for chunk in (None, 1)
+    )  # fmt: skip
+    for run in (whole, single):
+        # The steps stored are all the steps the state has taken.
+        assert run.t[-1] == pytest.approx(float(np.sum(run.diagnostics.dt_t)), rel=1e-5)
+        if dt_max is None:
+            assert run.t[-1] == pytest.approx(8 * dt, rel=1e-5)
+        if rows is not None:
+            assert len(run.t) == rows
+    # One step per chunk returns the state and controller after every step.
+    np.testing.assert_allclose(whole.t, single.t, rtol=1e-5)
+    scale = float(np.abs(single.state).max())
+    np.testing.assert_allclose(whole.state, single.state, rtol=0, atol=1e-5 * scale)
+    assert whole.dt_next == pytest.approx(single.dt_next, rel=1e-3)
+
+
+@pytest.mark.parametrize("stride", [3, 50])
+@pytest.mark.parametrize(("method", "fixed_dt"), [("rk3", True), ("rk4", False)])
+def test_progress_does_not_change_the_stored_rows(method, fixed_dt, stride) -> None:
+    # 130 steps cross the 128-step chunk edge and are no multiple of either stride.
+    cfg, start = _two_mode_case(
+        method=method, fixed_dt=fixed_dt, dt=0.01, dt_max=None,
+        sample_stride=stride, diagnostics_stride=1, run_to="t_max",
+    )  # fmt: skip
+    out = _assert_same_run(cfg, steps=130, initial_state=start)
+    assert _sum_mode(out.state) > 1e-2
+    # The prepared run is one uninterrupted scan with its own row selection.
+    t, diag, state, _ = prepare(cfg, Nl=2, Nm=4, steps=130).run(
+        jnp.asarray(start, dtype=out.state.dtype)
+    )
+    np.testing.assert_allclose(out.t, t, rtol=1e-5)
+    assert out.t[-1] == pytest.approx(1.3, rel=1e-5)
+    np.testing.assert_allclose(out.diagnostics.Wg_t, diag.Wg_t, rtol=1e-4)
+    np.testing.assert_allclose(out.diagnostics.Wphi_t, diag.Wphi_t, rtol=1e-4)
+    scale = float(np.abs(state).max())
+    np.testing.assert_allclose(out.state, state, rtol=0, atol=1e-5 * scale)
+
+
+def test_progress_does_not_change_the_steps_inferred_from_t_max() -> None:
+    base = _nonlinear_ion_cfg()
+    time = replace(
+        base.time, method="rk3", fixed_dt=True, dt=0.1, dt_max=None, t_max=0.34,
+        run_to="t_max", sample_stride=1, diagnostics_stride=1,
+    )  # fmt: skip
+    # Fixed steps come in whole dt: 0.34 / 0.1 rounds to 3.
+    out = _assert_same_run(replace(base, time=time))
+    np.testing.assert_allclose(out.t, [0.1, 0.2, 0.3], rtol=1e-5)
+
+
+def test_progress_does_not_change_a_step_count_that_replaces_t_max() -> None:
+    base = _nonlinear_ion_cfg()
+    time = replace(base.time, method="rk4-pi", fixed_dt=False, dt=0.01, dt_max=None)
+    ends = [
+        _assert_same_run(
+            replace(base, time=replace(time, t_max=t_max, run_to="t_max")), steps=8
+        ).t[-1]
+        for t_max in (0.02, 50.0)
+    ]
+    assert ends[0] == ends[1] == pytest.approx(0.08)
+
+
+@pytest.mark.parametrize("steps", [1, 12])
+def test_progress_does_not_change_a_run_with_rejected_steps(steps) -> None:
+    deck = REPO_ROOT / "benchmarks/cases/cyclone_nonlinear_miller.toml"
+    cfg, _ = load_runtime_from_toml(deck)
+    time = replace(cfg.time, t_max=1.0, run_to="t_max")
+    grid = replace(cfg.grid, Nx=8, Ny=8, Nz=8, ntheta=8)
+    out = _assert_same_run(replace(cfg, grid=grid, time=time), steps=steps, dt=1.0)
+    assert out.diagnostics.rejected_steps >= 1  # a rejected step counts as a step
+    assert bool(out.t[-1] == 0.0) == (steps == 1)
+
+
+@pytest.mark.parametrize("show", [False, True])
+def test_progress_does_not_change_the_refusal_of_adaptive_imex_steps(show) -> None:
+    base = _nonlinear_ion_cfg()
+    time = replace(base.time, method="imex-ark3", fixed_dt=False, run_to="t_max")
+    with pytest.raises(ValueError, match="set fixed_dt = true"):
+        run_runtime_nonlinear(
+            replace(base, time=time), Nl=2, Nm=4, steps=8, show_progress=show
+        )
+
+
+def test_progress_does_not_change_a_run_with_a_collision_interval() -> None:
+    # Needs the single fixed-step scan, also when progress is shown.
+    two_mode, start = _two_mode_case()
+    cfg = replace(_collision_interval_cfg(), grid=two_mode.grid)
+    out = _assert_same_run(cfg, steps=6, initial_state=start)
+    assert len(out.t) == 6 and _sum_mode(out.state) > 1e-3
+
+
+@pytest.mark.parametrize("show", [False, True])
+@pytest.mark.parametrize(
+    ("method", "dt_max", "warned"),
+    [
+        ("rk4-pi", None, 1),
+        ("lawson-rk4-pi", None, 1),
+        ("rk4-pi", 1000.0, 0),
+        ("rk4", None, 0),
+    ],
+)
+def test_a_run_that_ends_before_its_step_count_warns_once(
+    method, dt_max, warned, show
+) -> None:
+    base = _nonlinear_ion_cfg()
+    time = replace(
+        base.time, method=method, fixed_dt=False, dt=0.01, dt_max=dt_max,
+        t_max=50.0, run_to="t_max", sample_stride=1, diagnostics_stride=1,
+    )  # fmt: skip
+    cfg = replace(base, time=time)
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        out = run_runtime_nonlinear(
+            cfg, ky_target=0.2, Nl=2, Nm=4, steps=8, show_progress=show
+        )
+    text = [str(w.message) for w in caught if "of steps = 8" in str(w.message)]
+    assert len(text) == warned
+    if warned:
+        assert f"took {len(out.t)} of steps = 8 steps" in text[0]
+        assert "steps * dt = 0.08" in text[0] and len(out.t) < 8
+    else:
+        assert len(out.t) == 8
+
+
+def test_each_checkpoint_leg_that_ends_early_warns(tmp_path) -> None:
+    from gkx.workflows.runtime.artifacts import run_runtime_nonlinear_with_artifacts
+
+    base = _nonlinear_ion_cfg()
+    time = replace(
+        base.time, method="rk4-pi", fixed_dt=False, dt=0.01, dt_max=None,
+        t_max=50.0, run_to="t_max", nstep_restart=4,
+    )  # fmt: skip
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        run_runtime_nonlinear_with_artifacts(
+            replace(base, time=time), out=tmp_path / "run.out.nc",
+            ky_target=0.2, Nl=2, Nm=4, steps=8,
+        )  # fmt: skip
+    assert sum("of steps = 4 steps" in str(w.message) for w in caught) == 2
+
+
+def test_adaptive_sheared_run_warns_that_steps_is_ignored() -> None:
+    base = _nonlinear_ion_cfg()
+    time = replace(
+        base.time, method="rk3", fixed_dt=False, dt=0.01, dt_max=0.01, t_max=0.05,
+        run_to="t_max",
+    )  # fmt: skip
+    cfg = replace(base, time=time, physics=replace(base.physics, exb_shear=0.05))
+    with pytest.warns(RuntimeWarning, match="steps is ignored with exb_shear"):
+        out = run_runtime_nonlinear(cfg, ky_target=0.2, Nl=2, Nm=4, steps=2)
+    assert out.t[-1] >= 0.05 * (1 - 1e-6)
+
+
+def test_progress_does_not_change_a_restarted_leg(tmp_path) -> None:
+    netcdf4 = pytest.importorskip("netCDF4")
+    from gkx.workflows.runtime.artifacts import run_runtime_nonlinear_with_artifacts
+
+    base = _nonlinear_ion_cfg()
+    time = replace(
+        base.time, method="rk4-pi", fixed_dt=False, dt=0.01, dt_max=None,
+        t_max=50.0, run_to="t_max", sample_stride=1, diagnostics_stride=1,
+    )  # fmt: skip
+    output = replace(base.output, save_for_restart=True, restart_if_exists=True)
+    cfg = replace(base, time=time, output=output)
+    legs = {}
+    out = tmp_path / "short" / "run.out.nc"
+    # The first step, about 0.098, ends within a quarter of dt of 8 * dt = 0.1.
+    short, _ = run_runtime_nonlinear_with_artifacts(
+        replace(cfg, time=replace(time, dt=0.0125)),
+        out=out, ky_target=0.2, Nl=2, Nm=4, steps=8, show_progress=True,
+    )  # fmt: skip
+    assert len(short.t) == 2
+    with netcdf4.Dataset(tmp_path / "short" / "run.restart.nc") as root:
+        assert float(root["time"][...]) == pytest.approx(0.1)
+    two_mode, start = _two_mode_case()
+    start.astype(np.complex64).tofile(tmp_path / "start.bin")
+    init = replace(base.init, init_file=str(tmp_path / "start.bin"))
+    cfg = replace(cfg, grid=two_mode.grid, init=init)
+    for show in (False, True):
+        out = tmp_path / str(show) / "run.out.nc"
+        legs[show] = [
+            run_runtime_nonlinear_with_artifacts(
+                cfg, out=out, ky_target=0.2, Nl=2, Nm=4, steps=5, show_progress=show
+            )[0]
+            for _ in range(2)
+        ]
+    for quiet, shown in zip(legs[False], legs[True], strict=True):
+        np.testing.assert_array_equal(quiet.t, shown.t)
+        np.testing.assert_array_equal(quiet.state, shown.state)
+        assert quiet.dt_next == shown.dt_next
+        assert _sum_mode(quiet.state) > 1e-3
+    first, second = (float(leg.t[-1]) for leg in legs[False])
+    assert first == pytest.approx(0.05)
+    # The second leg's count and end start at the restart time.
+    assert second == pytest.approx(0.1)
 
 
 def test_chain_imex_accepted_above_the_float64_gate_is_reported_uncertified(
