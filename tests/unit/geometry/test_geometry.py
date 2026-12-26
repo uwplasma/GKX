@@ -4673,8 +4673,7 @@ def test_equal_arc_angles_refuse_an_unresolved_field() -> None:
     assert float(jax.jit(truncation)(jnp.asarray(0.3))) > 1.0e-4
 
 
-@pytest.fixture(scope="module")
-def small_solved_state():
+def _small_solve(aphi=(1.0,)):
     """A converged VMEC state on a coarse grid, for the chain from a state."""
 
     vj = pytest.importorskip("vmex")
@@ -4687,10 +4686,16 @@ def small_solved_state():
         ns_array=np.array([7]),
         ftol_array=np.array([1.0e-8]),
         niter_array=np.array([5000]),
+        aphi=np.array(aphi),
     )
     params = vj.implicit.params_from_input(inp)
     solved = vj.implicit.run(inp, params, ftol=1.0e-8, max_iterations=5000)
     return inp, solved.state, solved.runtime
+
+
+@pytest.fixture(scope="module")
+def small_solved_state():
+    return _small_solve()
 
 
 def _moved(state, shift):
@@ -4819,6 +4824,44 @@ def test_vmec_boozer_chain_jits_from_a_state(
     gradient = float(jax.jit(jax.grad(observable))(0.0))
     assert value == pytest.approx(float(observable(0.0)), rel=rel)
     assert gradient == pytest.approx(float(jax.grad(observable)(0.0)), rel=rel)
+
+
+@pytest.mark.slow
+def test_vmec_boozer_chain_keeps_flux_labels_under_jit() -> None:
+    """A traced ``PHIEDGE`` on a nonuniform mesh reads the same surface as an eager call."""
+
+    import gkx.geometry.vmec_boozer_core as core
+
+    inp, state, runtime = _small_solve((0.6, 0.2, 0.2))
+
+    def observable(scale, inp=inp):
+        setup = replace(runtime.setup, phips=runtime.setup.phips * scale)
+        tube = core.vmex_boozer_equal_arc_core_profiles_from_state(
+            state,
+            replace(runtime, setup=setup),
+            inp,
+            None,
+            torflux=0.5,
+            alpha=0.1,
+            ntheta=8,
+            mboz=21,
+            nboz=21,
+            jit=True,
+        )
+        return jnp.sum(tube["gds2"]) + jnp.sum(tube["bmag"]) + tube["q"]
+
+    rel = by_precision(1.0e-9, 1.0e-3)
+    with warnings.catch_warnings():
+        warnings.filterwarnings("error", message=".*uniform in flux.*")
+        eager = float(observable(1.0))
+        assert float(jax.jit(observable)(1.0)) == pytest.approx(eager, rel=rel)
+        gradient = float(jax.jit(jax.grad(observable))(1.0))
+        h = by_precision(1.0e-5, 1.0e-2)
+        slope = float(observable(1.0 + h) - observable(1.0 - h)) / (2.0 * h)
+    assert gradient == pytest.approx(slope, rel=by_precision(1.0e-6, 2.0e-2))
+    # Without APHI the traced labels are unknown: an error, not a uniform mesh.
+    with pytest.raises(ValueError, match="static under a JAX trace"):
+        jax.jit(lambda scale: observable(scale, inp=object()))(1.0)
 
 
 def _with_boozer_jacobian(out: dict) -> dict:

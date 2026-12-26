@@ -296,7 +296,8 @@ spaced in arc length. The accuracy of the tube does not depend on ``ntheta``, wh
 only sets the parallel grid of the solver.
 
 **The line.** In Boozer angles a field line is :math:`\theta-\iota\zeta=\alpha`, and
-every quantity on the surface ``torflux`` is a series summed along it,
+every quantity on the surface ``torflux`` is a series summed along it. ``torflux`` is the
+normalized toroidal flux, also when ``APHI`` makes the VMEC mesh nonuniform in it.
 
 .. math::
 
@@ -369,16 +370,16 @@ builds the tube with 48 and with 192 points and compares the points they share:
 
 It prints zero for all three: the profiles are equal to the last digit. What is left to
 converge is the solver's parallel grid. The growth rates of that deck, at its tutorial
-resolution ``(Nl, Nm) = (2, 4)``, are
+resolution ``(Nl, Nm) = (4, 8)``, are
 
 .. csv-table:: Growth rate against ``ntheta`` over three poloidal turns
    :header: "``ntheta``", "points per turn", ":math:`k_y=0.2`", "0.4", "0.6", "0.8"
 
-   "48", "16", "0.0405", "0.0906", "0.1072", "0.0556"
-   "96", "32", "0.0395", "0.0932", "0.0987", "0.0532"
-   "144", "48", "0.0394", "0.0930", "0.0986", "0.0543"
-   "192", "64", "0.0394", "0.0930", "0.0987", "0.0543"
-   "288", "96", "0.0394", "0.0930", "0.0986", "0.0544"
+   "48", "16", "0.0293", "0.0850", "0.1505", "0.2099"
+   "96", "32", "0.0281", "0.0841", "0.1478", "0.2082"
+   "144", "48", "0.0278", "0.0842", "0.1478", "0.2086"
+   "192", "64", "0.0278", "0.0842", "0.1479", "0.2085"
+   "288", "96", "0.0278", "0.0842", "0.1478", "0.2086"
 
 **Choosing ``ntheta``.** Start from ``npol max(48, 16 nfp / abs(iota))`` (:doc:`inputs`)
 and double it until the growth rates of interest stop moving.

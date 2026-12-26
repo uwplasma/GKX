@@ -8,6 +8,7 @@ touching the time-integration control flow.
 
 from __future__ import annotations
 
+import warnings
 from dataclasses import replace
 from typing import Any, Callable, NoReturn, Sequence
 import jax.numpy as jnp
@@ -512,6 +513,22 @@ def build_runtime_linear_params(
                 "Lenard-Bernstein grows at about nu without damping; set nu_hermite "
                 f"and nu_laguerre finite, non-negative, one positive (got {damping})"
             )
+    # At k_perp = 0 alone there is no potential, so the cutoff does not move.
+    colliding = cfg.physics.collisions and cfg.terms.collisions
+    if (
+        cfg.grid.boundary == "open"
+        and cfg.grid.open_wall == "sheath"
+        and cfg.grid.Nx * cfg.grid.Ny > 1
+        and any(s.charge < 0.0 and not (colliding and s.nu > 0.0) for s in species)
+    ):
+        warnings.warn(
+            "open_wall = 'sheath' with collisionless electrons: growth rates and "
+            "fluxes depend on where the sheath cutoff speed falls between the "
+            "Hermite velocity nodes and need not converge in Nm; compare several "
+            "Nm and Nz, and enable electron collisions if they suit the case",
+            RuntimeWarning,
+            stacklevel=2,
+        )
     return replace(
         params,
         _nu_ei=nu_ei,

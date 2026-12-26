@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from functools import lru_cache
 import importlib
 from importlib import resources as importlib_resources
@@ -14,6 +14,7 @@ import jax.numpy as jnp
 import numpy as np
 
 from gkx.geometry.analytic import _float_or_traced
+from gkx.geometry.backend_discovery import _is_traced
 from gkx.geometry.core import FluxTubeGeometryData
 from gkx.geometry.flux_tube_contract import flux_tube_geometry_from_mapping
 from gkx.geometry.numerics import (
@@ -21,6 +22,7 @@ from gkx.geometry.numerics import (
     _effective_shat,
     _equal_arc_angles,
     _evaluate_boozer_cosine_series_on_field_line,
+    _flux_labels,
     _interp_radial,
     _radial_derivative_array,
     _radial_derivative_profile,
@@ -186,6 +188,7 @@ class _BoozerCoreRequest:
     surface_index: int
     torflux: float
     npol: int = 1
+    flux: np.ndarray | None = None  # full-mesh flux labels, None where uniform
 
 
 @dataclass(frozen=True)
@@ -385,6 +388,18 @@ def vmex_reference_wout_from_state(
         ]
     )
 
+    # The labels must be static, also where ``phips`` is traced (a derivative in PHIEDGE):
+    # ``phips`` is then the slope of the APHI polynomial on the half mesh, up to a factor.
+    aphi = getattr(setup, "aphi", getattr(indata, "aphi", None))
+    flux: Any = phi
+    if not _is_traced(phips_raw):
+        flux = np.r_[0.0, np.cumsum(np.asarray(phips_raw)[1:])]
+    elif aphi is not None:
+        order = np.arange(1, len(aphi) + 1)
+        half = (np.arange(1, phips.shape[0]) - 0.5) * hs
+        slope = np.polynomial.Polynomial(order * np.asarray(aphi))(half)
+        flux = np.r_[0.0, np.cumsum(slope)]
+
     statephysics = importlib.import_module("vmex.core.statephysics")
     geometry, _, _, fields, _ = statephysics._field_chain(state, runtime)
     sqrts_edge = jnp.asarray(sqrts_raw)[-1]
@@ -409,6 +424,7 @@ def vmex_reference_wout_from_state(
         nfp=nfp,
         Aminor_p=aminor_p,
         phi=phi,
+        flux=flux,
         pres=pres,
     )
 
@@ -484,12 +500,15 @@ def _surface_indices_for_stencil(
     surface_stencil_width: int | None,
     ns_full: int,
     torflux: float,
+    flux: np.ndarray | None = None,
 ) -> np.ndarray | None:
     if surface_stencil_width is None:
         return None
     ns_b_est = max(1, int(ns_full) - 1)
     width = min(int(surface_stencil_width), ns_b_est)
     center = int(round(float(torflux) * float(ns_b_est) - 0.5))
+    if flux is not None:
+        center = int(np.argmin(np.abs(0.5 * (flux[:-1] + flux[1:]) - float(torflux))))
     half_width = width // 2
     start = max(0, min(center - half_width, ns_b_est - width))
     # Static metadata must stay outside the differentiated physics graph.
@@ -542,6 +561,7 @@ def _run_boozer_transform_from_state(
         surface_stencil_width=surface_stencil_width,
         ns_full=request.ns_full,
         torflux=request.torflux,
+        flux=request.flux,
     )
     inputs = _boozer_xform_inputs_from_state(
         state,
@@ -591,6 +611,7 @@ def _boozer_surface_grid(
     *,
     base_dtype: Any,
     ns_full: int,
+    flux: np.ndarray | None = None,
 ) -> tuple[jnp.ndarray, jnp.ndarray, float]:
     bmnc_b_all = jnp.asarray(out["bmnc_b"], dtype=base_dtype)
     if bmnc_b_all.ndim != 2:
@@ -607,6 +628,9 @@ def _boozer_surface_grid(
         ns_b_full=ns_b_full,
         dtype=base_dtype,
     )
+    if flux is not None:
+        rows = jnp.rint(s_half * ns_b_full - 0.5).astype(jnp.int32)
+        s_half = jnp.asarray(0.5 * (flux[:-1] + flux[1:]), dtype=base_dtype)[rows]
     radial_spacing = 1.0 / float(max(ns_b_full, 1))
     return bmnc_b_all, s_half, radial_spacing
 
@@ -622,26 +646,30 @@ def _interpolate_boozer_radial_profiles(
     dtype = request.base_Rcos.dtype
     s_value = request.torflux
     bmnc_b = _interp_radial(jnp.asarray(out["bmnc_b"], dtype=dtype), s_half, s_value)
+    # Differences are taken along the mesh; ds/dmesh turns them into d/ds.
+    dsdx = (
+        None
+        if request.flux is None
+        else _radial_derivative_profile(s_half, radial_spacing)
+    )
 
     def interp_profile(name: str) -> jnp.ndarray:
         return _interp_radial(jnp.asarray(out[name], dtype=dtype), s_half, s_value)
 
     def interp_derivative(name: str) -> jnp.ndarray:
-        return _interp_radial(
-            _radial_derivative_array(
-                jnp.asarray(out[name], dtype=dtype), radial_spacing
-            ),
-            s_half,
-            s_value,
+        slope = _radial_derivative_array(
+            jnp.asarray(out[name], dtype=dtype), radial_spacing
         )
+        if dsdx is not None:
+            slope = slope / dsdx[:, None]
+        return _interp_radial(slope, s_half, s_value)
 
     iota_profile = jnp.asarray(out["iota_b"], dtype=dtype)
     iota = _interp_radial(iota_profile, s_half, s_value)
-    d_iota_ds = _interp_radial(
-        _radial_derivative_profile(iota_profile, radial_spacing),
-        s_half,
-        s_value,
-    )
+    iota_slope = _radial_derivative_profile(iota_profile, radial_spacing)
+    if dsdx is not None:
+        iota_slope = iota_slope / dsdx
+    d_iota_ds = _interp_radial(iota_slope, s_half, s_value)
     iota_safe = jnp.where(
         jnp.abs(iota) < 1.0e-12,
         jnp.sign(iota + 1.0e-30) * 1.0e-12,
@@ -665,7 +693,9 @@ def _interpolate_boozer_radial_profiles(
         s_hat=s_hat,
         boozer_i=boozer_i,
         boozer_g=boozer_g,
-        d_pressure_ds=boozer_pressure_gradient(wout, s_value=s_value, dtype=dtype),
+        d_pressure_ds=boozer_pressure_gradient(
+            wout, s_value=s_value, dtype=dtype, flux=request.flux
+        ),
         gmnc_b=interp_profile("gmnc_b") if "gmnc_b" in out else None,
     )
 
@@ -987,6 +1017,7 @@ def _core_mapping_from_boozer_output(
         out,
         base_dtype=request.base_Rcos.dtype,
         ns_full=request.ns_full,
+        flux=request.flux,
     )
     profiles = _interpolate_boozer_radial_profiles(
         out,
@@ -1062,6 +1093,10 @@ def vmex_boozer_equal_arc_core_profiles_from_state(  # pragma: no cover
     )
     if wout is None:
         wout = vmex_reference_wout_from_state(state, runtime, inp)
+    flux = _flux_labels(getattr(wout, "flux", wout.phi), request.ns_full)
+    if flux is not None:
+        s_value = flux[request.surface_index] if torflux is None else request.torflux
+        request = replace(request, flux=flux, torflux=float(s_value))
     scales = _resolve_reference_scales(
         wout,
         reference_length=reference_length,
