@@ -70,7 +70,6 @@ nu_hyper = 0.0
 p_hyper = 4.0
 hypercollisions_const = 0.0
 hypercollisions_kz = 1.0
-D_hyper = 0.05
 damp_ends_widthfrac = 0.125
 
 [normalization]
@@ -86,7 +85,7 @@ gradb = 1.0
 diamagnetic = 1.0
 collisions = 1.0
 hypercollisions = 1.0
-hyperdiffusion = 1.0
+hyperdiffusion = 0.0  # it would lower the growth rate of each ky by its own amount
 end_damping = 1.0
 apar = 0.0
 bpar = 0.0
