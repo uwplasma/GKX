@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import dataclasses
 from dataclasses import dataclass, fields
-from functools import partial
+from functools import lru_cache, partial
 from typing import Any
 
 import jax
@@ -566,6 +566,40 @@ def _chandrasekhar_safe(y: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
     return np.where(small, g_small, g_std), np.where(small, eg_small, erf(safe) - g_std)
 
 
+#: Share one matrix among the masked points only when one matrix per point would take
+#: more bytes than this. A choice, not a measured crossover: sharing saves memory, and
+#: a time step can be some 10 % slower with it on a CPU.
+_SHARE_MASKED_ABOVE_BYTES = 2**30
+
+
+def _zero_b_mask(cache: Any) -> tuple[tuple[int, ...], bytes] | None:
+    """Grid shape and dealias mask, if ``b`` is known to vanish at every masked point.
+
+    That is sufficient for one matrix to serve them all, because the matrices depend on
+    ``b`` and the species only; it does not show how the cache was built. ``None`` for a
+    single ky, for no masked point and for a traced ``b``, whose tangent may differ from
+    point to point.
+    """
+
+    b, mask = cache.b, getattr(cache, "dealias_mask", None)
+    if mask is None or any(isinstance(x, jax.core.Tracer) for x in (b, mask)):
+        return None
+    b, mask = np.asarray(b), np.asarray(mask, dtype=bool)
+    if b.ndim != 4 or b.shape[1] <= 1 or mask.shape != b.shape[1:3]:
+        return None
+    if mask.all() or np.any(b[:, ~mask]):
+        return None
+    return b.shape[1:], mask.tobytes()
+
+
+@lru_cache(maxsize=8)
+def _masked_points_last(grid: tuple[int, ...], mask: bytes) -> tuple[np.ndarray, int]:
+    """Flat grid points, the masked ones last, and the number of kept points."""
+
+    kept = np.repeat(np.frombuffer(mask, dtype=bool), grid[2])
+    return np.argsort(~kept, kind="stable").astype(np.int32), int(kept.sum())
+
+
 @jax.tree_util.register_pytree_node_class
 @dataclass(frozen=True, eq=False)
 class FiniteWavelengthCoulombOperator:
@@ -577,7 +611,10 @@ class FiniteWavelengthCoulombOperator:
     point's ``b`` (see :func:`finite_wavelength_coulomb_matrices` and
     :func:`finite_wavelength_coulomb_species_matrices`). :meth:`bind` evaluates
     the spatial matrices once for a cache, which the time integrators do before
-    stepping; an unbound operator evaluates them on every call.
+    stepping; an unbound operator evaluates them on every call. If they would take more
+    than 1 GiB, the points that the dealias mask removes from a concrete cache share
+    one matrix when all have ``b = 0``: ``matrices`` then ends in one axis, the kept points followed by that
+    matrix, and ``shared_mask`` holds the grid shape and the mask.
     """
 
     pair_frequency: jnp.ndarray
@@ -587,6 +624,7 @@ class FiniteWavelengthCoulombOperator:
     mass: tuple[float, ...] = (1.0,)
     temperature: tuple[float, ...] = (1.0,)
     charge: tuple[float, ...] = (1.0,)
+    shared_mask: tuple[tuple[int, ...], bytes] | None = None
 
     def tree_flatten(self):
         return (self.pair_frequency, self.matrices), (
@@ -595,11 +633,12 @@ class FiniteWavelengthCoulombOperator:
             self.mass,
             self.temperature,
             self.charge,
+            self.shared_mask,
         )
 
     @classmethod
     def tree_unflatten(cls, aux_data, children):
-        nl, nm, mass, temp, charge = aux_data
+        nl, nm, mass, temp, charge, shared_mask = aux_data
         return cls(
             children[0],
             nl,
@@ -608,6 +647,7 @@ class FiniteWavelengthCoulombOperator:
             mass=mass,
             temperature=temp,
             charge=charge,
+            shared_mask=shared_mask,
         )
 
     def _checked(self, cache: Any) -> tuple:
@@ -627,13 +667,42 @@ class FiniteWavelengthCoulombOperator:
     def bind(self, cache: Any) -> "FiniteWavelengthCoulombOperator":
         """Evaluate the field matrices at the cache's ``b`` once."""
 
-        return (
-            self
-            if self.matrices is not None
-            else dataclasses.replace(
-                self, matrices=self._evaluate(self._checked(cache))
-            )
+        if self.matrices is not None:
+            return self
+        b, *species = self._checked(cache)
+        size = (len(self.mass) * self.nl * self.nm) ** 2 * b[0].size * b.dtype.itemsize
+        shared_mask = _zero_b_mask(cache) if size > _SHARE_MASKED_ABOVE_BYTES else None
+        if shared_mask is not None:
+            order, kept = _masked_points_last(*shared_mask)
+            b = b.reshape(b.shape[0], -1)[:, order[: kept + 1]]
+        return dataclasses.replace(
+            self, matrices=self._evaluate((b, *species)), shared_mask=shared_mask
         )
+
+    def _apply_field(self, matrices: jnp.ndarray, h: jnp.ndarray) -> jnp.ndarray:
+        """Field part of ``(re/im, species, moment) + grid`` ``h``."""
+
+        frequency = jnp.asarray(self.pair_frequency)
+        weight = frequency.reshape(frequency.shape + (1,) * (matrices.ndim - 2))
+        if self.shared_mask is None:
+            # One fused loop over the grid; a dot product would transpose the matrices.
+            return jnp.sum(weight * matrices * h[:, None, :, None], axis=(2, 4))
+        order, kept = _masked_points_last(*self.shared_mask)
+        flat = h.reshape(h.shape[:3] + (-1,))
+        # The first masked point stays in the loop: slicing it off copies the matrices.
+        inside = flat[..., order[: kept + 1]]
+        inside = jnp.sum(weight * matrices * inside[:, None, :, None], axis=(2, 4))
+        outside = _exact_einsum(
+            "ab,abpq,cbqx->capx",
+            frequency,
+            matrices[..., kept],
+            flat[..., order[kept + 1 :]],
+        )
+        out = jnp.zeros(flat.shape, inside.dtype)
+        out = out.at[..., order].set(
+            jnp.concatenate([inside, outside], axis=-1), unique_indices=True
+        )
+        return out.reshape(h.shape)
 
     def apply(self, context: CollisionContext) -> jnp.ndarray:
         from gkx.operators.linear.collision_tables import (
@@ -652,6 +721,10 @@ class FiniteWavelengthCoulombOperator:
             )
         checked = self._checked(context.cache)
         b = checked[0]
+        if self.shared_mask is not None:
+            grid = self.shared_mask[0]
+            if b.shape[1:] != grid or expanded.shape[3:] != grid:
+                raise ValueError(f"the operator was bound to a cache of grid {grid}")
         matrices = (
             self.matrices if self.matrices is not None else self._evaluate(checked)
         )
@@ -671,9 +744,7 @@ class FiniteWavelengthCoulombOperator:
         out = _exact_einsum("apq,caq...->cap...", test, h) + b[:, None] * _exact_einsum(
             "apq,caq...->cap...", slope, h
         )
-        # One fused loop over the grid; a dot product would transpose the matrices.
-        weight = frequency.reshape((ns, ns) + (1,) * (matrices.ndim - 2))
-        out = out + jnp.sum(weight * matrices * h[:, None, :, None], axis=(2, 4))
+        out = out + self._apply_field(matrices, h)
         result = jax.lax.complex(out[0], out[1]) if jnp.iscomplexobj(state) else out[0]
         result = jnp.swapaxes(
             result.reshape((ns, self.nm, self.nl) + expanded.shape[3:]), 1, 2
