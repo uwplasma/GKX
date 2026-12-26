@@ -103,8 +103,8 @@ span one poloidal turn. [Guidance](docs/guidance.rst) has the converged settings
 
 `geometry.model = "mirror"` builds an axisymmetric mirror cell from its mirror
 ratio, length and radius ([geometry](docs/geometry.rst)). The cell is periodic by
-default, one of a closed chain of mirrors: its linear mode grows at the
-interchange rate within 5% ([example 15](examples/15_mirror)), and the left of the
+default, one of a closed chain of mirrors: its linear mode grows close to a local
+interchange estimate ([example 15](examples/15_mirror)), and the left of the
 movie is its turbulence, at an illustrative resolution
 (`examples/15_mirror/case_nonlinear.toml`). Over t = 200–400 three seeds give
 Q_i = 16.4 +- 3.7 (mean and standard deviation across seeds).
@@ -113,9 +113,10 @@ Q_i = 16.4 +- 3.7 (mean and standard deviation across seeds).
 
 At mirror ratio 4 and a/L_T = 6 the mode grows from a uniform start into one
 peaked where the curvature is unfavourable, at the rate the interchange estimate
-k_y sqrt(2 (a/L_T) <c_v>) gives: 0.057 against 0.056 at k_y rho_i = 0.1, the
-dashed line in the movie, and -4.2% to +2.9% from it for k_y rho_i = 0.05-0.2
-(`python examples/15_mirror/run.py`).
+k_y sqrt(2 (a/L_T) <c_v>) gives: 0.058 against 0.056 at k_y rho_i = 0.1, the
+dashed line in the movie. The estimate is local; from it the rate differs by -2.6%
+to +4.7% for k_y rho_i = 0.05-0.2 at (N_l, N_m) = (6, 16), and by -1.8% to +5.9% at
+(12, 32) (`python examples/15_mirror/run.py`).
 
 `grid.boundary = "open"` ends the line at two walls. Absorbing walls take every
 particle that reaches them; `grid.open_wall = "sheath"` adds the linearised

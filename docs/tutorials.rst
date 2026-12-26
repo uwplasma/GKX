@@ -283,10 +283,12 @@ every operator relaxes the residual to about 0.006 at :math:`\nu a/v_{ti}=0.05`
    gkx examples/15_mirror/case_nonlinear.toml
 
 A paraxial mirror cell with mirror ratio 4 (:ref:`mirror-geometry`) and an ion
-temperature gradient. The growth rate follows the interchange estimate
-:math:`k_y\sqrt{2(a/L_T)\langle c_v\rangle}` to 3% for
-:math:`k_y\rho_i\le0.15` (0.057 at 0.1); with a uniform field or the gradient
-reversed it is at most 0.006. The mode peaks at the midplane, where the curvature
+temperature gradient. The growth rate is close to the local interchange estimate
+:math:`k_y\sqrt{2(a/L_T)\langle c_v\rangle}`: 0.058 against 0.056 at
+:math:`k_y\rho_i=0.1`, and -2.6% to +4.7% from it for 0.05 to 0.2 at the deck's
+:math:`(N_l,N_m)=(6,16)` (-1.8% to +5.9% at (12, 32)). With a uniform field or the
+gradient reversed it is at most 0.006. The uniform-field run can warn that its
+eigenvalue may not be the least damped one, because its growth rate is zero. The mode peaks at the midplane, where the curvature
 is unfavourable; the script draws it growing in the :math:`(z, y)` plane as
 ``mirror.webp``. ``gkx examples/15_mirror/case_nonlinear.toml`` runs the same cell
 nonlinearly, with ion collisions at :math:`\nu a/v_{ti}=0.05` damping the zonal
