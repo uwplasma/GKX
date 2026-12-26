@@ -8,10 +8,12 @@ from __future__ import annotations
 from contextlib import contextmanager
 import sys
 import types
+import warnings
 from pathlib import Path
 
 import jax
 import jax.numpy as jnp
+import netCDF4
 import numpy as np
 import pytest
 
@@ -44,6 +46,7 @@ from support.reference_physics import (
     _array_parity_metrics,
     _scalar_parity_metrics,
 )
+from gkx.geometry.vmec_field_line_sampling import _vmec_splines
 from gkx.geometry.vmec_boozer_core import (
     flux_tube_geometry_from_vmec_boozer_state,
     vmex_boozer_equal_arc_core_profiles_from_state,
@@ -669,6 +672,144 @@ def test_boozer_core_helpers_clamp_stencils_and_refuse_unsupported_inputs() -> N
             )
     with pytest.raises(ValueError, match="unknown VMEC/Boozer case"):
         core.resolve_vmex_case_input_path("no_such_case_anywhere")
+
+
+def _nonuniform_phi(ns: int, aphi: tuple[float, ...]) -> np.ndarray:
+    x = np.linspace(0.0, 1.0, ns)
+    return -2.5 * sum(a * x ** (k + 1) for k, a in enumerate(aphi))
+
+
+NONUNIFORM_APHI = ((0.5, 0.5), (0.2, 0.8), (0.6, 0.2, 0.2))
+
+
+@pytest.mark.parametrize("aphi", NONUNIFORM_APHI)
+@pytest.mark.parametrize("ns", (33, 65))
+def test_boozer_rows_are_labelled_by_flux_on_a_nonuniform_vmec_mesh(ns, aphi) -> None:
+    """Profiles linear in flux come back at the requested flux for any ``APHI``."""
+
+    core, s = vmec_boozer_core, 0.375
+    phi = _nonuniform_phi(ns, aphi)
+    flux = core._flux_labels(phi, ns)
+    half = 0.5 * (flux[:-1] + flux[1:])
+    rows = np.arange(ns - 1)[3:-3]  # a stencil keeps only some of the rows
+    zero = np.zeros((rows.size, 1))
+    out = {k: zero for k in ("rmnc_b", "zmns_b", "pmns_b")}
+    out |= {"bmnc_b": (1.0 + 0.2 * half[rows])[:, None], "jlist": rows + 2}
+    out |= {
+        "iota_b": 0.4 + 0.3 * half[rows],
+        "buco_b": zero[:, 0],
+        "bvco_b": zero[:, 0],
+    }
+    request = core._BoozerCoreRequest(
+        8, 21, 21, jnp.zeros((ns, 1)), ns, ns // 2, s, flux=flux
+    )
+    _, s_half, spacing = core._boozer_surface_grid(
+        out, base_dtype=jnp.float64, ns_full=ns, flux=flux
+    )
+    wout = types.SimpleNamespace(pres=np.r_[0.0, 10.0 - 4.0 * half])
+    got = core._interpolate_boozer_radial_profiles(
+        out, request, wout=wout, s_half=s_half, radial_spacing=spacing
+    )
+    iota = 0.4 + 0.3 * s
+    assert float(got.iota) == pytest.approx(iota, rel=1e-12)
+    assert float(got.s_hat) == pytest.approx(-2.0 * s * 0.3 / iota, rel=1e-12)
+    assert float(got.d_bmnc_b_d_s[0]) == pytest.approx(0.2, rel=1e-12)
+    assert float(got.d_pressure_ds) == pytest.approx(-4.0, rel=1e-12)
+    picked = core._surface_indices_for_stencil(
+        surface_stencil_width=3, ns_full=ns, torflux=s, flux=flux
+    )
+    assert half[picked[0]] < s < half[picked[-1]]
+
+
+@pytest.mark.parametrize("aphi", NONUNIFORM_APHI)
+def test_vmec_file_splines_are_labelled_by_flux(aphi) -> None:
+    ns, s = 33, 0.375
+    phi = _nonuniform_phi(ns, aphi)
+    half = 0.5 * (phi[:-1] + phi[1:]) / phi[-1]
+    file = netCDF4.Dataset("flux.nc", "w", diskless=True)
+    file.createDimension("radius", ns)
+    for name, value in dict(ns=ns, nfp=3, Aminor_p=1.0, raxis_cc=1.0).items():
+        file.createVariable(name, "f8")[...] = value
+    pres, iotas = 10.0 - 4.0 * half, 0.4 + 0.3 * half
+    for name, rows in dict(phi=phi[1:], pres=pres, iotas=iotas).items():
+        file.createVariable(name, "f8", ("radius",))[:] = np.r_[0.0, rows]
+    mode = (1.0 + 0.2 * half)[None, :]
+    names = ("rmnc_b", "zmns_b", "numns_b", "gmnc_b", "bmnc_b")
+    booz = types.SimpleNamespace(
+        **{k: mode for k in names}, Boozer_G=half, Boozer_I=half
+    )
+    booz.mnboz, booz.mboz, booz.nboz, booz.xm_b, booz.xn_b = 1, 1, 0, [0], [0]
+    splines = _vmec_splines(file, booz)
+    file.close()
+    assert float(splines.iota(s)) == pytest.approx(0.4 + 0.3 * s, rel=1e-10)
+    assert float(splines.d_iota_d_s(s)) == pytest.approx(0.3, rel=1e-8)
+    assert float(splines.d_pressure_d_s(s)) == pytest.approx(-4.0, rel=1e-8)
+    assert float(splines.d_bmnc_b_d_s[0](s)) == pytest.approx(0.2, rel=1e-8)
+
+
+def test_flux_labels_leave_uniform_meshes_alone_and_warn_without_flux() -> None:
+    labels = vmec_boozer_core._flux_labels
+    uniform = _nonuniform_phi(33, (1.0,))
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        assert labels(uniform, 33) is None
+        assert labels(uniform.astype(np.float32), 33) is None
+    backward = _nonuniform_phi(33, (2.0, -2.5))
+    for phi in (None, "unread", uniform[:5], np.zeros(33), backward):
+        with pytest.warns(UserWarning, match="uniform in flux"):
+            assert labels(phi, 33) is None
+    with pytest.raises(ValueError, match="static under a JAX trace"):
+        jax.jit(lambda p: labels(p, 33) or p)(jnp.asarray(uniform))
+    with pytest.raises(ValueError, match="not finite"):
+        labels(np.r_[uniform[:-1], np.nan], 33)
+
+
+def test_flux_labels_stay_static_in_a_derivative_by_the_edge_flux(monkeypatch) -> None:
+    ns, x = 17, np.linspace(0.0, 1.0, 17)
+    ring, zero = jnp.ones((ns, 1)), jnp.zeros((ns, 1))
+    chain = types.SimpleNamespace(
+        R_even=ring, R_odd=zero, dZ_dtheta_even=ring, dZ_dtheta_odd=zero
+    )
+    fields = types.SimpleNamespace(pressure=jnp.ones(ns))
+    vmec = types.SimpleNamespace(_field_chain=lambda *_: (chain, 0, 0, fields, 0))
+    monkeypatch.setitem(sys.modules, "vmex", types.ModuleType("vmex"))
+    monkeypatch.setitem(sys.modules, "vmex.core", types.ModuleType("vmex.core"))
+    monkeypatch.setitem(sys.modules, "vmex.core.statephysics", vmec)
+    slope = jnp.asarray(np.r_[0.0, 0.2 + 1.6 * (x[1:] - 0.5 / (ns - 1))])
+
+    def wout(phiedge, **aphi):
+        setup = types.SimpleNamespace(phips=phiedge * slope, sqrts=x, signgs=1, **aphi)
+        runtime = types.SimpleNamespace(
+            setup=setup, trig=types.SimpleNamespace(wint=jnp.ones(1))
+        )
+        state = types.SimpleNamespace(R_cos=ring)
+        return vmec_boozer_core.vmex_reference_wout_from_state(state, runtime, None)
+
+    def edge(phiedge):
+        out = wout(phiedge, aphi=(0.2, 0.8))
+        return out.phi[-1], vmec_boozer_core._flux_labels(out.flux, ns)
+
+    slope_of_edge, labels = jax.grad(edge, has_aux=True)(0.5)
+    expected = 0.2 * x + 0.8 * x**2  # the flux that APHI = 0.2, 0.8 prescribes
+    np.testing.assert_allclose(labels, expected, atol=1e-6)
+    np.testing.assert_allclose(edge(0.5)[1], expected, atol=1e-6)
+    assert float(slope_of_edge) == pytest.approx(2.0 * np.pi, rel=1e-6)
+    with pytest.raises(ValueError, match="static under a JAX trace"):
+        jax.grad(
+            lambda p: vmec_boozer_core._flux_labels(wout(p).flux, ns) is None or p
+        )(0.5)
+
+
+@pytest.mark.parametrize("edge", (0.0, np.nan, np.inf))
+def test_vmec_file_without_a_physical_edge_flux_is_refused(edge) -> None:
+    file = netCDF4.Dataset("edge.nc", "w", diskless=True)
+    file.createDimension("radius", 33)
+    file.createVariable("ns", "i4")[...] = 33
+    phi = np.r_[_nonuniform_phi(33, (1.0,))[:-1], edge]
+    file.createVariable("phi", "f8", ("radius",))[:] = phi
+    with pytest.raises(ValueError, match="invalid edge toroidal flux"):
+        _vmec_splines(file, None)
+    file.close()
 
 
 def _differentiable_mapping(params: jnp.ndarray) -> dict[str, object]:
