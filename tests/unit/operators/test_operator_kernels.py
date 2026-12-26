@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import warnings
 from dataclasses import replace
 from types import SimpleNamespace
 
@@ -3281,6 +3282,32 @@ def test_open_refuses_what_needs_a_periodic_or_linked_z() -> None:
     )
 
 
+def test_collisionless_electrons_at_a_sheath_warn() -> None:
+    """The cutoff falls between velocity nodes: warned, linear and nonlinear alike,
+    unless the electrons collide, the walls absorb or only ``k_perp = 0`` is kept."""
+
+    import gkx
+    from gkx.workflows.runtime.startup import build_runtime_linear_params
+
+    def warned(case, **kw):
+        with warnings.catch_warnings(record=True) as seen:
+            warnings.simplefilter("always")
+            build_runtime_linear_params(case, **kw)
+        return any("sheath cutoff" in str(w.message) for w in seen)
+
+    root = Path(__file__).resolve().parents[3]
+    deck = gkx.load(root / "examples/17_open_field_line/sheath.toml")
+    ion, electron = deck.species
+    free = replace(deck, species=(ion, replace(electron, nu=0.0)))
+    hit = replace(deck, species=(ion, replace(electron, nu=3.0)))
+    turbulent = gkx.load(root / "benchmarks/cases/open_mirror_nonlinear.toml")
+    assert warned(free) and warned(turbulent, nonlinear=True)
+    assert warned(replace(hit, physics=replace(hit.physics, collisions=False)))
+    assert not warned(hit)
+    assert not warned(replace(free, grid=replace(free.grid, open_wall="absorbing")))
+    assert not warned(gkx.load(root / "examples/18_open_mirror/sheath.toml"))
+
+
 def _ions_and_electrons(sheath=True, mass_ratio=100.0, tau=0.1, **kw) -> LinearParams:
     """Ions (reference) and kinetic electrons, ``T_e = T_i / tau``, ``m_e = m_i / mass_ratio``."""
 
@@ -3462,19 +3489,22 @@ def test_conducting_wall_mode_needs_the_sheath() -> None:
     """Conducting-wall mode (Berk, Ryutov & Tsidulko, Phys. Fluids B 3, 1346
     (1991)): ``a/L_{Te} = 10``, no curvature, no density gradient. Marginal at
     ``k_par = 0``, damped between absorbing walls, unstable only with the
-    sheath, whose current follows ``dT_e`` (eq. E.23): 1.58, 1.06, 0.99 at
-    ``Nm = 16, 24, 32`` (1.52 at ``Nz = 16``). At ``a/L_{Te} = 3`` it is
-    unstable at ``Nm = 8`` only.
+    sheath, whose current follows ``dT_e`` (eq. E.23). With electron collisions
+    ``nu_e = 3`` it grows at 2.98 here (``Nm = 16``), 6% above ``Nm = 64``.
+    Without collisions the rate did not converge over ``Nm = 16`` to 96 (0.57
+    to 1.67): 1.58 only pins this grid.
     """
 
     assert abs(_flute_growth("periodic", 0.5, tprim_e=10.0)) < 1e-6
     assert 1.5 < _flute_growth("sheath", 0.5, tprim_e=10.0) < 1.65
     assert _flute_growth("absorbing", 0.5, tprim_e=10.0) < 0.0
+    assert 2.9 < _flute_growth("sheath", 0.5, tprim_e=10.0, nu_e=3.0) < 3.05
+    assert _flute_growth("absorbing", 0.5, tprim_e=10.0, nu_e=3.0) < 0.0
 
 
 def test_absorbing_walls_damp_every_k_perp() -> None:
-    """Rightmost eigenvalue of the linear operator of the conducting-wall deck
-    between absorbing walls: -0.141 to -0.140 at ``k_y rho_s = 0.5`` to 0.02,
+    """Rightmost eigenvalue of the linear operator of the conducting-wall case
+    without collisions between absorbing walls: -0.141 to -0.140 at ``k_y rho_s = 0.5`` to 0.02,
     the same without the gradient (the outflow of the slowest ion node, ``~1/L``).
     Incoming ``h = 0`` adds only an outgoing ``|h|^2`` flux to ``dW/dt``;
     incoming ``g = 0`` grows here, faster as ``k`` falls (9.4 at 0.16).

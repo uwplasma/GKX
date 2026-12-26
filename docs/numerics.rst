@@ -853,8 +853,13 @@ above, and fractional on the node it falls in, chosen so the nodes absorb
 exactly the continuous flux :math:`e^{-\Lambda}/\sqrt{2\pi}` of an outgoing
 Maxwellian (the flux-weighted partial cell of [SHSH17]_ eq. 3.1); the source is
 shared linearly between the two nodes around :math:`x_c`, so its density and
-flux are exact (:func:`gkx.operators.linear.open_boundary.sheath_nodes`). The
-electron flux to a wall from a perturbed Maxwellian is then
+flux are exact (:func:`gkx.operators.linear.open_boundary.sheath_nodes`). How
+much of the source is reflected at the other wall then depends on where
+:math:`x_c` falls between two nodes, which changes with :math:`N_m`. Without
+electron collisions the rates and fluxes this source drives need not converge in
+:math:`N_m`, and the run warns; linear and nonlinear runs use the same wall.
+Collisions reduce the scatter in the cases tried here but do not guarantee
+convergence: compare several :math:`N_m` and :math:`N_z`. The electron flux to a wall from a perturbed Maxwellian is then
 :math:`\Gamma_0[\delta n/n + (\Lambda+\tfrac12)\delta T_e/T_e - e\delta\phi/T_e]`
 ([Shi17t]_ eq. E.23): exact in :math:`\delta n` and :math:`\delta\phi`, and in
 :math:`\delta T_e` a Gauss-Hermite rule of a cut distribution (3% at
@@ -892,9 +897,12 @@ On a line :math:`10\pi` long with :math:`m_i/m_e=1836` and electron collisions
 (:math:`m_i/m_e=100`, :math:`\omega_t = 1.06`, above the rate) grow 1.2-2 times
 faster than eq. E.39: their cut distribution is not the Maxwellian of eq. E.23.
 The conducting-wall mode [BRT91]_ (electron temperature gradient, no curvature)
-grows only with the sheath; absorbing walls damp both. These rates converge
-slowly in :math:`N_m` (the cut distribution; 1.58, 1.06, 0.99 at
-:math:`N_m=16, 24, 32` for the conducting-wall mode). Kinetic electrons make
+grows only with the sheath; absorbing walls damp both. With electron collisions
+:math:`\nu_e=3` (Dougherty) it grows at 2.91, 2.63, 2.78, 2.68, 2.75 at
+:math:`N_m=16, 24, 32, 48, 64` (:math:`N_l=2`, :math:`N_z=16`) and at 2.85, 2.78,
+2.75 at :math:`N_z=8, 16, 32` (:math:`N_m=32`). Without collisions its rate did
+not converge over :math:`N_m=16`-96: it moves between 0.57 and 1.67 at
+:math:`N_z=8`. Kinetic electrons make
 explicit steps :math:`v_{te}/v_{ti}` shorter, and at low :math:`k_\perp\rho_s`
 an open wall shorter still: it discharges the polarization charge of its last
 cell at :math:`C\sum_s n_sZ_s^2v_{ts}/T_s \big/ (\Delta z\,k_\perp^2\sum_i n_im_i)`
@@ -912,18 +920,30 @@ run output).
 Turbulence on an open mirror line. ``benchmarks/cases/open_mirror_nonlinear.toml``
 is the ITG mirror cell of ``examples/15_mirror/case_nonlinear.toml`` ended at sheath
 walls beyond the throats (:math:`z=\pm1.25\pi`, :math:`B_{wall}=3.56B_0`), with
-kinetic electrons. Linear rates (:math:`v_{ti}/a`, :math:`N_m=8`, :math:`N_z=24`):
-in the periodic cell the box-scale flute is the interchange of a simple mirror,
-0.55 and 0.32 at :math:`k_y\rho_i=0.1, 0.2` (:math:`k_x=0`, :math:`m_i/m_e=25`); the
-open ends tie it, and it is damped at :math:`k_y\rho_i\le0.4` with either wall
-(sheath: :math:`-0.020` at 0.2, :math:`-0.007` at 0.4), while ITG grows at
-:math:`k_y\rho_i=0.6`-0.8 (0.03-0.06). The tie is marginal at the box scale:
-:math:`(k_y, k_x)\rho_i=(0.2, 0.2)` grows at 0.009 with the sheath and 0.021
-between absorbing walls at :math:`m_i/m_e=25`, and is damped at 100
-(:math:`-0.005`; :math:`-0.04` at :math:`k_x=0`, :math:`-0.06` at 400), and its
-sign moves with :math:`N_m` (:math:`k_x=0`: :math:`-0.03` at :math:`N_m=12`,
-:math:`+0.01` at 16). At :math:`m_i/m_e=25` that flute grows out of the turbulence
-after a plateau. At :math:`m_i/m_e=100` the deck (32x32x24, :math:`(4, 8)`) is
+kinetic electrons. The open ends slow the box-scale flute, the interchange of a
+simple mirror, but do not stabilise it. Linear rates of the deck (:math:`v_{ti}/a`;
+:math:`m_i/m_e=100`, :math:`k_x=0`, :math:`N_l=4`, :math:`N_z=24`, ``D_hyper = 0.05``
+on the 32x32 box). They come from ``Nx = 1`` runs, shifted to the hyperdiffusion of that
+box (at most 0.001), and are the rightmost eigenvalue of the linear operator, except the
+row at 0.6, which holds settled time fits:
+
+.. csv-table::
+   :header: ":math:`k_y\rho_i`", "walls", ":math:`N_m=8` (deck)", "16", "24", "32", "40", "48"
+
+   "0.2 (flute)", "sheath", "0.016", "0.060", "0.062", "0.069", "0.074", "0.071"
+   "0.2 (flute)", "absorbing", "0.048", "0.078", "0.085", "", "", ""
+   "0.4", "sheath", "0.117", "0.088", "0.056", "", "", ""
+   "0.6 (ITG)", "sheath", "0.202", "0.180", "0.158", "0.157", "", "0.157"
+   "0.8 (ITG)", "sheath", "0.226", "0.207", "0.191", "", "", ""
+
+In the periodic cell (:math:`z=\pm\pi`, :math:`N_m=8`) the flute grows at 0.36. At
+fixed :math:`N_z=24` the ITG rate at :math:`k_y\rho_i=0.6` varies by 0.6% over
+:math:`N_m=24`-48, and at the deck's :math:`N_m=8` it is 29% above :math:`N_m=48`. The
+flute is far too slow at :math:`N_m=8` and not converged within 5% over
+:math:`N_m=32`-48. At fixed :math:`N_m=16` it rises from 0.0597 at :math:`N_z=24` to
+0.0720 at 48. At :math:`m_i/m_e=25` and 400 it grows at 0.031 and 0.011
+(:math:`N_m=8`). At :math:`m_i/m_e=25` it grows out of the turbulence after a plateau.
+At :math:`m_i/m_e=100` the deck (32x32x24, :math:`(4, 8)`) is
 statistically steady but not converged in parallel resolution. Means over
 :math:`t = 300` to the end of each run, in gyro-Bohm units, with the standard error
 from the autocorrelation time; :math:`Q` is :math:`Q_i + Q_e`:
@@ -945,8 +965,9 @@ with less of the potential in the box-scale flute; that agreement measures the s
 spread at this resolution only. :math:`N_m=12` changes :math:`Q` by less than 10%,
 but the :math:`k_y\rho_i=0.2` flute arrives in bursts. :math:`N_z=32` raises
 :math:`Q` by 17% and 43% on two seeds, doubles :math:`Q_e` and :math:`\Gamma_i`,
-and puts 5-10 times more of :math:`W_\phi` in the flute: 24 cells between the walls
-under-resolve the parallel structure that damps it, so the deck's flux is not a
+and puts 5-10 times more of :math:`W_\phi` in the flute. That is the direction of its
+linear rate, which 24 cells between the walls make too slow (0.016, 0.020, 0.023,
+0.023 at :math:`N_z=24, 32, 48, 64`, :math:`N_m=8`), so the deck's flux is not a
 reference value. A converged number needs :math:`N_z=48` (about 15 A100-hours per
 seed to :math:`t = 400`), at least three seeds at each of :math:`N_z=32` and 48,
 and the :math:`N_m` step at the converged :math:`N_z`, roughly 100-150 A100-hours.
@@ -1005,19 +1026,24 @@ the electrostatic field solve, quasineutrality makes
 :math:`dW/dt = \mathrm{Re}\sum_s T_s\int h_s^*\,\partial_t g_s/F_{0s}`, so the
 streaming part of :math:`dW/dt` is minus the outgoing flux of
 :math:`T|h|^2/2F_0` (derived here): incoming :math:`h = 0` injects nothing.
-On the conducting-wall deck (:math:`a/L_{Te} = 10`) between absorbing walls the
-rightmost eigenvalue of the operator is :math:`-0.141` to :math:`-0.140\,v_{ti}/a`
+On the conducting-wall case without electron collisions (:math:`a/L_{Te} = 10`,
+:math:`N_m = 16` unless given) between absorbing walls the rightmost eigenvalue of
+the operator is :math:`-0.141` to :math:`-0.140\,v_{ti}/a`
 from :math:`k_y\rho_s = 0.5` down to 0.02, with or without gradients, for
 :math:`m_i/m_e = 25` to 400 and :math:`N_l = 1` to 4. It is the outflow of the
 slowest ion node: it scales as :math:`1/L` and tends to zero as :math:`N_m`
 grows (:math:`-0.18, -0.14, -0.11` at :math:`N_m = 8, 16, 32`), the continuous
 outflow being algebraic. Zeroing the incoming :math:`g` instead injects
-:math:`T|\chi|^2F_0|v_\parallel|/2` and on this deck grows at 2.5, 9.4 and 41
+:math:`T|\chi|^2F_0|v_\parallel|/2` and in this case grows at 2.5, 9.4 and 41
 at :math:`k_y\rho_s = 0.5, 0.16, 0.02`. The stiff eigenvalue is the wall
 discharge, :math:`\approx -65\,v_{ti}/a\,(k_y\rho_s)^{-2}` below :math:`k_y\rho_s = 0.25` (:math:`N_z = 8`); it bounds
 explicit steps. A time-trace fit of these damped runs can report a positive
 rate (0.35 at :math:`k_y\rho_s = 0.16`, 0.51 at 0.079) from a rising stretch of
 a beat between the damped modes; the run then warns that the fit is not settled.
+
+With electron collisions :math:`\nu_e=3` (Dougherty, the sheath deck of example 17) the
+rightmost eigenvalue between absorbing walls is :math:`-0.110\,v_{ti}/a` at
+:math:`N_m=32`, and :math:`-0.141` to :math:`-0.095` over :math:`N_m=16`-48.
 
 Open mirror. On the paraxial mirror with walls beyond the throats the line keeps
 the trapped fraction of a midplane launch, :math:`\sqrt{1-B(z)/B_{max}}`
