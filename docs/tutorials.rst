@@ -287,10 +287,12 @@ every operator relaxes the residual to about 0.006 at :math:`\nu a/v_{ti}=0.05`
    gkx examples/15_mirror/case_nonlinear.toml
 
 A paraxial mirror cell with mirror ratio 4 (:ref:`mirror-geometry`) and an ion
-temperature gradient. The growth rate follows the interchange estimate
-:math:`k_y\sqrt{2(a/L_T)\langle c_v\rangle}` to 3% for
-:math:`k_y\rho_i\le0.15` (0.057 at 0.1); with a uniform field or the gradient
-reversed it is at most 0.006. The mode peaks at the midplane, where the curvature
+temperature gradient. The growth rate is close to the local interchange estimate
+:math:`k_y\sqrt{2(a/L_T)\langle c_v\rangle}`: 0.058 against 0.056 at
+:math:`k_y\rho_i=0.1`, and -2.6% to +4.7% from it for 0.05 to 0.2 at the deck's
+:math:`(N_l,N_m)=(6,16)` (-1.8% to +5.9% at (12, 32)). With a uniform field or the
+gradient reversed it is at most 0.006. The uniform-field run can warn that its
+eigenvalue may not be the least damped one, because its growth rate is zero. The mode peaks at the midplane, where the curvature
 is unfavourable; the script draws it growing in the :math:`(z, y)` plane as
 ``mirror.webp``. ``gkx examples/15_mirror/case_nonlinear.toml`` runs the same cell
 nonlinearly, with ion collisions at :math:`\nu a/v_{ti}=0.05` damping the zonal
@@ -333,9 +335,12 @@ as the :math:`N_m`-point Gauss-Hermite rule (to 2e-3 at :math:`N_z=64`; the rule
 is 1.3e-2 from the formula at :math:`N_m=32`). At :math:`T_i/T_e=1` the
 Boltzmann-electron potential pushes the ions out faster. The steps in
 :math:`n(z)` are the :math:`N_m` discrete parallel velocities. ``sheath.toml``
-adds kinetic electrons with a temperature gradient and
-``grid.open_wall = "sheath"``: the conducting-wall mode grows at about
-1.6 :math:`v_{ti}/a` with the sheath and decays between absorbing walls.
+adds kinetic electrons with a temperature gradient, electron collisions
+(:math:`\nu_e=3\,v_{ti}/a`) and ``grid.open_wall = "sheath"``: the conducting-wall
+mode grows at about 2.8 :math:`v_{ti}/a` with the sheath and decays between
+absorbing walls (rightmost eigenvalue :math:`-0.11`; the script's fit of that run
+is not settled). Without electron collisions its rate did not converge over
+:math:`N_m=16`-96 (:ref:`open-boundary`).
 
 18. Open mirror
 ---------------

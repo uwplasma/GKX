@@ -378,7 +378,9 @@ with :math:`H_b`, :math:`G_b` the potentials of the perturbation :math:`f_b`
 (Helander & Sigmar 2002, ch. 3). The operator is rotationally invariant, so in
 the Legendre-Sonine basis :math:`x^lL_k^{(l+1/2)}(x^2)P_l(\xi)` it is block
 diagonal in :math:`l` and each block is a pair of radial integrals. GKX
-evaluates them by composite Gauss quadrature once per run, for the run's
+evaluates them by composite Gauss quadrature once per run, with the integrals
+inside the potentials in closed form (incomplete gamma functions and Laguerre
+polynomials), for the run's
 ``(Nl, Nm)`` and species mass and temperature ratios, and maps them to the
 Hermite-Laguerre box with an exact orthogonal transform
 (:func:`gkx.operators.linear.collision_tables.linearized_landau_pair_matrices`). The
@@ -727,7 +729,10 @@ species entries do not share one :math:`k_\perp` to round-off is refused. Only a
 Cast masses, temperatures and :math:`k_\perp` to the wanted precision before forming
 ``b``: a float32 product cast to float64 afterwards is in general refused. All pairs are then built from the
 ``b`` of the first species. The time integrators evaluate the field matrices once
-per run at every point of the cache (``bind``).
+per run (``bind``), one per grid point. If they would take more than 1 GiB, the points
+removed by the 2/3 mask, where :math:`b = 0`, share one: 30,273 instead of 67,584
+matrices per species pair on a :math:`64\times64\times32` grid. The limit is a choice;
+sharing saves memory, not time. With a traced ``b`` every point has its own matrix.
 
 Against a direct quadrature of the Landau weak form that uses no expansion, the
 field matrices of e-D, D-T, D-He4, D-C6+, D-W40+ and e-W40+ agree to
@@ -1087,7 +1092,12 @@ masked by the dealias region. :math:`k_{\perp,\max}^2` is the dealiased corner
 of the full grid: when a linear run selects a subset of ``ky`` rows, the parent
 grid's :math:`|k_y|` at row ``(Ny - 1) // 3`` is carried as
 ``SpectralGrid.ky_cut`` and used in place of the missing row. ``D_hyper`` defaults to 0 and the
-``hyperdiffusion`` term weight to 0, so it is off unless a deck enables it.
+``hyperdiffusion`` term weight to 0, so it is off unless a deck enables it. Keep it off in
+linear runs. With unit weight, a Fourier mode that the dealiasing mask retains and the
+parallel boundary does not couple to others loses
+:math:`D_{hyper}[(k_x^2+k_y^2)/(k_{x,cut}^2+k_{y,cut}^2)]^{p_{hyper,k_\perp}}` from its
+growth rate. On a grid with ``Nx = 1``, ``Ny = 4`` and ``y0 = 1/ky`` the mode is its own
+cutoff and loses all of ``D_hyper``.
 
 The field-line end damping is :math:`\mathcal{R}_{end} = -w_{end}\,\nu_{end}\,d(z)\,H`,
 where :math:`d(z)` is a smooth profile over the last ``damp_ends_widthfrac``

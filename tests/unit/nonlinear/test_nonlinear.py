@@ -5216,7 +5216,7 @@ def test_step_bound_holds_for_a_mode_that_streams_and_is_damped(monkeypatch):
         raise MemoryError("85 GB per device")
 
     def mesh(*_args):
-        return None, jax.sharding.SingleDeviceSharding(jax.devices()[0])
+        return None, jnp.zeros(()).sharding
 
     monkeypatch.setattr(policies, "_require_basis_memory", refuse)
     measure = partial(
@@ -5935,3 +5935,151 @@ def test_full_complex_route_projects_a_two_sided_state_onto_the_reality_conditio
     flip = np.roll(np.flip(np.asarray(G), axis=(-3, -2)), 1, axis=(-3, -2))
     np.testing.assert_allclose(np.asarray(G), np.conj(flip), atol=1e-6)
     np.testing.assert_allclose(np.asarray(project(G)), np.asarray(G), atol=1e-6)
+
+
+@pytest.mark.parametrize("dtype", [jnp.complex64, jnp.complex128])
+def test_rk4_pi_stationary_zero_state(dtype):
+    """The relative estimate must permit a second step at exact rest."""
+    from gkx.solvers.nonlinear.explicit import advance_rk4_pi_state
+
+    if dtype == jnp.complex128 and not jax.config.x64_enabled:
+        pytest.skip("requires double precision")
+
+    def advance(g, dt):
+        return advance_rk4_pi_state(
+            g,
+            jnp.zeros_like(g),
+            dt,
+            rhs_fn=lambda x: (jnp.zeros_like(x), None),
+            project_state=lambda x: x,
+            state_dtype=g.dtype,
+        )
+
+    g = jnp.zeros((4,), dtype=dtype)
+    step = jax.jit(advance)
+    dt = g.real.dtype.type(0.01)
+    for _ in range(2):
+        g, used, proposed = step(g, dt)
+        np.testing.assert_array_equal(g, 0)
+        assert used == dt
+        np.testing.assert_allclose(proposed, 1.3 * dt, rtol=1e-6)
+        dt = proposed
+
+
+@pytest.mark.parametrize("dtype", [jnp.complex64, jnp.complex128])
+def test_rk4_pi_preserves_relative_error_when_squared_norms_underflow(dtype):
+    """A tiny decaying mode must reject the same oversized step as a unit mode."""
+    from gkx.solvers.nonlinear.explicit import advance_rk4_pi_state
+
+    if dtype == jnp.complex128 and not jax.config.x64_enabled:
+        pytest.skip("requires double precision")
+
+    @jax.jit
+    def step(g):
+        return advance_rk4_pi_state(
+            g,
+            -g,
+            g.real.dtype.type(1),
+            rhs_fn=lambda x: (-x, None),
+            project_state=lambda x: x,
+            state_dtype=g.dtype,
+        )[1:]
+
+    unit = jnp.ones((4,), dtype=dtype)
+    used, proposed = step(unit)
+    assert used == 0
+    np.testing.assert_allclose(
+        step(unit * (1e-26 if dtype == jnp.complex64 else 1e-200)),
+        (used, proposed),
+        rtol=1e-5,
+    )
+
+
+@pytest.mark.parametrize("dtype", [jnp.complex64, jnp.complex128])
+def test_rk4_pi_batched_scale_and_step_derivatives(dtype):
+    from gkx.solvers.nonlinear.explicit import advance_rk4_pi_state
+
+    double = dtype == jnp.complex128
+    if double and not jax.config.x64_enabled:
+        pytest.skip("requires double precision")
+    real = jnp.float64 if double else jnp.float32
+    amps = jnp.array(
+        [0.0, 1.0, 1e-300, 1e-80, 1e300]
+        if double
+        else [0.0, 1.0, 1e-35, 1e-29, 1e-10, 1e15, 1e35],
+        dtype=real,
+    )
+
+    def proposal(rate, amp):
+        g = jnp.full((4,), amp, dtype=dtype)
+        return advance_rk4_pi_state(
+            g,
+            -rate * g,
+            real(1),
+            rhs_fn=lambda x: (-rate * x, None),
+            project_state=lambda x: x,
+            state_dtype=dtype,
+        )[2]
+
+    @jax.jit
+    @jax.vmap
+    def check(amp):
+        def at(rate):
+            y, dy = jax.jvp(lambda r: proposal(r, amp), (rate,), (real(1),))
+            return jnp.stack([y, dy, jax.grad(proposal)(rate, amp)])
+
+        return jax.vmap(at)(jnp.array([0.0, 0.4, 1.0], dtype=real))
+
+    values = np.asarray(check(amps))
+    assert np.isfinite(values).all()
+    np.testing.assert_allclose(
+        values[1:],
+        np.broadcast_to(values[1], values[1:].shape),
+        rtol=1e-10 if double else 1e-4,
+        atol=1e-6,
+    )
+    np.testing.assert_allclose(values[:, :, 1], values[:, :, 2], rtol=1e-5, atol=1e-6)
+    np.testing.assert_allclose(values[1:, 2, 0], 0.5)
+    np.testing.assert_allclose(values[:, 0, 1:], 0.0)
+    h = real(1e-5 if double else 1e-3)
+    fd = (proposal(real(0.4) + h, real(1)) - proposal(real(0.4) - h, real(1))) / (2 * h)
+    assert abs(fd) > 0.1
+    np.testing.assert_allclose(values[1, 1, 1], fd, rtol=1e-7 if double else 2e-3)
+
+
+def test_rk4_pi_zero_projection_rejects_with_finite_derivatives():
+    from gkx.solvers.nonlinear.explicit import _PI_REDO, _rk4_normalized_error
+
+    def estimate(x):
+        return _rk4_normalized_error(jnp.ones(2), jnp.full((2,), x))
+
+    value, tangent = jax.jvp(estimate, (0.0,), (1.0,))
+    assert value > _PI_REDO
+    assert tangent == jax.grad(estimate)(0.0) == 0
+
+
+def test_rk4_pi_nonfinite_and_ordinary_errors():
+    from gkx.solvers.nonlinear.explicit import _PI_RTOL, _rk4_normalized_error
+
+    rng = np.random.default_rng(101)
+    for dtype in (
+        [jnp.complex64, jnp.complex128] if jax.config.x64_enabled else [jnp.complex64]
+    ):
+
+        def sample():
+            return jnp.asarray(
+                rng.normal(size=64) + 1j * rng.normal(size=64), dtype=dtype
+            )
+
+        err, state = sample() * 0.01, sample()
+
+        def original(e, s):
+            return (
+                jnp.sqrt(jnp.sum(jnp.abs(e) ** 2) / jnp.sum(jnp.abs(s) ** 2)) / _PI_RTOL
+            )
+
+        actual = jax.jit(_rk4_normalized_error)
+        np.testing.assert_array_equal(actual(err, state), jax.jit(original)(err, state))
+        for bad in (jnp.nan, jnp.inf):
+            assert jnp.isnan(actual(err.at[1].set(bad), state))
+            assert jnp.isnan(actual(err, state.at[1].set(bad)))

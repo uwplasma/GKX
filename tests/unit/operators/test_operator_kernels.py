@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import warnings
 from dataclasses import replace
 from types import SimpleNamespace
 
@@ -47,6 +48,7 @@ from gkx.operators.linear.params import LinearParams, LinearTerms
 from gkx.operators.linear.rhs import linear_rhs_cached
 from gkx.solvers.linear.integrators import integrate_linear
 from gkx.operators import hermite_streaming
+from gkx.operators.linear import collisions
 from gkx.operators.linear import (
     apply_collision_moment_matrix,
     apply_multispecies_collision_moment_matrix,
@@ -990,6 +992,191 @@ def test_multispecies_finite_wavelength_coulomb_rhs_and_bind_once(
         - float(jit_apply(jnp.asarray([1.0 - eps, 1.0])))
     ) / (2.0 * eps)
     np.testing.assert_allclose(float(grad_d[0]), fd0, rtol=1e-5, atol=1e-7)
+
+
+@pytest.fixture
+def share_always(monkeypatch):
+    """Share the masked points' matrix on grids of any size."""
+
+    monkeypatch.setattr(collisions, "_SHARE_MASKED_ABOVE_BYTES", 0)
+
+
+def _species_coulomb(species: int, dtype=jnp.float64, **grid_options):
+    """``(operator, cache, rho^2)`` of electrons and deuterium, or of one species."""
+
+    from gkx.operators.linear.collision_tables import collision_operator_from_config
+
+    mass, charge = np.array([1 / 3670.0, 1.0]), np.array([-1.0, 1.0])
+    mass, charge = mass[-species:], charge[-species:]
+    ones = np.ones(species)
+    params = LinearParams(
+        mass=jnp.asarray(mass),
+        temp=jnp.asarray(ones),
+        density=jnp.asarray(ones),
+        charge_sign=jnp.asarray(charge),
+        rho=jnp.asarray(np.sqrt(mass)),
+        vth=jnp.asarray(np.sqrt(2.0 / mass)),
+        nu=jnp.asarray(0.1 * ones),
+        fprim=jnp.asarray(ones),
+        tprim=jnp.asarray(ones),
+    )
+    options = dict(Nx=8, Ny=8, Nz=4, Lx=6.0, Ly=6.0) | grid_options
+    cache = build_linear_cache(
+        build_spectral_grid(GridConfig(**options)),
+        SAlphaGeometry(q=1.4, s_hat=0.8, epsilon=0.18),
+        params,
+        Nl=2,
+        Nm=4,
+    )
+    if dtype == jnp.float32:
+        b = np.asarray(cache.b[-1:], np.float32) * mass.astype(np.float32).reshape(
+            -1, 1, 1, 1
+        )
+        cache = replace(cache, b=jnp.asarray(b))
+    operator = collision_operator_from_config(
+        "coulomb_finite_kperp",
+        density=jnp.asarray(ones, dtype),
+        mass=mass.astype(dtype),
+        temperature=ones.astype(dtype),
+        charge=charge.astype(dtype),
+        nu=jnp.asarray(0.1 * ones, dtype),
+    )
+    return operator, cache, jnp.asarray(mass).reshape(-1, 1, 1, 1)
+
+
+def _act(operator, cache, state):
+    return operator.apply(CollisionContext(state, state, None, cache, None))
+
+
+@pytest.mark.parametrize("species", [1, 2])
+@pytest.mark.parametrize("dtype,rtol", [(jnp.float64, 1e-14), (jnp.float32, 1e-6)])
+def test_masked_points_share_one_coulomb_matrix(
+    species, dtype, rtol, share_always
+) -> None:
+    """Storage falls to the kept points plus one; the action and its adjoint do not change."""
+
+    operator, cache, _ = _species_coulomb(species, dtype)
+    bound = operator.bind(cache)
+    mask = np.asarray(cache.dealias_mask)
+    kept, points = 4 * int(mask.sum()), 4 * mask.size
+    assert mask[0, 0] and not np.any(np.asarray(cache.b)[:, 0, 0])  # keeps its own
+    assert bound.matrices.shape == (species, species, 8, 8, kept + 1)
+    assert kept + 1 < points / 2
+    dense = replace(operator, matrices=operator._evaluate(operator._checked(cache)))
+
+    rng = np.random.default_rng(3)
+    shape = (species, 2, 4) + cache.b.shape[1:]
+    # Power at the masked points too: they keep the b = 0 operator.
+    state, probe = (
+        jnp.asarray(
+            rng.normal(size=shape) + 1j * rng.normal(size=shape),
+            jnp.result_type(dtype, jnp.complex64),
+        )
+        for _ in range(2)
+    )
+    got, expected = _act(bound, cache, state), _act(dense, cache, state)
+    assert got.dtype == expected.dtype
+    atol = rtol * float(jnp.max(jnp.abs(expected)))
+    np.testing.assert_allclose(got, expected, rtol=0, atol=atol)
+    np.testing.assert_allclose(
+        jax.jit(_act)(bound, cache, state), expected, rtol=0, atol=atol
+    )
+    if dtype == jnp.float32:
+        return
+    pair = jnp.stack([state, probe])
+    np.testing.assert_allclose(
+        jax.vmap(lambda g: _act(bound, cache, g))(pair)[1],
+        _act(dense, cache, probe),
+        rtol=0,
+        atol=atol,
+    )
+
+    def work(g, op):
+        return jnp.sum(jnp.real(jnp.conj(probe) * _act(op, cache, g)) ** 2)
+
+    # With respect to the state and, through the bound operator, the frequencies.
+    for argnum in (0, 1):
+        gradients = [jax.grad(work, argnum)(state, op) for op in (bound, dense)]
+        if argnum:
+            gradients = [op.pair_frequency for op in gradients]
+        np.testing.assert_allclose(
+            *gradients, rtol=0, atol=1e-12 * float(jnp.max(jnp.abs(gradients[1])))
+        )
+    ones = jax.grad(lambda op: jnp.sum(op.matrices))(bound).matrices
+    np.testing.assert_array_equal(ones, jnp.ones_like(bound.matrices))
+
+
+def test_shared_coulomb_storage_on_a_64x64x32_grid(monkeypatch) -> None:
+    """The 2/3 mask keeps 22 x 43 of 33 x 64 modes: 30,273 of 67,584 matrices."""
+
+    operator, cache, _ = _species_coulomb(1, Nx=64, Ny=64, Nz=32)
+    grid = cache.b.shape[1:]
+    assert grid == (33, 64, 32)
+    size = 8 * 8 * 67584 * 8  # bytes of one float64 matrix per point: far below 1 GiB
+    for limit, points in ((None, grid), (size, grid), (size - 1, (30273,))):
+        if limit is not None:
+            monkeypatch.setattr(collisions, "_SHARE_MASKED_ABOVE_BYTES", limit)
+        shape = jax.eval_shape(lambda: operator.bind(cache)).matrices.shape
+        assert shape == (1, 1, 8, 8, *points)
+
+
+def test_bound_coulomb_matrices_are_shared_only_when_b_is_known_to_vanish(
+    share_always,
+) -> None:
+    """A single ky, a cache with b at masked points and a traced b keep one matrix per point."""
+
+    operator, cache, rho2 = _species_coulomb(2)
+    mask = np.asarray(cache.dealias_mask)[..., None]
+    grid = cache.b.shape[1:]
+    single, one_ky, _ = _species_coulomb(2, Ny=1)
+    other = replace(cache, b=cache.b + 0.1 * rho2)
+    for op, item in ((single, one_ky), (operator, other)):
+        bound = op.bind(item)
+        assert bound.shared_mask is None
+        assert bound.matrices.shape[4:] == item.b.shape[1:]
+    # A single ky is never dealiased, whatever mask and b a custom cache carries.
+    custom = replace(
+        one_ky,
+        b=jnp.zeros_like(one_ky.b),
+        dealias_mask=jnp.arange(one_ky.b.shape[2])[None] < 2,
+    )
+    assert single.bind(custom).shared_mask is None
+
+    # Another grid with as many points is refused, as the dense broadcast refuses it.
+    bound, (ky, kx, nz) = operator.bind(cache), grid
+    turned = replace(cache, b=cache.b.reshape(2, ky, 2 * kx, nz // 2))
+    wrong, right = (jnp.ones((2, 2, 4) + g) for g in (turned.b.shape[1:], grid))
+    for act in (_act, jax.jit(_act)):
+        for item, state in ((turned, wrong), (cache, wrong), (turned, right)):
+            with pytest.raises(ValueError, match="bound to a cache of grid"):
+                act(bound, item, state)
+
+    # A direction that differs between points of equal b and is nonzero where b = 0.
+    b = np.asarray(cache.b[-1])
+    direction = np.random.default_rng(5).uniform(0.1, 1.0, size=grid) * mask
+    values, counts = np.unique(b[np.broadcast_to(mask, grid)], return_counts=True)
+    repeated = np.argwhere((b == values[(values > 0) & (counts > 1)][0]) & mask)
+    first, second = (direction[tuple(point)] for point in repeated[:2])
+    assert first != second and b[0, 0, 0] == 0 and direction[0, 0, 0] > 0
+    state = jnp.asarray(np.random.default_rng(7).normal(size=(2, 2, 4) + grid))
+
+    def work(t):
+        moved = replace(cache, b=cache.b + t * rho2 * direction)
+        bound = operator.bind(moved)
+        assert (bound.shared_mask is None) == isinstance(t, jax.core.Tracer)
+        return jnp.sum(_act(bound, moved, state) ** 2)
+
+    def dense_work(t):
+        moved = replace(cache, b=cache.b + t * rho2 * direction)
+        matrices = operator._evaluate(operator._checked(moved))
+        return jnp.sum(_act(replace(operator, matrices=matrices), moved, state) ** 2)
+
+    np.testing.assert_allclose(
+        jax.grad(work)(0.0), jax.grad(dense_work)(0.0), rtol=1e-12
+    )
+    h = 1e-4  # one-sided, second order: b may not become negative
+    difference = (-3 * work(0.0) + 4 * work(h) - work(2 * h)) / (2 * h)
+    np.testing.assert_allclose(jax.grad(work)(0.0), difference, rtol=1e-5)
 
 
 def test_equal_species_finite_wavelength_sugama_uses_hamiltonian_and_jvp() -> None:
@@ -3281,6 +3468,32 @@ def test_open_refuses_what_needs_a_periodic_or_linked_z() -> None:
     )
 
 
+def test_collisionless_electrons_at_a_sheath_warn() -> None:
+    """The cutoff falls between velocity nodes: warned, linear and nonlinear alike,
+    unless the electrons collide, the walls absorb or only ``k_perp = 0`` is kept."""
+
+    import gkx
+    from gkx.workflows.runtime.startup import build_runtime_linear_params
+
+    def warned(case, **kw):
+        with warnings.catch_warnings(record=True) as seen:
+            warnings.simplefilter("always")
+            build_runtime_linear_params(case, **kw)
+        return any("sheath cutoff" in str(w.message) for w in seen)
+
+    root = Path(__file__).resolve().parents[3]
+    deck = gkx.load(root / "examples/17_open_field_line/sheath.toml")
+    ion, electron = deck.species
+    free = replace(deck, species=(ion, replace(electron, nu=0.0)))
+    hit = replace(deck, species=(ion, replace(electron, nu=3.0)))
+    turbulent = gkx.load(root / "benchmarks/cases/open_mirror_nonlinear.toml")
+    assert warned(free) and warned(turbulent, nonlinear=True)
+    assert warned(replace(hit, physics=replace(hit.physics, collisions=False)))
+    assert not warned(hit)
+    assert not warned(replace(free, grid=replace(free.grid, open_wall="absorbing")))
+    assert not warned(gkx.load(root / "examples/18_open_mirror/sheath.toml"))
+
+
 def _ions_and_electrons(sheath=True, mass_ratio=100.0, tau=0.1, **kw) -> LinearParams:
     """Ions (reference) and kinetic electrons, ``T_e = T_i / tau``, ``m_e = m_i / mass_ratio``."""
 
@@ -3462,19 +3675,22 @@ def test_conducting_wall_mode_needs_the_sheath() -> None:
     """Conducting-wall mode (Berk, Ryutov & Tsidulko, Phys. Fluids B 3, 1346
     (1991)): ``a/L_{Te} = 10``, no curvature, no density gradient. Marginal at
     ``k_par = 0``, damped between absorbing walls, unstable only with the
-    sheath, whose current follows ``dT_e`` (eq. E.23): 1.58, 1.06, 0.99 at
-    ``Nm = 16, 24, 32`` (1.52 at ``Nz = 16``). At ``a/L_{Te} = 3`` it is
-    unstable at ``Nm = 8`` only.
+    sheath, whose current follows ``dT_e`` (eq. E.23). With electron collisions
+    ``nu_e = 3`` it grows at 2.98 here (``Nm = 16``), 6% above ``Nm = 64``.
+    Without collisions the rate did not converge over ``Nm = 16`` to 96 (0.57
+    to 1.67): 1.58 only pins this grid.
     """
 
     assert abs(_flute_growth("periodic", 0.5, tprim_e=10.0)) < 1e-6
     assert 1.5 < _flute_growth("sheath", 0.5, tprim_e=10.0) < 1.65
     assert _flute_growth("absorbing", 0.5, tprim_e=10.0) < 0.0
+    assert 2.9 < _flute_growth("sheath", 0.5, tprim_e=10.0, nu_e=3.0) < 3.05
+    assert _flute_growth("absorbing", 0.5, tprim_e=10.0, nu_e=3.0) < 0.0
 
 
 def test_absorbing_walls_damp_every_k_perp() -> None:
-    """Rightmost eigenvalue of the linear operator of the conducting-wall deck
-    between absorbing walls: -0.141 to -0.140 at ``k_y rho_s = 0.5`` to 0.02,
+    """Rightmost eigenvalue of the linear operator of the conducting-wall case
+    without collisions between absorbing walls: -0.141 to -0.140 at ``k_y rho_s = 0.5`` to 0.02,
     the same without the gradient (the outflow of the slowest ion node, ``~1/L``).
     Incoming ``h = 0`` adds only an outgoing ``|h|^2`` flux to ``dW/dt``;
     incoming ``g = 0`` grows here, faster as ``k`` falls (9.4 at 0.16).

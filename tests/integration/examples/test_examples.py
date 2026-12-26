@@ -79,7 +79,7 @@ SMOKE_KNOBS: dict[str, dict[str, str]] = {
     },
     "03_nonlinear_tokamak/run.py": {"SAT_T_MAX": "30.0", "SAT_T_MIN": "10.0"},
     "14_zonal_flows/run.py": {"T_MAX": "30.0", "OPERATORS": '("landau",)'},
-    "02_linear_stellarator/run.py": {"KY": "[0.4, 0.6]"},
+    "02_linear_stellarator/run.py": {"KY": "[0.4, 1.2]", "QA_KY": "[0.6]"},
     "07_collisions/run.py": {
         "MODELS": '("sugama", "coulomb_finite_kperp")',
         "NU": "(0.05,)",
@@ -218,6 +218,9 @@ def test_gallery_example_runs_and_writes_outputs(relative, tmp_path, monkeypatch
     assert figure.is_file() and figure.stat().st_size > 10_000, (
         f"{relative} wrote no figure"
     )
+    if relative == "02_linear_stellarator/run.py":
+        assert summary["qa_ky"] == [0.6] and len(summary["gamma"]) == 2
+        assert {len(gamma) for gamma in summary["qa_gamma"].values()} == {1}
     if relative == "10_vmex_optimization/run.py":
         # The autodiff Jacobian column matches central differences and the
         # optimizer step lowers the growth rate.

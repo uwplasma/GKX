@@ -718,7 +718,7 @@ rates and departures from the stepper carry a comment (:ref:`common-deck`).
    "``p_hyper_l``","float","``6.0``","Laguerre hypercollision exponent."
    "``p_hyper_m``","float","unset","Hermite hypercollision exponent; ``min(20, Nm/2)`` when unset."
    "``p_hyper_lm``","float","``6.0``","Mixed hypercollision exponent."
-   "``D_hyper``","float","``0.0``","Perpendicular hyperdiffusion amplitude."
+   "``D_hyper``","float","``0.0``","Perpendicular hyperdiffusion amplitude, scaled by :math:`k_\perp` at the dealiasing cutoff of the grid. It also lowers linear growth rates (:doc:`operators`)."
    "``p_hyper_kperp``","float","``2.0``","Perpendicular hyperdiffusion exponent."
    "``hypercollisions_const``","float","``0.0``","Weight of the constant-coefficient hypercollision branch."
    "``hypercollisions_kz``","float","``1.0``","Weight of the ``|k_z|`` hypercollision branch."
