@@ -154,7 +154,7 @@ def _nonlinear_ion_cfg() -> RuntimeConfig:
 
 
 def _two_mode_case(
-    kinetic_electrons: bool = False, **time
+    kinetic_electrons: bool = False, ky_layout: str = "half", **time
 ) -> tuple[RuntimeConfig, np.ndarray]:
     """A small 2D box and a start whose nonlinear term acts from the first step.
 
@@ -164,7 +164,9 @@ def _two_mode_case(
     base = _nonlinear_ion_cfg()
     cfg = replace(
         base,
-        grid=replace(base.grid, Nx=8, Ny=8, Nz=16, Lx=62.8, Ly=62.8),
+        grid=replace(
+            base.grid, Nx=8, Ny=8, Nz=16, Lx=62.8, Ly=62.8, ky_layout=ky_layout
+        ),
         time=replace(base.time, **time),
     )
     if kinetic_electrons:
@@ -180,11 +182,33 @@ def _two_mode_case(
     state[0, 0, 0, 1, 0] = 5.0 + 1.5j * np.cos(z)
     state[0, 0, 1, 1, 1] = 3.0j + np.sin(z)
     state[0, 1, 0, 1, 1] = 2.0 + 0.5 * np.cos(z)
+    if ky_layout == "full":  # the field is real: f(-ky, -kx) = conj(f(ky, kx))
+        for kx in (0, 1):
+            state[..., -1, -kx, :] = np.conj(state[..., 1, kx, :])
     return cfg, state
 
 
 def _sum_mode(state) -> float:
     return float(np.abs(np.asarray(state)[..., 2, 1, :]).max())
+
+
+def _assert_not_empty(heat_flux, state=None) -> None:
+    """The run has a heat flux and, if given, a state at ky > 0 to compare."""
+    assert np.abs(np.asarray(heat_flux)).max() > 1e-3
+    if state is not None:
+        assert np.abs(np.asarray(state)[..., 1:3, :, :]).max() > 1e-3
+        assert _sum_mode(state) > 1e-3
+
+
+def _rounding_of(values) -> float:
+    """Absolute allowance for entries that are zero but for rounding."""
+    return by_precision(1.0e-14, 1.0e-8) * float(np.abs(np.asarray(values)).max())
+
+
+def _assert_close_to_scale(actual, desired) -> None:
+    desired = np.asarray(desired)
+    scale = float(np.abs(desired).max())
+    np.testing.assert_allclose(actual, desired, rtol=1.0e-6, atol=1.0e-8 * scale)
 
 
 def _patch_linear_start(monkeypatch, geom, grid) -> None:
@@ -1020,17 +1044,12 @@ def test_prepare_runtime_nonlinear_reuses_existing_execution_contract(
 
     factory = Mock(wraps=nd.prepare_nonlinear_explicit_diagnostics)
     patch_runtime(monkeypatch, "prepare_nonlinear_explicit_diagnostics", factory)
-    base = _nonlinear_ion_cfg()
-    cfg = replace(
-        base,
-        grid=replace(base.grid, Nx=4, Ny=4, Nz=4, ky_layout=ky_layout),
-        time=replace(
-            base.time,
-            checkpoint=checkpoint,
-            compressed_real_fft=compressed_real_fft,
-        ),
+    cfg, start = _two_mode_case(
+        ky_layout=ky_layout,
+        checkpoint=checkpoint,
+        compressed_real_fft=compressed_real_fft,
     )
-    options = dict(Nl=2, Nm=2, resolved_diagnostics=False)
+    options = dict(Nl=2, Nm=4, resolved_diagnostics=False, initial_state=start)
     simulation = prepare(cfg, steps=2, **options)
     assert factory.call_args.kwargs["checkpoint"] is checkpoint
     assert factory.call_args.kwargs["compressed_real_fft"] is compressed_real_fft
@@ -1042,8 +1061,10 @@ def test_prepare_runtime_nonlinear_reuses_existing_execution_contract(
     direct = run_runtime_nonlinear(cfg, steps=2, return_state=True, **options)
     np.testing.assert_allclose(np.asarray(t), direct.t)
     assert direct.diagnostics is not None and direct.state is not None
+    _assert_not_empty(direct.diagnostics.heat_flux_t, direct.state)
     np.testing.assert_allclose(diagnostics.heat_flux_t, direct.diagnostics.heat_flux_t)
-    np.testing.assert_allclose(np.asarray(state), direct.state)
+    # Two compiled versions round differently where the state should be zero.
+    np.testing.assert_allclose(state, direct.state, atol=_rounding_of(direct.state))
     assert prepare(cfg, steps=256, **options) is not None
     assert prepare(cfg, **options) is not None
     saturation = replace(cfg, time=replace(cfg.time, run_to="saturation", t_max=4.0))
@@ -1059,10 +1080,9 @@ def test_prepare_runtime_nonlinear_reuses_existing_execution_contract(
             full_horizon.time, t_max=0.1, dt_max=1.0, fixed_dt=False, cfl_fac=0.01
         ),
     )
-    simulation = prepare(adaptive, Nl=2, Nm=2, resolved_diagnostics=False)
-    direct = run_runtime_nonlinear(
-        adaptive, Nl=2, Nm=2, resolved_diagnostics=False, return_state=True
-    )
+    simulation = prepare(adaptive, **options)
+    direct = run_runtime_nonlinear(adaptive, return_state=True, **options)
+    _assert_not_empty(direct.diagnostics.heat_flux_t, direct.state)
     for _ in range(2):
         t, diagnostics, state, _fields = simulation.run()
         # the run ends on the first step at or past t_max, not on a shortened one
@@ -1079,13 +1099,14 @@ def test_prepare_runtime_nonlinear_reuses_existing_execution_contract(
 
 
 def test_runtime_nonlinear_sampled_diagnostics_match_full_scan() -> None:
-    cfg = _nonlinear_ion_cfg()
+    cfg, start = _two_mode_case()
 
     full = run_runtime_nonlinear(
         cfg,
-        ky_target=0.2,
+        initial_state=start,
+        return_state=True,
         Nl=2,
-        Nm=3,
+        Nm=4,
         dt=0.01,
         steps=5,
         sample_stride=1,
@@ -1093,9 +1114,10 @@ def test_runtime_nonlinear_sampled_diagnostics_match_full_scan() -> None:
     )
     sampled = run_runtime_nonlinear(
         cfg,
-        ky_target=0.2,
+        initial_state=start,
+        return_state=True,
         Nl=2,
-        Nm=3,
+        Nm=4,
         dt=0.01,
         steps=5,
         sample_stride=2,
@@ -1104,32 +1126,30 @@ def test_runtime_nonlinear_sampled_diagnostics_match_full_scan() -> None:
 
     assert full.diagnostics is not None
     assert sampled.diagnostics is not None
+    _assert_not_empty(full.diagnostics.heat_flux_t, full.state)
     sample_idx = np.asarray([0, 2, 4], dtype=int)
     for name in ("t", "dt_t", "gamma_t", "omega_t", "Wg_t", "Wphi_t", "heat_flux_t"):
-        np.testing.assert_allclose(
-            np.asarray(getattr(sampled.diagnostics, name)),
+        _assert_close_to_scale(
+            getattr(sampled.diagnostics, name),
             np.asarray(getattr(full.diagnostics, name))[sample_idx],
-            rtol=1.0e-6,
-            atol=1.0e-8,
         )
     assert full.diagnostics.resolved is not None
     assert sampled.diagnostics.resolved is not None
-    np.testing.assert_allclose(
-        np.asarray(sampled.diagnostics.resolved.Wphi_kyst),
+    _assert_close_to_scale(
+        sampled.diagnostics.resolved.Wphi_kyst,
         np.asarray(full.diagnostics.resolved.Wphi_kyst)[sample_idx],
-        rtol=1.0e-6,
-        atol=1.0e-8,
     )
 
 
 def test_runtime_nonlinear_compact_diagnostics_match_scalar_channels() -> None:
-    cfg = _nonlinear_ion_cfg()
+    cfg, start = _two_mode_case()
 
     full = run_runtime_nonlinear(
         cfg,
-        ky_target=0.2,
+        initial_state=start,
+        return_state=True,
         Nl=2,
-        Nm=3,
+        Nm=4,
         dt=0.01,
         steps=4,
         sample_stride=2,
@@ -1138,9 +1158,10 @@ def test_runtime_nonlinear_compact_diagnostics_match_scalar_channels() -> None:
     )
     compact = run_runtime_nonlinear(
         cfg,
-        ky_target=0.2,
+        initial_state=start,
+        return_state=True,
         Nl=2,
-        Nm=3,
+        Nm=4,
         dt=0.01,
         steps=4,
         sample_stride=2,
@@ -1152,6 +1173,7 @@ def test_runtime_nonlinear_compact_diagnostics_match_scalar_channels() -> None:
     assert compact.diagnostics is not None
     assert full.diagnostics.resolved is not None
     assert compact.diagnostics.resolved is None
+    _assert_not_empty(full.diagnostics.heat_flux_t, full.state)
     for name in (
         "t",
         "dt_t",
@@ -1162,11 +1184,8 @@ def test_runtime_nonlinear_compact_diagnostics_match_scalar_channels() -> None:
         "heat_flux_t",
         "particle_flux_t",
     ):
-        np.testing.assert_allclose(
-            np.asarray(getattr(compact.diagnostics, name)),
-            np.asarray(getattr(full.diagnostics, name)),
-            rtol=1.0e-6,
-            atol=1.0e-8,
+        _assert_close_to_scale(
+            getattr(compact.diagnostics, name), getattr(full.diagnostics, name)
         )
 
 
@@ -1248,17 +1267,24 @@ def test_runtime_nonlinear_em_flux_channels_sum_to_total() -> None:
     "method,fixed_dt", [("rk2", True), ("rk2", False), ("imex-ars3", True)]
 )
 def test_runtime_nonlinear_disable_diagnostics(method, fixed_dt, tmp_path) -> None:
-    cfg = _nonlinear_ion_cfg()
-    cfg = replace(cfg, time=replace(cfg.time, method="rk3", fixed_dt=fixed_dt))
-    options = dict(ky_target=0.2, Nl=3, Nm=4, dt=0.01, steps=3)
+    cfg, start = _two_mode_case(
+        # The implicit factor refuses adiabatic electrons with a zonal kx != 0.
+        kinetic_electrons=method == "imex-ars3",
+        method="rk3",
+        fixed_dt=fixed_dt,
+    )
+    options = dict(initial_state=start, Nl=2, Nm=4, dt=0.01, steps=3)
     res = run_runtime_nonlinear(cfg, method=method, diagnostics=False, **options)
     cfg = replace(cfg, time=replace(cfg.time, method=method))
     reference = run_runtime_nonlinear(cfg, return_state=True, **options)
     assert res.diagnostics is None and res.state is None
+    _assert_not_empty(reference.diagnostics.heat_flux_t, reference.state)
     saved = json.loads(Path(res.save(tmp_path / "result")["summary"]).read_text())
     assert tuple(saved["n_state_shape"]) == reference.state.shape
     assert res.fields.phi.shape == reference.fields.phi.shape
-    np.testing.assert_allclose(res.fields.phi, reference.fields.phi, atol=1e-15)
+    phi = reference.fields.phi
+    # Two compiled versions round differently; rtol alone is below float32 rounding.
+    np.testing.assert_allclose(res.fields.phi, phi, atol=_rounding_of(phi))
     assert res.phi2 == pytest.approx(float(np.mean(np.abs(reference.fields.phi) ** 2)))
 
 
@@ -4994,11 +5020,13 @@ def test_collision_interval_rejects_unsupported_discrete_maps(
 
 
 def test_collision_interval_fixed_scan_rejects_horizon_override() -> None:
-    cfg = _collision_interval_cfg()
-    kwargs = dict(steps=6, Nl=2, Nm=2, diagnostics=True, resolved_diagnostics=False)
+    two_mode, start = _two_mode_case()
+    cfg = replace(_collision_interval_cfg(), grid=two_mode.grid)
+    kwargs = dict(steps=6, Nl=2, Nm=4, initial_state=start, resolved_diagnostics=False)
     prepared = prepare(cfg, **kwargs)
     t, _, state, _ = prepared.run()
     direct = run_runtime_nonlinear(cfg, return_state=True, **kwargs)
+    _assert_not_empty(direct.diagnostics.heat_flux_t, direct.state)
     np.testing.assert_allclose(t, np.arange(1, 7) * cfg.time.dt)
     np.testing.assert_allclose(state, direct.state)
     with pytest.raises(ValueError, match="does not support a time horizon"):
