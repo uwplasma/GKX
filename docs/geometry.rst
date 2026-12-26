@@ -207,8 +207,7 @@ temperature-gradient interchange against
 switching off the drifts leaves 8-10% of the growth rate. With no gradient the
 deck's :math:`|k_z|` hypercollisions (exponent :math:`N_m/2`) leave a growth
 rate of at most :math:`10^{-3}` (1.8% of the drive) from :math:`(4,12)` to
-:math:`(8,32)`; without them the grid-scale streaming-mirror mode described
-under the closed VMEX mirror below grows at 1.0-2.6 :math:`v_{ti}/a`.
+:math:`(8,32)`; without them the largest real part is below :math:`10^{-12}`.
 
 Geometry Data Contract
 ----------------------
@@ -668,16 +667,12 @@ converged at :math:`(24,24)`.
          stellarator-mirror hybrid; ITG growth rate and frequency against k_y
    :width: 100%
 
-The racetrack before the equilibrium solve (mirror ratio 1.78, sharp
-leg-to-return transitions) has a drive-free floor of 0.015-0.065 with
-hypercollisions off at :math:`(N_l,N_m)=(4,8)` to :math:`(4,12)`. It is the
-streaming-mirror discretization artifact of a modulated :math:`|B|`: it
-vanishes with the mirror term off, with a uniform :math:`|B|` or at
-:math:`N_l=1`, grows with :math:`N_l` and :math:`N_m`, and does not shrink
-with more points along the line; on the analytic mirror of the same ratio the
-growing mode sits at the grid's highest :math:`k_z`. The default
-:math:`|k_z|` hypercollisions damp it (floor :math:`-7\times10^{-4}` to
-:math:`-4\times10^{-3}`).
+With no gradient and hypercollisions off, the racetrack before the equilibrium
+solve (mirror ratio 1.78, sharp leg-to-return transitions) has no growing mode
+either: the largest real part is below :math:`10^{-13}` at
+:math:`(N_l,N_m)=(4,8)` and :math:`(4,12)`, because the discrete streaming and
+mirror terms conserve free energy together. The default :math:`|k_z|`
+hypercollisions leave at most :math:`3\times10^{-4}`.
 
 .. image:: _static/vmex_mirror_gkx_showcase.webp
    :alt: Closed VMEX mirror field line on a solved equilibrium, its
