@@ -765,11 +765,14 @@ def test_flux_labels_leave_uniform_meshes_alone_and_warn_without_flux() -> None:
 
 @pytest.mark.parametrize("edge", (0.0, np.nan, np.inf))
 def test_vmec_file_without_a_physical_edge_flux_is_refused(edge) -> None:
-    rows = types.SimpleNamespace(data=33)
+    file = netCDF4.Dataset("edge.nc", "w", diskless=True)
+    file.createDimension("radius", 33)
+    file.createVariable("ns", "i4")[...] = 33
     phi = np.r_[_nonuniform_phi(33, (1.0,))[:-1], edge]
-    file = types.SimpleNamespace(variables={"ns": {slice(None): rows}, "phi": phi})
+    file.createVariable("phi", "f8", ("radius",))[:] = phi
     with pytest.raises(ValueError, match="invalid edge toroidal flux"):
         _vmec_splines(file, None)
+    file.close()
 
 
 def _differentiable_mapping(params: jnp.ndarray) -> dict[str, object]:
