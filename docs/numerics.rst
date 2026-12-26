@@ -912,18 +912,30 @@ run output).
 Turbulence on an open mirror line. ``benchmarks/cases/open_mirror_nonlinear.toml``
 is the ITG mirror cell of ``examples/15_mirror/case_nonlinear.toml`` ended at sheath
 walls beyond the throats (:math:`z=\pm1.25\pi`, :math:`B_{wall}=3.56B_0`), with
-kinetic electrons. Linear rates (:math:`v_{ti}/a`, :math:`N_m=8`, :math:`N_z=24`):
-in the periodic cell the box-scale flute is the interchange of a simple mirror,
-0.55 and 0.32 at :math:`k_y\rho_i=0.1, 0.2` (:math:`k_x=0`, :math:`m_i/m_e=25`); the
-open ends tie it, and it is damped at :math:`k_y\rho_i\le0.4` with either wall
-(sheath: :math:`-0.020` at 0.2, :math:`-0.007` at 0.4), while ITG grows at
-:math:`k_y\rho_i=0.6`-0.8 (0.03-0.06). The tie is marginal at the box scale:
-:math:`(k_y, k_x)\rho_i=(0.2, 0.2)` grows at 0.009 with the sheath and 0.021
-between absorbing walls at :math:`m_i/m_e=25`, and is damped at 100
-(:math:`-0.005`; :math:`-0.04` at :math:`k_x=0`, :math:`-0.06` at 400), and its
-sign moves with :math:`N_m` (:math:`k_x=0`: :math:`-0.03` at :math:`N_m=12`,
-:math:`+0.01` at 16). At :math:`m_i/m_e=25` that flute grows out of the turbulence
-after a plateau. At :math:`m_i/m_e=100` the deck (32x32x24, :math:`(4, 8)`) is
+kinetic electrons. The open ends slow the box-scale flute, the interchange of a
+simple mirror, but do not stabilise it. Linear rates of the deck (:math:`v_{ti}/a`;
+:math:`m_i/m_e=100`, :math:`k_x=0`, :math:`N_l=4`, :math:`N_z=24`, ``D_hyper = 0.05``
+on the 32x32 box). They come from ``Nx = 1`` runs, shifted to the hyperdiffusion of that
+box (at most 0.001), and are the rightmost eigenvalue of the linear operator, except the
+row at 0.6, which holds settled time fits:
+
+.. csv-table::
+   :header: ":math:`k_y\rho_i`", "walls", ":math:`N_m=8` (deck)", "16", "24", "32", "40", "48"
+
+   "0.2 (flute)", "sheath", "0.016", "0.060", "0.062", "0.069", "0.074", "0.071"
+   "0.2 (flute)", "absorbing", "0.048", "0.078", "0.085", "", "", ""
+   "0.4", "sheath", "0.117", "0.088", "0.056", "", "", ""
+   "0.6 (ITG)", "sheath", "0.202", "0.180", "0.158", "0.157", "", "0.157"
+   "0.8 (ITG)", "sheath", "0.226", "0.207", "0.191", "", "", ""
+
+In the periodic cell (:math:`z=\pm\pi`, :math:`N_m=8`) the flute grows at 0.36. At
+fixed :math:`N_z=24` the ITG rate at :math:`k_y\rho_i=0.6` varies by 0.6% over
+:math:`N_m=24`-48, and at the deck's :math:`N_m=8` it is 29% above :math:`N_m=48`. The
+flute is far too slow at :math:`N_m=8` and not converged within 5% over
+:math:`N_m=32`-48. At fixed :math:`N_m=16` it rises from 0.0597 at :math:`N_z=24` to
+0.0720 at 48. At :math:`m_i/m_e=25` and 400 it grows at 0.031 and 0.011
+(:math:`N_m=8`). At :math:`m_i/m_e=25` it grows out of the turbulence after a plateau.
+At :math:`m_i/m_e=100` the deck (32x32x24, :math:`(4, 8)`) is
 statistically steady but not converged in parallel resolution. Means over
 :math:`t = 300` to the end of each run, in gyro-Bohm units, with the standard error
 from the autocorrelation time; :math:`Q` is :math:`Q_i + Q_e`:
@@ -945,8 +957,9 @@ with less of the potential in the box-scale flute; that agreement measures the s
 spread at this resolution only. :math:`N_m=12` changes :math:`Q` by less than 10%,
 but the :math:`k_y\rho_i=0.2` flute arrives in bursts. :math:`N_z=32` raises
 :math:`Q` by 17% and 43% on two seeds, doubles :math:`Q_e` and :math:`\Gamma_i`,
-and puts 5-10 times more of :math:`W_\phi` in the flute: 24 cells between the walls
-under-resolve the parallel structure that damps it, so the deck's flux is not a
+and puts 5-10 times more of :math:`W_\phi` in the flute. That is the direction of its
+linear rate, which 24 cells between the walls make too slow (0.016, 0.020, 0.023,
+0.023 at :math:`N_z=24, 32, 48, 64`, :math:`N_m=8`), so the deck's flux is not a
 reference value. A converged number needs :math:`N_z=48` (about 15 A100-hours per
 seed to :math:`t = 400`), at least three seeds at each of :math:`N_z=32` and 48,
 and the :math:`N_m` step at the converged :math:`N_z`, roughly 100-150 A100-hours.
