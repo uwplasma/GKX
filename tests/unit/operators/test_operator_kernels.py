@@ -3717,3 +3717,357 @@ def test_open_line_uses_geometry_mirror_derivative() -> None:
             np.asarray(mirror.bgrad(grid_open.z)),
             atol=1.0e-13,
         )
+
+
+def test_three_term_field_identity_matches_dense_and_peak_scales_at_nm32() -> None:
+    """Three-term anti-diagonal identity matches dense and stays finite in float32 at Nm=32."""
+
+    from gkx.operators.linear.collision_tables import (
+        _pair_field_matrices,
+        _pair_field_three_term_factors,
+        apply_finite_wavelength_field_three_term,
+        finite_wavelength_coulomb_pair_three_term_coefficients,
+        reconstruct_finite_wavelength_field_matrix,
+    )
+
+    dtype = jnp.asarray(0.0).dtype
+    tol = by_precision(1.0e-13, 5.0e-6)
+    nl, nm = 4, 32
+    b_vals = jnp.asarray([0.0, 1.0e-3, 0.5, 5.0, 50.0], dtype=dtype)
+    rng = np.random.default_rng(7)
+    real_state = jnp.asarray(rng.normal(size=(nl * nm, b_vals.size)), dtype=dtype)
+    complex_state = jnp.asarray(
+        rng.normal(size=(nl * nm, b_vals.size))
+        + 1j * rng.normal(size=(nl * nm, b_vals.size)),
+        dtype=jnp.result_type(dtype, jnp.complex64),
+    )
+
+    cases = (
+        ("D-e", 3670.0, 1.0, -np.sqrt(1.0 / 3670.0)),
+        ("e-D", 1.0 / 3670.0, 1.0, -np.sqrt(3670.0)),
+        ("H-e", 1836.0, 1.0, -np.sqrt(1.0 / 1836.0)),
+        ("e-H", 1.0 / 1836.0, 1.0, -np.sqrt(1836.0)),
+        ("D-e_tau0.2", 3670.0, 0.2, -np.sqrt(5.0 / 3670.0)),
+        ("W-e", 1836.0 * 184.0, 1.0, -np.sqrt(1.0 / (1836.0 * 184.0))),
+        ("e-W", 1.0 / (1836.0 * 184.0), 1.0, -np.sqrt(1836.0 * 184.0)),
+        ("like", 1.0, 1.0, 1.0),
+    )
+    for name, mu, tau, bessel_ratio in cases:
+        _, weights_f64, _, scale_f64, _ = _pair_field_three_term_factors(
+            nl, nm, mu, tau, bessel_ratio
+        )
+        assert float(np.max(np.abs(scale_f64))) <= 1.0 + 1.0e-15, name
+        assert np.all(np.isfinite(weights_f64.astype(np.float32))), name
+        assert float(np.max(np.abs(weights_f64))) < 1.0e3, name
+
+        coeffs, scale, offset = finite_wavelength_coulomb_pair_three_term_coefficients(
+            b_vals, nl, nm, mu, tau, bessel_ratio
+        )
+        assert coeffs.shape == (nm, 3, nl, nl, b_vals.size)
+        assert coeffs.dtype == dtype
+        assert bool(jnp.all(jnp.isfinite(coeffs)))
+
+        ref = _pair_field_matrices(b_vals, nl, nm, mu, tau, bessel_ratio)
+        rec = reconstruct_finite_wavelength_field_matrix(coeffs, scale, offset)
+        assert bool(jnp.all(jnp.isfinite(rec)))
+        ref_scale = float(jnp.max(jnp.abs(ref)))
+        np.testing.assert_allclose(
+            np.asarray(rec), np.asarray(ref), rtol=0.0, atol=tol * ref_scale
+        )
+
+        for state in (real_state, complex_state):
+            got = apply_finite_wavelength_field_three_term(coeffs, scale, offset, state)
+            got_jit = jax.jit(apply_finite_wavelength_field_three_term)(
+                coeffs, scale, offset, state
+            )
+            expected = jnp.einsum(
+                "ijx,jx->ix", ref, state, precision=jax.lax.Precision.HIGHEST
+            )
+            out_scale = float(jnp.max(jnp.abs(expected)))
+            np.testing.assert_allclose(
+                np.asarray(got), np.asarray(expected), rtol=0.0, atol=tol * out_scale
+            )
+            np.testing.assert_allclose(
+                np.asarray(got_jit),
+                np.asarray(expected),
+                rtol=0.0,
+                atol=tol * out_scale,
+            )
+
+
+def test_three_term_field_autodiff_preserves_equal_b_distinct_tangents() -> None:
+    """Equal nonzero b values with opposite tangents keep independent JVP and VJP derivatives."""
+
+    from gkx.operators.linear.collision_tables import (
+        _pair_field_matrices,
+        apply_finite_wavelength_field_three_term,
+        apply_finite_wavelength_species_field_three_term,
+        finite_wavelength_coulomb_pair_three_term_coefficients,
+        finite_wavelength_coulomb_species_matrices,
+        finite_wavelength_coulomb_species_three_term_coefficients,
+        reconstruct_finite_wavelength_field_matrix,
+    )
+
+    dtype = jnp.asarray(0.0).dtype
+    ad_tol = by_precision(1.0e-12, 2.0e-5)
+    fd_tol = by_precision(1.0e-6, 2.0e-3)
+    nl, nm = 3, 6
+    b_base = jnp.asarray([0.7, 0.7, 2.3], dtype=dtype) / 3670.0
+    tangent = jnp.asarray([1.0, -1.0, 0.25], dtype=dtype)
+    out_weights = jnp.asarray([1.3, -2.7, 0.5], dtype=dtype)
+    rng = np.random.default_rng(11)
+    state = jnp.asarray(rng.normal(size=(nl * nm, 3)), dtype=dtype)
+    probe = jnp.asarray(rng.normal(size=(nl * nm, 3)), dtype=dtype)
+
+    mu, tau, ratio = 1.0 / 3670.0, 1.0, -float(np.sqrt(3670.0))
+
+    def dense_apply(b_vec: jnp.ndarray) -> jnp.ndarray:
+        mat = _pair_field_matrices(b_vec, nl, nm, mu, tau, ratio)
+        return jnp.einsum("ijx,jx->ix", mat, state, precision=jax.lax.Precision.HIGHEST)
+
+    def three_term_apply(b_vec: jnp.ndarray) -> jnp.ndarray:
+        coeffs, scale, offset = finite_wavelength_coulomb_pair_three_term_coefficients(
+            b_vec, nl, nm, mu, tau, ratio
+        )
+        return apply_finite_wavelength_field_three_term(coeffs, scale, offset, state)
+
+    def three_term_dense(b_vec: jnp.ndarray) -> jnp.ndarray:
+        coeffs, scale, offset = finite_wavelength_coulomb_pair_three_term_coefficients(
+            b_vec, nl, nm, mu, tau, ratio
+        )
+        return reconstruct_finite_wavelength_field_matrix(coeffs, scale, offset)
+
+    primal_ref, jvp_ref = jax.jvp(dense_apply, (b_base,), (tangent,))
+    primal_got, jvp_got = jax.jvp(three_term_apply, (b_base,), (tangent,))
+    assert float(jnp.max(jnp.abs(primal_ref[:, :2]))) > 1.0e-8
+    assert float(jnp.max(jnp.abs(jvp_ref[:, :2]))) > 1.0e-8
+    np.testing.assert_allclose(
+        np.asarray(primal_got),
+        np.asarray(primal_ref),
+        rtol=0.0,
+        atol=ad_tol * float(jnp.max(jnp.abs(primal_ref))),
+    )
+    np.testing.assert_allclose(
+        np.asarray(jvp_got),
+        np.asarray(jvp_ref),
+        rtol=0.0,
+        atol=ad_tol * float(jnp.max(jnp.abs(jvp_ref))),
+    )
+    # Equal b points with identical state and opposite tangents must give opposite JVP.
+    same_state = jnp.broadcast_to(state[:, :1], (nl * nm, 3))
+    same_probe = jnp.broadcast_to(probe[:, :1], (nl * nm, 3))
+
+    def three_term_same_apply(b_vec: jnp.ndarray) -> jnp.ndarray:
+        coeffs, scale, offset = finite_wavelength_coulomb_pair_three_term_coefficients(
+            b_vec, nl, nm, mu, tau, ratio
+        )
+        return apply_finite_wavelength_field_three_term(
+            coeffs, scale, offset, same_state
+        )
+
+    _, jvp_same = jax.jvp(three_term_same_apply, (b_base,), (tangent,))
+    assert float(jnp.max(jnp.abs(jvp_same[:, :2]))) > 1.0e-8
+    np.testing.assert_allclose(
+        np.asarray(jvp_same[:, 0]),
+        -np.asarray(jvp_same[:, 1]),
+        rtol=0.0,
+        atol=ad_tol * float(jnp.max(jnp.abs(jvp_same))),
+    )
+    _, jvp_mat = jax.jvp(three_term_dense, (b_base,), (tangent,))
+    assert float(jnp.max(jnp.abs(jvp_mat[..., :2]))) > 1.0e-8
+    np.testing.assert_allclose(
+        np.asarray(jvp_mat[..., 0]),
+        -np.asarray(jvp_mat[..., 1]),
+        rtol=0.0,
+        atol=ad_tol * float(jnp.max(jnp.abs(jvp_mat))),
+    )
+
+    def loss_ref(b_vec: jnp.ndarray) -> jnp.ndarray:
+        return jnp.sum(out_weights[None, :] * probe * dense_apply(b_vec))
+
+    def loss_got(b_vec: jnp.ndarray) -> jnp.ndarray:
+        return jnp.sum(out_weights[None, :] * probe * three_term_apply(b_vec))
+
+    grad_ref = jax.grad(loss_ref)(b_base)
+    grad_got = jax.grad(loss_got)(b_base)
+    assert float(jnp.min(jnp.abs(grad_ref[:2]))) > 1.0e-8
+    np.testing.assert_allclose(
+        np.asarray(grad_got),
+        np.asarray(grad_ref),
+        rtol=0.0,
+        atol=ad_tol * float(jnp.max(jnp.abs(grad_ref))),
+    )
+    # Uniform state/probe at equal b: VJP must split cleanly by out_weights, not merge.
+
+    def split_loss(b_vec: jnp.ndarray) -> jnp.ndarray:
+        applied = three_term_same_apply(b_vec)
+        return jnp.sum(out_weights[None, :] * same_probe * applied)
+
+    split_grad = np.asarray(jax.grad(split_loss)(b_base))
+    assert float(np.min(np.abs(split_grad[:2]))) > 1.0e-8
+    np.testing.assert_allclose(
+        split_grad[0] / float(out_weights[0]),
+        split_grad[1] / float(out_weights[1]),
+        rtol=ad_tol,
+        atol=ad_tol * float(np.max(np.abs(split_grad))),
+    )
+
+    # Central finite difference check on species three-term apply.
+    masses = np.asarray([1.0 / 3670.0, 1.0])
+    temps = np.asarray([1.0, 1.0])
+    charges = np.asarray([-1.0, 1.0])
+    rho2 = jnp.asarray(masses * temps / charges**2, dtype=dtype)[:, None]
+    freq = jnp.asarray([[1.0, 0.5], [0.2, 0.8]], dtype=dtype)
+    sp_state = jnp.asarray(rng.normal(size=(2, nl * nm, 3)), dtype=dtype)
+    sp_probe = jnp.asarray(rng.normal(size=(2, nl * nm, 3)), dtype=dtype)
+
+    def sp_loss_tt(kperp2: jnp.ndarray) -> jnp.ndarray:
+        b_sp = rho2 * kperp2[None, :]
+        c, s, o = finite_wavelength_coulomb_species_three_term_coefficients(
+            b_sp, nl, nm, masses, temps, charge=charges
+        )
+        out = apply_finite_wavelength_species_field_three_term(c, s, o, freq, sp_state)
+        return jnp.sum(out_weights[None, None, :] * sp_probe * out)
+
+    def sp_loss_dense(kperp2: jnp.ndarray) -> jnp.ndarray:
+        b_sp = rho2 * kperp2[None, :]
+        field = finite_wavelength_coulomb_species_matrices(
+            b_sp, nl, nm, masses, temps, charge=charges
+        )[1]
+        out = jnp.einsum(
+            "ab,abijx,bjx->aix",
+            freq,
+            field,
+            sp_state,
+            precision=jax.lax.Precision.HIGHEST,
+        )
+        return jnp.sum(out_weights[None, None, :] * sp_probe * out)
+
+    k2 = jnp.asarray([0.7, 0.7, 2.3], dtype=dtype)
+    g_tt = np.asarray(jax.grad(sp_loss_tt)(k2))
+    g_dense = np.asarray(jax.grad(sp_loss_dense)(k2))
+    np.testing.assert_allclose(
+        g_tt, g_dense, rtol=0.0, atol=ad_tol * float(np.max(np.abs(g_dense)))
+    )
+    step = float(by_precision(1.0e-5, 5.0e-3))
+    fd = np.empty(3)
+    for idx in range(3):
+        delta = jnp.zeros(3, dtype=dtype).at[idx].set(step)
+        fd[idx] = float(sp_loss_tt(k2 + delta) - sp_loss_tt(k2 - delta)) / (2.0 * step)
+    np.testing.assert_allclose(
+        g_tt, fd, rtol=fd_tol, atol=fd_tol * float(np.max(np.abs(fd)))
+    )
+
+
+def test_three_term_field_edge_shapes_large_b_and_validation() -> None:
+    """Edge resolutions, scalar/2D b, large b up to 1e9, and invalid inputs behave cleanly."""
+
+    from gkx.operators.linear.collision_tables import (
+        _pair_field_matrices,
+        apply_finite_wavelength_field_three_term,
+        apply_finite_wavelength_species_field_three_term,
+        finite_wavelength_coulomb_pair_three_term_coefficients,
+        reconstruct_finite_wavelength_field_matrix,
+    )
+
+    dtype = jnp.asarray(0.0).dtype
+    tol = by_precision(1.0e-13, 5.0e-6)
+    rng = np.random.default_rng(29)
+
+    for nl, nm, b_arr in (
+        (1, 1, jnp.asarray(0.5, dtype=dtype)),
+        (1, 5, jnp.asarray([[0.0, 1.0e4], [1.0, 1.0e9]], dtype=dtype)),
+        (3, 1, jnp.asarray([0.0, 2.5], dtype=dtype)),
+        (2, 5, jnp.asarray([0.0, 1.0e-3, 1.0e4, 1.0e9], dtype=dtype)),
+    ):
+        coeffs, scale, offset = finite_wavelength_coulomb_pair_three_term_coefficients(
+            b_arr, nl, nm, 1.0 / 3670.0, 1.5, -float(np.sqrt(3670.0 / 1.5))
+        )
+        ref = _pair_field_matrices(
+            b_arr, nl, nm, 1.0 / 3670.0, 1.5, -float(np.sqrt(3670.0 / 1.5))
+        )
+        rec = reconstruct_finite_wavelength_field_matrix(coeffs, scale, offset)
+        assert rec.shape == ref.shape
+        ref_scale = max(float(jnp.max(jnp.abs(ref))), 1.0e-30)
+        np.testing.assert_allclose(
+            np.asarray(rec), np.asarray(ref), rtol=0.0, atol=tol * ref_scale
+        )
+        st = jnp.asarray(rng.normal(size=(nl * nm,) + b_arr.shape), dtype=dtype)
+        got = apply_finite_wavelength_field_three_term(coeffs, scale, offset, st)
+        exp = jnp.einsum(
+            "ij...,j...->i...", ref, st, precision=jax.lax.Precision.HIGHEST
+        )
+        exp_scale = max(float(jnp.max(jnp.abs(exp))), 1.0e-30)
+        np.testing.assert_allclose(
+            np.asarray(got), np.asarray(exp), rtol=0.0, atol=tol * exp_scale
+        )
+
+    # Non-vanishing large-b check (like species at b = 1e9).
+    b_huge = jnp.asarray([1.0e9], dtype=dtype)
+    c_like, s_like, o_like = finite_wavelength_coulomb_pair_three_term_coefficients(
+        b_huge, 2, 5, 1.0, 1.0, 1.0
+    )
+    ref_like = _pair_field_matrices(b_huge, 2, 5, 1.0, 1.0, 1.0)
+    like_scale = float(jnp.max(jnp.abs(ref_like)))
+    assert like_scale > 1.0e-3
+    rec_like = reconstruct_finite_wavelength_field_matrix(c_like, s_like, o_like)
+    np.testing.assert_allclose(
+        np.asarray(rec_like), np.asarray(ref_like), rtol=0.0, atol=tol * like_scale
+    )
+
+    # Mixed-precision scan carry promotion: float64 factors with complex64 state.
+    if dtype == jnp.float64:
+        st_c64 = jnp.asarray(
+            rng.normal(size=(10, 1)) + 1j * rng.normal(size=(10, 1)),
+            dtype=jnp.complex64,
+        )
+        got_mix = apply_finite_wavelength_field_three_term(
+            c_like, s_like, o_like, st_c64
+        )
+        ref_mix = apply_finite_wavelength_field_three_term(
+            c_like, s_like, o_like, st_c64.astype(jnp.complex128)
+        )
+        assert got_mix.dtype == jnp.complex128
+        np.testing.assert_allclose(
+            np.asarray(got_mix),
+            np.asarray(ref_mix),
+            rtol=0.0,
+            atol=1.0e-13 * float(jnp.max(jnp.abs(ref_mix))),
+        )
+        sp_c = c_like[None, None]
+        sp_s = s_like[None, None]
+        sp_o = o_like[None, None]
+        sp_f = jnp.ones((1, 1), dtype=jnp.float64)
+        got_sp = apply_finite_wavelength_species_field_three_term(
+            sp_c, sp_s, sp_o, sp_f, st_c64[None]
+        )
+        ref_sp = apply_finite_wavelength_species_field_three_term(
+            sp_c, sp_s, sp_o, sp_f, st_c64[None].astype(jnp.complex128)
+        )
+        assert got_sp.dtype == jnp.complex128
+        np.testing.assert_allclose(
+            np.asarray(got_sp),
+            np.asarray(ref_sp),
+            rtol=0.0,
+            atol=1.0e-13 * float(jnp.max(jnp.abs(ref_sp))),
+        )
+
+    with pytest.raises(ValueError, match="positive"):
+        finite_wavelength_coulomb_pair_three_term_coefficients(jnp.zeros(1), 0, 4)
+    with pytest.raises(ValueError, match="mass_ratio"):
+        finite_wavelength_coulomb_pair_three_term_coefficients(
+            jnp.zeros(1), 2, 4, mass_ratio=-1.0
+        )
+    with pytest.raises(ValueError, match="state must have shape"):
+        c, s, o = finite_wavelength_coulomb_pair_three_term_coefficients(
+            jnp.zeros(2), 2, 4
+        )
+        apply_finite_wavelength_field_three_term(c, s, o, jnp.zeros((8, 3)))
+    with pytest.raises(ValueError, match="pair_frequency"):
+        apply_finite_wavelength_species_field_three_term(
+            jnp.zeros((2, 2, 4, 3, 2, 2, 3)),
+            jnp.zeros((2, 2, 4, 4)),
+            jnp.zeros((2, 2, 4, 4)),
+            jnp.zeros((1, 1)),
+            jnp.zeros((2, 8, 3)),
+        )
