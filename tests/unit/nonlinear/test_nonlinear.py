@@ -4076,8 +4076,8 @@ def _tiny_kinetic_electron_box(
 
 
 def _species_collision_actions(model, counts, nus=None):
-    """``(params, equal, unequal)``: the collision term at zero fields, on the same box,
-    with every species at the state's counts and with ``counts`` per species."""
+    """``(params, shape, equal, unequal)``: the collision term, on the same box, with every
+    species at the state's counts and with ``counts`` per species (fields default to 0)."""
 
     from gkx.terms.assembly import assemble_rhs_cached_with_fields
 
@@ -4099,23 +4099,20 @@ def _species_collision_actions(model, counts, nus=None):
     )
     zero = jnp.zeros((grid.ky.size, grid.kx.size, grid.z.size))
     terms = TermConfig(
-        **{**dict.fromkeys(TermConfig.__dataclass_fields__, 0.0), "collisions": 1.0}
+        **dict.fromkeys(TermConfig.__dataclass_fields__, 0.0)
+        | dict.fromkeys(("collisions", "apar", "bpar"), 1.0)
     )
 
     def action(p):
         cache = build_linear_cache(grid, geom, p, nl, nm)
         assert (cache.groups is None) == (p.moments is None)
 
-        def apply(G, nu=p.nu, **kwargs):
+        def apply(G, nu=p.nu, fields=FieldState(zero, zero, zero), **kwargs):
             return assemble_rhs_cached_with_fields(
-                G,
-                cache,
-                replace(p, nu=nu),
-                FieldState(zero, zero, zero),
-                terms=terms,
-                **kwargs,
+                G, cache, replace(p, nu=nu), fields, terms=terms, **kwargs
             )
 
+        apply.cache = cache
         return apply
 
     shape = (len(counts), nl, nm, *zero.shape)
@@ -4179,6 +4176,38 @@ def test_species_with_unequal_moment_counts_collide(model, counts) -> None:
         (energy, energy.sum(0)),
     ):
         assert np.abs(total).max() <= tol * max(np.abs(terms).max(), np.abs(C).max())
+
+
+@pytest.mark.parametrize(
+    "name, ions",
+    [("phi", (2, 4)), ("apar", (2, 4)), ("bpar", (2, 4)), ("apar", (3, 1))],
+)
+def test_unequal_moment_counts_collide_on_the_field_part(name, ions) -> None:
+    """Each field enters through H, cut to the moments each species keeps."""
+
+    from gkx.operators.linear.moments import build_H
+
+    params, shape, equal, unequal = _species_collision_actions("landau", (ions, (3, 6)))
+    draws = np.random.default_rng(664).normal(size=(2, *shape[3:]))
+    fields = dict.fromkeys(("phi", "apar", "bpar"), jnp.zeros(shape[3:], complex))
+    fields[name] = jnp.asarray(draws[0] + 1j * draws[1])
+    zero = jnp.zeros(shape, complex)
+    H = build_H(
+        zero,
+        equal.cache.Jl,
+        tz=params.tz,
+        vth=params.vth,
+        JlB=equal.cache.JlB,
+        **fields,
+    )
+    reference = np.asarray(
+        keep_moments(equal(keep_moments(H, params.moments)), params.moments)
+    )
+    value = unequal(zero, fields=FieldState(**fields))
+    assert np.abs(reference[1]).max() > 0
+    for row, expected in zip(value, reference):
+        atol = by_precision(1e-12, 2e-5) * np.abs(reference).max()
+        np.testing.assert_allclose(row, expected, rtol=0, atol=atol)
 
 
 def test_unequal_moment_counts_collide_with_one_zero_rate() -> None:
@@ -4765,6 +4794,37 @@ def test_chain_imex_dt_is_not_bound_by_the_electron_collision_rate():
     assert np.isfinite(np.asarray(run("implicit").Wg_t)).all()
     with pytest.raises(RuntimeError, match="non-finite"):
         run("explicit")
+
+
+def test_chain_imex_applies_collisions_of_unequal_moment_counts_once(monkeypatch):
+    """The sub-step replaces the explicit collisions: the runs differ by the splitting
+    error, far below the effect of the collisions, which a second application doubles."""
+    import gkx
+    from gkx.solvers.nonlinear import diagnostics
+
+    monkeypatch.setattr(diagnostics, "collisions_bind", lambda *_args: True)
+    deck = gkx.load(REPO_ROOT / "examples/05_kinetic_electrons/case.toml")
+    ion, electron = deck.species
+
+    def run(scheme, nu):
+        case = deck.replace(
+            species=(
+                replace(ion, nu=nu, Nl=2, Nm=4),
+                replace(electron, nu=nu / electron.mass**0.5, Nl=3, Nm=6),
+            ),
+            grid=replace(deck.grid, Nx=4, Ny=4, Nz=8, ntheta=8),
+            time=replace(
+                deck.time, method="imex-ars3", fixed_dt=True, dt=0.002, t_max=0.1,
+                run_to="t_max", collision_scheme=scheme,
+            ),
+        )  # fmt: skip
+        out = gkx.solve(case, ky_target=case.run.ky, Nl=3, Nm=6).diagnostics
+        return np.asarray(out.Wg_t)[-1]
+
+    explicit = run("explicit", 0.05)
+    effect = abs(explicit - run("explicit", 0.0))
+    assert effect > 1e-4 * explicit  # 8e-4; 7e-6 without the pairs of species
+    assert 0 < abs(run("implicit", 0.05) - explicit) < 0.1 * effect
 
 
 def test_second_identical_solve_compiles_nothing_and_repeats_bits():
