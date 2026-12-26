@@ -13,7 +13,7 @@ The gradients are those of ``../02_linear_stellarator/case.toml``. The growth ra
 Prints a finite-difference check of one Jacobian column, the objective before
 and after, and the growth rates of both shapes on a finer grid. Writes
 ``summary.json`` and ``vmex_optimization.png`` to
-``outputs/10_vmex_optimization``. About 30 s on a laptop CPU, compilation
+``outputs/10_vmex_optimization``. About 70 s on a laptop CPU, compilation
 included. Requires ``pip install vmex``.
 """
 

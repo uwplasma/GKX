@@ -39,13 +39,13 @@ and SciPy's ``least_squares`` takes the steps.
    pip install vmex
    python examples/10_vmex_optimization/run.py
 
-On a laptop CPU (Apple M3 Max) it runs in about 30 s with the JAX compilation cache off: the
+On a laptop CPU (Apple M3 Max) it runs in about 70 s with the JAX compilation cache off: the
 autodiff Jacobian column of ``RBC(1,0)`` matches central differences to
 :math:`2\times10^{-8}`, and 12 residual evaluations lower the growth-rate sum
 from 0.735 to 0.194 :math:`v_{ti}/a` (-74%) while the aspect ratio stays at
 6.0 and mean iota at 0.42. The same two shapes at 4 Laguerre, 10 Hermite and 32
 parallel points give 0.601 and 0.229 (-62%), which the script also prints; with
-48 parallel points the reduction is 68%, so it is about 60 to 70%. The equilibrium has ``MPOL = NTOR = 4`` and 11
+48 parallel points the reduction is 68%. Neither finer grid is converged. The equilibrium has ``MPOL = NTOR = 4`` and 11
 radial surfaces; the gyrokinetic model has 2 Laguerre, 4 Hermite and 16
 parallel points. At these resolutions the numbers are a demonstration of the
 derivative path, not a converged growth rate, and a linear growth rate is not

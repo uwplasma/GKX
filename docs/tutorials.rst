@@ -230,7 +230,7 @@ Independent :math:`k_y` points run in parallel workers
 (``[parallel] strategy = "batch"``) and are gathered in input order, so the
 result equals the serial scan; the script checks this (:doc:`parallelization`).
 The deck is coarse to keep the scan short: its growth rates are 55 to 115% above
-those at :math:`(N_l,N_m)=(12,32)`.
+those at :math:`(N_l,N_m)=(12,32)`, a grid that is not settled either.
 
 12. Restart and analysis
 ------------------------

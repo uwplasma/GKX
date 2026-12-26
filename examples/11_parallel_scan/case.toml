@@ -3,7 +3,7 @@
 # in the independent worker pool and gathers results in input order. It does
 # not change solver defaults or use the combined-k_y solver layout.
 # (Nl, Nm) = (2, 4) shows the parallel scan, not the physics: its growth rates are 55 to
-# 115% above those at (12, 32).
+# 115% above those at (12, 32), a grid that is not settled either.
 # Starts from examples/common_input.toml: the species, geometry, grid, resolution and horizon
 # below are the case; a departure from its stepper or end-damping choice has its own comment.
 
