@@ -638,10 +638,11 @@ def _advance_explicit_diagnostic_state(
         dt_local = jnp.minimum(
             jnp.asarray(dt_prev, real_dtype), jnp.minimum(_PI_CAP * dt_local, scales[5])
         )
-    if max_dt is not None:
-        dt_local = jnp.minimum(dt_local, jnp.maximum(max_dt, 0.0))
     if collision_dt_cap is not None:  # stability of the collision operator
         dt_local = jnp.minimum(dt_local, collision_dt_cap)
+    dt_free = dt_local
+    if max_dt is not None:
+        dt_local = jnp.minimum(dt_local, jnp.maximum(max_dt, 0.0))
     dt_next = dt_local
     if scales is not None:
         G_new, dt_local, dt_next = advance_rk4_pi_state(
@@ -653,6 +654,11 @@ def _advance_explicit_diagnostic_state(
             state_dtype=state_dtype,
             method=method,
         )
+        if max_dt is not None:
+            # A step shortened onto the end keeps the step chosen before the cut,
+            # unless it was rejected or its own error asks for a smaller one.
+            keep = (0.0 < dt_local) & (dt_local < dt_free) & (dt_next >= dt_local)
+            dt_next = jnp.where(keep, jnp.maximum(dt_next, dt_free), dt_next)
     else:
         G_new = advance_explicit_nonlinear_state(
             G,

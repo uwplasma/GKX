@@ -135,7 +135,9 @@ every method delegates to the runtime path the case would take anyway.
 
 Preparing a nonlinear case builds its diagnostic backend through
 ``gkx.runtime.prepare``; see :doc:`parallelization` for supported named policies.
-Explicit ``steps=N`` fixes a finite window. Without that budget, adaptive
+Explicit ``steps=N`` fixes a window of exactly ``N`` steps; unlike
+``solve(case, steps=N)``, an adaptive run does not also end at ``N * dt_max``
+(``dt`` if unset). Without that budget, adaptive
 ``solve`` and ``warmup`` reuse compiled chunks until ``t_max``; every call resets
 the clock and controller, retaining executable caches rather than physical state.
 A saturation-stopping deck raises unless ``steps=N`` is passed or
