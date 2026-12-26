@@ -3779,3 +3779,173 @@ def test_cyclone_deck_nu_is_the_gx_vnewk_of_the_dougherty_operator() -> None:
         -nu * (np.asarray(b) + 2 * 1 + 4),
         rtol=1e-5,
     )
+
+
+def test_three_term_multispecies_coulomb_conservation_and_finite_b_moments() -> None:
+    """Three-term field + test conserves n, u_par, E at b=0 and matches FLR transport at b>0."""
+
+    from gkx.operators.linear.collision_tables import (
+        _finite_wavelength_species_test_factors,
+        apply_finite_wavelength_species_field_three_term,
+        finite_wavelength_coulomb_species_matrices,
+        finite_wavelength_coulomb_species_three_term_coefficients,
+    )
+
+    dtype = jnp.asarray(0.0).dtype
+    tol = float(by_precision(1.0e-12, 1.0e-5))
+    rng = np.random.default_rng(19)
+
+    configs = (
+        (
+            "e-D_iso_4x16",
+            4,
+            16,
+            [1.0 / 3670.0, 1.0],
+            [1.0, 1.0],
+            [-1.0, 1.0],
+            [1.0, 1.0],
+        ),
+        (
+            "e-D_tau2_4x8",
+            4,
+            8,
+            [1.0 / 3670.0, 1.0],
+            [2.0, 1.0],
+            [-1.0, 1.0],
+            [1.0, 1.0],
+        ),
+        (
+            "e-D-He_4x8",
+            4,
+            8,
+            [1.0 / 1836.0, 2.0, 4.0],
+            [1.0, 1.0, 1.0],
+            [-1.0, 1.0, 2.0],
+            [1.0, 0.6, 0.2],
+        ),
+    )
+
+    for label, nl, nm, masses, temps, charges, dens in configs:
+        masses_a = np.asarray(masses, dtype=float)
+        temps_a = np.asarray(temps, dtype=float)
+        charges_a = np.asarray(charges, dtype=float)
+        dens_a = np.asarray(dens, dtype=float)
+        ns = masses_a.size
+        n = nl * nm
+
+        nu_ab = (
+            dens_a[None, :]
+            * (charges_a[:, None] ** 2)
+            * (charges_a[None, :] ** 2)
+            / (np.sqrt(masses_a[:, None]) * temps_a[:, None] ** 1.5)
+        )
+        freq = jnp.asarray(nu_ab, dtype=dtype)
+        t0, k_mat = _finite_wavelength_species_test_factors(
+            nl, nm, tuple(masses_a.tolist()), tuple(temps_a.tolist())
+        )
+        t0_j = jnp.asarray(t0, dtype=dtype)
+        k_j = jnp.asarray(k_mat, dtype=dtype)
+
+        # Hermite-major (p * nl + l) moment dual vectors: n=(0,0), u_par=(1,0), E=(0,1)+(2,0)/sqrt(2).
+        v_dens = np.zeros(n)
+        v_dens[0] = 1.0
+        v_mom = np.zeros(n)
+        v_mom[nl] = 1.0
+        v_en = np.zeros(n)
+        v_en[1] = 1.0
+        v_en[2 * nl] = 1.0 / np.sqrt(2.0)
+
+        # 1. Exact conservation at b = 0 using matrix-free three-term field + test.
+        b_zero = jnp.zeros((ns, 3), dtype=dtype)
+        state = jnp.asarray(rng.normal(size=(ns, n, 3)), dtype=dtype)
+        coeffs0, scale0, offset0 = (
+            finite_wavelength_coulomb_species_three_term_coefficients(
+                b_zero, nl, nm, masses_a, temps_a, charge=charges_a
+            )
+        )
+        test_out = jnp.einsum(
+            "ab,abij,ajx->aix", freq, t0_j, state, precision=jax.lax.Precision.HIGHEST
+        )
+        field_out = apply_finite_wavelength_species_field_three_term(
+            coeffs0, scale0, offset0, freq, state
+        )
+        total_out = np.asarray(test_out + field_out, dtype=np.float64)
+        out_norm = float(np.linalg.norm(total_out))
+        assert np.all(np.isfinite(total_out)), label
+        for a in range(ns):
+            dn = dens_a[a] * np.einsum("i,ix->x", v_dens, total_out[a])
+            assert float(np.linalg.norm(dn)) < tol * out_norm, (label, "density", a)
+        dp_tot = sum(
+            dens_a[a]
+            * np.sqrt(masses_a[a] * temps_a[a])
+            * np.einsum("i,ix->x", v_mom, total_out[a])
+            for a in range(ns)
+        )
+        de_tot = sum(
+            dens_a[a] * temps_a[a] * np.einsum("i,ix->x", v_en, total_out[a])
+            for a in range(ns)
+        )
+        mom_scale = max(float(np.max(dens_a * np.sqrt(masses_a * temps_a))), 1.0)
+        en_scale = max(float(np.max(dens_a * temps_a)), 1.0)
+        assert float(np.linalg.norm(dp_tot)) < tol * mom_scale * out_norm, (
+            label,
+            "momentum",
+        )
+        assert float(np.linalg.norm(de_tot)) < tol * en_scale * out_norm, (
+            label,
+            "energy",
+        )
+
+        # 2. At finite b, physical FLR moment rates must match upstream dense reference.
+        rho2 = (masses_a * temps_a / charges_a**2).astype(dtype)
+        kperp2 = np.asarray([1.0e-3, 1.0e-2, 1.0], dtype=dtype) / float(rho2[-1])
+        b_fin = jnp.asarray(rho2[:, None] * kperp2[None, :], dtype=dtype)
+        coeffs_f, scale_f, offset_f = (
+            finite_wavelength_coulomb_species_three_term_coefficients(
+                b_fin, nl, nm, masses_a, temps_a, charge=charges_a
+            )
+        )
+        dense_parts = finite_wavelength_coulomb_species_matrices(
+            b_fin, nl, nm, masses_a, temps_a, charge=charges_a
+        )
+        test_f = jnp.einsum(
+            "ab,abij,ajx->aix", freq, t0_j, state, precision=jax.lax.Precision.HIGHEST
+        ) + b_fin[:, None, :] * jnp.einsum(
+            "ab,abij,ajx->aix", freq, k_j, state, precision=jax.lax.Precision.HIGHEST
+        )
+        tt_fin = np.asarray(
+            test_f
+            + apply_finite_wavelength_species_field_three_term(
+                coeffs_f, scale_f, offset_f, freq, state
+            ),
+            dtype=np.float64,
+        )
+        dense_fin = np.asarray(
+            jnp.einsum(
+                "ab,abijx,ajx->aix",
+                freq,
+                dense_parts[0],
+                state,
+                precision=jax.lax.Precision.HIGHEST,
+            )
+            + jnp.einsum(
+                "ab,abijx,bjx->aix",
+                freq,
+                dense_parts[1],
+                state,
+                precision=jax.lax.Precision.HIGHEST,
+            ),
+            dtype=np.float64,
+        )
+        fin_norm = float(np.linalg.norm(dense_fin))
+        for vec_name, vec in (
+            ("density", v_dens),
+            ("momentum", v_mom),
+            ("energy", v_en),
+        ):
+            m_tt = np.einsum("i,aix->ax", vec, tt_fin)
+            m_ref = np.einsum("i,aix->ax", vec, dense_fin)
+            assert float(np.linalg.norm(m_tt - m_ref)) < tol * fin_norm, (
+                label,
+                vec_name,
+            )

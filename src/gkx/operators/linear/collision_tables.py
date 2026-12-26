@@ -436,6 +436,265 @@ def finite_wavelength_coulomb_species_matrices(
     return jnp.stack([t0 + values[:, None, None, None] * k, field])
 
 
+@lru_cache(maxsize=32)
+def _pair_field_three_term_factors(
+    nl: int,
+    nm: int,
+    mass_ratio: float,
+    temperature_ratio: float,
+    bessel_ratio: float,
+) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
+    """Host static factors ``(eps, weights, perp, scale, offset)`` for the three-term field identity.
+
+    Along each even Hermite anti-diagonal ``p + q = 2 h``, the parallel overlap
+    factor scales as ``(-1)^p sqrt(C(2h, p)) r^(-p)`` with
+    ``r^2 = mass_ratio / temperature_ratio``. Anchoring at the clamped peak
+    ``p0 = clip(floor((2 h + 1) / (1 + r^2)), lo, hi)`` guarantees
+    ``|scale[p, q]| <= 1`` with no large compensating factor, keeping float32
+    intermediates finite even for ion-electron pairs at high ``nm``.
+    """
+
+    from scipy.special import gammaln
+
+    eps, par, perp = _pair_field_factors(
+        nl, nm, mass_ratio, temperature_ratio, bessel_ratio
+    )
+    r = float(np.sqrt(mass_ratio / temperature_ratio))
+    log_r = float(np.log(r))
+    h = np.arange(nm)
+    lo = np.maximum(0, 2 * h - (nm - 1))
+    hi = np.minimum(2 * h, nm - 1)
+    p0 = np.clip(np.floor((2 * h + 1) / (1.0 + r * r)).astype(int), lo, hi)
+    q0 = 2 * h - p0
+
+    scale = np.zeros((nm, nm), dtype=float)
+    offset = np.zeros((nm, nm), dtype=float)
+    for diag in range(nm):
+        p_idx = np.arange(lo[diag], hi[diag] + 1)
+        q_idx = 2 * diag - p_idx
+        dp = p_idx - p0[diag]
+        log_mag = (
+            0.5
+            * (
+                gammaln(p0[diag] + 1)
+                + gammaln(q0[diag] + 1)
+                - gammaln(p_idx + 1)
+                - gammaln(q_idx + 1)
+            )
+            - dp * log_r
+        )
+        scale[p_idx, q_idx] = ((-1.0) ** dp) * np.exp(np.minimum(log_mag, 0.0))
+        scale[p0[diag], q0[diag]] = 1.0
+        offset[p_idx, q_idx] = dp.astype(float)
+
+    # par channels: [z0, z_b, -2 p z0, -2 p z_b]; substitute p = p0 + d, q = q0 - d.
+    z0, zb = par[0][:, p0, q0].T, par[1][:, p0, q0].T
+    p0_col, two_over_tau = p0[:, None].astype(float), 2.0 / float(temperature_ratio)
+    weights = np.zeros((nm, 3, 4, eps.size), dtype=float)
+    weights[:, 0] = np.stack([z0, zb, -2.0 * p0_col * z0, -2.0 * p0_col * zb], axis=1)
+    weights[:, 1, 1] = two_over_tau * z0
+    weights[:, 1, 2] = -2.0 * z0
+    weights[:, 1, 3] = -2.0 * (zb + two_over_tau * p0_col * z0)
+    weights[:, 2, 3] = -(2.0 * two_over_tau) * z0
+
+    for array in (weights, scale, offset):
+        array.setflags(write=False)
+    return eps, weights, perp, scale, offset
+
+
+def finite_wavelength_coulomb_pair_three_term_coefficients(
+    b_a: jnp.ndarray,
+    nl: int,
+    nm: int,
+    mass_ratio: float = 1.0,
+    temperature_ratio: float = 1.0,
+    bessel_ratio: float = 1.0,
+) -> tuple[jnp.ndarray, jnp.ndarray, jnp.ndarray]:
+    """Return compressed ``(coeffs, scale, offset)`` for one pair's field matrix.
+
+    ``coeffs`` has shape ``(nm, 3, nl, nl) + b_a.shape`` storing ``(A_h, B_h, C_h)``
+    along each even anti-diagonal ``p + q = 2 h``. Expects finite non-negative
+    float32/float64 ``b_a``, uses the same exponential tail cutoff as
+    :func:`_pair_field_matrices`, and evaluates pointwise so geometry derivatives
+    stay exact when distinct points share equal ``b_a``.
+    """
+
+    if nl < 1 or nm < 1:
+        raise ValueError(f"nl and nm must be positive, got ({nl}, {nm})")
+    if not (_positive(mass_ratio) and _positive(temperature_ratio)):
+        raise ValueError("mass_ratio and temperature_ratio must be finite and positive")
+    if not np.isfinite(bessel_ratio):
+        raise ValueError("bessel_ratio must be finite")
+    b_values = jnp.asarray(b_a)
+    b_values = b_values.astype(jnp.result_type(b_values, float))
+    eps, weights, perp, scale, offset = (
+        jnp.asarray(factor, dtype=b_values.dtype)
+        for factor in _pair_field_three_term_factors(
+            nl, nm, float(mass_ratio), float(temperature_ratio), float(bessel_ratio)
+        )
+    )
+    exact = jax.lax.Precision.HIGHEST
+    cut = -float(np.log(float(jnp.finfo(b_values.dtype).tiny))) - 4.0
+
+    def at_point(b_pt: jnp.ndarray) -> jnp.ndarray:
+        x = eps * b_pt
+        far = x >= cut
+        x = jnp.where(far, 0.0, x)
+        terms = [jnp.where(far, 0.0, jnp.exp(-x))]
+        for j in range(1, perp.shape[-1]):
+            terms.append(terms[-1] * x / j)
+        lines = jnp.einsum("ktlmj,jt->ktlm", perp, jnp.stack(terms), precision=exact)
+        return jnp.einsum("hdkt,ktab->hdab", weights, lines, precision=exact)
+
+    values = jax.lax.map(at_point, b_values.reshape(-1), batch_size=_FIELD_BATCH)
+    coeffs = jnp.moveaxis(values, 0, -1).reshape((nm, 3, nl, nl) + b_values.shape)
+    return coeffs, scale, offset
+
+
+def finite_wavelength_coulomb_species_three_term_coefficients(
+    b: jnp.ndarray,
+    nl: int,
+    nm: int,
+    mass: Any,
+    temperature: Any,
+    *,
+    charge: Any = None,
+) -> tuple[jnp.ndarray, jnp.ndarray, jnp.ndarray]:
+    """Return multi-species three-term field factors ``(coeffs, scale, offset)``."""
+
+    values, masses, temps, bessel = _species_on_one_wavenumber(
+        b, mass, temperature, charge
+    )
+    ns = int(masses.size)
+    grid = [
+        [
+            finite_wavelength_coulomb_pair_three_term_coefficients(
+                values[a],
+                nl,
+                nm,
+                float(masses[a] / masses[c]),
+                float(temps[a] / temps[c]),
+                float(bessel[c] / bessel[a]),
+            )
+            for c in range(ns)
+        ]
+        for a in range(ns)
+    ]
+    return (
+        jnp.stack([jnp.stack([cell[0] for cell in row]) for row in grid]),
+        jnp.stack([jnp.stack([cell[1] for cell in row]) for row in grid]),
+        jnp.stack([jnp.stack([cell[2] for cell in row]) for row in grid]),
+    )
+
+
+def reconstruct_finite_wavelength_field_matrix(
+    coeffs: jnp.ndarray, scale: jnp.ndarray, offset: jnp.ndarray
+) -> jnp.ndarray:
+    """Reconstruct dense field matrix ``(nm*nl, nm*nl) + spatial`` from three-term factors."""
+
+    if scale.ndim == 4:
+        return jax.vmap(jax.vmap(reconstruct_finite_wavelength_field_matrix))(
+            coeffs, scale, offset
+        )
+    nm, _, nl, _ = coeffs.shape[:4]
+    spatial = coeffs.shape[4:]
+    h = (np.arange(nm)[:, None] + np.arange(nm)[None, :]) // 2
+    powers = jnp.stack([scale, scale * offset, scale * offset * offset], axis=-1)
+    dense = jnp.einsum(
+        "pqm,pqmab...->paqb...",
+        powers,
+        coeffs[h],
+        precision=jax.lax.Precision.HIGHEST,
+    )
+    return dense.reshape((nm * nl, nm * nl) + spatial)
+
+
+def apply_finite_wavelength_field_three_term(
+    coeffs: jnp.ndarray, scale: jnp.ndarray, offset: jnp.ndarray, state: jnp.ndarray
+) -> jnp.ndarray:
+    """Apply one pair's compressed field factors to ``state`` without dense materialization."""
+
+    nm, _, nl, _ = coeffs.shape[:4]
+    spatial = coeffs.shape[4:]
+    if state.shape != (nm * nl,) + spatial:
+        raise ValueError(
+            f"state must have shape {(nm * nl,) + spatial}, got {state.shape}"
+        )
+    n_points = int(np.prod(spatial)) if spatial else 1
+    is_complex = jnp.iscomplexobj(state)
+    parts = jnp.stack([jnp.real(state), jnp.imag(state)]) if is_complex else state[None]
+    g = parts.reshape((parts.shape[0], nm, nl, n_points))
+    c_flat = coeffs.reshape((nm, 3, nl, nl, n_points))
+    exact = jax.lax.Precision.HIGHEST
+
+    p_idx = np.arange(nm)[None, :]
+    q_raw = 2 * np.arange(nm)[:, None] - p_idx
+    valid = (q_raw >= 0) & (q_raw < nm)
+    q_safe = np.where(valid, q_raw, 0)
+    mask = jnp.asarray(valid, dtype=scale.dtype)
+    s_tab = scale[p_idx, q_safe] * mask
+    d_tab = offset[p_idx, q_safe] * mask
+    w_tab = jnp.stack([s_tab, s_tab * d_tab, s_tab * d_tab * d_tab], axis=1)
+    q_tab = jnp.asarray(q_safe, dtype=jnp.int32)
+
+    def step(acc: jnp.ndarray, item: tuple[jnp.ndarray, jnp.ndarray, jnp.ndarray]):
+        c_h, w_h, q_h = item
+        g_h = g[:, q_h]
+        for term in range(3):
+            prod = jnp.einsum("abx,cpbx->cpax", c_h[term], g_h, precision=exact)
+            acc = acc + w_h[term][None, :, None, None] * prod
+        return acc, None
+
+    acc_dtype = jnp.result_type(g, coeffs, scale, offset)
+    out, _ = jax.lax.scan(
+        step, jnp.zeros_like(g, dtype=acc_dtype), (c_flat, w_tab, q_tab)
+    )
+    result = jax.lax.complex(out[0], out[1]) if is_complex else out[0]
+    return result.reshape((nm * nl,) + spatial)
+
+
+def apply_finite_wavelength_species_field_three_term(
+    coeffs: jnp.ndarray,
+    scale: jnp.ndarray,
+    offset: jnp.ndarray,
+    pair_frequency: jnp.ndarray,
+    state: jnp.ndarray,
+) -> jnp.ndarray:
+    """Apply multi-species three-term field factors weighted by ``pair_frequency``."""
+
+    if coeffs.ndim < 6:
+        raise ValueError(f"coeffs must have at least 6 axes, got {coeffs.shape}")
+    ns, ns_b, nm, _, nl, _ = coeffs.shape[:6]
+    spatial = coeffs.shape[6:]
+    freq = jnp.asarray(pair_frequency, dtype=coeffs.dtype)
+    if ns != ns_b or freq.shape != (ns, ns):
+        raise ValueError(f"pair_frequency must have shape {(ns, ns)}, got {freq.shape}")
+    if state.shape != (ns, nm * nl) + spatial:
+        raise ValueError(
+            f"state must have shape {(ns, nm * nl) + spatial}, got {state.shape}"
+        )
+
+    def target_step(_: None, row: tuple[Any, ...]):
+        c_row, s_row, o_row, f_row = row
+
+        def source_step(acc: jnp.ndarray, item: tuple[Any, ...]):
+            c_ab, s_ab, o_ab, f_ab, g_b = item
+            return acc + f_ab * apply_finite_wavelength_field_three_term(
+                c_ab, s_ab, o_ab, g_b
+            ), None
+
+        acc_dtype = jnp.result_type(state, coeffs, scale, offset)
+        out_a, _ = jax.lax.scan(
+            source_step,
+            jnp.zeros_like(state[0], dtype=acc_dtype),
+            (c_row, s_row, o_row, f_row, state),
+        )
+        return None, out_a
+
+    _, stacked = jax.lax.scan(target_step, None, (coeffs, scale, offset, freq))
+    return stacked
+
+
 # ---- Linearized Landau operator at any Hermite-Laguerre resolution ----
 #
 # The like- and unlike-species linearized Landau operator is rotationally
