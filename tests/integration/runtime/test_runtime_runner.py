@@ -2377,6 +2377,19 @@ def test_runtime_nonlinear_mode_selection_honors_kx_target(monkeypatch) -> None:
     assert captured["omega_kx_index"] == 3
 
 
+def test_linear_kx_beyond_the_linked_cutoff_is_refused() -> None:
+    base = _base_runtime_cfg()
+    box = dict(Nx=8, Ny=8, Nz=16, Lx=62.8, Ly=62.8)
+    run = dict(ky_target=0.1, Nl=2, Nm=2, solver="time", dt=0.01, steps=20)
+    linked = replace(base, grid=GridConfig(**box, boundary="linked"))
+    periodic = replace(base, grid=GridConfig(**box, boundary="periodic"))
+
+    with pytest.raises(ValueError, match=r"kx=0\.3017 .* usable \|kx\| is 0\.2012\."):
+        run_runtime_linear(linked, kx_target=0.3, **run)
+    assert np.isfinite(run_runtime_linear(linked, kx_target=0.2, **run).gamma)
+    assert np.isfinite(run_runtime_linear(periodic, kx_target=0.3, **run).gamma)
+
+
 def test_run_command_uses_toml_output_path_for_a_linear_case(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:

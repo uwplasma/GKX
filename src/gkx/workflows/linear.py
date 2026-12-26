@@ -17,7 +17,10 @@ from gkx.diagnostics.modes import (
 )
 from gkx.case_paths import resolution_shortfalls, warn_resolution_shortfalls
 from gkx.config import LINEAR_SOLVERS, RuntimeConfig
-from gkx.operators.linear.cache_builder import mask_off_chain_rows
+from gkx.operators.linear.cache_builder import (
+    linked_chain_cover_mask,
+    mask_off_chain_rows,
+)
 from gkx.core_grid import build_spectral_grid, select_ky_grid
 from gkx.diagnostics.modes import select_ky_index
 from gkx.diagnostics.normalization import apply_diagnostic_normalization
@@ -177,6 +180,14 @@ def _prepare_linear_runtime_context(
     grid = select_ky_grid(grid_full, ky_index)
     kx = np.asarray(grid.kx, dtype=float)
     kx_index = 0 if kx_target is None else int(np.argmin(np.abs(kx - kx_target)))
+    if kx_index and (cover := linked_chain_cover_mask(grid, geom, params)) is not None:
+        usable = np.asarray(cover).reshape(-1, kx.size)[0]
+        if not usable[kx_index]:  # no parallel derivative there: not a growth rate
+            raise ValueError(
+                f"kx={kx[kx_index]:.4g} is beyond the 2/3 cutoff of this linked grid "
+                f"(Nx={kx.size}), where no parallel derivative acts; the largest usable "
+                f"|kx| is {np.abs(kx[usable]).max():.4g}. Raise Nx or choose a smaller kx."
+            )
     selection = ModeSelection(
         ky_index=0,
         kx_index=kx_index,
@@ -968,7 +979,8 @@ def run_runtime_linear(
 ) -> RuntimeLinearResult:
     """Run one linear point from a case-agnostic runtime config.
 
-    ``kx_target`` picks the fitted kx (nearest grid value; default kx = 0).
+    ``kx_target`` picks the fitted kx (nearest grid value; default kx = 0); one that
+    the 2/3 cutoff removes from a linked grid raises ``ValueError``.
     ``ky_target``, ``kx_target``, ``Nl``, ``Nm`` and ``solver`` default to the deck's ``[run]``
     block, then to 0.3, the runtime fallback and ``"auto"``. A resolution below the
     minimum warns once (``warn_resolution=False`` is for the later points of a scan).
