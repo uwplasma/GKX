@@ -296,7 +296,8 @@ spaced in arc length. The accuracy of the tube does not depend on ``ntheta``, wh
 only sets the parallel grid of the solver.
 
 **The line.** In Boozer angles a field line is :math:`\theta-\iota\zeta=\alpha`, and
-every quantity on the surface ``torflux`` is a series summed along it,
+every quantity on the surface ``torflux`` is a series summed along it. ``torflux`` is the
+normalized toroidal flux, also when ``APHI`` makes the VMEC mesh nonuniform in it.
 
 .. math::
 
