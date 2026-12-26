@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass, fields as dataclass_fields
+from dataclasses import dataclass, fields as dataclass_fields, replace
 import functools
 from typing import Any, Callable, Tuple
 
@@ -15,6 +15,7 @@ from gkx.operators.linear.moments import build_H
 from gkx.operators.linear.params import LinearParams, _as_species_array, _check_positive
 from gkx.terms.config import FieldState, TermConfig
 from gkx.terms.fields import _solve_fields_impl, solve_fields
+from gkx.operators.linear.cache_arrays import keep_moments
 from gkx.operators.linear.collisions import apply_linearized_landau
 from gkx.operators.linear.dissipation import (
     _constant_hypercollision_contribution,
@@ -889,6 +890,43 @@ def assemble_rhs_cached(
     )
 
 
+def _all_species_collisions(
+    G: jnp.ndarray,
+    cache: LinearCache,
+    params: LinearParams,
+    fields: FieldState,
+    terms: TermConfig,
+    force_electrostatic_fields: bool,
+) -> jnp.ndarray:
+    """Pair collisions of species that keep different ``(Nl, Nm)``.
+
+    The entries of the operator do not depend on the truncation, so the operator at
+    the state's counts, between projections on the moments each species keeps, is the
+    one of the kept moments, with every pair of species.
+    """
+
+    state = _normalized_rhs_state(G, cache)
+    species = _species_arrays(params, state.G.shape[0], state.real_dtype)
+    _, _, h_apar, h_bpar = _rhs_field_views(
+        fields, terms, force_electrostatic_fields=force_electrostatic_fields
+    )
+    H = build_H(
+        state.G,
+        cache.Jl,
+        fields.phi,
+        species.tz,
+        apar=h_apar,
+        vth=species.vth,
+        bpar=h_bpar,
+        JlB=cache.JlB,
+    )
+    weights = _term_weights(params, terms, state.real_dtype)
+    collisions = _collisions_contribution(
+        state.G, keep_moments(H, params.moments), cache, species, weights
+    )
+    return keep_moments(collisions, params.moments).astype(state.out_dtype)
+
+
 def assemble_rhs_cached_with_fields(
     G: jnp.ndarray,
     cache: LinearCache,
@@ -920,7 +958,15 @@ def assemble_rhs_cached_with_fields(
     if cache.groups is not None:
         if hermite_window is not None:
             raise NotImplementedError("a Hermite-sharded route needs one moment count")
-        return split_species(
+        collisions = None
+        if cache.landau_pairs is not None and not skip_dissipation:
+            collisions = _all_species_collisions(
+                G, cache, params, fields, term_cfg, force_electrostatic_fields
+            )
+            if collisions_only:
+                return collisions
+            term_cfg = replace(term_cfg, collisions=0.0)
+        rhs = split_species(
             G,
             cache,
             params,
@@ -938,6 +984,11 @@ def assemble_rhs_cached_with_fields(
                 per_term=per_term,
             ),
         )
+        if collisions is None:
+            return rhs
+        if per_term:
+            return {**rhs, "collisions": collisions}
+        return rhs + collisions
     state = _normalized_rhs_state(G, cache)
     species = _species_arrays(params, state.G.shape[0], state.real_dtype)
     scalars = _scalar_params(params, state.real_dtype, cache)

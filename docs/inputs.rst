@@ -1129,7 +1129,9 @@ default ``p_hyper_m`` is ``min(20, Nm/2)`` of its own ``Nm``), its gyroaveraged
 fields carry only its own ``Nl`` Laguerre terms, and the end-damping rate stays
 the one set by the fastest species. The right-hand side, the nonlinear bracket and the
 linear eigensolvers run each group of species at its own size, so the cost is
-the sum over species of ``Nl * Nm``. A run with every species at the state's
+the sum over species of ``Nl * Nm``. The exception is ``landau``, ``sugama`` and
+``improved_sugama`` collisions with nonzero ``nu``: they couple the species, so they are
+applied to all species at the ``[run]`` counts and then cut to each species' own. A run with every species at the state's
 counts is the uniform run, bit for bit.
 
 *Outputs.* The state and restart arrays keep the ``[run]`` extents with zeros

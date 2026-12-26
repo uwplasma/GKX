@@ -191,6 +191,7 @@ def with_species_groups(
     ``build(*args, params_g, nl, nm)`` makes a group's cache. The field solve runs on the full
     state, so the gyro factors above a species' ``nl`` are zeroed in ``cache`` itself:
     its polarization and gyroaverages then carry that species' own Laguerre terms.
+    Collisions between species couple the groups: ``cache`` alone keeps those blocks.
     Identity when ``params.moments`` is ``None`` or every species keeps the state's.
     """
 
@@ -214,7 +215,13 @@ def with_species_groups(
         else:
             runs.append([i, i + 1])
     groups = tuple(
-        build(*args, params.species_slice(a, b, p_hyper_m=rows[a][2]), *rows[a][:2])
+        build(
+            *args,
+            params.species_slice(
+                a, b, p_hyper_m=rows[a][2], collision_model="dougherty"
+            ),
+            *rows[a][:2],
+        )
         for a, b in runs
     )
     nl = np.array([r[0] for r in rows])
