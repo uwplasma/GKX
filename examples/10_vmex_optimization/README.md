@@ -17,7 +17,9 @@ python examples/10_vmex_optimization/run.py
 On an Apple M3 Max CPU it takes about 30 s end to end with the JAX compilation cache off. The autodiff
 Jacobian column of `RBC(1,0)` matches central differences to 2e-8. In 12
 residual and 7 Jacobian evaluations the growth-rate sum goes from 0.735 to
-0.177 v_ti/a (-76%), with aspect ratio 6.00 -> 5.98 and mean iota 0.420 -> 0.421.
+0.194 v_ti/a (-74%), with aspect ratio 6.00 -> 6.00 and mean iota 0.420 -> 0.421.
+The same two shapes at (Nl, Nm) = (4, 10) with 32 parallel points give 0.601 ->
+0.229 (-62%), with 48 points -68%: the reduction is about 60 to 70%.
 It writes `summary.json` and `vmex_optimization.png` to
 `outputs/10_vmex_optimization`.
 

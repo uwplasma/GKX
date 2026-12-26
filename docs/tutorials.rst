@@ -187,7 +187,9 @@ and verification: :doc:`operators`.
 A linear scan gives the flux per unit amplitude :math:`Q/|\phi|^2` at each
 :math:`k_y`. A mixing-length rule :math:`|\phi|^2\sim\gamma/\langle k_\perp^2\rangle`
 turns it into a saturated estimate. The rule is uncalibrated: it ranks spectra
-and designs, and does not predict absolute flux. The research half of the script
+and designs, and does not predict absolute flux. The deck is a toy model on one
+periodic turn, not resolved at :math:`k_y\rho_i` = 0.3 and 0.4; step 1 has the
+linked line. The research half of the script
 differentiates these observables through the eigenpair and checks them against
 finite differences (:doc:`quasilinear`).
 
@@ -227,6 +229,8 @@ see :doc:`stellarator_optimization`.
 Independent :math:`k_y` points run in parallel workers
 (``[parallel] strategy = "batch"``) and are gathered in input order, so the
 result equals the serial scan; the script checks this (:doc:`parallelization`).
+The deck is coarse to keep the scan short: its growth rates are 55 to 115% above
+those at :math:`(N_l,N_m)=(12,32)`.
 
 12. Restart and analysis
 ------------------------

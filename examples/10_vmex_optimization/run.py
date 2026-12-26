@@ -11,7 +11,8 @@ in the lowest boundary harmonics.
 The gradients are those of ``../02_linear_stellarator/case.toml``. The growth rate is a linear proxy for turbulent transport, not transport.
 
 Prints a finite-difference check of one Jacobian column, the objective before
-and after. Writes ``summary.json`` and ``vmex_optimization.png`` to
+and after, and the growth rates of both shapes on a finer grid. Writes
+``summary.json`` and ``vmex_optimization.png`` to
 ``outputs/10_vmex_optimization``. About 30 s on a laptop CPU, compilation
 included. Requires ``pip install vmex``.
 """
@@ -43,6 +44,7 @@ KY_INDICES = (1, 2)
 LY = 12.0  # binormal box length in rho_ref
 A_OVER_LT, A_OVER_LN = 3.0, 1.0  # ion temperature and density gradients, a/L
 NL, NM, NTHETA = 2, 4, 16  # Laguerre, Hermite and parallel resolution
+FINER = (4, 10, 32)  # the same three for a check of the seed and final shapes
 CONSTRAINT_WEIGHT = 1.0e2  # penalty weight of aspect ratio and mean iota (relative)
 MAX_NFEV = 12  # residual evaluations spent by least_squares
 STEP = 0.01  # x_scale of each boundary coefficient, in metres
@@ -52,7 +54,7 @@ FD_STEP = 1.0e-5  # its central-difference step
 print(f"GKX {gkx.__version__} on {jax.devices()}")
 
 
-def growth_rate(state, runtime):
+def growth_rate(state, runtime, grid=(NL, NM, NTHETA)):
     """Sum of the dominant linear growth rates over KY_INDICES (v_ti / a)."""
     return sum(
         turbulent_growth_rate(
@@ -60,10 +62,10 @@ def growth_rate(state, runtime):
             runtime,
             s=S,
             alpha=ALPHA,
-            ntheta=NTHETA,
+            ntheta=grid[2],
             selected_ky_index=k,
-            n_laguerre=NL,
-            n_hermite=NM,
+            n_laguerre=grid[0],
+            n_hermite=grid[1],
             ly=LY,
             a_over_lt=A_OVER_LT,
             a_over_ln=A_OVER_LN,
@@ -129,6 +131,11 @@ iota1 = float(opt.mean_iota(final.state, final.runtime))
 print(
     f"growth rate sum {gamma0:.4f} -> {gamma1:.4f} ({100 * (gamma1 / gamma0 - 1):+.1f}%)",
 )
+finer = [float(growth_rate(e.state, e.runtime, FINER)) for e in (seed, final)]
+print(
+    f"same shapes at (Nl, Nm, ntheta) = {FINER}: {finer[0]:.4f} -> {finer[1]:.4f} "
+    f"({100 * (finer[1] / finer[0] - 1):+.1f}%)",
+)
 print(
     f"aspect ratio {aspect0:.3f} -> {aspect1:.3f}, mean iota {iota0:.4f} -> {iota1:.4f}",
 )
@@ -142,6 +149,7 @@ OUTPUT.mkdir(parents=True, exist_ok=True)
 summary = {
     "fd_relative_error": float(fd_error),
     "growth_rate_sum": [gamma0, gamma1],
+    "growth_rate_sum_finer": finer,
     "aspect_ratio": [aspect0, aspect1],
     "mean_iota": [iota0, iota1],
     "objective": cost,

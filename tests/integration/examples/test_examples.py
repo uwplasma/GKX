@@ -92,7 +92,12 @@ SMOKE_KNOBS: dict[str, dict[str, str]] = {
         "GRID": '{"nperiod": 1, "Nx": 8, "Nz": 16, "ntheta": 16}',
     },
     "11_parallel_scan/run.py": {"KY": "[0.2, 0.3]"},
-    "10_vmex_optimization/run.py": {"MPOL": "3", "NS": "7", "MAX_NFEV": "2"},
+    "10_vmex_optimization/run.py": {
+        "MPOL": "3",
+        "NS": "7",
+        "MAX_NFEV": "2",
+        "FINER": "(2, 4, 24)",
+    },
     "12_restart_and_analysis/run.py": {"STEPS_PER_LEG": "40"},
     "15_mirror/run.py": {"KY": "[0.1]"},
     "18_open_mirror/run.py": {"RATIOS": "[4.0]", "NU": "[0.1]"},

@@ -18,9 +18,9 @@ each at every collisionality in ``NU``.
     Gyrokinetic Coulomb operator with finite perpendicular wavelength (Frei et
     al. 2021, equations 3.47-3.50).
 
-The first four models use the Krylov eigensolver at ``(Nl, Nm) = (4, 8)``; the
-finite-k_perp operator has no eigensolver path and runs on the fixed-step
-integrator, at ``(2, 4)`` to keep the example quick. ``case_full.toml`` runs the same physics to t_max = 120.
+Every model runs at the deck's ``(Nl, Nm) = (4, 8)``: the first four with the
+Krylov eigensolver, the finite-k_perp operator, which has no eigensolver path, on
+the fixed-step integrator. ``case_full.toml`` runs it on 96 points to t_max = 120.
 
 Prints gamma and omega per model and collisionality. Writes ``summary.json`` and
 ``collisions.png`` to ``outputs/07_collisions``. A few minutes on a laptop CPU.
@@ -48,8 +48,7 @@ MODELS = (
     "coulomb_finite_kperp",
 )
 NU = (0.05, 0.5)  # ion collisionality nu a / v_ti
-BASIS = (4, 8)  # (Nl, Nm) of the eigenvalue solves
-TIME_ONLY = {"coulomb_finite_kperp": (2, 4, "time")}  # (Nl, Nm, solver)
+TIME_ONLY = ("coulomb_finite_kperp",)  # models without an eigensolver path
 
 # ---- Fast path ----
 case = gkx.load(CASE)
@@ -62,21 +61,23 @@ print(
 rows = []
 for nu in NU:
     for model in MODELS:
-        nl, nm, solver = TIME_ONLY.get(model, (*BASIS, "krylov"))
         local = case.replace(
             species=tuple(replace(species, nu=nu) for species in case.species),
             time=replace(case.time, collision_operator=model),
         )
         result = gkx.solve(
             local,
-            Nl=nl,
-            Nm=nm,
-            solver=solver,
+            solver="time" if model in TIME_ONLY else "krylov",
             mode_method="z_index",
             show_progress=True,
         )
         rows.append(
-            {"collision_operator": model, "nu": nu, "Nl": nl, "Nm": nm}
+            {
+                "collision_operator": model,
+                "nu": nu,
+                "Nl": case.run.Nl,
+                "Nm": case.run.Nm,
+            }
             | result.summary()
         )
         print(
