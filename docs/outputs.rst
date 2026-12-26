@@ -498,7 +498,7 @@ counted in steps (``--steps``) or ended by ``t_max`` therefore take the steps of
 the uninterrupted run and continue it bit for bit on the same hardware. The
 exception is an ``rk4-pi`` or ``lawson-rk4-pi`` leg without ``dt_max`` and ``exb_shear`` that
 reaches ``steps * dt`` before its step count: its last step is shortened to end there, and ``dt_next`` is
-not below the step the controller had chosen before that. A file without ``dt_next``, or with one that is not a finite
+the controller's step from before the cut, unless the shortened step itself asked for a smaller one. A file without ``dt_next``, or with one that is not a finite
 positive number, starts from the CFL limit, as before. GKX can reload this file directly through either:
 
 - the explicit ``[init] init_file`` path, or

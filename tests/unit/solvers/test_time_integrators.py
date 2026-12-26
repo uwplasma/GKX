@@ -716,6 +716,52 @@ def test_rk4_pi_diagnostic_step_carries_the_proposal_and_honors_the_cap() -> Non
     assert float(t_new) == pytest.approx(0.015)
 
 
+@pytest.mark.parametrize(
+    ("omega", "used", "stored"),
+    [
+        pytest.param(1.0, 0.1, 0.3, id="keeps the step before the cut"),
+        pytest.param(4.0, 0.1, 0.0879, id="accepted, asks for a smaller step"),
+        pytest.param(8.0, 0.0, 0.05, id="rejected"),
+    ],
+)
+def test_rk4_pi_step_cut_onto_the_horizon_stores_the_controller_step(
+    omega, used, stored
+) -> None:
+    """The controller holds a step of 0.3 and the run ends 0.1 later."""
+
+    step = make_explicit_diagnostic_step(
+        rhs_fn=_oscillator_rhs(omega),
+        method="rk4-pi",
+        project_state=lambda s: s,
+        state_dtype=jnp.complex64,
+        real_dtype=jnp.float32,
+        time_step_policy=SimpleNamespace(
+            update_dt=lambda _fields, _dt_prev: jnp.asarray(1.0, jnp.float32),
+            cfl_scales=jnp.asarray([1, 1, 1, 1, 1e-7, jnp.inf], jnp.float32),
+            progress_total=jnp.asarray(1.0, dtype=jnp.float32),
+        ),
+        compute_fields_fn=lambda G, *_a, **_k: None,
+        cache=None,
+        params=None,
+        term_cfg=None,
+        external_phi=None,
+        compute_diag_from_state=lambda *_a: jnp.asarray(0.0, jnp.float32),
+        diagnostics_stride=1,
+        select_diagnostics_fn=lambda idx, **kw: kw["compute_diag_fn"](),
+        show_progress=False,
+        steps=1,
+        emit_progress_fn=lambda G, **_k: G,
+        time_horizon=0.1,
+        land_on_horizon=True,
+    )
+    G = jnp.asarray([1.0 + 0.0j], dtype=jnp.complex64)
+    zero = jnp.asarray(0.0, jnp.float32)
+    carry = (G, G, None, zero, zero, jnp.asarray(0.3, jnp.float32))
+    carry, (_diag, _t, dt_used) = step(carry, jnp.asarray(0, jnp.int32))
+    assert float(dt_used) == pytest.approx(used)
+    assert float(carry[5]) == pytest.approx(stored, rel=1e-3)
+
+
 def test_explicit_diagnostic_step_crosses_then_holds_at_time_horizon() -> None:
     """The step that starts before the horizon is taken whole; the next one holds.
 

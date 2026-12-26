@@ -654,9 +654,11 @@ def _advance_explicit_diagnostic_state(
             state_dtype=state_dtype,
             method=method,
         )
-        if max_dt is not None:  # a step shortened onto the end is no new estimate
-            shortened = (0.0 < dt_local) & (dt_local < dt_free)
-            dt_next = jnp.where(shortened, jnp.maximum(dt_next, dt_free), dt_next)
+        if max_dt is not None:
+            # A step shortened onto the end keeps the step chosen before the cut,
+            # unless it was rejected or its own error asks for a smaller one.
+            keep = (0.0 < dt_local) & (dt_local < dt_free) & (dt_next >= dt_local)
+            dt_next = jnp.where(keep, jnp.maximum(dt_next, dt_free), dt_next)
     else:
         G_new = advance_explicit_nonlinear_state(
             G,
