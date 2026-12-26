@@ -453,10 +453,10 @@ def test_from_vmex_mirror_is_a_thin_lazy_adapter(monkeypatch) -> None:
             "gds2": ones,
             "gds21": zeros,
             "gds22": ones,
-            "cvdrift": zeros,
-            "gbdrift": zeros,
-            "cvdrift0": zeros,
-            "gbdrift0": zeros,
+            "cvdrift": 0.8 * ones,
+            "gbdrift": 0.6 * ones,
+            "cvdrift0": 0.4 * ones,
+            "gbdrift0": 0.2 * ones,
         }
 
     original_import = vmec_tensor_mapping.importlib.import_module
@@ -484,6 +484,10 @@ def test_from_vmex_mirror_is_a_thin_lazy_adapter(monkeypatch) -> None:
         )
     ]
     np.testing.assert_allclose(geometry.bmag_profile, 1.0 + 0.2 * jnp.cos(theta))
+    # VMEX's mapping has GS2's drifts, twice GKX's; from_vmex and from_vmex_wout
+    # go through the same conversion.
+    for name, value in (("cv", 0.4), ("gb", 0.3), ("cv0", 0.2), ("gb0", 0.1)):
+        np.testing.assert_allclose(getattr(geometry, f"{name}_profile"), value)
 
 
 def test_vmex_boozer_equal_arc_core_profiles_supports_surface_stencil(

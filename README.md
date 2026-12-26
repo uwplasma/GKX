@@ -141,7 +141,7 @@ estimate as black lines; with absorbing walls GKX keeps 0.88 against 0.86
 (`python examples/18_open_mirror/run.py`).
 
 `gkx.geometry.from_vmex_mirror` takes a closed field line of a VMEX
-stellarator-mirror hybrid, where ITG at a/L_T = 6 grows at 0.10-0.21 v_ti/a for
+stellarator-mirror hybrid, where ITG at a/L_T = 6 grows at 0.11-0.22 v_ti/a for
 k_y rho_i = 0.26-1.05 ([example 16](examples/16_mirror_hybrid/run.py)).
 
 <img src="docs/_static/mirror_hybrid.webp" width="860" alt="Field strength and curvature drift along a closed line of a VMEX stellarator-mirror hybrid; ITG growth rate and frequency against k_y">
