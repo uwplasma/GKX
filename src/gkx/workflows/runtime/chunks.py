@@ -421,7 +421,8 @@ def run_adaptive_runtime_chunk_loop(
                 )
             if stop_condition is None:
                 continue
-        # The last step may end past t_max (it is not shortened), never start there.
+        # Checks the start of the last step only: it may start at t_max, within the
+        # tolerance, and end past it (it is not shortened), but not start later.
         if t_next - float(np.asarray(diag_chunk.dt_t)[-1]) > float(t_max) + time_tol:
             raise RuntimeError(
                 f"adaptive {label} chunk {chunk_index} crossed t_max; "

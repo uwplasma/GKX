@@ -4881,6 +4881,62 @@ def test_progress_does_not_change_a_restarted_leg(tmp_path) -> None:
     assert second == pytest.approx(0.1)
 
 
+@pytest.mark.parametrize("resume", [False, True])
+def test_progress_does_not_change_a_saturation_stop_in_the_second_leg(
+    monkeypatch, tmp_path, resume
+) -> None:
+    """The heat flux grows in the first leg of 512 steps and is flat with noise in
+    the second. With t_max = 1000 the shortest window is 250, so the stop comes
+    once the second leg holds it, shown or quiet."""
+
+    pytest.importorskip("netCDF4")
+    from gkx.workflows import nonlinear
+    from gkx.workflows.runtime.artifacts import run_runtime_nonlinear_with_artifacts
+
+    dt, leg = 0.75, 512
+    noise = np.random.default_rng(0).lognormal(0.0, 0.1, 4 * leg)
+    flux = np.where(np.arange(4 * leg) < leg, np.exp(0.01 * np.arange(4 * leg)), noise)
+    base = _nonlinear_ion_cfg()
+    time = replace(
+        base.time, method="rk3", fixed_dt=False, dt=dt, dt_max=dt, t_max=1000.0,
+        run_to="saturation", saturation_t_min=50.0, chunk_steps=32,
+        nstep_restart=None if resume else leg, sample_stride=1, diagnostics_stride=1,
+    )  # fmt: skip
+    output = replace(
+        base.output, save_for_restart=True, restart_if_exists=True,
+        append_on_restart=False,
+    )  # fmt: skip
+    cfg = replace(base, time=time, output=output)
+
+    def run(show: bool):
+        taken = 0
+
+        def integrate(G, *_args, **kwargs):
+            nonlocal taken
+            n = kwargs["steps"]
+            t = dt * np.arange(1, n + 1)
+            q = flux[taken : taken + n]
+            taken += n
+            diag = replace(_diag(t), dt_t=np.full(n, dt), heat_flux_t=q)
+            return t, diag, G, FieldState(phi=jnp.zeros(G.shape[-3:], G.dtype))
+
+        monkeypatch.setattr(
+            nonlinear, "integrate_nonlinear_explicit_diagnostics_state", integrate
+        )
+        steps = [leg, 3 * leg] if resume else [4 * leg]
+        for count in steps:
+            out, _ = run_runtime_nonlinear_with_artifacts(
+                cfg, out=tmp_path / str(show) / "run.out.nc", ky_target=0.2,
+                Nl=2, Nm=4, steps=count, show_progress=show,
+            )  # fmt: skip
+        return taken, out
+
+    (quiet_steps, quiet), (shown_steps, shown) = run(False), run(True)
+    assert quiet.saturation["saturated"] and shown.saturation == quiet.saturation
+    assert leg < quiet_steps < 2 * leg and shown_steps == quiet_steps
+    np.testing.assert_array_equal(shown.t, quiet.t)
+
+
 def test_chain_imex_accepted_above_the_float64_gate_is_reported_uncertified(
     monkeypatch,
 ) -> None:

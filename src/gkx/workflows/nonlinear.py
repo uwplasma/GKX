@@ -287,6 +287,7 @@ class _RunContext:
     steps: int
     adaptive_chunked: bool
     progress: tuple[float, float] | None = None
+    saturation_axis: tuple[float, float] | None = None  # leg start, run's t_max
     # The controller's next step read from a restart file; None without one.
     dt_restart: float | None = None
     gamma_max: float | None = None  # analytic CFL frequency of a fixed-step run
@@ -532,7 +533,7 @@ def _saturation_stop_condition(
     # The chunked route records one diagnostic sample per step.
     if not ctx.adaptive_chunked and int(ctx.steps) < _MIN_SATURATION_STEPS:
         return None
-    t_max = float(cfg.time.t_max) if ctx.progress is None else ctx.progress[1]
+    t_max = (ctx.saturation_axis or (0.0, float(cfg.time.t_max)))[1]
     t_min = cfg.time.saturation_t_min
     if t_min is not None and t_min > t_max:
         warnings.warn(
@@ -540,17 +541,16 @@ def _saturation_stop_condition(
             "the saturated verdict is only possible within the last 5% of t_max",
             stacklevel=2,
         )
-    return _saturation_check(cfg, ctx.progress)
+    return _saturation_check(cfg, ctx.saturation_axis)
 
 
 def _saturation_check(
-    cfg: RuntimeConfig, progress: tuple[float, float] | None = None
+    cfg: RuntimeConfig, axis: tuple[float, float] | None = None
 ) -> Callable[[Any, Any, bool], dict[str, Any]]:
-    """Saturation check on the run's absolute time axis.
+    """Saturation check on the run's total time.
 
-    A resumed segment passes ``progress = (t_start, t_end)``: its samples are
-    shifted by ``t_start`` and the floor and shortest window follow ``t_end``,
-    as in an uninterrupted run. Only the segment's own samples are assessed.
+    A leg passes ``axis = (t_start, t_max of the whole run)``, progress shown or
+    not. Only the leg's own samples are assessed, shifted by ``t_start``.
     """
 
     sat = SaturationStopConfig(
@@ -559,10 +559,9 @@ def _saturation_check(
     )
     if cfg.time.saturation_t_min is not None:
         sat = replace(sat, t_min=float(cfg.time.saturation_t_min))
-    if progress is None:
-        return make_saturation_check(sat, float(cfg.time.t_max))
-    check = make_saturation_check(sat, progress[1])
-    return lambda t, q, final: check(np.asarray(t) + progress[0], q, final)
+    t_start, t_max = axis or (0.0, float(cfg.time.t_max))
+    check = make_saturation_check(sat, t_max)
+    return lambda t, q, final: check(np.asarray(t) + t_start, q, final)
 
 
 def _resolve_auto_stepper(
@@ -870,7 +869,7 @@ def _run_chunked_diagnostics(
     progress = getattr(status, "update", None)
     # Progress lines report the detector's verdict even when the run is not set
     # to stop at saturation.
-    monitor = _saturation_check(cfg, ctx.progress) if progress else None
+    monitor = _saturation_check(cfg, ctx.saturation_axis) if progress else None
     check = stop_condition or monitor
 
     step_end, t_max = step_bound * ctx.steps, float(cfg.time.t_max)
@@ -1457,6 +1456,7 @@ def run_runtime_nonlinear(
     initial_state: Any = None,
     initial_dt: float | None = None,
     _progress: tuple[float, float] | None = None,
+    _saturation_axis: tuple[float, float] | None = None,
     _auto_place_untuned: bool = False,
     warn_resolution: bool = True,
 ) -> Any:
@@ -1554,7 +1554,7 @@ def run_runtime_nonlinear(
         )
     if method == "auto":
         method = cfg.time.method
-    ctx = replace(ctx, progress=_progress)
+    ctx = replace(ctx, progress=_progress, saturation_axis=_saturation_axis)
     if initial_state is not None:  # a restart is placed like the initial condition
         dtype = ctx.G0.dtype
         G0 = (

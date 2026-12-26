@@ -447,6 +447,13 @@ accumulated per-species heat-flux trace. It stops when the verdict is
 ``saturated`` and otherwise runs to ``t_max``, where the status is recorded as
 ``cap_reached:<status>``.
 
+With checkpoints (``nstep_restart`` or ``nsave``) or after a restart, each leg
+is assessed on its own samples, while the minimum run time and the shortest
+window follow ``t_max`` of the whole run. The stop therefore depends on the
+save interval: a leg shorter than the minimum run time or the shortest window
+is never called saturated, nor is one limited to fewer than 256 steps. It does
+not depend on whether progress is shown.
+
 The assessment works in physical time, so it does not depend on the step size,
 the diagnostic cadence or the mass ratio. The trace is resampled onto a uniform
 grid (at most :math:`0.5\,a/v_t` wide) by integrating the piecewise-linear
