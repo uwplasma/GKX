@@ -729,7 +729,10 @@ species entries do not share one :math:`k_\perp` to round-off is refused. Only a
 Cast masses, temperatures and :math:`k_\perp` to the wanted precision before forming
 ``b``: a float32 product cast to float64 afterwards is in general refused. All pairs are then built from the
 ``b`` of the first species. The time integrators evaluate the field matrices once
-per run at every point of the cache (``bind``).
+per run (``bind``), one per grid point. If they would take more than 1 GiB, the points
+removed by the 2/3 mask, where :math:`b = 0`, share one: 30,273 instead of 67,584
+matrices per species pair on a :math:`64\times64\times32` grid. The limit is a choice;
+sharing saves memory, not time. With a traced ``b`` every point has its own matrix.
 
 Against a direct quadrature of the Landau weak form that uses no expansion, the
 field matrices of e-D, D-T, D-He4, D-C6+, D-W40+ and e-W40+ agree to
