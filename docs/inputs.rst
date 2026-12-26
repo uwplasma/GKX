@@ -1129,8 +1129,10 @@ default ``p_hyper_m`` is ``min(20, Nm/2)`` of its own ``Nm``), its gyroaveraged
 fields carry only its own ``Nl`` Laguerre terms, and the end-damping rate stays
 the one set by the fastest species. The right-hand side, the nonlinear bracket and the
 linear eigensolvers run each group of species at its own size, so the cost is
-the sum over species of ``Nl * Nm``. A run with every species at the state's
-counts is the uniform run, bit for bit.
+the sum over species of ``Nl * Nm``. The exception is ``landau``, ``sugama`` and
+``improved_sugama`` collisions with nonzero ``nu``: they couple the species, so they are
+applied to all species at the ``[run]`` counts and then cut to each species' own.
+A run with every species at the state's counts is the uniform run, bit for bit.
 
 *Outputs.* The state and restart arrays keep the ``[run]`` extents with zeros
 above a species' counts, and a restart written at one set of counts reads back
@@ -1141,8 +1143,8 @@ EM mode, the ion ``Nl`` for large ``ky rho_i``; lower the ion ``Nm`` for a case
 dominated by electron physics. Check the growth rate or the heat flux against
 the next larger counts of that species, as for ``[run]`` (:doc:`guidance`).
 
-*Not supported.* Hermite-sharded routes, a custom collision operator and the
-per-term diagnostic RHS raise ``NotImplementedError`` with unequal counts;
+*Not supported.* Hermite-sharded routes and a custom collision operator raise
+``NotImplementedError`` with unequal counts;
 ``mu_vperp_max`` refuses a species with fewer Laguerre nodes. ``imex-ars3`` and
 ``imex-ark3`` factor and solve each species group at its own counts.
 

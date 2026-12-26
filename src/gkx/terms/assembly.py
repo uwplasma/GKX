@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass, fields as dataclass_fields
+from dataclasses import dataclass, fields as dataclass_fields, replace
 import functools
 from typing import Any, Callable, Tuple
 
@@ -15,6 +15,7 @@ from gkx.operators.linear.moments import build_H
 from gkx.operators.linear.params import LinearParams, _as_species_array, _check_positive
 from gkx.terms.config import FieldState, TermConfig
 from gkx.terms.fields import _solve_fields_impl, solve_fields
+from gkx.operators.linear.cache_arrays import keep_moments
 from gkx.operators.linear.collisions import apply_linearized_landau
 from gkx.operators.linear.dissipation import (
     _constant_hypercollision_contribution,
@@ -920,24 +921,32 @@ def assemble_rhs_cached_with_fields(
     if cache.groups is not None:
         if hermite_window is not None:
             raise NotImplementedError("a Hermite-sharded route needs one moment count")
-        return split_species(
-            G,
-            cache,
-            params,
-            lambda g, c, p, sl: assemble_rhs_cached_with_fields(
-                g,
-                c,
-                p,
-                fields,
-                terms=jax.tree.map(  # species-shaped weights (the IMEX mirror) follow
-                    lambda x: x[sl] if getattr(x, "ndim", 0) == 6 else x, term_cfg
-                ),
-                force_electrostatic_fields=force_electrostatic_fields,
-                skip_dissipation=skip_dissipation,
-                collisions_only=collisions_only,
-                per_term=per_term,
-            ),
+        call = functools.partial(
+            assemble_rhs_cached_with_fields,
+            force_electrostatic_fields=force_electrostatic_fields,
+            skip_dissipation=skip_dissipation,
+            collisions_only=collisions_only,
         )
+        collisions = None
+        if cache.landau_pairs is not None and not skip_dissipation:
+            # Exact entries do not depend on the truncation (quadratures can differ), so
+            # the operator at the state's counts, cut to the kept moments, has all pairs.
+            every = replace(cache, groups=None)
+            dG = call(G, every, params, fields, terms=term_cfg, collisions_only=True)
+            collisions = keep_moments(dG, params.moments)
+            if collisions_only:
+                return collisions
+            term_cfg = replace(term_cfg, collisions=0.0)
+
+        def group(g, c, p, sl):  # species-shaped weights (the IMEX mirror) follow
+            cut = lambda x: x[sl] if getattr(x, "ndim", 0) == 6 else x  # noqa: E731
+            own = jax.tree.map(cut, term_cfg)
+            return call(g, c, p, fields, terms=own, per_term=per_term)
+
+        rhs = split_species(G, cache, params, group)
+        if collisions is None:
+            return rhs
+        return {**rhs, "collisions": collisions} if per_term else rhs + collisions
     state = _normalized_rhs_state(G, cache)
     species = _species_arrays(params, state.G.shape[0], state.real_dtype)
     scalars = _scalar_params(params, state.real_dtype, cache)
@@ -945,22 +954,20 @@ def assemble_rhs_cached_with_fields(
     _, _, h_apar, h_bpar = _rhs_field_views(
         fields, term_cfg, force_electrostatic_fields=force_electrostatic_fields
     )
-    rhs_fields = _RHSFields(
-        fields=fields,
-        H=build_H(
-            state.G,
-            cache.Jl,
-            fields.phi,
-            species.tz,
-            apar=h_apar,
-            vth=species.vth,
-            bpar=h_bpar,
-            JlB=cache.JlB,
-            hermite_window=hermite_window,
-        ),
-        h_apar=h_apar,
-        h_bpar=h_bpar,
+    H = build_H(
+        state.G,
+        cache.Jl,
+        fields.phi,
+        species.tz,
+        apar=h_apar,
+        vth=species.vth,
+        bpar=h_bpar,
+        JlB=cache.JlB,
+        hermite_window=hermite_window,
     )
+    if collisions_only:
+        H = keep_moments(H, params.moments)
+    rhs_fields = _RHSFields(fields=fields, H=H, h_apar=h_apar, h_bpar=h_bpar)
     if per_term:
         return _rhs_term_contributions(
             state,
