@@ -853,8 +853,13 @@ above, and fractional on the node it falls in, chosen so the nodes absorb
 exactly the continuous flux :math:`e^{-\Lambda}/\sqrt{2\pi}` of an outgoing
 Maxwellian (the flux-weighted partial cell of [SHSH17]_ eq. 3.1); the source is
 shared linearly between the two nodes around :math:`x_c`, so its density and
-flux are exact (:func:`gkx.operators.linear.open_boundary.sheath_nodes`). The
-electron flux to a wall from a perturbed Maxwellian is then
+flux are exact (:func:`gkx.operators.linear.open_boundary.sheath_nodes`). How
+much of the source is reflected at the other wall then depends on where
+:math:`x_c` falls between two nodes, which changes with :math:`N_m`. Without
+electron collisions the rates and fluxes this source drives need not converge in
+:math:`N_m`, and the run warns; linear and nonlinear runs use the same wall.
+Collisions reduce the scatter in the cases tried here but do not guarantee
+convergence: compare several :math:`N_m` and :math:`N_z`. The electron flux to a wall from a perturbed Maxwellian is then
 :math:`\Gamma_0[\delta n/n + (\Lambda+\tfrac12)\delta T_e/T_e - e\delta\phi/T_e]`
 ([Shi17t]_ eq. E.23): exact in :math:`\delta n` and :math:`\delta\phi`, and in
 :math:`\delta T_e` a Gauss-Hermite rule of a cut distribution (3% at
@@ -892,9 +897,12 @@ On a line :math:`10\pi` long with :math:`m_i/m_e=1836` and electron collisions
 (:math:`m_i/m_e=100`, :math:`\omega_t = 1.06`, above the rate) grow 1.2-2 times
 faster than eq. E.39: their cut distribution is not the Maxwellian of eq. E.23.
 The conducting-wall mode [BRT91]_ (electron temperature gradient, no curvature)
-grows only with the sheath; absorbing walls damp both. These rates converge
-slowly in :math:`N_m` (the cut distribution; 1.58, 1.06, 0.99 at
-:math:`N_m=16, 24, 32` for the conducting-wall mode). Kinetic electrons make
+grows only with the sheath; absorbing walls damp both. With electron collisions
+:math:`\nu_e=3` (Dougherty) it grows at 2.91, 2.63, 2.78, 2.68, 2.75 at
+:math:`N_m=16, 24, 32, 48, 64` (:math:`N_l=2`, :math:`N_z=16`) and at 2.85, 2.78,
+2.75 at :math:`N_z=8, 16, 32` (:math:`N_m=32`). Without collisions its rate did
+not converge over :math:`N_m=16`-96: it moves between 0.57 and 1.67 at
+:math:`N_z=8`. Kinetic electrons make
 explicit steps :math:`v_{te}/v_{ti}` shorter, and at low :math:`k_\perp\rho_s`
 an open wall shorter still: it discharges the polarization charge of its last
 cell at :math:`C\sum_s n_sZ_s^2v_{ts}/T_s \big/ (\Delta z\,k_\perp^2\sum_i n_im_i)`
@@ -1005,19 +1013,24 @@ the electrostatic field solve, quasineutrality makes
 :math:`dW/dt = \mathrm{Re}\sum_s T_s\int h_s^*\,\partial_t g_s/F_{0s}`, so the
 streaming part of :math:`dW/dt` is minus the outgoing flux of
 :math:`T|h|^2/2F_0` (derived here): incoming :math:`h = 0` injects nothing.
-On the conducting-wall deck (:math:`a/L_{Te} = 10`) between absorbing walls the
-rightmost eigenvalue of the operator is :math:`-0.141` to :math:`-0.140\,v_{ti}/a`
+On the conducting-wall case without electron collisions (:math:`a/L_{Te} = 10`,
+:math:`N_m = 16` unless given) between absorbing walls the rightmost eigenvalue of
+the operator is :math:`-0.141` to :math:`-0.140\,v_{ti}/a`
 from :math:`k_y\rho_s = 0.5` down to 0.02, with or without gradients, for
 :math:`m_i/m_e = 25` to 400 and :math:`N_l = 1` to 4. It is the outflow of the
 slowest ion node: it scales as :math:`1/L` and tends to zero as :math:`N_m`
 grows (:math:`-0.18, -0.14, -0.11` at :math:`N_m = 8, 16, 32`), the continuous
 outflow being algebraic. Zeroing the incoming :math:`g` instead injects
-:math:`T|\chi|^2F_0|v_\parallel|/2` and on this deck grows at 2.5, 9.4 and 41
+:math:`T|\chi|^2F_0|v_\parallel|/2` and in this case grows at 2.5, 9.4 and 41
 at :math:`k_y\rho_s = 0.5, 0.16, 0.02`. The stiff eigenvalue is the wall
 discharge, :math:`\approx -65\,v_{ti}/a\,(k_y\rho_s)^{-2}` below :math:`k_y\rho_s = 0.25` (:math:`N_z = 8`); it bounds
 explicit steps. A time-trace fit of these damped runs can report a positive
 rate (0.35 at :math:`k_y\rho_s = 0.16`, 0.51 at 0.079) from a rising stretch of
 a beat between the damped modes; the run then warns that the fit is not settled.
+
+With electron collisions :math:`\nu_e=3` (Dougherty, the sheath deck of example 17) the
+rightmost eigenvalue between absorbing walls is :math:`-0.110\,v_{ti}/a` at
+:math:`N_m=32`, and :math:`-0.141` to :math:`-0.095` over :math:`N_m=16`-48.
 
 Open mirror. On the paraxial mirror with walls beyond the throats the line keeps
 the trapped fraction of a midplane launch, :math:`\sqrt{1-B(z)/B_{max}}`

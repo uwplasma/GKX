@@ -17,8 +17,10 @@ The steps in the density profile are the ``Nm`` discrete parallel velocities.
 Sheath path: ``sheath.toml``, kinetic electrons (``m_i/m_e = 100``) with an
 electron temperature gradient and no curvature, ``grid.open_wall = "sheath"``.
 A ``k_par = 0`` start grows as the conducting-wall mode (Berk, Ryutov &
-Tsidulko 1991) at about 1.6 ``v_ti/a``; with ``open_wall = "absorbing"`` the
-walls take every electron and it decays.
+Tsidulko 1991) at about 2.8 ``v_ti/a``; with ``open_wall = "absorbing"`` the
+walls take every electron and it decays (rightmost eigenvalue -0.11; the fit
+printed here is not settled). The electrons collide (``nu = 3``):
+without collisions the rate did not converge over ``Nm = 16`` to 96.
 
 Prints the largest departures from the rule and the formula and the two
 growth rates. Writes
