@@ -2741,11 +2741,16 @@ def test_cli_split_restart_appends_the_uninterrupted_history(tmp_path: Path) -> 
         assert sorted(got) == sorted(ref)
         for name in ref:
             want = np.asarray(ref[name][:])
+            atol = 1e-6 * np.abs(want).max()
+            if name.startswith("TurbulentHeating"):
+                # Two products of the size of the heat flux that cancel. A restart
+                # solves the previous potential anew: 3.9e-16 of the flux.
+                atol = 1e-14 * np.abs(np.asarray(ref["HeatFlux_st"][:])).max()
             np.testing.assert_allclose(
                 np.asarray(got[name][:])[rows],
                 want,
                 rtol=1e-6,
-                atol=1e-6 * np.abs(want).max(),
+                atol=atol,
                 err_msg=name,
             )
 
