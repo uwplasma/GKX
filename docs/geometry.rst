@@ -206,7 +206,7 @@ temperature-gradient interchange against
 :math:`(N_l,N_m)=(4,12)` to 0.0589 at :math:`(8,32)`. Reversing the gradient or
 switching off the drifts leaves 8-10% of the growth rate. With no gradient the
 deck's :math:`|k_z|` hypercollisions (exponent :math:`N_m/2`) leave a growth
-rate of at most :math:`10^{-3}` (1.8% of the drive) from :math:`(4,12)` to
+rate of about :math:`10^{-3}` (1.8% of the drive) from :math:`(4,12)` to
 :math:`(8,32)`; without them the largest real part is below :math:`10^{-12}`.
 
 Geometry Data Contract
