@@ -25,6 +25,7 @@ def _leg(
     dt: float | None = 0.5,
     deck: str = DECK,
     t_max: float | None = None,
+    dt_max: float | None = None,
 ) -> tuple[np.ndarray, float | None]:
     """One command-line-like leg that resumes from ``name``'s restart file if it exists."""
 
@@ -35,6 +36,8 @@ def _leg(
     )
     if t_max is not None:
         cfg = replace(cfg, time=replace(cfg.time, t_max=t_max))
+    if dt_max is not None:
+        cfg = replace(cfg, time=replace(cfg.time, dt_max=dt_max))
     run_runtime_nonlinear_with_artifacts(
         cfg,
         out=tmp_path / name / "run.out.nc",
@@ -133,13 +136,26 @@ def test_controller_step_above_the_cfl_limit_is_capped(tmp_path, whole):
 
 
 def test_other_stepper_and_other_dt_leave_the_stored_step_alone(tmp_path, whole):
-    """rk3 ignores the stored step (and drops it from the file it writes); --dt does not change it."""
+    """rk3 ignores the stored step (and drops it from the file it writes); --dt does not change it.
+
+    Without ``dt_max`` a leg ends at steps * dt, so ``dt_max`` is set far above
+    the steps taken: the leg then takes its 8 steps whatever ``dt`` is.
+    """
 
     _leg(tmp_path, "run", 8)
-    _, dt_next = _leg(tmp_path, "run", 8, dt=0.2)
+    _, dt_next = _leg(tmp_path, "run", 8, dt=0.2, dt_max=1000.0)
     assert dt_next == whole[1]  # the controller's step, not the deck's, sets the leg
     _leg(tmp_path, "rk3", 8)
     _, dt_next = _leg(tmp_path, "rk3", 8, method="rk3", dt=0.05)
     assert dt_next is None
     _, dt_next = _leg(tmp_path, "rk3", 8)  # an rk3 file resumed with rk4-pi
     assert dt_next is not None
+
+
+def test_a_last_step_cut_short_is_not_stored_as_the_next_step(tmp_path):
+    """A leg that ends at steps * dt = 0.04 cuts its last step short. The file stores
+    the step the controller had chosen, about 0.24, and not one grown from the rest."""
+
+    _leg(tmp_path, "run", 8)
+    _, dt_next = _leg(tmp_path, "run", 8, dt=0.0051)
+    assert dt_next is not None and 0.2 < dt_next < 0.31
