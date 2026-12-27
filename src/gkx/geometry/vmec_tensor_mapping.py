@@ -41,8 +41,11 @@ def _vmex_mapping(method: str, *args: Any, **selection: Any) -> dict[str, Any]:
 
 
 def _geometry(mapping: dict[str, Any], source: str, validate_finite: bool) -> Any:
+    """Hand a VMEX mapping to GKX; its GS2 drifts are twice GKX's."""
     from gkx.geometry.flux_tube_contract import flux_tube_geometry_from_mapping
 
+    drifts = ("cvdrift", "gbdrift", "cvdrift0", "gbdrift0")
+    mapping = {**mapping, **{name: 0.5 * mapping[name] for name in drifts}}
     return flux_tube_geometry_from_mapping(
         mapping, source_model=source, validate_finite=validate_finite
     )
@@ -59,7 +62,7 @@ def vmex_flux_tube_mapping_from_state(  # pragma: no cover
     equal_arc: bool = True,
     arc_oversample: int = 4,
 ) -> dict[str, Any]:
-    """Build VMEX's differentiable equal-arc PEST mapping."""
+    """Build VMEX's differentiable equal-arc PEST mapping, with GS2's drifts."""
     return _vmex_mapping(
         "gk_fieldline_geometry",
         state,

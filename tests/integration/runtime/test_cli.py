@@ -2686,12 +2686,12 @@ def _restart_cli(
 
 @pytest.mark.parametrize("x64", [True, False], ids=["float64", "float32"])
 def test_cli_split_restart_equals_uninterrupted_run(tmp_path: Path, x64: bool) -> None:
-    """A fixed-step run split 100 + 100 through the restart file is the 200-step run.
+    """An rk3 run split 100 + 100 through the restart file is the 200-step run.
 
-    Exact identity: rk3 at fixed dt is the same sequence of floating-point
-    operations whether or not the state passes through the file, provided the
-    file keeps the run's precision. Before the file stored f8, a float64 run lost
-    its low bits at the join (relative 5.1e-8 on this deck).
+    Exact identity: the adaptive step stays at its cap ``dt = 0.05``, so the steps
+    are the same sequence of floating-point operations whether or not the state
+    passes through the file, provided the file keeps the run's precision. A file in
+    f4 costs a float64 run its low bits at the join (relative 5.1e-8 on this deck).
     """
 
     from netCDF4 import Dataset
@@ -2741,13 +2741,47 @@ def test_cli_split_restart_appends_the_uninterrupted_history(tmp_path: Path) -> 
         assert sorted(got) == sorted(ref)
         for name in ref:
             want = np.asarray(ref[name][:])
+            atol = 1e-6 * np.abs(want).max()
+            if name.startswith("TurbulentHeating"):
+                # Two products of the size of the heat flux that cancel. A restart
+                # solves the previous potential anew: 3.9e-16 of the flux.
+                atol = 1e-14 * np.abs(np.asarray(ref["HeatFlux_st"][:])).max()
             np.testing.assert_allclose(
                 np.asarray(got[name][:])[rows],
                 want,
                 rtol=1e-6,
-                atol=1e-6 * np.abs(want).max(),
+                atol=atol,
                 err_msg=name,
             )
+
+
+@pytest.mark.parametrize("x64", [True, False], ids=["float64", "float32"])
+def test_cli_split_restart_with_steps_below_dt_max(tmp_path: Path, x64: bool) -> None:
+    """100 + 100 steps through the restart file are the 200-step run under a CFL limit.
+
+    ``dt_max`` is far above the CFL step, so neither run comes near ``steps * dt_max``.
+    The state is compared bit for bit, the time to 1e-5.
+    """
+
+    from netCDF4 import Dataset
+
+    deck = tmp_path / "case.toml"
+    text = (REPO_ROOT / "examples/03_nonlinear_tokamak/case.toml").read_text()
+    assert text.count("\nt_max = ") == 1
+    deck.write_text(
+        text.replace("\nt_max = ", "\nfixed_dt = false\ndt_max = 5.0\nt_max = ")
+        + "save_for_restart = true\nrestart_if_exists = true\n"
+    )
+    _restart_cli(deck, tmp_path / "one" / "run.out.nc", 200, x64=x64)
+    for _ in range(2):
+        _restart_cli(deck, tmp_path / "two" / "run.out.nc", 100, x64=x64)
+    files = [Dataset(tmp_path / leg / "run.restart.nc") for leg in ("one", "two")]
+    np.testing.assert_array_equal(files[1]["G"][:], files[0]["G"][:])
+    times = [float(file["time"][...]) for file in files]
+    assert times[1] == pytest.approx(times[0], rel=1e-5)
+    assert 0.0 < times[0] < 0.5 * 200 * 5.0
+    # ``--dt 0.05`` is the first step only; 200 fixed steps would end at t = 10.
+    assert abs(times[0] - 200 * 0.05) > 0.1
 
 
 def test_cli_split_adaptive_restart_equals_uninterrupted_run(tmp_path: Path) -> None:
