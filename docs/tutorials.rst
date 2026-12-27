@@ -310,7 +310,7 @@ VMEX solves a zero-current racetrack with two straight mirror legs, and
 ``gkx.geometry.from_vmex_mirror`` takes one closed field line from it. The
 script writes the line with ``gkx.geometry.write_geometry_netcdf`` to the
 ``geometry_file`` the deck names, so the CLI then runs the same line. The ITG
-growth rate at :math:`a/L_T=6` is 0.10-0.21 :math:`v_{ti}/a` for
+growth rate at :math:`a/L_T=6` is 0.11-0.22 :math:`v_{ti}/a` for
 :math:`k_y\rho_i` = 0.26-1.05 at :math:`(N_l,N_m)=(8,16)`, within 0.1% of
 :math:`(16,24)`; the drive-free floor of the same operator is below
 :math:`-10^{-5}` (:ref:`mirror-geometry` and the closed VMEX mirror section of

@@ -591,14 +591,40 @@ For a solved VMEX state:
        state, runtime, surface_index=surface_index, alpha=alpha
    )
 
-The adapter calls only ``vmex.core.turbulence.gk_fieldline_geometry`` and then
-the mapping validator above. It contains no VMEC spectral or Boozer
+The adapter calls only ``vmex.core.turbulence.gk_fieldline_geometry``, halves
+the drifts and runs the mapping validator above. It contains no VMEC spectral or Boozer
 reconstruction and does not import VMEX until called. Use ``from_vmex`` for a
 solved state, ``from_vmex_wout`` for a standard WOUT, and
 ``flux_tube_geometry_from_mapping`` when an upstream code already provides the
 complete physical array contract. ``booz_xform_jax`` owns Boozer transforms and
 spectra; GKX exposes a bounded spectral derivative check and a field-line
 ``|B|`` evaluator, and neither invents metric or drift coefficients.
+
+VMEX's arrays hold the magnetic drifts of GS2, twice those of GKX's operator
+(:doc:`conventions`). The package that hands the arrays over halves them, once:
+
+.. list-table::
+   :header-rows: 1
+   :widths: 46 30 24
+
+   * - route
+     - halved in
+     - right from
+   * - ``from_vmex``, ``from_vmex_wout``, ``from_vmex_mirror``
+     - GKX
+     - GKX after 2.12.1, any VMEX
+   * - ``vmex.core.turbulence``: ``flux_tube_geometry``,
+       ``turbulent_growth_rate``, ``quasilinear_flux_proxy``,
+       ``turbulence_objective_vector``
+     - VMEX
+     - VMEX after 0.18.2, any GKX
+
+Up to these versions these routes used doubled drifts, and their growth rates
+and heat fluxes are wrong. Decks with a VMEC file and
+``flux_tube_geometry_from_vmec_boozer_state`` were never affected. Code that
+passes ``vmex_flux_tube_mapping_from_state`` to
+``flux_tube_geometry_from_mapping`` itself has to halve ``cvdrift``,
+``gbdrift``, ``cvdrift0`` and ``gbdrift0``.
 
 Closed VMEX mirror geometry
 ---------------------------
@@ -618,7 +644,8 @@ Closed VMEX stellarator--mirror hybrids use the parallel adapter:
 
 ``vmex.mirror.turbulence.gk_closed_fieldline_geometry`` owns field-line
 closure, the Clebsch label, Cartesian metric and drift projections,
-normalization, and equal-arc remapping. GKX only validates the returned arrays.
+normalization, and equal-arc remapping. GKX halves the drifts, as in the table
+above, and validates the returned arrays.
 The route accepts a line that closes after one periodic racetrack circuit and
 sets ``s_hat=0`` so ``kx`` is the direct radial wavenumber. The emitted metric
 is complete:
@@ -654,14 +681,14 @@ analytic mirror this way and recovers the eigenvalue of the
 
 On the zero-current racetrack of example 16 (mirror ratio 1.038 along the
 line, curvature drift negative everywhere) the ITG growth rate at
-:math:`a/L_T=6`, :math:`a/L_n=0.8` is 0.104, 0.195, 0.212 and 0.184
+:math:`a/L_T=6`, :math:`a/L_n=0.8` is 0.114, 0.208, 0.220 and 0.193
 :math:`v_{ti}/a` at :math:`k_y\rho_i` = 0.26, 0.52, 0.79, 1.05. At
 :math:`(N_l,N_m)=(8,16)` it is within 0.1% of :math:`(16,24)`, and 64 points
 along the line change it by at most :math:`10^{-4}`. With no gradient the
 largest real part of the full spectrum is below :math:`-10^{-5}`, and below
 :math:`2\times10^{-11}` with hypercollisions off as well. At
-:math:`a/L_T=2.49` the mode is weak (:math:`\gamma\lesssim0.04`) and is not
-converged at :math:`(24,24)`.
+:math:`a/L_T=2.49` the rate is 0.056, 0.081 and 0.073 at :math:`k_y\rho_i` =
+0.52, 0.79 and 1.05, within 2.1% of :math:`(16,24)`.
 
 .. image:: _static/mirror_hybrid.webp
    :alt: Field strength and curvature drift along a closed line of a VMEX
