@@ -251,9 +251,9 @@ post-saturation window, compared in the figure with centered finite differences 
 Cyclone. Compare these derivatives with finite differences across perturbation
 sizes and window lengths; assess a design change with independent long simulations
 ([nonlinear autodiff](docs/nonlinear_autodiff.rst)). With [VMEX](https://github.com/uwplasma/vmex) the
-[optimization example](examples/10_vmex_optimization/run.py) lowers a linear
-growth rate at fixed aspect ratio and mean iota in about 30 s on a laptop
-([stellarator optimization](docs/stellarator_optimization.rst)).
+[optimization example](examples/10_vmex_optimization/run.py) differentiates a
+linear growth rate through the equilibrium and hands it to an optimizer, in under
+a minute on a laptop ([stellarator optimization](docs/stellarator_optimization.rst)).
 Quasilinear flux requires calibration and held-out nonlinear validation before
 it supports an absolute transport prediction ([quasilinear](docs/quasilinear.rst)).
 

@@ -214,9 +214,10 @@ parameter path, and autodiff against finite-difference Jacobians
    pip install vmex
    python examples/10_vmex_optimization/run.py
 
-Lowers the summed linear ITG growth rate of a QA equilibrium over a few
-boundary coefficients at fixed aspect ratio and mean iota, after checking one
-Jacobian column against finite differences. About 30 s on a laptop CPU;
+Shows the derivative path from the boundary of a QA equilibrium to a summed
+linear ITG growth rate: checks one Jacobian column against finite differences,
+then lets an optimizer use it at fixed aspect ratio and mean iota. The shape it
+finds isn't quasi-axisymmetric and its growth rate is not reliable. Under a minute on a laptop CPU;
 see :doc:`stellarator_optimization`.
 
 11. Parallel scans

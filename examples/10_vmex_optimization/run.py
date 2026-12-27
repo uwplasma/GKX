@@ -1,4 +1,4 @@
-"""Lower the linear ITG growth rate of a QA stellarator by moving its boundary.
+"""Use the linear ITG growth rate of a QA stellarator as a boundary objective.
 
 VMEX solves the equilibrium, VMEX hands GKX the flux-tube geometry at s = 0.5,
 and GKX computes the dominant linear eigenvalue on a few binormal wavenumbers.
@@ -12,7 +12,7 @@ The gradients are those of ``../02_linear_stellarator/case.toml``. The growth ra
 
 Prints a finite-difference check of one Jacobian column, the objective before
 and after. Writes ``summary.json`` and ``vmex_optimization.png`` to
-``outputs/10_vmex_optimization``. About 30 s on a laptop CPU, compilation
+``outputs/10_vmex_optimization``. Under a minute on a laptop CPU, compilation
 included. Requires ``pip install vmex``.
 """
 
