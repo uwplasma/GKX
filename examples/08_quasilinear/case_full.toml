@@ -3,6 +3,9 @@
 # from one linear mode, then applies an explicit uncalibrated mixing-length
 # saturation rule. Treat the saturated flux as a model output that requires
 # nonlinear calibration before making absolute transport claims.
+# One periodic turn, a toy model: against (Nl, Nm) = (16, 32) gamma at (8, 8) is 1.3, 3.1,
+# 9.0 and 24% high at ky 0.1 to 0.4; at 0.3 and 0.4 that reference is not settled itself.
+# For Cyclone growth rates use the linked line of examples/01_linear_tokamak/case.toml.
 # Starts from examples/common_input.toml: the species, geometry, grid, resolution and horizon
 # below are the case; a departure from its stepper or end-damping choice has its own comment.
 

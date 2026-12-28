@@ -39,14 +39,16 @@ and SciPy's ``least_squares`` takes the steps.
    pip install vmex
    python examples/10_vmex_optimization/run.py
 
-On a laptop CPU (Apple M3 Max) it runs in about 30 s with the JAX compilation cache off: the
+On a laptop CPU (Apple M3 Max) it runs in about 40 s with the JAX compilation cache off: the
 autodiff Jacobian column of ``RBC(1,0)`` matches central differences to
-:math:`2\times10^{-8}`, and 12 residual evaluations lower the growth-rate sum
-from 0.735 to 0.177 :math:`v_{ti}/a` (-76%) while the aspect ratio stays at
-6.0 and mean iota at 0.42. The equilibrium has ``MPOL = NTOR = 4`` and 11
-radial surfaces; the gyrokinetic model has 2 Laguerre, 4 Hermite and 16
-parallel points. At these resolutions the numbers are a demonstration of the
-derivative path, not a converged growth rate, and a linear growth rate is not
+:math:`3\times10^{-8}`, and the aspect ratio stays at 6.0 and mean iota at 0.42.
+The optimized shape isn't quasi-axisymmetric, because no term asks for it: at
+:math:`s=0.5` the largest :math:`|B|` is 1.2 times the smallest in the seed and
+9 times after the run (VMEX 0.18.2). The growth rate of that shape is not
+reliable.
+The equilibrium has ``MPOL = NTOR = 4`` and 11 radial surfaces; the gyrokinetic
+model has 2 Laguerre, 4 Hermite and 16 parallel points. At these resolutions the
+numbers are a demonstration of the derivative path, not a converged growth rate, and a linear growth rate is not
 transport: see [Kim24]_ for a nonlinear-transport objective and the VMEX
 examples below for larger runs.
 
@@ -157,7 +159,9 @@ VMEX ships three QA boundary optimizations that call GKX, in
   traded flux for quasisymmetry (error 2.29 to 0.75); aspect ratio 11.5 to 6.0.
   70 min, 5.5 GB peak.
 
-Each number is a single run with default settings on a shared 36-core CPU host
+These numbers were computed with magnetic drifts twice too large (VMEX up to
+0.18.2) and are out of date. Each is a single run with default settings on a
+shared 36-core CPU host
 (12 cores, JAX 0.10.2, GKX 2.4.0, other jobs running). The nonlinear result is
 one tube and one seed with no held-out check: it shows the pipeline works, not
 a certified transport reduction.

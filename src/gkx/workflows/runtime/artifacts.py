@@ -538,6 +538,7 @@ def _run_runtime_nonlinear_chunk(
     options: _NonlinearArtifactRunOptions,
     chunk_steps: int | None,
     progress: tuple[float, float] | None = None,
+    saturation_axis: tuple[float, float] | None = None,
     initial_state: Any = None,
     initial_dt: float | None = None,
     warn_resolution: bool = True,
@@ -565,6 +566,7 @@ def _run_runtime_nonlinear_chunk(
         show_progress=options.show_progress,
         status_callback=options.status_callback,
         _progress=progress,
+        _saturation_axis=saturation_axis,
         _auto_place_untuned=options.auto_place_untuned,
         warn_resolution=warn_resolution,
     )
@@ -653,6 +655,8 @@ def _run_artifact_checkpoint_loop(
             and (options.show_progress or cfg.time.diagnostics_interval is not None)
             and (policy.checkpoint_steps is not None or time_offset != 0)
             else None,
+            # Where a run stops must not depend on whether progress is shown.
+            saturation_axis=(time_offset, float(cfg.time.t_max)),
         )
         wall_total += float(result_chunk.wall_seconds or 0.0)
         result_effective, cumulative_diag, time_offset = _merge_chunk_diagnostics(

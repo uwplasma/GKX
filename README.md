@@ -141,7 +141,7 @@ estimate as black lines; with absorbing walls GKX keeps 0.88 against 0.86
 (`python examples/18_open_mirror/run.py`).
 
 `gkx.geometry.from_vmex_mirror` takes a closed field line of a VMEX
-stellarator-mirror hybrid, where ITG at a/L_T = 6 grows at 0.10-0.21 v_ti/a for
+stellarator-mirror hybrid, where ITG at a/L_T = 6 grows at 0.11-0.22 v_ti/a for
 k_y rho_i = 0.26-1.05 ([example 16](examples/16_mirror_hybrid/run.py)).
 
 <img src="docs/_static/mirror_hybrid.webp" width="860" alt="Field strength and curvature drift along a closed line of a VMEX stellarator-mirror hybrid; ITG growth rate and frequency against k_y">
@@ -251,9 +251,9 @@ post-saturation window, compared in the figure with centered finite differences 
 Cyclone. Compare these derivatives with finite differences across perturbation
 sizes and window lengths; assess a design change with independent long simulations
 ([nonlinear autodiff](docs/nonlinear_autodiff.rst)). With [VMEX](https://github.com/uwplasma/vmex) the
-[optimization example](examples/10_vmex_optimization/run.py) lowers a linear
-growth rate at fixed aspect ratio and mean iota in about 30 s on a laptop
-([stellarator optimization](docs/stellarator_optimization.rst)).
+[optimization example](examples/10_vmex_optimization/run.py) differentiates a
+linear growth rate through the equilibrium and hands it to an optimizer, in under
+a minute on a laptop ([stellarator optimization](docs/stellarator_optimization.rst)).
 Quasilinear flux requires calibration and held-out nonlinear validation before
 it supports an absolute transport prediction ([quasilinear](docs/quasilinear.rst)).
 

@@ -187,7 +187,9 @@ and verification: :doc:`operators`.
 A linear scan gives the flux per unit amplitude :math:`Q/|\phi|^2` at each
 :math:`k_y`. A mixing-length rule :math:`|\phi|^2\sim\gamma/\langle k_\perp^2\rangle`
 turns it into a saturated estimate. The rule is uncalibrated: it ranks spectra
-and designs, and does not predict absolute flux. The research half of the script
+and designs, and does not predict absolute flux. The deck is a toy model on one
+periodic turn, not resolved at :math:`k_y\rho_i` = 0.3 and 0.4; step 1 has the
+linked line. The research half of the script
 differentiates these observables through the eigenpair and checks them against
 finite differences (:doc:`quasilinear`).
 
@@ -212,9 +214,10 @@ parameter path, and autodiff against finite-difference Jacobians
    pip install vmex
    python examples/10_vmex_optimization/run.py
 
-Lowers the summed linear ITG growth rate of a QA equilibrium over a few
-boundary coefficients at fixed aspect ratio and mean iota, after checking one
-Jacobian column against finite differences. About 30 s on a laptop CPU;
+Shows the derivative path from the boundary of a QA equilibrium to a summed
+linear ITG growth rate: checks one Jacobian column against finite differences,
+then lets an optimizer use it at fixed aspect ratio and mean iota. The shape it
+finds isn't quasi-axisymmetric and its growth rate is not reliable. Under a minute on a laptop CPU;
 see :doc:`stellarator_optimization`.
 
 11. Parallel scans
@@ -227,6 +230,8 @@ see :doc:`stellarator_optimization`.
 Independent :math:`k_y` points run in parallel workers
 (``[parallel] strategy = "batch"``) and are gathered in input order, so the
 result equals the serial scan; the script checks this (:doc:`parallelization`).
+The deck is coarse to keep the scan short: its growth rates are 55 to 115% above
+those at :math:`(N_l,N_m)=(12,32)`, a grid that is not settled either.
 
 12. Restart and analysis
 ------------------------
@@ -310,7 +315,7 @@ VMEX solves a zero-current racetrack with two straight mirror legs, and
 ``gkx.geometry.from_vmex_mirror`` takes one closed field line from it. The
 script writes the line with ``gkx.geometry.write_geometry_netcdf`` to the
 ``geometry_file`` the deck names, so the CLI then runs the same line. The ITG
-growth rate at :math:`a/L_T=6` is 0.10-0.21 :math:`v_{ti}/a` for
+growth rate at :math:`a/L_T=6` is 0.11-0.22 :math:`v_{ti}/a` for
 :math:`k_y\rho_i` = 0.26-1.05 at :math:`(N_l,N_m)=(8,16)`, within 0.1% of
 :math:`(16,24)`; the drive-free floor of the same operator is below
 :math:`-10^{-5}` (:ref:`mirror-geometry` and the closed VMEX mirror section of
