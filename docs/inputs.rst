@@ -718,7 +718,7 @@ rates and departures from the stepper carry a comment (:ref:`common-deck`).
    "``p_hyper_l``","float","``6.0``","Laguerre hypercollision exponent."
    "``p_hyper_m``","float","unset","Hermite hypercollision exponent; ``min(20, Nm/2)`` when unset."
    "``p_hyper_lm``","float","``6.0``","Mixed hypercollision exponent."
-   "``D_hyper``","float","``0.0``","Perpendicular hyperdiffusion amplitude."
+   "``D_hyper``","float","``0.0``","Perpendicular hyperdiffusion amplitude, scaled by :math:`k_\perp` at the dealiasing cutoff of the grid. It also lowers linear growth rates (:doc:`operators`)."
    "``p_hyper_kperp``","float","``2.0``","Perpendicular hyperdiffusion exponent."
    "``hypercollisions_const``","float","``0.0``","Weight of the constant-coefficient hypercollision branch."
    "``hypercollisions_kz``","float","``1.0``","Weight of the ``|k_z|`` hypercollision branch."
@@ -848,7 +848,7 @@ rates and departures from the stepper carry a comment (:ref:`common-deck`).
    "``mu_vperp_max``","float","unset","Nodal magnetic-moment grid with this velocity cutoff instead of Laguerre."
    "``sample_stride``","int","unset","Steps between stored samples; overrides ``[time] sample_stride``."
    "``solver``","str","unset","Linear solver: ``auto``, ``time``, ``krylov``, ``explicit_time``."
-   "``steps``","int","unset","Step count of ``gkx run`` (``--steps``). It replaces ``t_max``: the run stops after ``steps`` steps or at ``steps * dt``, whichever comes first. The count is per invocation: a restart runs ``steps`` more. Unset, the run ends at ``t_max``."
+   "``steps``","int","unset","Step count of ``gkx run`` (``--steps``). It replaces ``t_max``: the run stops after ``steps`` steps, rejected ones included; an adaptive run also stops at ``steps * dt_max`` (``dt`` if ``dt_max`` is unset) if it gets there first, and warns. The count is per invocation: a restart takes up to ``steps`` more. The time bound holds for each leg between checkpoints, with the steps of that leg, so where it ends a run depends on ``nstep_restart`` (or ``nsave``); steps a leg leaves out are not made up. With ``[physics] exb_shear`` ``t_max`` still applies but is checked only after each block of 256 steps, so a run can overshoot it, and an adaptive run ignores ``steps``. Without ``steps``, ``t_max`` is the time target."
 
 ``gkx.solve`` and ``gkx.scan`` take ``ky``, ``kx``, ``Nl``, ``Nm`` and ``solver`` from this
 table when the call does not pass them; an argument passed to the call wins.

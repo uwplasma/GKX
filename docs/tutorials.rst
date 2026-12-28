@@ -187,7 +187,9 @@ and verification: :doc:`operators`.
 A linear scan gives the flux per unit amplitude :math:`Q/|\phi|^2` at each
 :math:`k_y`. A mixing-length rule :math:`|\phi|^2\sim\gamma/\langle k_\perp^2\rangle`
 turns it into a saturated estimate. The rule is uncalibrated: it ranks spectra
-and designs, and does not predict absolute flux. The research half of the script
+and designs, and does not predict absolute flux. The deck is a toy model on one
+periodic turn, not resolved at :math:`k_y\rho_i` = 0.3 and 0.4; step 1 has the
+linked line. The research half of the script
 differentiates these observables through the eigenpair and checks them against
 finite differences (:doc:`quasilinear`).
 
@@ -212,9 +214,10 @@ parameter path, and autodiff against finite-difference Jacobians
    pip install vmex
    python examples/10_vmex_optimization/run.py
 
-Lowers the summed linear ITG growth rate of a QA equilibrium over a few
-boundary coefficients at fixed aspect ratio and mean iota, after checking one
-Jacobian column against finite differences. About 30 s on a laptop CPU;
+Shows the derivative path from the boundary of a QA equilibrium to a summed
+linear ITG growth rate: checks one Jacobian column against finite differences,
+then lets an optimizer use it at fixed aspect ratio and mean iota. The shape it
+finds isn't quasi-axisymmetric and its growth rate is not reliable. Under a minute on a laptop CPU;
 see :doc:`stellarator_optimization`.
 
 11. Parallel scans
@@ -227,6 +230,8 @@ see :doc:`stellarator_optimization`.
 Independent :math:`k_y` points run in parallel workers
 (``[parallel] strategy = "batch"``) and are gathered in input order, so the
 result equals the serial scan; the script checks this (:doc:`parallelization`).
+The deck is coarse to keep the scan short: its growth rates are 55 to 115% above
+those at :math:`(N_l,N_m)=(12,32)`, a grid that is not settled either.
 
 12. Restart and analysis
 ------------------------
@@ -283,10 +288,12 @@ every operator relaxes the residual to about 0.006 at :math:`\nu a/v_{ti}=0.05`
    gkx examples/15_mirror/case_nonlinear.toml
 
 A paraxial mirror cell with mirror ratio 4 (:ref:`mirror-geometry`) and an ion
-temperature gradient. The growth rate follows the interchange estimate
-:math:`k_y\sqrt{2(a/L_T)\langle c_v\rangle}` to 3% for
-:math:`k_y\rho_i\le0.15` (0.057 at 0.1); with a uniform field or the gradient
-reversed it is at most 0.006. The mode peaks at the midplane, where the curvature
+temperature gradient. The growth rate is close to the local interchange estimate
+:math:`k_y\sqrt{2(a/L_T)\langle c_v\rangle}`: 0.058 against 0.056 at
+:math:`k_y\rho_i=0.1`, and -2.6% to +4.7% from it for 0.05 to 0.2 at the deck's
+:math:`(N_l,N_m)=(6,16)` (-1.8% to +5.9% at (12, 32)). With a uniform field or the
+gradient reversed it is at most 0.006. The uniform-field run can warn that its
+eigenvalue may not be the least damped one, because its growth rate is zero. The mode peaks at the midplane, where the curvature
 is unfavourable; the script draws it growing in the :math:`(z, y)` plane as
 ``mirror.webp``. ``gkx examples/15_mirror/case_nonlinear.toml`` runs the same cell
 nonlinearly, with ion collisions at :math:`\nu a/v_{ti}=0.05` damping the zonal
@@ -308,7 +315,7 @@ VMEX solves a zero-current racetrack with two straight mirror legs, and
 ``gkx.geometry.from_vmex_mirror`` takes one closed field line from it. The
 script writes the line with ``gkx.geometry.write_geometry_netcdf`` to the
 ``geometry_file`` the deck names, so the CLI then runs the same line. The ITG
-growth rate at :math:`a/L_T=6` is 0.10-0.21 :math:`v_{ti}/a` for
+growth rate at :math:`a/L_T=6` is 0.11-0.22 :math:`v_{ti}/a` for
 :math:`k_y\rho_i` = 0.26-1.05 at :math:`(N_l,N_m)=(8,16)`, within 0.1% of
 :math:`(16,24)`; the drive-free floor of the same operator is below
 :math:`-10^{-5}` (:ref:`mirror-geometry` and the closed VMEX mirror section of
@@ -329,9 +336,12 @@ as the :math:`N_m`-point Gauss-Hermite rule (to 2e-3 at :math:`N_z=64`; the rule
 is 1.3e-2 from the formula at :math:`N_m=32`). At :math:`T_i/T_e=1` the
 Boltzmann-electron potential pushes the ions out faster. The steps in
 :math:`n(z)` are the :math:`N_m` discrete parallel velocities. ``sheath.toml``
-adds kinetic electrons with a temperature gradient and
-``grid.open_wall = "sheath"``: the conducting-wall mode grows at about
-1.6 :math:`v_{ti}/a` with the sheath and decays between absorbing walls.
+adds kinetic electrons with a temperature gradient, electron collisions
+(:math:`\nu_e=3\,v_{ti}/a`) and ``grid.open_wall = "sheath"``: the conducting-wall
+mode grows at about 2.8 :math:`v_{ti}/a` with the sheath and decays between
+absorbing walls (rightmost eigenvalue :math:`-0.11`; the script's fit of that run
+is not settled). Without electron collisions its rate did not converge over
+:math:`N_m=16`-96 (:ref:`open-boundary`).
 
 18. Open mirror
 ---------------

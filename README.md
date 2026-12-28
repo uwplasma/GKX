@@ -103,8 +103,8 @@ span one poloidal turn. [Guidance](docs/guidance.rst) has the converged settings
 
 `geometry.model = "mirror"` builds an axisymmetric mirror cell from its mirror
 ratio, length and radius ([geometry](docs/geometry.rst)). The cell is periodic by
-default, one of a closed chain of mirrors: its linear mode grows at the
-interchange rate within 5% ([example 15](examples/15_mirror)), and the left of the
+default, one of a closed chain of mirrors: its linear mode grows close to a local
+interchange estimate ([example 15](examples/15_mirror)), and the left of the
 movie is its turbulence, at an illustrative resolution
 (`examples/15_mirror/case_nonlinear.toml`). Over t = 200–400 three seeds give
 Q_i = 16.4 +- 3.7 (mean and standard deviation across seeds).
@@ -113,9 +113,10 @@ Q_i = 16.4 +- 3.7 (mean and standard deviation across seeds).
 
 At mirror ratio 4 and a/L_T = 6 the mode grows from a uniform start into one
 peaked where the curvature is unfavourable, at the rate the interchange estimate
-k_y sqrt(2 (a/L_T) <c_v>) gives: 0.057 against 0.056 at k_y rho_i = 0.1, the
-dashed line in the movie, and -4.2% to +2.9% from it for k_y rho_i = 0.05-0.2
-(`python examples/15_mirror/run.py`).
+k_y sqrt(2 (a/L_T) <c_v>) gives: 0.058 against 0.056 at k_y rho_i = 0.1, the
+dashed line in the movie. The estimate is local; from it the rate differs by -2.6%
+to +4.7% for k_y rho_i = 0.05-0.2 at (N_l, N_m) = (6, 16), and by -1.8% to +5.9% at
+(12, 32) (`python examples/15_mirror/run.py`).
 
 `grid.boundary = "open"` ends the line at two walls. Absorbing walls take every
 particle that reaches them; `grid.open_wall = "sheath"` adds the linearised
@@ -140,7 +141,7 @@ estimate as black lines; with absorbing walls GKX keeps 0.88 against 0.86
 (`python examples/18_open_mirror/run.py`).
 
 `gkx.geometry.from_vmex_mirror` takes a closed field line of a VMEX
-stellarator-mirror hybrid, where ITG at a/L_T = 6 grows at 0.10-0.21 v_ti/a for
+stellarator-mirror hybrid, where ITG at a/L_T = 6 grows at 0.11-0.22 v_ti/a for
 k_y rho_i = 0.26-1.05 ([example 16](examples/16_mirror_hybrid/run.py)).
 
 <img src="docs/_static/mirror_hybrid.webp" width="860" alt="Field strength and curvature drift along a closed line of a VMEX stellarator-mirror hybrid; ITG growth rate and frequency against k_y">
@@ -250,9 +251,9 @@ post-saturation window, compared in the figure with centered finite differences 
 Cyclone. Compare these derivatives with finite differences across perturbation
 sizes and window lengths; assess a design change with independent long simulations
 ([nonlinear autodiff](docs/nonlinear_autodiff.rst)). With [VMEX](https://github.com/uwplasma/vmex) the
-[optimization example](examples/10_vmex_optimization/run.py) lowers a linear
-growth rate at fixed aspect ratio and mean iota in about 30 s on a laptop
-([stellarator optimization](docs/stellarator_optimization.rst)).
+[optimization example](examples/10_vmex_optimization/run.py) differentiates a
+linear growth rate through the equilibrium and hands it to an optimizer, in under
+a minute on a laptop ([stellarator optimization](docs/stellarator_optimization.rst)).
 Quasilinear flux requires calibration and held-out nonlinear validation before
 it supports an absolute transport prediction ([quasilinear](docs/quasilinear.rst)).
 

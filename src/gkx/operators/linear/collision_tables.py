@@ -442,11 +442,11 @@ def finite_wavelength_coulomb_species_matrices(
 # invariant, so in the orthonormal Legendre-Sonine basis
 # S_lk = N_lk x^l L_k^{(l+1/2)}(x^2) P_l(xi) it is block diagonal in l. Each block
 # is a pair of one-dimensional radial integrals (test part: weak form of the
-# Rosenbluth diffusion; field part: multipole Rosenbluth potentials), evaluated
-# by composite Gauss quadrature. An exact orthogonal map takes the Hermite-
-# Laguerre box (p < Nm, j < Nl) into Legendre-Sonine functions of total degree
-# l + 2k <= (Nm - 1) + 2 (Nl - 1). Velocities are in units of
-# v_ta = sqrt(2 T_a / m_a); a unit pair frequency gives
+# Rosenbluth diffusion; field part: multipole Rosenbluth potentials, themselves
+# in closed form), evaluated by composite Gauss quadrature. An exact orthogonal
+# map takes the Hermite-Laguerre box (p < Nm, j < Nl) into Legendre-Sonine
+# functions of total degree l + 2k <= (Nm - 1) + 2 (Nl - 1). Velocities are in
+# units of v_ta = sqrt(2 T_a / m_a); a unit pair frequency gives
 # nu_D^ab(v) = [erf(x_b) - G(x_b)] / x_a^3, the GS2 ``vnewk`` convention.
 
 
@@ -524,7 +524,9 @@ def _hermite_laguerre_to_legendre_sonine(nl: int, nm: int) -> tuple[np.ndarray, 
     return transform, tuple(labels)
 
 
-def _composite_gauss(xmax: float, scale: float, fine: float):
+def _composite_gauss(xmax: float, scale: float, fine: float, reach: float = 0.0):
+    """Composite Gauss nodes and weights; edges every ``fine`` up to ``reach * fine``."""
+
     from scipy.special import roots_legendre
 
     edges = np.unique(
@@ -533,6 +535,7 @@ def _composite_gauss(xmax: float, scale: float, fine: float):
                 [0.0],
                 np.geomspace(1.0e-3 * fine, scale, 20)[:-1],
                 np.arange(scale, xmax + scale, scale),
+                fine * np.arange(1.0, min(reach + 1.0, scale / fine)),
             ]
         )
     )
@@ -577,6 +580,59 @@ def linearized_landau_pair_matrices(
         nl, nm, mass_ratio, temperature_ratio, model
     )
     return convention @ test @ convention.T, convention @ field @ convention.T
+
+
+def _multipole_integrals(x: np.ndarray, l: int, count: int, s: float):  # noqa: E741
+    r"""Return the four radial integrals of the Rosenbluth potentials at ``x``.
+
+    With :math:`g_k(v) = N_{lk} u^l L_k^{(a)}(u^2) e^{-u^2} / (\pi^{3/2} s^3)`,
+    :math:`u = v/s` and :math:`a = l + 1/2`, they are
+    :math:`\int_0^x g_k (v/x)^{l+1} v\,dv` and :math:`\int_x^\infty g_k (x/v)^l
+    v\,dv`, each without and with a factor :math:`v^2`. In :math:`w = u^2` they
+    follow from :math:`\frac{d}{dw}[w^{a+1} e^{-w} L_{k-1}^{(a+1)}] = k\,w^a
+    e^{-w} L_k^{(a)}` and :math:`\frac{d}{dw}[e^{-w} L_k^{(a-1)}] = -e^{-w}
+    L_k^{(a)}`. An incomplete gamma function remains for ``k = 0`` (and ``k = 1``
+    with :math:`v^2`).
+    """
+
+    from scipy.special import gammainc, gammaln, hyp1f1
+
+    u, k, a = x / s, np.arange(count)[:, None], l + 0.5
+    # As in _sonine_radial: u**l overflows where the Gaussian has long underflowed.
+    y = np.minimum(u, 60.0)
+    z, gauss = y * y, np.exp(-0.5 * y * y) * (u < 60.0)
+
+    def laguerre(alpha: float) -> np.ndarray:
+        return _laguerre_values(z, count, alpha, damped=True) * gauss
+
+    def shift(values: np.ndarray) -> np.ndarray:  # row k holds row k - 1
+        return np.concatenate([np.zeros_like(values[:1]), values[:-1]])
+
+    def lower_gamma(order: int) -> np.ndarray:
+        """``u**-(l + 1) * gamma(a + 1 + order, u**2)``; no underflow before the product."""
+
+        b, low = a + 1.0 + order, u * u < a + 1.0 + order
+        small, large, out = u[low], u[~low], np.empty_like(u)
+        series = np.exp(-small * small) * hyp1f1(1.0, b + 1.0, small * small) / b
+        out[low] = small ** (l + 2 + 2 * order) * series
+        out[~low] = np.exp(gammaln(b) - (l + 1) * np.log(large)) * gammainc(
+            b, large * large
+        )
+        return out
+
+    norm = _sonine_norm(l, k) / (2.0 * np.pi**1.5 * s)
+    first = laguerre(a - 1.0)
+    above = norm * y**l * first
+    above_v2 = norm * s**2 * y**l * (z * first + first - shift(first))
+    over_k = 1.0 / np.maximum(k, 1)
+    below = norm * y ** (l + 2) * shift(laguerre(a + 1.0)) * over_k
+    second = shift(laguerre(a + 2.0)) * over_k
+    below_v2 = norm * s**2 * y ** (l + 4) * (second - shift(second))
+    below[0] = norm[0] * lower_gamma(0)
+    gamma = s**2 * lower_gamma(1)
+    below_v2[0] = norm[0] * gamma
+    below_v2[1:2] -= norm[1:2] * gamma
+    return below, below_v2, above, above_v2
 
 
 def linearized_landau_factors(
@@ -673,21 +729,20 @@ def _landau_parts(
     Sugama test operator :math:`C^S`.
     """
 
-    from scipy.special import erf, roots_legendre
+    from scipy.special import erf
 
     mu, tau = mass_ratio, temperature_ratio
     transform, labels = _hermite_laguerre_to_legendre_sonine(nl, nm)
     degree = (nm - 1) + 2 * (nl - 1)
     extent = np.sqrt(4.0 * degree + 120.0)
     s = np.sqrt(mu / tau)  # v_tb / v_ta
-    x, w = _composite_gauss(extent, 1.0, min(1.0, s))
+    # The field part varies on the scale s out to about sqrt(degree) + 5 widths.
+    reach = np.sqrt(degree) + 5.0 if exact else 0.0
+    x, w = _composite_gauss(extent, 1.0, min(1.0, s), reach)
     y = x / s
     chandrasekhar = (erf(y) - 2 * y * np.exp(-y * y) / np.sqrt(np.pi)) / (2 * y * y)
     d_par, d_perp = 2 * chandrasekhar / x, (erf(y) - chandrasekhar) / x
     drift = 2 * chandrasekhar * (1.0 - tau) * exact  # vanishes at equal temperatures
-    t, wt = roots_legendre(48)
-    t, wt = (t + 1) / 2, wt / 2
-    v, wv = _composite_gauss(s * extent, s, s)
     moment_l = np.asarray(labels)
     blocks = [np.zeros((moment_l.size, moment_l.size)) for _ in range(2)]
     for l in range(degree + 1):  # noqa: E741
@@ -703,22 +758,7 @@ def _landau_parts(
         test += np.einsum("x,kx,qx->kq", outer * drift, dpsi, r)
 
         if exact:
-
-            def perturbed(points: np.ndarray) -> np.ndarray:
-                radial = _sonine_radial(points.ravel(), l, count, s)[0]
-                gauss = np.exp(-0.5 * (points.ravel() / s) ** 2) * np.pi**-1.5 / s**3
-                return (radial * gauss).reshape((count,) + points.shape)
-
-            # Rosenbluth multipoles as integrals of bounded kernel ratios.
-            span = np.minimum(x, s * extent)[:, None]
-            inner = span * t[None, :]
-            below = perturbed(inner) * ((inner / x[:, None]) ** (l + 1) * inner * span)
-            t1 = np.einsum("qxt,t->qx", below, wt)
-            t2 = np.einsum("qxt,xt,t->qx", below, inner**2, wt)
-            inner = x[:, None] + v[None, :]
-            above = perturbed(inner) * ((x[:, None] / inner) ** l * inner)
-            t3 = np.einsum("qxv,v->qx", above, wv)
-            t4 = np.einsum("qxv,xv,v->qx", above, inner**2, wv)
+            t1, t2, t3, t4 = _multipole_integrals(x, l, count, s)
             odd = 1.0 / (2 * l - 1)
             even = (l + 1) * (l + 2) / (2 * l + 3)
             potentials = c * (
@@ -726,7 +766,8 @@ def _landau_parts(
                 + 2 * (mu - 1) * (l * t3 - (l + 1) * t1)
                 + 2 * (even * (t2 + x**2 * t3) - l * (l - 1) * odd * (x**2 * t1 + t4))
             )
-            source = 4 * np.pi * mu * perturbed(x) + potentials
+            perturbed = _sonine_radial(x, l, count, s)[0] * np.exp(-0.5 * y * y)
+            source = 4 * mu * perturbed / (np.sqrt(np.pi) * s**3) + potentials
             field = np.einsum("x,kx,qx->kq", outer * np.exp(-0.5 * x**2), r, source)
         index = np.flatnonzero(moment_l == l)
         blocks[0][np.ix_(index, index)] = test

@@ -855,8 +855,11 @@ def boozer_pressure_gradient(
     *,
     s_value: float,
     dtype: Any,
+    flux: np.ndarray | None = None,
 ) -> jnp.ndarray:
     """Return ``dp/ds`` at ``s_value`` from the VMEC half-mesh pressure profile.
+
+    ``flux`` is the normalized flux of the full-mesh surfaces, ``None`` where uniform.
 
     The half mesh is rebuilt from the wout ``pres`` length rather than from the
     Boozer output grid, because a stencil-restricted Boozer transform carries
@@ -886,9 +889,11 @@ def boozer_pressure_gradient(
     ns_full = int(profile.shape[0])
     spacing = 1.0 / float(ns_full - 1)
     s_half = jnp.asarray((np.arange(1, ns_full) - 0.5) * spacing, dtype=dtype)
-    return _interp_radial(
-        _radial_derivative_profile(profile[1:], spacing), s_half, s_value
-    )
+    slope = _radial_derivative_profile(profile[1:], spacing)
+    if flux is not None:
+        s_half = jnp.asarray(0.5 * (flux[:-1] + flux[1:]), dtype=dtype)
+        slope = slope / _radial_derivative_profile(s_half, spacing)
+    return _interp_radial(slope, s_half, s_value)
 
 
 def boozer_pfirsch_schluter_beta(

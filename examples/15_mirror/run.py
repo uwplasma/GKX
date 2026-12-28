@@ -17,8 +17,8 @@ gradient reversed.
 Prints gamma, omega and the estimate per ``k_y`` and the two controls. Writes
 ``summary.json``, the movie ``mirror.webp`` (the README's) and its last frame
 ``mirror.png`` to ``outputs/15_mirror``; ``mirror.webp`` is
-``docs/_static/mirror_interchange.webp``. About 75 s on a laptop CPU, compilation
-included.
+``docs/_static/mirror_interchange.webp``. About a minute and a half on a laptop CPU,
+compilation included.
 
 ``case_nonlinear.toml`` runs the same cell to saturated turbulence
 (``gkx examples/15_mirror/case_nonlinear.toml``, about 7 minutes on a laptop CPU).

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import warnings
 from typing import Any
 
 import jax
@@ -56,6 +57,41 @@ def _boozer_half_mesh_s_grid(
         )
     jlist = jnp.asarray(raw_jlist, dtype=dtype)
     return (jlist - 1.5) / float(max(int(ns_b_full), 1))
+
+
+def _flux_labels(phi: Any, ns: int) -> np.ndarray | None:
+    """Return the normalized flux of the ``ns`` full-mesh surfaces of a VMEC ``phi``.
+
+    ``None`` means a mesh uniform in flux (``APHI = 1``), or one whose inner flux values
+    are missing or not monotonic: that case warns, and the surfaces are then labelled by
+    mesh position. Traced fluxes and a nonfinite edge flux raise ``ValueError``.
+    """
+
+    if isinstance(phi, jax.core.Tracer):
+        raise ValueError(
+            "the flux labels of the VMEC surfaces must be static under a JAX trace: "
+            "pass a VMEC input with APHI, or a wout whose phi is not traced"
+        )
+    uniform = np.linspace(0.0, 1.0, int(ns))
+    try:
+        flux = np.zeros(0) if phi is None else np.asarray(phi, dtype=float)
+    except (TypeError, ValueError):
+        flux = np.zeros(0)
+    if flux.size and not np.isfinite(flux.flat[-1]):
+        raise ValueError("the edge toroidal flux of the VMEC equilibrium is not finite")
+    known = flux.shape == uniform.shape and flux[-1] != 0.0
+    if known:
+        label = flux / flux[-1]
+        known = bool(np.all(np.diff(label) > 0.0))
+    if not known:
+        warnings.warn(
+            "the toroidal flux of the VMEC surfaces is unknown or not monotonic; "
+            "taking the mesh as uniform in flux (APHI = 1)",
+            stacklevel=2,
+        )
+        return None
+    # 1e-6 also accepts a uniform mesh stored in single precision.
+    return None if np.allclose(label, uniform, rtol=0.0, atol=1.0e-6) else label
 
 
 def _radial_derivative_profile(values: jnp.ndarray, spacing: float) -> jnp.ndarray:
@@ -220,6 +256,7 @@ __all__ = [
     "_effective_shat",
     "_equal_arc_angles",
     "_evaluate_boozer_cosine_series_on_field_line",
+    "_flux_labels",
     "_interp_radial",
     "_radial_derivative_array",
     "_radial_derivative_profile",

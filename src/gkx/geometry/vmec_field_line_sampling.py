@@ -9,7 +9,7 @@ import numpy as np
 from scipy.interpolate import InterpolatedUnivariateSpline
 
 from gkx.geometry.kernels import finite_diff_nonuniform
-from gkx.geometry.numerics import _effective_shat
+from gkx.geometry.numerics import _effective_shat, _flux_labels
 
 
 class _Struct:
@@ -33,7 +33,12 @@ def _vmec_splines(nc_obj: Any, booz_obj: Any) -> _Struct:
     r: Any = _Struct()
 
     ns = int(nc_obj.variables["ns"][:].data)
-    s_full = np.linspace(0.0, 1.0, ns)
+    # The edge flux sets the reference field, so a file without it cannot be used.
+    phi_edge = float(nc_obj.variables["phi"][-1])
+    if not np.isfinite(phi_edge) or phi_edge == 0.0:
+        raise ValueError(f"VMEC file has an invalid edge toroidal flux phi={phi_edge}")
+    flux = _flux_labels(nc_obj.variables["phi"][:], ns)
+    s_full = np.linspace(0.0, 1.0, ns) if flux is None else flux
     s_half = 0.5 * (s_full[:-1] + s_full[1:])
 
     mnmax_b = int(booz_obj.mnboz)
@@ -70,10 +75,6 @@ def _vmec_splines(nc_obj: Any, booz_obj: Any) -> _Struct:
         s_half, np.asarray(nc_obj.variables["pres"][1:])
     )
     r.d_pressure_d_s = r.pressure.derivative()
-    r.psi = InterpolatedUnivariateSpline(
-        s_half, np.asarray(nc_obj.variables["phi"][1:]) / (2.0 * np.pi)
-    )
-    r.d_psi_d_s = r.psi.derivative()
     r.iota = InterpolatedUnivariateSpline(
         s_half, np.asarray(nc_obj.variables["iotas"][1:])
     )
@@ -82,7 +83,7 @@ def _vmec_splines(nc_obj: Any, booz_obj: Any) -> _Struct:
     # phiedge = -psi_t, with psi_t = signgs * phi the toroidal flux of the
     # right-handed frame; a file without signgs is read as VMEC's -1.
     signgs = int(nc_obj.variables["signgs"][:]) if "signgs" in nc_obj.variables else -1
-    r.phiedge = -signgs * float(nc_obj.variables["phi"][-1])
+    r.phiedge = -signgs * phi_edge
     r.Aminor_p = float(nc_obj.variables["Aminor_p"][:])
     r.nfp = int(nc_obj.variables["nfp"][:])
     r.raxis_cc = np.asarray(nc_obj.variables["raxis_cc"][:])

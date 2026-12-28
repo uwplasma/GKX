@@ -6,13 +6,13 @@ is solved once with vmex (``pip install vmex``, several minutes on a CPU) and
 written to ``examples/vmec/``. ``gkx.scan`` gives the rates; the eigenfunction
 comes from a time run at the fastest-growing ``k_y``, long enough for the mode
 to emerge from the initial transient. There is no research path here: the
-tutorial resolution makes the rates qualitative, and ``case_full.toml`` is the
-96x96x48 quasilinear-audit deck.
+rates are within about 6% of a finer grid (see ``case.toml``), and
+``case_full.toml`` is the 96x96x48 quasilinear-audit deck.
 
 The same script then runs one Landreman-Paul QA equilibrium three ways: a VMEC
 wout (solved with vmex), ``case_desc.toml`` and ``case_gvec.toml``, and prints the
 three growth rates side by side; GKX reads the DESC and GVEC files itself.
-Writes ``summary.json``, the scan files and ``linear_stellarator.png`` to ``outputs/02_linear_stellarator``. About 30 s on a
+Writes ``summary.json``, the scan files and ``linear_stellarator.png`` to ``outputs/02_linear_stellarator``. About 45 s on a
 laptop CPU once the wouts exist.
 """
 
@@ -34,7 +34,8 @@ CASE = Path(__file__).with_name("case.toml")
 VMEC_INPUT = Path(__file__).parents[1] / "vmec" / "input.NuhrenbergZille_1988_QHS"
 QA_INPUT = VMEC_INPUT.with_name("input.LandremanPaul2021_QA_lowres")  # DESC/GVEC twin
 OUTPUT = Path("outputs/02_linear_stellarator")
-KY = [0.2, 0.4, 0.6, 0.8]  # k_y rho_i
+KY = [0.4, 0.8, 1.2, 1.6]  # k_y rho_i, past the largest growth rate
+QA_KY = [0.2, 0.4, 0.6, 0.8]  # k_y rho_i of the three-file comparison
 
 print(f"GKX {gkx.__version__} on {jax.devices()}")
 
@@ -70,8 +71,8 @@ desc = gkx.load(CASE.with_name("case_desc.toml"))
 vmec = replace(desc.geometry, model="vmec", vmec_file=str(qa_wout))
 three = {"VMEC": desc.replace(geometry=vmec), "DESC": desc}
 three["GVEC"] = gkx.load(CASE.with_name("case_gvec.toml"))
-qa = {name: np.asarray(gkx.scan(c, KY).gamma) for name, c in three.items()}
-print("QA gamma  ky: " + "  ".join(f"{k:8.2f}" for k in KY))
+qa = {name: np.asarray(gkx.scan(c, QA_KY).gamma) for name, c in three.items()}
+print("QA gamma  ky: " + "  ".join(f"{k:8.2f}" for k in QA_KY))
 for name, gamma in qa.items():
     print(f"{name:>13}: " + "  ".join(f"{g:8.5f}" for g in gamma))
 
@@ -85,6 +86,7 @@ summary = {
     "gamma": np.asarray(scan.gamma).tolist(),
     "omega": np.asarray(scan.omega).tolist(),
     "peak": peak.summary(),
+    "qa_ky": QA_KY,
     "qa_gamma": {name: gamma.tolist() for name, gamma in qa.items()},
 }
 (OUTPUT / "summary.json").write_text(json.dumps(summary, indent=2) + "\n")
@@ -104,7 +106,7 @@ ax_mode.set(
     title=f"Eigenfunction, $k_y\\rho_i$={peak_ky:.1f}",
 )
 for (name, gamma), marker in zip(qa.items(), "os^"):
-    ax_qa.plot(KY, gamma, marker + "-", label=name, fillstyle="none")
+    ax_qa.plot(QA_KY, gamma, marker + "-", label=name, fillstyle="none")
 ax_qa.set(
     xlabel=r"$k_y\rho_i$",
     ylabel=r"$\gamma\,a/v_{ti}$",

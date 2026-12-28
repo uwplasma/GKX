@@ -2,8 +2,8 @@
 # axis, B = B0 [1 + (R - 1) sin^2(z / 2 z0)] with mirror ratio R = 4, one cell of
 # length 2 pi z0 = 2 pi a from throat to throat, periodic in z (a closed chain of
 # identical cells; no end losses). Kinetic ions, adiabatic electrons, a/L_T = 6, no
-# density gradient. At ky rho_i = 0.1, (Nl, Nm) = (4, 12) is within 2% of (6, 16)
-# and 16 points along z agree with 32 to 1e-5.
+# density gradient. At (Nl, Nm) = (6, 16) the growth rate is about 1% below (12, 32) for
+# ky rho_i = 0.05 to 0.2, the frequency 5 to 9% below; 16 points along z are enough.
 # Starts from examples/common_input.toml: the species, geometry, grid, resolution and horizon
 # below are the case; a departure from its stepper or end-damping choice has its own comment.
 
@@ -45,6 +45,6 @@ hyperdiffusion = 0.0
 
 [run]
 ky = 0.1  # k_y rho_i
-Nl = 4  # Laguerre moments (v_perp)
-Nm = 12  # Hermite moments (v_par)
+Nl = 6  # Laguerre moments (v_perp)
+Nm = 16  # Hermite moments (v_par)
 solver = "krylov"  # eigensolver

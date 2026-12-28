@@ -2,7 +2,9 @@
 # slab of length 2 pi a with kinetic electrons (m_i/m_e = 100, T_e = 10 T_i), an electron
 # temperature gradient a/L_Te = 10 and no curvature. A k_par = 0 start grows only with the
 # linearised conducting sheath, whose electron current follows dT_e; between absorbing
-# walls (open_wall = "absorbing") it decays.
+# walls (open_wall = "absorbing") it decays. The electrons collide, because without
+# collisions the growth rate depends on where the sheath cutoff speed falls between the
+# Hermite velocity nodes and did not converge over Nm = 16 to 96.
 
 [[species]]
 name = "ion"
@@ -20,12 +22,12 @@ mass = 0.01  # m_e / m_i = 1/100, light enough to step explicitly in seconds
 temperature = 10.0
 tprim = 10.0
 fprim = 0.0
-nu = 0.0
+nu = 3.0  # electron-electron collision frequency, v_ti/a
 
 [grid]
 Nx = 1
 Ny = 4
-Nz = 8  # the mode is flat along the line
+Nz = 8  # the mode is flat along the line; gamma 3.7% above Nz = 32
 Ly = 39.738353063184405  # ky spacing 2 pi / Ly = 0.158: k_y rho_s = 0.5
 boundary = "open"
 open_wall = "sheath"  # e phi_sh / T_e = ln[m_i / (2 pi m_e (1 + T_i/T_e))] / 2 = 1.34
@@ -34,6 +36,7 @@ open_wall = "sheath"  # e phi_sh / T_e = ln[m_i / (2 pi m_e (1 + T_i/T_e))] / 2 
 damp_ends_rate = 0.0  # open ends are walls, not absorbing layers
 t_max = 12.0  # in a / v_ti
 method = "rk4"  # no dt: the CFL controller sets the step from the electron streaming
+collision_operator = "lenard_bernstein"  # conserving Dougherty form
 sample_stride = 50
 
 [geometry]
@@ -60,6 +63,6 @@ hyperdiffusion = 0.0
 
 [run]
 ky = 0.158113883  # k_y rho_i
-Nl = 2
-Nm = 16
+Nl = 2  # Nl = 1 has no perpendicular temperature and reads gamma much too low
+Nm = 32  # gamma 1.2% above Nm = 64; Nm = 16 reads 6% high
 solver = "time"

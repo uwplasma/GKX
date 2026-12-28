@@ -206,9 +206,8 @@ temperature-gradient interchange against
 :math:`(N_l,N_m)=(4,12)` to 0.0589 at :math:`(8,32)`. Reversing the gradient or
 switching off the drifts leaves 8-10% of the growth rate. With no gradient the
 deck's :math:`|k_z|` hypercollisions (exponent :math:`N_m/2`) leave a growth
-rate of at most :math:`10^{-3}` (1.8% of the drive) from :math:`(4,12)` to
-:math:`(8,32)`; without them the grid-scale streaming-mirror mode described
-under the closed VMEX mirror below grows at 1.0-2.6 :math:`v_{ti}/a`.
+rate of about :math:`10^{-3}` (1.8% of the drive) from :math:`(4,12)` to
+:math:`(8,32)`; without them the largest real part is below :math:`10^{-12}`.
 
 Geometry Data Contract
 ----------------------
@@ -296,7 +295,8 @@ spaced in arc length. The accuracy of the tube does not depend on ``ntheta``, wh
 only sets the parallel grid of the solver.
 
 **The line.** In Boozer angles a field line is :math:`\theta-\iota\zeta=\alpha`, and
-every quantity on the surface ``torflux`` is a series summed along it,
+every quantity on the surface ``torflux`` is a series summed along it. ``torflux`` is the
+normalized toroidal flux, also when ``APHI`` makes the VMEC mesh nonuniform in it.
 
 .. math::
 
@@ -369,16 +369,16 @@ builds the tube with 48 and with 192 points and compares the points they share:
 
 It prints zero for all three: the profiles are equal to the last digit. What is left to
 converge is the solver's parallel grid. The growth rates of that deck, at its tutorial
-resolution ``(Nl, Nm) = (2, 4)``, are
+resolution ``(Nl, Nm) = (4, 8)``, are
 
 .. csv-table:: Growth rate against ``ntheta`` over three poloidal turns
    :header: "``ntheta``", "points per turn", ":math:`k_y=0.2`", "0.4", "0.6", "0.8"
 
-   "48", "16", "0.0405", "0.0906", "0.1072", "0.0556"
-   "96", "32", "0.0395", "0.0932", "0.0987", "0.0532"
-   "144", "48", "0.0394", "0.0930", "0.0986", "0.0543"
-   "192", "64", "0.0394", "0.0930", "0.0987", "0.0543"
-   "288", "96", "0.0394", "0.0930", "0.0986", "0.0544"
+   "48", "16", "0.0293", "0.0850", "0.1505", "0.2099"
+   "96", "32", "0.0281", "0.0841", "0.1478", "0.2082"
+   "144", "48", "0.0278", "0.0842", "0.1478", "0.2086"
+   "192", "64", "0.0278", "0.0842", "0.1479", "0.2085"
+   "288", "96", "0.0278", "0.0842", "0.1478", "0.2086"
 
 **Choosing ``ntheta``.** Start from ``npol max(48, 16 nfp / abs(iota))`` (:doc:`inputs`)
 and double it until the growth rates of interest stop moving.
@@ -590,14 +590,40 @@ For a solved VMEX state:
        state, runtime, surface_index=surface_index, alpha=alpha
    )
 
-The adapter calls only ``vmex.core.turbulence.gk_fieldline_geometry`` and then
-the mapping validator above. It contains no VMEC spectral or Boozer
+The adapter calls only ``vmex.core.turbulence.gk_fieldline_geometry``, halves
+the drifts and runs the mapping validator above. It contains no VMEC spectral or Boozer
 reconstruction and does not import VMEX until called. Use ``from_vmex`` for a
 solved state, ``from_vmex_wout`` for a standard WOUT, and
 ``flux_tube_geometry_from_mapping`` when an upstream code already provides the
 complete physical array contract. ``booz_xform_jax`` owns Boozer transforms and
 spectra; GKX exposes a bounded spectral derivative check and a field-line
 ``|B|`` evaluator, and neither invents metric or drift coefficients.
+
+VMEX's arrays hold the magnetic drifts of GS2, twice those of GKX's operator
+(:doc:`conventions`). The package that hands the arrays over halves them, once:
+
+.. list-table::
+   :header-rows: 1
+   :widths: 46 30 24
+
+   * - route
+     - halved in
+     - right from
+   * - ``from_vmex``, ``from_vmex_wout``, ``from_vmex_mirror``
+     - GKX
+     - GKX after 2.12.1, any VMEX
+   * - ``vmex.core.turbulence``: ``flux_tube_geometry``,
+       ``turbulent_growth_rate``, ``quasilinear_flux_proxy``,
+       ``turbulence_objective_vector``
+     - VMEX
+     - VMEX after 0.18.2, any GKX
+
+Up to these versions these routes used doubled drifts, and their growth rates
+and heat fluxes are wrong. Decks with a VMEC file and
+``flux_tube_geometry_from_vmec_boozer_state`` were never affected. Code that
+passes ``vmex_flux_tube_mapping_from_state`` to
+``flux_tube_geometry_from_mapping`` itself has to halve ``cvdrift``,
+``gbdrift``, ``cvdrift0`` and ``gbdrift0``.
 
 Closed VMEX mirror geometry
 ---------------------------
@@ -617,7 +643,8 @@ Closed VMEX stellarator--mirror hybrids use the parallel adapter:
 
 ``vmex.mirror.turbulence.gk_closed_fieldline_geometry`` owns field-line
 closure, the Clebsch label, Cartesian metric and drift projections,
-normalization, and equal-arc remapping. GKX only validates the returned arrays.
+normalization, and equal-arc remapping. GKX halves the drifts, as in the table
+above, and validates the returned arrays.
 The route accepts a line that closes after one periodic racetrack circuit and
 sets ``s_hat=0`` so ``kx`` is the direct radial wavenumber. The emitted metric
 is complete:
@@ -653,30 +680,26 @@ analytic mirror this way and recovers the eigenvalue of the
 
 On the zero-current racetrack of example 16 (mirror ratio 1.038 along the
 line, curvature drift negative everywhere) the ITG growth rate at
-:math:`a/L_T=6`, :math:`a/L_n=0.8` is 0.104, 0.195, 0.212 and 0.184
+:math:`a/L_T=6`, :math:`a/L_n=0.8` is 0.114, 0.208, 0.220 and 0.193
 :math:`v_{ti}/a` at :math:`k_y\rho_i` = 0.26, 0.52, 0.79, 1.05. At
 :math:`(N_l,N_m)=(8,16)` it is within 0.1% of :math:`(16,24)`, and 64 points
 along the line change it by at most :math:`10^{-4}`. With no gradient the
 largest real part of the full spectrum is below :math:`-10^{-5}`, and below
 :math:`2\times10^{-11}` with hypercollisions off as well. At
-:math:`a/L_T=2.49` the mode is weak (:math:`\gamma\lesssim0.04`) and is not
-converged at :math:`(24,24)`.
+:math:`a/L_T=2.49` the rate is 0.056, 0.081 and 0.073 at :math:`k_y\rho_i` =
+0.52, 0.79 and 1.05, within 2.1% of :math:`(16,24)`.
 
 .. image:: _static/mirror_hybrid.webp
    :alt: Field strength and curvature drift along a closed line of a VMEX
          stellarator-mirror hybrid; ITG growth rate and frequency against k_y
    :width: 100%
 
-The racetrack before the equilibrium solve (mirror ratio 1.78, sharp
-leg-to-return transitions) has a drive-free floor of 0.015-0.065 with
-hypercollisions off at :math:`(N_l,N_m)=(4,8)` to :math:`(4,12)`. It is the
-streaming-mirror discretization artifact of a modulated :math:`|B|`: it
-vanishes with the mirror term off, with a uniform :math:`|B|` or at
-:math:`N_l=1`, grows with :math:`N_l` and :math:`N_m`, and does not shrink
-with more points along the line; on the analytic mirror of the same ratio the
-growing mode sits at the grid's highest :math:`k_z`. The default
-:math:`|k_z|` hypercollisions damp it (floor :math:`-7\times10^{-4}` to
-:math:`-4\times10^{-3}`).
+With no gradient and hypercollisions off, the racetrack before the equilibrium
+solve (mirror ratio 1.78, sharp leg-to-return transitions) has no growing mode
+either: the largest real part is below :math:`10^{-13}` at
+:math:`(N_l,N_m)=(4,8)` and :math:`(4,12)`, because the discrete streaming and
+mirror terms conserve free energy together. The default :math:`|k_z|`
+hypercollisions leave at most :math:`3\times10^{-4}`.
 
 .. image:: _static/vmex_mirror_gkx_showcase.webp
    :alt: Closed VMEX mirror field line on a solved equilibrium, its
