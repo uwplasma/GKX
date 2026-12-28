@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import replace
+from pathlib import Path
 import warnings
 
 import jax
@@ -3043,7 +3044,8 @@ def test_real_row_z_nyquist_wave_decays_at_the_top_hypercollision_rate(
 ):
     """The ky = 0 row is real in (x, z): its z-Nyquist wave (-1)**j has zero parallel
     derivative, so streaming never carries it to the high Hermite moments. The |k_z|
-    branch damps it on every moment at the top moment's rate (GX's Eq. 50 at m = Nm - 1),
+    branch damps it on every moment but the current (m = 1) at the top moment's rate
+    (GX's Eq. 50 at m = Nm - 1),
     which removes free energy from a state where the wave dominates the row; a complex
     row keeps the m**p law."""
 
@@ -3067,7 +3069,9 @@ def test_real_row_z_nyquist_wave_decays_at_the_top_hypercollision_rate(
     _, fields, parts = assemble_rhs_terms_cached(G, cache, params, terms=terms)
     dG = np.asarray(parts["hypercollisions"])
     rate = dG[0, 0, :, :2, 1, 0] / wave[0]  # (m, ky)
-    np.testing.assert_allclose(rate[:, 0], rate[-1, 0], rtol=1e-6)
+    spared = np.arange(rate.shape[0]) == 1  # the current: see the omega_H test below
+    np.testing.assert_allclose(rate[~spared, 0], rate[-1, 0], rtol=1e-6)
+    assert rate[1, 0] == 0.0
     assert rate[-1, 0] < 0.0
     H = build_H(G, cache.Jl, fields.phi, jnp.asarray([params.tz]))
     assert float(jnp.real(jnp.sum(jnp.conj(H[..., 0, :, :]) * dG[..., 0, :, :]))) < 0.0
@@ -3090,6 +3094,62 @@ def test_real_row_z_nyquist_wave_decays_at_the_top_hypercollision_rate(
     without = hyper()
     np.testing.assert_array_equal(with_sink[..., 1:, :, :], without[..., 1:, :, :])
     assert not np.allclose(with_sink[..., 0, :, :], without[..., 0, :, :])
+
+
+def _real_row_growth(nm: int = 4):
+    """Largest growth rate of the ``ky = 0`` row at the smallest ``kx`` on the Miller
+    Cyclone deck with kinetic electrons (electrostatic, nonlinear term off)."""
+
+    import gkx
+    from gkx.geometry import apply_geometry_grid_defaults
+    from gkx.workflows.runtime.startup import (
+        build_runtime_geometry,
+        build_runtime_linear_params,
+        build_runtime_term_config,
+    )
+
+    root = Path(__file__).resolve().parents[3]
+    cfg = gkx.load(root / "benchmarks/cases/cyclone_nonlinear_miller.toml")
+    ion = cfg.species[0]
+    cfg = replace(
+        cfg,
+        species=(ion, replace(ion, name="electron", charge=-1.0, mass=2.7e-4)),
+        physics=replace(cfg.physics, adiabatic_electrons=False),
+        grid=replace(cfg.grid, Nx=4, Ny=4, Nz=8, ntheta=8),
+    )
+    geom = build_runtime_geometry(cfg)
+    grid = build_spectral_grid(apply_geometry_grid_defaults(geom, cfg.grid))
+    params = build_runtime_linear_params(cfg, Nm=nm, geom=geom, nonlinear=True)
+    terms = replace(build_runtime_term_config(cfg), nonlinear=0.0)
+    nl = 2
+    cache = build_linear_cache(
+        grid, ensure_flux_tube_geometry_data(geom, grid.z), params, nl, nm
+    )
+    shape = (2, nl, nm, grid.ky.size, grid.kx.size, grid.z.size)
+    n = 2 * nl * nm * grid.z.size
+
+    def row(v):  # the real-in-x pair kx = +-kx_1 of the ky = 0 row
+        u = (v[:n] + 1j * v[n:]).reshape(2, nl, nm, grid.z.size)
+        G = jnp.zeros(shape, jnp.complex128).at[:, :, :, 0, 1].set(u)
+        G = G.at[:, :, :, 0, -1].set(jnp.conj(u))
+        out = assemble_rhs_terms_cached(G, cache, params, terms=terms)[0]
+        out = out[:, :, :, 0, 1].reshape(-1)
+        return jnp.concatenate([jnp.real(out), jnp.imag(out)])
+
+    jac = np.asarray(jax.jacfwd(row)(jnp.zeros(2 * n)))
+    return np.linalg.eigvals(jac).real.max()
+
+
+def test_the_real_row_nyquist_sink_leaves_the_electron_omega_h_wave_stable():
+    """Kinetic electrons, electrostatic, k_y = 0, smallest k_x. The row's z-Nyquist
+    sink on the Hermite current (m = 1) turned the omega_H wave unstable at a rate
+    proportional to the sink (0.56 a/v_ti here, 0.96 at Nz = 24, Nm = 8, where it
+    grew out of the turbulence into the bursts after t ~ 140); every eigenvalue of
+    the row must have Re <= 0."""
+
+    with jax.enable_x64(True):
+        growth = _real_row_growth()
+    assert growth < 1e-6, growth
 
 
 @pytest.mark.parametrize(
