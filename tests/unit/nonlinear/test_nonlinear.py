@@ -5198,7 +5198,7 @@ def test_step_bound_holds_for_a_mode_that_streams_and_is_damped(monkeypatch):
         raise MemoryError("85 GB per device")
 
     def mesh(*_args):
-        return None, jax.sharding.SingleDeviceSharding(jax.devices()[0])
+        return None, jnp.zeros(()).sharding
 
     monkeypatch.setattr(policies, "_require_basis_memory", refuse)
     measure = partial(

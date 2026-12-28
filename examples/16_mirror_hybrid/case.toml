@@ -4,7 +4,7 @@
 # run.py solves the equilibrium and writes the line to geometry_file; then
 # `gkx examples/16_mirror_hybrid/case.toml`, from the repository root, runs it.
 # Kinetic ions, adiabatic electrons. At (Nl, Nm) = (8, 16) the growth rates for
-# ky rho_i <= 1.05 are within 0.1% of (16, 24); (4, 16) is 4% off at ky 1.05.
+# ky rho_i <= 1.05 are within 0.1% of (16, 24); (4, 16) is 1.2% off at ky 1.05.
 # Starts from examples/common_input.toml: the species, geometry, grid, resolution and horizon
 # below are the case; a departure from its stepper or end-damping choice has its own comment.
 

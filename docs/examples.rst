@@ -531,16 +531,16 @@ checked-in autodiff examples for parameter sensitivities:
 Differentiable optimization examples
 ------------------------------------
 
-The optimization example lowers the summed linear ITG growth rate of a VMEX QA
-equilibrium at fixed aspect ratio and mean iota, with exact forward-mode
-derivatives through VMEX and GKX:
+The optimization example uses the summed linear ITG growth rate of a VMEX QA
+equilibrium as an objective at fixed aspect ratio and mean iota, with exact
+forward-mode derivatives through VMEX and GKX:
 
 .. code-block:: bash
 
    python examples/10_vmex_optimization/run.py
 
 It prints a finite-difference check of one Jacobian column and the objective
-before and after, in about 30 s on a laptop CPU. A growth rate is a linear
+before and after, in under a minute on a laptop CPU. A growth rate is a linear
 proxy, not transport; see :doc:`stellarator_optimization`.
 
 ``examples/09_autodiff/run.py`` writes a summary JSON, sweeps included, beside the

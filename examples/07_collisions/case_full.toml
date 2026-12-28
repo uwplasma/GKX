@@ -97,8 +97,8 @@ nonlinear = 0.0
 
 [run]
 ky = 0.3  # k_y rho_i of the single mode, the nearest grid row (spacing 0.05)
-Nl = 2  # Laguerre moments (v_perp); default 12; below the default
-Nm = 4  # Hermite moments (v_par); default 24; below the default
+Nl = 4  # Laguerre moments (v_perp); default 12; below the default
+Nm = 8  # Hermite moments (v_par); default 24; below the default
 solver = "time"  # fit a time run
 
 [fit]
