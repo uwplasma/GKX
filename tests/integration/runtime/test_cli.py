@@ -2709,7 +2709,23 @@ def test_cli_split_restart_equals_uninterrupted_run(tmp_path: Path, x64: bool) -
     assert g[0].dtype == (np.float64 if x64 else np.float32)
 
 
-def test_cli_split_restart_appends_the_uninterrupted_history(tmp_path: Path) -> None:
+_KINETIC_ELECTRON = """
+[[species]]
+name = "electron"
+charge = -1.0
+mass = 0.00027
+density = 1.0
+temperature = 1.0
+tprim = 2.49
+fprim = 0.8
+kinetic = true
+"""
+
+
+@pytest.mark.parametrize("electrons", ["adiabatic", "kinetic"])
+def test_cli_split_restart_appends_the_uninterrupted_history(
+    tmp_path: Path, electrons: str
+) -> None:
     """The history a restarted run appends to ``*.out.nc`` is the 200-step run's.
 
     Every time-resolved diagnostic, totals and ``k_y``/``k_x`` spectra alike, of a
@@ -2722,10 +2738,13 @@ def test_cli_split_restart_appends_the_uninterrupted_history(tmp_path: Path) -> 
     from netCDF4 import Dataset
 
     deck = tmp_path / "case.toml"
-    deck.write_text(
-        (REPO_ROOT / "examples/03_nonlinear_tokamak/case.toml").read_text()
-        + "save_for_restart = true\nrestart_if_exists = true\n"
-    )
+    text = (REPO_ROOT / "examples/03_nonlinear_tokamak/case.toml").read_text()
+    text += "save_for_restart = true\nrestart_if_exists = true\n"
+    if electrons == "kinetic":
+        assert text.count("adiabatic_electrons = true") == 1
+        text = text.replace("adiabatic_electrons = true", "adiabatic_electrons = false")
+        text += _KINETIC_ELECTRON
+    deck.write_text(text)
     _restart_cli(deck, tmp_path / "one" / "run.out.nc", 200, x64=True)
     for steps in (100, 50, 50):
         _restart_cli(deck, tmp_path / "two" / "run.out.nc", steps, x64=True)
@@ -2739,10 +2758,12 @@ def test_cli_split_restart_appends_the_uninterrupted_history(tmp_path: Path) -> 
         assert rows.size == t_one.size
         ref, got = one["Diagnostics"].variables, two["Diagnostics"].variables
         assert sorted(got) == sorted(ref)
+        if electrons == "kinetic":  # a heating that does not cancel
+            assert np.abs(np.asarray(ref["TurbulentHeating_st"][:])).max() > 1e-6
         for name in ref:
             want = np.asarray(ref[name][:])
             atol = 1e-6 * np.abs(want).max()
-            if name.startswith("TurbulentHeating"):
+            if electrons == "adiabatic" and name.startswith("TurbulentHeating"):
                 # Two products of the size of the heat flux that cancel. A restart
                 # solves the previous potential anew: 3.9e-16 of the flux.
                 atol = 1e-14 * np.abs(np.asarray(ref["HeatFlux_st"][:])).max()
