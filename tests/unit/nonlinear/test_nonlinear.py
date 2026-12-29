@@ -5469,6 +5469,31 @@ def test_growth_guard_judges_persistence_not_a_single_sample():
         validate_runtime_growth(_growth_diag(burst), gamma_max)
 
 
+@pytest.mark.parametrize("size", [1, 100, 128, 1024])
+def test_growth_guard_judges_chunks_like_the_whole_run(size):
+    """1 % per step above the limit passes ln(100) after 461 steps, however the
+    1024 steps are cut; 1 % below it never does, also after a start-up burst."""
+
+    from gkx.workflows.runtime.diagnostic_arrays import validate_runtime_growth
+
+    def judge(wg, size, dt=0.01):
+        before = None
+        for i in range(0, wg.size, size):
+            part = wg[i : i + size]
+            chunk = SimpleNamespace(t=dt * np.arange(1, part.size + 1), Wg_t=part)
+            before = validate_runtime_growth(chunk, 1.0, before=before)
+        return before
+
+    steps, limit = np.arange(1024), 0.25 * 0.01
+    match = r"sample 0 to sample 1 at t=0\.02, .* above it to sample 461 "
+    with pytest.raises(RuntimeError, match=match):
+        judge(np.exp((limit + 0.01) * steps), size)
+    burst = np.where(steps < 300, 0.01 * steps, 3.0 - 0.01 * (steps - 300))
+    whole, parts = (judge(np.exp(limit * steps + burst), n) for n in (1024, size))
+    assert parts.sample == whole.sample == 1023 and parts.total == whole.total == 0.0
+    assert parts.t == pytest.approx(whole.t) and parts.wg == whole.wg
+
+
 @pytest.mark.parametrize(
     "wg",
     [

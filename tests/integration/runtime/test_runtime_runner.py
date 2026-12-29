@@ -4977,6 +4977,70 @@ def test_progress_does_not_change_a_saturation_stop_in_the_second_leg(
     np.testing.assert_array_equal(shown.t, quiet.t)
 
 
+def test_a_slow_fixed_step_instability_stops_every_route_at_the_same_step(
+    monkeypatch, tmp_path
+) -> None:
+    """Wg grows 1 % per step above the allowed rate and is 100 times too large after
+    461 steps: without progress (one scan), with it (chunks of 128), in shorter
+    chunks and in checkpoint legs. A restart from a file starts a new sum."""
+
+    pytest.importorskip("netCDF4")
+    from gkx.workflows import nonlinear
+    from gkx.workflows.runtime.artifacts import run_runtime_nonlinear_with_artifacts
+
+    dt, taken = 0.01, 0
+
+    def integrate(G, *_args, **kwargs):
+        nonlocal taken
+        n = kwargs["steps"]
+        wg = np.exp((0.25 * dt + 0.01) * np.arange(taken, taken + n))
+        taken += n
+        diag = _diag(dt * np.arange(1, n + 1))
+        diag = replace(diag, dt_t=np.full(n, dt), Wg_t=wg)
+        return diag.t, diag, G, FieldState(phi=jnp.zeros(G.shape[-3:], G.dtype))
+
+    monkeypatch.setattr(
+        nonlinear, "integrate_nonlinear_explicit_diagnostics_state", integrate
+    )
+    monkeypatch.setattr(nonlinear, "_report_nonlinear_cfl_margin", lambda *a, **k: 1.0)
+    base = _nonlinear_ion_cfg()
+    time = replace(
+        base.time, method="rk3", fixed_dt=True, dt=dt, run_to="t_max",
+        sample_stride=1, diagnostics_stride=1,
+    )  # fmt: skip
+    output = replace(
+        base.output, save_for_restart=True, restart_if_exists=True,
+        append_on_restart=False,
+    )  # fmt: skip
+
+    def run(name, steps=1024, show=False, **options):
+        nonlocal taken
+        taken = 0
+        cfg = replace(base, time=replace(time, **options), output=output)
+        return run_runtime_nonlinear_with_artifacts(
+            cfg, out=tmp_path / name / "run.out.nc", ky_target=0.2, Nl=2, Nm=4,
+            steps=steps, show_progress=show,
+        )  # fmt: skip
+
+    routes = {
+        "scan": {},
+        "shown": {"show": True},
+        "chunks": {"chunk_steps": 50},
+        "legs": {"nstep_restart": 100},
+        "shown legs": {"nstep_restart": 100, "show": True},
+    }
+    messages = set()
+    for name, options in routes.items():
+        with pytest.raises(RuntimeError, match="to sample 461 ") as raised:
+            run(name, **options)
+        messages.add(str(raised.value))
+    assert len(messages) == 1
+
+    for _ in range(2):  # 600 steps in all, 300 for each sum
+        result, _paths = run("resumed", steps=300)
+    assert result.growth.sample == 299 and result.growth.total == pytest.approx(2.99)
+
+
 def test_chain_imex_accepted_above_the_float64_gate_is_reported_uncertified(
     monkeypatch,
 ) -> None:
