@@ -288,6 +288,7 @@ def _time_apply(
     out = apply_fn(*call_args)
     jax.block_until_ready(out)
     cold_ms = 1e3 * (time.perf_counter() - t0)
+    finite = bool(jnp.all(jnp.isfinite(out)))
 
     warm_ms: list[float] = []
     for _ in range(rounds):
@@ -295,8 +296,8 @@ def _time_apply(
         out = apply_fn(*call_args)
         jax.block_until_ready(out)
         warm_ms.append(1e3 * (time.perf_counter() - t0))
+        finite = finite and bool(jnp.all(jnp.isfinite(out)))
 
-    finite = bool(jnp.all(jnp.isfinite(out)))
     return (
         round(cold_ms, 3),
         round(float(np.median(warm_ms)), 3),
@@ -439,7 +440,10 @@ def run_accuracy(
         return out
 
     def rel_err(got: np.ndarray, ref: np.ndarray, denom: float) -> float:
-        return float(f"{np.max(np.abs(got - ref)) / denom:.3e}")
+        err = float(np.max(np.abs(got - ref)) / denom)
+        if not np.isfinite(err):
+            raise FloatingPointError("Non-finite relative error")
+        return float(f"{err:.3e}")
 
     try:
         outputs: list[np.ndarray] = []
