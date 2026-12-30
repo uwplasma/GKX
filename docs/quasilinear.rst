@@ -256,7 +256,12 @@ monotone non-decreasing everywhere with :math:`0 \le f(x) \le \max(x, 0)`
 to ``1``), and :math:`0.999x` at :math:`x=4/\beta`.
 
 ``quasilinear_flux`` and the default ``nonlinear_window_heat_flux`` also take
-the eigenvector's heat-flux weight and ``kperp_eff2``. Both use the same smooth
+the eigenvector's heat-flux weight and ``kperp_eff2``. Despite the name,
+``kind="nonlinear_window_heat_flux"`` is an algebraic reduced linear-to-nonlinear
+proxy computed from the linear solver table as
+:math:`C_{\rm sat}\,W_Q\,2\gamma_+/\max(1 + 2.2\,k_{\perp,{\rm eff}}^2 + 0.15\,\gamma_+,\text{floor})`,
+not a nonlinear gyrokinetic trajectory window (see :doc:`nonlinear_autodiff` for
+checkpointed differentiation of a nonlinear time window). Both use the same smooth
 positive part :math:`x_+\tanh^2(\beta x_+)` of gamma and of the heat-flux
 weight: zero for :math:`x \le 0` and :math:`x` once :math:`\beta x \gg 1`.
 Gamma is in :math:`v_t/a`; the default
@@ -265,7 +270,7 @@ Gamma is in :math:`v_t/a`; the default
 :math:`\log 2/\beta` offset at zero, so a marginal mode counted as one growing
 at :math:`0.04\,v_t/a`.
 The rows of every tube and ``ky`` come from one vmapped call of
-:func:`gkx.objectives.core.solver_objective_table_from_geometries`.
+:func:`gkx.objectives.solver_objective_table_from_geometries`.
 ``transport_weights="propagator"`` selects no eigenpair and no start vector.
 With :math:`M(t) = e^{tA}` it propagates every basis vector: gamma is
 :math:`(\log\|M(2T)\|_F - \log\|M(T)\|_F)/T`, and omega, ``kperp_eff2``

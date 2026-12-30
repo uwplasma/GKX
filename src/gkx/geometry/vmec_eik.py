@@ -28,12 +28,13 @@ from gkx.compilation_cache import user_cache_directory
 from gkx.geometry.flux_tube import NETCDF_LOCK
 from gkx.config import RuntimeConfig
 
-_EIK_CACHE_VERSION = 3
+_EIK_CACHE_VERSION = 4
 
 _REQUIRED_EIK_VARIABLES = (
     "theta",
     "bmag",
     "gradpar",
+    "aminor",
     "q",
     "shat",
     "zeta_plot",

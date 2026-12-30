@@ -938,6 +938,7 @@ def test_circular_miller_reduces_to_s_alpha_at_small_inverse_aspect_ratio(
             output_path=tmp_path / "miller.eiknc.nc", request=request
         )
     )
+    assert miller.epsilon == pytest.approx(eps, rel=1e-6)
     s_alpha = SAlphaGeometry(q=1.4, s_hat=0.8, epsilon=eps, R0=r0)
     theta = miller.theta
     for coeffs in ("metric_coeffs", "drift_coeffs"):
@@ -949,8 +950,9 @@ def test_circular_miller_reduces_to_s_alpha_at_small_inverse_aspect_ratio(
 
 
 def test_generate_miller_eik_internal_writes_netcdf(tmp_path: Path) -> None:
+    req = _request()
     out = generate_miller_eik_internal(
-        output_path=tmp_path / "miller.eiknc.nc", request=_request()
+        output_path=tmp_path / "miller.eiknc.nc", request=req
     )
     assert out.exists()
 
@@ -959,9 +961,14 @@ def test_generate_miller_eik_internal_writes_netcdf(tmp_path: Path) -> None:
     with nc.Dataset(out) as ds:
         assert "theta" in ds.variables
         assert "bmag" in ds.variables
+        assert "aminor" in ds.variables
         assert ds.variables["theta"][:].size > 0
         assert float(ds.variables["q"].getValue()) == pytest.approx(1.4)
         assert float(ds.variables["shat"].getValue()) == pytest.approx(0.8)
+        assert float(ds.variables["aminor"].getValue()) == pytest.approx(req.rhoc)
+
+    loaded = load_imported_geometry_netcdf(out)
+    assert loaded.epsilon == pytest.approx(req.rhoc / loaded.R0, rel=1e-6)
 
 
 def test_generate_miller_eik_internal_publishes_atomically(
@@ -1156,6 +1163,7 @@ def _write_minimal_eik_cache(path: Path, *, include_closed_flag: bool = True) ->
         ds.createDimension("z", 1)
         for name in ("theta", "bmag", "gradpar", "zeta_plot"):
             ds.createVariable(name, "f8", ("z",))[:] = [1.0]
+        ds.createVariable("aminor", "f8").assignValue(0.5)
         ds.createVariable("q", "f8").assignValue(1.4)
         ds.createVariable("shat", "f8").assignValue(0.8)
         if include_closed_flag:
@@ -3358,6 +3366,7 @@ def test_sheared_circular_vmec_tube_reduces_to_s_alpha(tmp_path: Path) -> None:
     with _tube(wout, 0.5, tmp_path) as got:
         path = got.filepath()
     tube = load_imported_geometry_netcdf(path)
+    assert tube.epsilon == pytest.approx(np.sqrt(0.5) / r0, rel=1e-6)
     s_alpha = SAlphaGeometry(
         q=tube.q, s_hat=tube.s_hat, epsilon=np.sqrt(0.5) / r0, R0=r0
     )
@@ -3901,7 +3910,7 @@ def test_infer_root_theta_closed_interval_metadata_and_open_vs_closed_grids(
 
     # A cache file under an unversioned key is not reused even if it contains
     # theta_closed_interval, because the default cache key includes eik_cache_version.
-    assert _EIK_CACHE_VERSION == 3
+    assert _EIK_CACHE_VERSION == 4
     cfg = _vmec_runtime_cfg(tmp_path, geometry_file=None)
     request = build_vmec_geometry_request(cfg)
     vmec_path = Path(request.vmec_file).resolve()
