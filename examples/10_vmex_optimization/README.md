@@ -14,10 +14,14 @@ pip install vmex
 python examples/10_vmex_optimization/run.py
 ```
 
-On an Apple M3 Max CPU it takes about 30 s end to end with the JAX compilation cache off. The autodiff
-Jacobian column of `RBC(1,0)` matches central differences to 2e-8. In 12
-residual and 7 Jacobian evaluations the growth-rate sum goes from 0.735 to
-0.177 v_ti/a (-76%), with aspect ratio 6.00 -> 5.98 and mean iota 0.420 -> 0.421.
+On an Apple M3 Max CPU it takes about 40 s end to end with the JAX compilation cache off. The autodiff
+Jacobian column of `RBC(1,0)` matches central differences to 3e-8. Aspect ratio
+and mean iota stay within 1 % of the seed's.
+
+The optimized shape isn't quasi-axisymmetric, because no term asks for it: at
+s = 0.5 the largest |B| is 1.2 times the smallest in the seed and 9 times after
+the run (VMEX 0.18.2). The growth rate of that shape is not reliable. The example shows the derivative path.
+
 It writes `summary.json` and `vmex_optimization.png` to
 `outputs/10_vmex_optimization`.
 

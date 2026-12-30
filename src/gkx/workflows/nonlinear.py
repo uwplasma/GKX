@@ -287,9 +287,11 @@ class _RunContext:
     steps: int
     adaptive_chunked: bool
     progress: tuple[float, float] | None = None
+    saturation_axis: tuple[float, float] | None = None  # leg start, run's t_max
     # The controller's next step read from a restart file; None without one.
     dt_restart: float | None = None
     gamma_max: float | None = None  # analytic CFL frequency of a fixed-step run
+    growth: Any = None  # GrowthSum: the growth check after the previous leg
     placement: NonlinearParallelPlan | None = None
 
 
@@ -532,7 +534,7 @@ def _saturation_stop_condition(
     # The chunked route records one diagnostic sample per step.
     if not ctx.adaptive_chunked and int(ctx.steps) < _MIN_SATURATION_STEPS:
         return None
-    t_max = float(cfg.time.t_max) if ctx.progress is None else ctx.progress[1]
+    t_max = (ctx.saturation_axis or (0.0, float(cfg.time.t_max)))[1]
     t_min = cfg.time.saturation_t_min
     if t_min is not None and t_min > t_max:
         warnings.warn(
@@ -540,17 +542,16 @@ def _saturation_stop_condition(
             "the saturated verdict is only possible within the last 5% of t_max",
             stacklevel=2,
         )
-    return _saturation_check(cfg, ctx.progress)
+    return _saturation_check(cfg, ctx.saturation_axis)
 
 
 def _saturation_check(
-    cfg: RuntimeConfig, progress: tuple[float, float] | None = None
+    cfg: RuntimeConfig, axis: tuple[float, float] | None = None
 ) -> Callable[[Any, Any, bool], dict[str, Any]]:
-    """Saturation check on the run's absolute time axis.
+    """Saturation check on the run's total time.
 
-    A resumed segment passes ``progress = (t_start, t_end)``: its samples are
-    shifted by ``t_start`` and the floor and shortest window follow ``t_end``,
-    as in an uninterrupted run. Only the segment's own samples are assessed.
+    A leg passes ``axis = (t_start, t_max of the whole run)``, progress shown or
+    not. Only the leg's own samples are assessed, shifted by ``t_start``.
     """
 
     sat = SaturationStopConfig(
@@ -559,10 +560,9 @@ def _saturation_check(
     )
     if cfg.time.saturation_t_min is not None:
         sat = replace(sat, t_min=float(cfg.time.saturation_t_min))
-    if progress is None:
-        return make_saturation_check(sat, float(cfg.time.t_max))
-    check = make_saturation_check(sat, progress[1])
-    return lambda t, q, final: check(np.asarray(t) + progress[0], q, final)
+    t_start, t_max = axis or (0.0, float(cfg.time.t_max))
+    check = make_saturation_check(sat, t_max)
+    return lambda t, q, final: check(np.asarray(t) + t_start, q, final)
 
 
 def _resolve_auto_stepper(
@@ -741,12 +741,17 @@ def _run_chunked_diagnostics(
         "dt": min(ctx.dt, float(cfg.time.dt_max or ctx.dt)),
         "next_dt": jnp.asarray(ctx.dt_restart or 0.0, dtype=jnp.real(ctx.G0).dtype),
         "cfl_scale": 1.0,
+        "growth": ctx.growth,
     }
     continue_pi = not cfg.time.fixed_dt and (method or cfg.time.method).endswith(
         "rk4-pi"
     )
     if imex:
         chunk_steps = cfg.time.chunk_steps or 32
+    # N steps of at most step_bound reach N * step_bound only with the last one: the
+    # count alone ends the run, because the rounded clock can be early by a step or
+    # more. Only the rk4-pi methods without dt_max take longer steps.
+    count_ends = step_capped and (cfg.time.dt_max is not None or not continue_pi)
 
     def integrate(G: Any, kwargs: dict[str, Any]) -> Any:
         if imex and "op" in control:
@@ -804,11 +809,10 @@ def _run_chunked_diagnostics(
             fixed_dt=bool(cfg.time.fixed_dt) or imex,
             show_progress=chunk_show_progress,
         )
-        if crossing:
+        if crossing or count_ends:
             kwargs["time_horizon"] = float("inf")  # never clips a step
-        else:  # fixed steps: horizon inf until the last chunk
-            last = not cfg.time.fixed_dt or remaining_time <= steps_now * dt_cap
-            kwargs["time_horizon"] = remaining_time if last else float("inf")
+        else:
+            kwargs["time_horizon"] = remaining_time
         kwargs["compile_cache"] = compile_cache
         kwargs["land_on_horizon"] = step_capped and not imex
         kwargs["cfl_fac"] *= control["cfl_scale"]
@@ -820,7 +824,9 @@ def _run_chunked_diagnostics(
             ok = bool(jnp.isfinite(G_next).all())
             if not imex:
                 ok = ok and not _chunk_runaway(np.asarray(diag_chunk.Wg_t))
-                validate_runtime_growth(diag_chunk, ctx.gamma_max)
+                control["growth"] = validate_runtime_growth(
+                    diag_chunk, ctx.gamma_max, before=control["growth"]
+                )
                 if ok or cfg.time.fixed_dt:
                     break
                 if control["cfl_scale"] <= CFL_RETRY_FLOOR:
@@ -867,10 +873,16 @@ def _run_chunked_diagnostics(
     progress = getattr(status, "update", None)
     # Progress lines report the detector's verdict even when the run is not set
     # to stop at saturation.
-    monitor = _saturation_check(cfg, ctx.progress) if progress else None
+    monitor = _saturation_check(cfg, ctx.saturation_axis) if progress else None
     check = stop_condition or monitor
 
+    step_end, t_max = step_bound * ctx.steps, float(cfg.time.t_max)
+    ended_early = 0  # steps taken by a run that reached step_bound * steps first
+
     def loop_stop(t: Any, q: Any, final: bool) -> dict[str, Any]:
+        nonlocal ended_early
+        if final and step_capped and len(t) < ctx.steps:
+            ended_early = len(t)
         # Exhausting the step budget ends the run, short of step_bound * steps.
         final = final or (step_capped and steps_left <= 0)
         decision = {} if check is None else check(t, q, final)
@@ -879,8 +891,7 @@ def _run_chunked_diagnostics(
 
     chunk_result = run_adaptive_runtime_chunk_loop(
         integrate_chunk=run_chunk,
-        t_max=step_bound * ctx.steps if step_capped else float(cfg.time.t_max),
-        horizon_slack=0.25 * step_bound if step_capped else 0.0,
+        t_max=float("inf") if count_ends else step_end if step_capped else t_max,
         chunk_steps=chunk_steps,
         label="nonlinear",
         show_progress=policy.show_progress,
@@ -888,7 +899,9 @@ def _run_chunked_diagnostics(
         diagnostics_stride=max(policy.sample_stride, policy.diagnostics_stride, 1),
         diagnostics_interval=cfg.time.diagnostics_interval,
         time_offset=0.0 if ctx.progress is None else ctx.progress[0],
-        progress_t_max=None if ctx.progress is None else ctx.progress[1],
+        progress_t_max=ctx.progress[1]
+        if ctx.progress is not None
+        else (step_end if step_capped else t_max),
         progress=progress,
         monitor=monitor,
         # Opt-in disk spill for runs whose strided diagnostics still outgrow host
@@ -897,6 +910,15 @@ def _run_chunked_diagnostics(
         spill_dir=_chunk_spill_dir(),
         stop_condition=loop_stop if step_capped or stop_condition else None,
     )
+    if ended_early:
+        warnings.warn(
+            f"the run took {ended_early} of steps = {ctx.steps} steps: it reached "
+            f"steps * dt = {step_end:.6g} from its start. Set [time] "
+            "dt_max above any step it takes to run all steps, or leave out steps and "
+            "set [time] t_max to choose the end time.",
+            RuntimeWarning,
+            stacklevel=2,
+        )
     diag = chunk_result.diagnostics
     return (
         jnp.asarray(diag.t),
@@ -922,15 +944,17 @@ def _run_diagnostics(
     method: str | None,
     status: Callable[[str], None],
     rhs_factory: Callable[..., Any] | None = None,
-    controller: dict[str, Any] | None = None,
+    controller: dict[str, Any],
 ) -> tuple[Any, Any, Any, Any, dict[str, Any] | None]:
     status(
         f"integrator={method or cfg.time.method} sample_stride={policy.sample_stride} "
         f"diagnostics_stride={policy.diagnostics_stride} laguerre_mode={policy.laguerre_mode}"
     )
     stop_condition = _saturation_stop_condition(cfg, ctx, policy)
-    if (
-        ctx.adaptive_chunked
+    # Every adaptive run takes the chunk loop, so a progress reporter changes neither
+    # its steps nor its end. A collision interval needs the single fixed-step scan.
+    if cfg.time.collision_interval == 1 and (
+        not cfg.time.fixed_dt
         or stop_condition is not None
         or cfg.time.chunk_steps is not None
         or cfg.time.diagnostics_interval is not None
@@ -967,11 +991,7 @@ def _run_diagnostics(
         fixed_dt=bool(cfg.time.fixed_dt),
         show_progress=policy.show_progress,
     )
-    if (
-        controller is not None
-        and rhs_factory is None
-        and (method or cfg.time.method).endswith("rk4-pi")
-    ):
+    if rhs_factory is None and (method or cfg.time.method).endswith("rk4-pi"):
         (t, diag, G_final, fields_final), controller["next_dt"] = (
             _continue_nonlinear_diagnostics(
                 ctx.G0,
@@ -1001,7 +1021,9 @@ def _run_diagnostics(
             raise RuntimeError("named diagnosed integration requires diagnostics")
         diag = named_diag
     validate_finite_runtime_diagnostics(diag, label="fixed-step nonlinear run")
-    validate_runtime_growth(diag, ctx.gamma_max)
+    controller["growth"] = validate_runtime_growth(
+        diag, ctx.gamma_max, before=ctx.growth
+    )
     return t, diag, G_final, fields_final, None
 
 
@@ -1251,7 +1273,7 @@ def _run_once(
     )
     if not cfg.time.fixed_dt and used.endswith("rk4-pi") and "next_dt" in controller:
         result = replace(result, dt_next=float(controller["next_dt"]))
-    return replace(result, integrator=used), G_final
+    return replace(result, integrator=used, growth=controller.get("growth")), G_final
 
 
 def _mesh_refusal(cfg, ctx, policy, method) -> list[str]:
@@ -1397,7 +1419,11 @@ def _run_sharded(
 
 
 def prepare(case: RuntimeConfig, **options: Any) -> Any:
-    """Prepare a reusable compiled nonlinear simulation; see its class docstring."""
+    """Prepare a reusable compiled nonlinear simulation; see its class docstring.
+
+    With ``steps=N`` it takes exactly ``N`` steps; unlike ``solve(steps=N)``, an
+    adaptive run does not also end at ``N * dt_max`` (``dt`` if unset).
+    """
     if not case.physics.nonlinear:
         raise ValueError("prepare currently requires nonlinear physics")
     diagnostics = options.pop("diagnostics", True)
@@ -1432,10 +1458,17 @@ def run_runtime_nonlinear(
     initial_state: Any = None,
     initial_dt: float | None = None,
     _progress: tuple[float, float] | None = None,
+    _saturation_axis: tuple[float, float] | None = None,
+    _growth: Any = None,
     _auto_place_untuned: bool = False,
     warn_resolution: bool = True,
 ) -> Any:
     """Run a nonlinear point using the unified runtime config path.
+
+    ``steps`` replaces ``t_max``: the run ends after ``steps`` steps, rejected
+    ones included; an adaptive run also ends at ``steps * dt_max`` (``dt`` if
+    unset) if it gets there first. With ``exb_shear`` ``t_max`` still applies,
+    checked every 256 steps, and an adaptive run ignores ``steps``.
 
     ``initial_state`` replaces the initial condition with a state held in
     memory, as the checkpoint loop passes one chunk's end to the next.
@@ -1505,6 +1538,14 @@ def run_runtime_nonlinear(
         plan=plan,
         untuned=policy if _auto_place_untuned else None,
     )
+    if steps is not None and cfg.physics.exb_shear != 0.0 and not cfg.time.fixed_dt:
+        warnings.warn(
+            "steps is ignored with exb_shear and an adaptive step. The run checks "
+            f"t_max = {cfg.time.t_max:.6g} only after each 256-step block and can "
+            "overshoot it.",
+            RuntimeWarning,
+            stacklevel=2,
+        )
     plan = ctx.placement
     mesh = plan if plan is not None and plan.axis == "species_hermite" else None
     if warn_resolution:
@@ -1516,7 +1557,9 @@ def run_runtime_nonlinear(
         )
     if method == "auto":
         method = cfg.time.method
-    ctx = replace(ctx, progress=_progress)
+    ctx = replace(
+        ctx, progress=_progress, saturation_axis=_saturation_axis, growth=_growth
+    )
     if initial_state is not None:  # a restart is placed like the initial condition
         dtype = ctx.G0.dtype
         G0 = (

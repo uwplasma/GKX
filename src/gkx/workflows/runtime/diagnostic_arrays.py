@@ -9,7 +9,7 @@ simulated time cost before the payload is handed to the artifact writers.
 from __future__ import annotations
 
 from dataclasses import asdict, dataclass, fields as dataclass_fields
-from typing import Any, Sequence
+from typing import Any, NamedTuple, Sequence
 
 import jax.numpy as jnp
 import numpy as np
@@ -27,6 +27,7 @@ from gkx.diagnostics.analysis import (
 )
 
 __all__ = [
+    "GrowthSum",
     "TimestepCostReport",
     "concat_runtime_diagnostics",
     "slice_runtime_diagnostics",
@@ -128,40 +129,66 @@ WG_GROWTH_LIMIT = 0.25
 WG_GROWTH_EXCESS = 100.0
 
 
+class GrowthSum(NamedTuple):
+    """Where the growth check stands after a chunk or a checkpoint leg."""
+
+    t: float  # the last sample: time, Wg and number
+    wg: float
+    sample: int
+    total: float = 0.0
+    # Where the current sum began: sample, its Wg, growth to and time of the next.
+    start: tuple[int, float, float, float] = (0, 1.0, 0.0, 0.0)
+
+
 def validate_runtime_growth(
-    diag: SimulationDiagnostics, gamma_max: float | None, label: str = "fixed-step run"
-) -> None:
+    diag: SimulationDiagnostics,
+    gamma_max: float | None,
+    label: str = "fixed-step run",
+    before: GrowthSum | None = None,
+) -> GrowthSum | None:
     """Raise if ``Wg`` keeps growing between samples faster than a stable step allows.
 
     ``gamma_max`` is the analytic CFL frequency of the deck. An unstable fixed
-    step can grow by many decades and still return finite diagnostics. Only
-    consecutive samples within ``diag`` are compared; a chunked run does not
-    compare the last sample of one chunk with the first of the next. A sample
-    pair with a non-finite ratio (Wg zero at the start) is not judged.
+    step can grow by many decades and still return finite diagnostics. A run in
+    chunks or checkpoint legs passes the value returned for one, whose last
+    sample is its last step, as ``before`` of the next, whose times start at 0;
+    the check then judges the run as one piece. A run continued from a restart
+    file starts a new sum, since its step or its state may have been changed. A
+    sample pair with a non-finite ratio (Wg zero at the start) is not judged.
     """
 
     if gamma_max is None or not gamma_max > 0.0:
-        return
+        return None
     t = np.asarray(diag.t, dtype=float)
     wg = np.asarray(diag.Wg_t, dtype=float).reshape(t.size, -1).sum(axis=1)
+    if t.size == 0:
+        return before
+    first, total, start = 0, 0.0, GrowthSum(0.0, 0.0, 0).start
+    if before is not None:
+        t = np.append(before.t, before.t + t)
+        wg = np.append(before.wg, wg)
+        first, total, start = before.sample, before.total, before.start
     with np.errstate(divide="ignore", invalid="ignore"):
         growth = np.log(wg[1:] / wg[:-1])
     excess = growth - WG_GROWTH_LIMIT * gamma_max * np.diff(t)
-    if not np.any(excess > 0.0):
-        return
-    total, start = 0.0, 0
-    for i, e in enumerate(np.where(np.isfinite(excess), excess, 0.0)):
+    judged = np.where(np.isfinite(excess), excess, 0.0)
+    if total == 0.0 and not np.any(judged > 0.0):
+        judged = judged[:0]
+    for i, e in enumerate(judged):
         if total == 0.0:
-            start = i
+            start = (first + i, float(wg[i]), float(growth[i]), float(t[i + 1]))
         total = max(0.0, total + float(e))
         if total > np.log(WG_GROWTH_EXCESS):
+            number, wg_start, jump, t_next = start
             raise RuntimeError(
-                f"{label}: Wg grew by a factor {np.exp(growth[start]):.3g} from sample "
-                f"{start} to sample {start + 1} at t={t[start + 1]:.6g}, above "
+                f"{label}: Wg grew by a factor {np.exp(jump):.3g} from sample "
+                f"{number} to sample {number + 1} at t={t_next:.6g}, above "
                 f"exp({WG_GROWTH_LIMIT} gamma_max dt) with gamma_max={gamma_max:.4g}, "
-                f"and stayed above it to sample {i + 1} (Wg x{wg[i + 1] / wg[start]:.3g}); "
+                f"and stayed above it to sample {first + i + 1} "
+                f"(Wg x{wg[i + 1] / wg_start:.3g}); "
                 "the fixed step is unstable, reduce dt"
             )
+    return GrowthSum(float(t[-1]), float(wg[-1]), first + t.size - 1, total, start)
 
 
 def slice_runtime_diagnostics(

@@ -538,8 +538,10 @@ def _run_runtime_nonlinear_chunk(
     options: _NonlinearArtifactRunOptions,
     chunk_steps: int | None,
     progress: tuple[float, float] | None = None,
+    saturation_axis: tuple[float, float] | None = None,
     initial_state: Any = None,
     initial_dt: float | None = None,
+    growth: Any = None,
     warn_resolution: bool = True,
 ) -> RuntimeNonlinearResult:
     """Run one chunk and include compilation in its measured wall time."""
@@ -565,6 +567,8 @@ def _run_runtime_nonlinear_chunk(
         show_progress=options.show_progress,
         status_callback=options.status_callback,
         _progress=progress,
+        _saturation_axis=saturation_axis,
+        _growth=growth,
         _auto_place_untuned=options.auto_place_untuned,
         warn_resolution=warn_resolution,
     )
@@ -635,6 +639,7 @@ def _run_artifact_checkpoint_loop(
     )
     carried_state = None
     carried_dt = None
+    growth = None
     while True:
         chunk_steps = _next_runtime_chunk_steps(
             remaining_steps=remaining_steps,
@@ -647,12 +652,15 @@ def _run_artifact_checkpoint_loop(
             chunk_steps=chunk_steps,
             initial_state=carried_state,
             initial_dt=carried_dt,
+            growth=growth,
             warn_resolution=result_final is None,
             progress=(time_offset, progress_t_max)
             if policy.diagnostics_on
             and (options.show_progress or cfg.time.diagnostics_interval is not None)
             and (policy.checkpoint_steps is not None or time_offset != 0)
             else None,
+            # Where a run stops must not depend on whether progress is shown.
+            saturation_axis=(time_offset, float(cfg.time.t_max)),
         )
         wall_total += float(result_chunk.wall_seconds or 0.0)
         result_effective, cumulative_diag, time_offset = _merge_chunk_diagnostics(
@@ -690,6 +698,7 @@ def _run_artifact_checkpoint_loop(
         )
         carried_state = result_chunk.state
         carried_dt = result_chunk.dt_next
+        growth = result_chunk.growth
         saturation = getattr(result_chunk, "saturation", None)
         if stop or bool(saturation and saturation.get("saturated")):
             break
@@ -777,7 +786,7 @@ def run_runtime_nonlinear_with_artifacts(
         dt_run = float(cfg.time.dt if dt is None else dt)
         t_max = float(cfg.time.t_max)
         t_left = t_max - t_start
-        roundoff = 8.0 * float(np.finfo(np.float32).eps) * max(t_max, 1.0)
+        roundoff = 8.0 * float(np.finfo(np.float32).eps) * t_max
         short_of_half = bool(cfg.time.fixed_dt) and round(t_left / dt_run) < 1
         if t_left <= roundoff or short_of_half:
             reason = (

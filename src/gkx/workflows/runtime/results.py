@@ -303,6 +303,8 @@ class RuntimeNonlinearResult(_ResultArtifacts):
     integrator: str | None = None
     # The adaptive controller's next step, written to the restart file.
     dt_next: float | None = None
+    # Where the growth check of a fixed-step run stands, for the next checkpoint leg.
+    growth: Any = None
     # Actual normalized dimensions survive omission of the large state array.
     _state_shape: tuple[int, ...] | None = None
 

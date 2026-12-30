@@ -5194,24 +5194,6 @@ def test_fixed_step_budget_ending_short_of_t_max_adds_no_empty_chunk():
     assert len(d.t) == 800 and float(d.t[-1]) == pytest.approx(400.0, abs=1e-6)
 
 
-def test_chunk_loop_horizon_slack_ends_a_run_that_stops_just_short():
-    chunk = [0.5, 1.0 - 1e-9]  # each chunk is relative to its own start
-    times = iter([chunk, chunk])
-
-    def integrate(_show_progress, remaining):
-        t = np.asarray(next(times))
-        return t, _cadence_diag(t, t), object(), object()
-
-    kw = dict(t_max=2.0, chunk_steps=2, label="slack")
-    done = run_adaptive_runtime_chunk_loop(
-        integrate_chunk=integrate, horizon_slack=1e-6, **kw
-    )
-    assert len(done.diagnostics.t) == 4
-    with pytest.raises(StopIteration):  # without slack it asks for a third chunk
-        times = iter([chunk, chunk])
-        run_adaptive_runtime_chunk_loop(integrate_chunk=integrate, **kw)
-
-
 def test_explicit_chunk_retries_at_half_cfl_fac_on_non_finite_state(monkeypatch):
     """A non-finite or runaway chunk is redone at half the CFL factor, and it sticks."""
     import gkx
@@ -5608,7 +5590,7 @@ def test_step_bound_holds_for_a_mode_that_streams_and_is_damped(monkeypatch):
         raise MemoryError("85 GB per device")
 
     def mesh(*_args):
-        return None, jax.sharding.SingleDeviceSharding(jax.devices()[0])
+        return None, jnp.zeros(()).sharding
 
     monkeypatch.setattr(policies, "_require_basis_memory", refuse)
     measure = partial(
@@ -5877,6 +5859,31 @@ def test_growth_guard_judges_persistence_not_a_single_sample():
     burst = [1.0, 1e2, 90.0, 9e3, 8.1e3, 8.1e5, 7.3e5, 7.3e7]
     with pytest.raises(RuntimeError, match="stayed above it"):
         validate_runtime_growth(_growth_diag(burst), gamma_max)
+
+
+@pytest.mark.parametrize("size", [1, 100, 128, 1024])
+def test_growth_guard_judges_chunks_like_the_whole_run(size):
+    """1 % per step above the limit passes ln(100) after 461 steps, however the
+    1024 steps are cut; 1 % below it never does, also after a start-up burst."""
+
+    from gkx.workflows.runtime.diagnostic_arrays import validate_runtime_growth
+
+    def judge(wg, size, dt=0.01):
+        before = None
+        for i in range(0, wg.size, size):
+            part = wg[i : i + size]
+            chunk = SimpleNamespace(t=dt * np.arange(1, part.size + 1), Wg_t=part)
+            before = validate_runtime_growth(chunk, 1.0, before=before)
+        return before
+
+    steps, limit = np.arange(1024), 0.25 * 0.01
+    match = r"sample 0 to sample 1 at t=0\.02, .* above it to sample 461 "
+    with pytest.raises(RuntimeError, match=match):
+        judge(np.exp((limit + 0.01) * steps), size)
+    burst = np.where(steps < 300, 0.01 * steps, 3.0 - 0.01 * (steps - 300))
+    whole, parts = (judge(np.exp(limit * steps + burst), n) for n in (1024, size))
+    assert parts.sample == whole.sample == 1023 and parts.total == whole.total == 0.0
+    assert parts.t == pytest.approx(whole.t) and parts.wg == whole.wg
 
 
 @pytest.mark.parametrize(

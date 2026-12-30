@@ -333,12 +333,15 @@ def run_adaptive_runtime_chunk_loop(
     progress: Callable[..., None] | None = None,
     monitor: Callable[[np.ndarray, np.ndarray, bool], dict[str, Any]] | None = None,
     max_chunks: int = 100000,
-    horizon_slack: float = 0.0,
     spill_dir: Path | None = None,
     stop_condition: Callable[[np.ndarray, np.ndarray, bool], dict[str, Any]]
     | None = None,
 ) -> AdaptiveChunkResult:
-    """Run to a stop or ``t_max``; check unstrided traces between chunks."""
+    """Run to a stop or ``t_max``; check unstrided traces between chunks.
+
+    With ``t_max = inf`` only ``stop_condition`` ends the run and no row is cut;
+    ``progress_t_max`` is then the finite end that progress lines show.
+    """
 
     def _status(message: str) -> None:
         if status_callback is not None:
@@ -374,18 +377,22 @@ def run_adaptive_runtime_chunk_loop(
         )
         chunk_index = chunk + 1
         diag_chunk = _chunk_diagnostics_to_host(diag_chunk)
+        t_local = np.asarray(diag_chunk.t)
+        # The integrator idles once its own clock reaches remaining_time. Cut only
+        # those rows: a rejected attempt before it counts, and the state and the
+        # controller kept below are those after the last step taken.
+        ended = np.flatnonzero(t_local >= t_local.dtype.type(remaining_time))
+        if ended.size:
+            taken = np.flatnonzero(np.asarray(diag_chunk.dt_t) > 0.0)
+            last = max([int(ended[0]), *taken[-1:].tolist()])
+            diag_chunk = slice_runtime_diagnostics(diag_chunk, last + 1)
         diag_chunk = _offset_chunk_diagnostics_time(diag_chunk, offset=t_elapsed)
         time_dtype = np.asarray(diag_chunk.t).dtype
-        # horizon_slack: a fixed step budget can end short of t_max by the
-        # rounding error summed over thousands of steps.
-        time_tol = max(
-            _TIME_PROGRESS_EPS,
-            8.0 * np.finfo(time_dtype).eps * max(float(t_max), 1.0),
-            horizon_slack,
+        time_tol = (
+            8.0 * float(np.finfo(time_dtype).eps) * float(t_max)
+            if np.isfinite(t_max)
+            else 0.0
         )
-        terminal = np.flatnonzero(np.asarray(diag_chunk.t) >= float(t_max) - time_tol)
-        if terminal.size:
-            diag_chunk = slice_runtime_diagnostics(diag_chunk, int(terminal[0]) + 1)
         rejected += int(np.sum(np.asarray(diag_chunk.dt_t) == 0.0))
         if diag_chunk.chain_residual is not None:
             chain_residual = diag_chunk.chain_residual
@@ -414,7 +421,8 @@ def run_adaptive_runtime_chunk_loop(
                 )
             if stop_condition is None:
                 continue
-        # The last step may end past t_max (it is not shortened), never start there.
+        # Checks the start of the last step only: it may start at t_max, within the
+        # tolerance, and end past it (it is not shortened), but not start later.
         if t_next - float(np.asarray(diag_chunk.dt_t)[-1]) > float(t_max) + time_tol:
             raise RuntimeError(
                 f"adaptive {label} chunk {chunk_index} crossed t_max; "
