@@ -412,7 +412,7 @@ def nonlinear_heat_flux_ensemble_window(
         )
         w_max = jnp.max(jnp.where(jnp.isfinite(w) & (w > zero_w), w, zero_w))
         scale = jax.lax.stop_gradient(jnp.where(w_max > zero_w, w_max, one_w))
-        w_scaled = w / scale
+        w_scaled = jax.lax.optimization_barrier(w / scale)
         safe_denom = jnp.where(weights_valid, jnp.sum(w_scaled), one_w)
         norm_w = w_scaled / safe_denom
 

@@ -6368,6 +6368,54 @@ def test_ensemble_window_matches_weighted_sum_and_ad_matches_fd():
         rtol=1e-12 if _float64_active() else 1e-5,
     )
 
+    # Two-seed RK2 near-max weight patterns must not overflow via XLA scale cancellation
+    two_seeds = seeds[:2]
+    vg_two = jax.jit(
+        jax.value_and_grad(
+            lambda w: nonlinear_heat_flux_ensemble_window(
+                two_seeds,
+                grid,
+                geom,
+                params,
+                dt=dt,
+                steps=2,
+                weights=w,
+                method="rk2",
+                terms=terms,
+            )
+        )
+    )
+    near_max_two = 1e308 if _float64_active() else 2e38
+    half_max_two = 5e307 if _float64_active() else 1e38
+    two_tol = 1e-12 if _float64_active() else 1e-5
+    for ref_pair, huge_pair in (
+        ([1.0, 1.0], [near_max_two, near_max_two]),
+        ([1.0, 0.5], [near_max_two, half_max_two]),
+        ([0.0, 1.0], [0.0, near_max_two]),
+    ):
+        v_pair_ref, g_pair_ref = vg_two(jnp.asarray(ref_pair, dtype=real_dtype))
+        v_pair_huge, g_pair_huge = vg_two(jnp.asarray(huge_pair, dtype=real_dtype))
+        assert float(v_pair_ref) > 1.0e-7
+        assert bool(jnp.isfinite(v_pair_huge)) and bool(
+            jnp.all(jnp.isfinite(g_pair_huge))
+        )
+        np.testing.assert_allclose(
+            np.asarray(v_pair_huge), np.asarray(v_pair_ref), rtol=two_tol
+        )
+    # Normal-scale a * grad(a * w) == grad(w) on the exact same two-seed RK2 graph
+    v_two_unit, g_two_unit = vg_two(jnp.asarray([1.0, 1.0], dtype=real_dtype))
+    for alpha_two in (1e-200, 1e200) if _float64_active() else (1e-20, 1e20):
+        v_t, g_t = vg_two(jnp.asarray([alpha_two, alpha_two], dtype=real_dtype))
+        np.testing.assert_allclose(
+            np.asarray(v_t), np.asarray(v_two_unit), rtol=two_tol
+        )
+        np.testing.assert_allclose(
+            np.asarray(g_t * jnp.asarray(alpha_two, dtype=real_dtype)),
+            np.asarray(g_two_unit),
+            rtol=two_tol,
+            atol=1e-14 if _float64_active() else 1e-7,
+        )
+
     # Reverse-mode compiled temporary memory stays flat between 2 and 8 seeds
     def temp_bytes(n_seeds: int) -> int:
         batch = jnp.stack([seeds[i % len(seeds)] for i in range(n_seeds)], axis=0)
