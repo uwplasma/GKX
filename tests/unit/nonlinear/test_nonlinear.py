@@ -2314,6 +2314,7 @@ from gkx.geometry.core import apply_geometry_grid_defaults
 from gkx.operators.linear.dissipation import multispecies_collision_invariant_rates
 from gkx.operators.nonlinear.policies import measured_streaming_frequency
 from gkx.solvers.nonlinear.imex import (
+    _LocalCollisions,
     ARS_TABLEAUX,
     build_chain_implicit_linear,
     collisions_bind,
@@ -4074,6 +4075,356 @@ def _tiny_kinetic_electron_box(
     return cfg, params, cache, shape
 
 
+def _species_collision_actions(model, counts, nus=None):
+    """``(params, shape, equal, unequal)``: the collision term, on the same box, with every
+    species at the state's counts and with ``counts`` per species (fields default to 0)."""
+
+    from gkx.terms.assembly import assemble_rhs_cached_with_fields
+
+    cfg = load(REPO_ROOT / "examples/05_kinetic_electrons/case.toml")
+    ion, electron = cfg.species
+    species = (ion, electron, replace(ion, mass=3.0, density=0.5))[: len(counts)]
+    nus = nus or [0.05 * s.density / s.mass**0.5 for s in species]  # reciprocal rates
+    species = tuple(
+        replace(s, nu=nu, Nl=nl, Nm=nm) for s, nu, (nl, nm) in zip(species, nus, counts)
+    )
+    cfg = replace(
+        cfg, species=species, grid=replace(cfg.grid, Nx=4, Ny=4, Nz=8, ntheta=8)
+    )
+    geom = rt.build_runtime_geometry(cfg)
+    grid = build_spectral_grid(apply_geometry_grid_defaults(geom, cfg.grid))
+    nl, nm = (max(c[i] for c in counts) for i in (0, 1))
+    params = replace(
+        rt.build_runtime_linear_params(cfg, Nm=nm, geom=geom), collision_model=model
+    )
+    zero = jnp.zeros((grid.ky.size, grid.kx.size, grid.z.size))
+    terms = TermConfig(
+        **dict.fromkeys(TermConfig.__dataclass_fields__, 0.0)
+        | dict.fromkeys(("collisions", "apar", "bpar"), 1.0)
+    )
+
+    def action(p):
+        cache = build_linear_cache(grid, geom, p, nl, nm)
+        assert (cache.groups is None) == (p.moments is None)
+
+        def apply(G, nu=p.nu, fields=FieldState(zero, zero, zero), **kwargs):
+            return assemble_rhs_cached_with_fields(
+                G, cache, replace(p, nu=nu), fields, terms=terms, **kwargs
+            )
+
+        apply.cache = cache
+        return apply
+
+    shape = (len(counts), nl, nm, *zero.shape)
+    return params, shape, action(replace(params, moments=None)), action(params)
+
+
+@pytest.mark.parametrize("model", ["landau", "sugama", "improved_sugama"])
+@pytest.mark.parametrize("counts", [((2, 4), (3, 6)), ((2, 4), (3, 6), (2, 4))])
+def test_species_with_unequal_moment_counts_collide(model, counts) -> None:
+    """Each pair of species collides as with equal counts, on states and rows they keep.
+
+    With ions, electrons and a second ion species the two ion species share counts but
+    not a group. Compared: action, both derivatives, invariants.
+    """
+
+    params, shape, equal, unequal = _species_collision_actions(model, counts)
+    ns = len(counts)
+
+    def keep(x):
+        return keep_moments(x, params.moments)
+
+    draws = np.random.default_rng(663).normal(size=(6, *shape))
+    G, dG, probe = (keep(jnp.asarray(a + 1j * b)) for a, b in zip(draws[:3], draws[3:]))
+    nu = jnp.asarray(params.nu)
+    tol = by_precision(1e-12, 2e-5)
+
+    def close(value, reference):
+        reference = np.asarray(reference)
+        np.testing.assert_allclose(
+            value, reference, rtol=0, atol=tol * np.abs(reference).max()
+        )
+
+    for source in range(ns):  # one species perturbed: the others respond
+        one = jnp.zeros_like(G).at[source].set(G[source])
+        reference = keep(equal(one))
+        assert all(float(jnp.abs(reference[s]).max()) > 0 for s in range(ns))
+        for row, expected in zip(unequal(one), reference):
+            close(row, expected)
+    close(unequal(G, collisions_only=True), keep(equal(G)))
+    close(unequal(G, per_term=True)["collisions"], keep(equal(G)))
+
+    def derivatives(action):
+        _, forward = jax.jvp(action, (G, nu), (dG, 0.3 * nu))
+        reverse = jax.grad(
+            lambda g, rate: jnp.vdot(probe, action(g, rate)).real, argnums=(0, 1)
+        )(G, nu)
+        return keep(forward), keep(reverse[0]), reverse[1]
+
+    for value, reference in zip(derivatives(unequal), derivatives(equal)):
+        close(value, reference)
+
+    n, mass, temp = (
+        np.asarray(getattr(params, k)) for k in ("density", "mass", "temp")
+    )
+    C = np.asarray(unequal(G))
+    momentum = (n * np.sqrt(mass * temp))[:, None, None, None] * C[:, 0, 1]
+    energy = (n * temp)[:, None, None, None] * (C[:, 0, 2] / np.sqrt(2) + C[:, 1, 0])
+    for terms, total in (
+        (C[:, 0, 0], C[:, 0, 0]),
+        (momentum, momentum.sum(0)),
+        (energy, energy.sum(0)),
+    ):
+        assert np.abs(total).max() <= tol * max(np.abs(terms).max(), np.abs(C).max())
+
+
+@pytest.mark.parametrize(
+    "name, ions",
+    [("phi", (2, 4)), ("apar", (2, 4)), ("bpar", (2, 4)), ("apar", (3, 1))],
+)
+def test_unequal_moment_counts_collide_on_the_field_part(name, ions) -> None:
+    """Each field enters through H, cut to the moments each species keeps."""
+
+    from gkx.operators.linear.moments import build_H
+
+    params, shape, equal, unequal = _species_collision_actions("landau", (ions, (3, 6)))
+    draws = np.random.default_rng(664).normal(size=(2, *shape[3:]))
+    fields = dict.fromkeys(("phi", "apar", "bpar"), jnp.zeros(shape[3:], complex))
+    fields[name] = jnp.asarray(draws[0] + 1j * draws[1])
+    zero = jnp.zeros(shape, complex)
+    H = build_H(
+        zero,
+        equal.cache.Jl,
+        tz=params.tz,
+        vth=params.vth,
+        JlB=equal.cache.JlB,
+        **fields,
+    )
+    reference = np.asarray(
+        keep_moments(equal(keep_moments(H, params.moments)), params.moments)
+    )
+    value = unequal(zero, fields=FieldState(**fields))
+    assert np.abs(reference[1]).max() > 0
+    for row, expected in zip(value, reference):
+        atol = by_precision(1e-12, 2e-5) * np.abs(reference).max()
+        np.testing.assert_allclose(row, expected, rtol=0, atol=atol)
+
+
+def test_unequal_moment_counts_collide_with_one_zero_rate() -> None:
+    """A species of rate zero stays collisionless and still acts on the others."""
+
+    params, shape, equal, unequal = _species_collision_actions(
+        "landau", ((2, 4), (3, 6)), nus=(0.0, 2.0)
+    )
+    G = jnp.zeros(shape).at[0, 0, 1].set(1.0)
+    value = np.asarray(unequal(G))
+    assert np.abs(value[0]).max() == 0.0 < np.abs(value[1]).max()
+    reference = np.asarray(keep_moments(equal(G), params.moments))
+    np.testing.assert_allclose(
+        value, reference, rtol=0, atol=by_precision(1e-12, 1e-6) * np.abs(value).max()
+    )
+
+
+def test_unequal_moment_zero_rate_preserves_nu_grad_and_static_zero_skip() -> None:
+    """Concrete zero-nu rows are skipped without breaking AD w.r.t. nu at nu=0."""
+
+    from gkx.terms.assembly import assemble_rhs_cached_with_fields
+
+    params, shape, equal, unequal = _species_collision_actions(
+        "landau", ((2, 4), (3, 6)), nus=(0.05, 0.0)
+    )
+    rng = np.random.default_rng(772)
+    G = keep_moments(
+        jnp.asarray(rng.normal(size=shape) + 1j * rng.normal(size=shape)),
+        params.moments,
+    )
+    probe = keep_moments(
+        jnp.asarray(rng.normal(size=shape) + 1j * rng.normal(size=shape)),
+        params.moments,
+    )
+    tol = by_precision(1e-13, 2e-6)
+
+    value = np.asarray(unequal(G))
+    reference = np.asarray(keep_moments(equal(G), params.moments))
+    assert np.abs(value[0]).max() > 0.0 == np.abs(value[1]).max()
+    np.testing.assert_allclose(
+        value, reference, rtol=0, atol=tol * np.abs(reference).max()
+    )
+
+    # Differentiating w.r.t. nu at nu=(0.05, 0.0) must keep traced electron rows live.
+    nu0 = jnp.asarray(params.nu)
+    grad_u = np.asarray(
+        jax.grad(lambda rate: jnp.vdot(probe, unequal(G, nu=rate)).real)(nu0)
+    )
+    grad_e = np.asarray(
+        jax.grad(
+            lambda rate: (
+                jnp.vdot(probe, keep_moments(equal(G, nu=rate), params.moments)).real
+            )
+        )(nu0)
+    )
+    assert abs(grad_e[1]) > 0.0
+    np.testing.assert_allclose(
+        grad_u, grad_e, rtol=0, atol=by_precision(1e-12, 2e-5) * np.abs(grad_e).max()
+    )
+
+    # Static zero collision weight on grouped RHS returns exact zeros.
+    zero_f = jnp.zeros(shape[3:], dtype=G.dtype)
+    fields = FieldState(zero_f, zero_f, zero_f)
+    terms_off = TermConfig(collisions=0.0, nonlinear=0.0)
+    off = assemble_rhs_cached_with_fields(
+        G, unequal.cache, params, fields, terms=terms_off, collisions_only=True
+    )
+    np.testing.assert_array_equal(np.asarray(off), 0.0)
+    per = assemble_rhs_cached_with_fields(
+        G, unequal.cache, params, fields, terms=terms_off, per_term=True
+    )
+    np.testing.assert_array_equal(np.asarray(per["collisions"]), 0.0)
+
+
+@pytest.mark.parametrize("model", ["landau", "sugama", "improved_sugama"])
+def test_landau_parity_subblock_matches_block_fallback_for_all_models(
+    model: str,
+) -> None:
+    """Dense Hermite-parity subblocks match the _apply_blocks fallback across models."""
+
+    from gkx.operators.linear.collision_tables import linearized_landau_blocks
+
+    nl, nm = 3, 6
+    moments = ((2, 4, 2.0), (3, 6, 3.0))
+    blocks = linearized_landau_blocks(nl, nm, [1.0, 1.0 / 3670.0], [1.0, 1.0], model)
+    freq = dict(
+        nu=jnp.asarray([0.05, 0.0]),
+        density=jnp.asarray([1.0, 1.0]),
+        charge=jnp.asarray([1.0, -1.0]),
+    )
+    rng = np.random.default_rng(773)
+    tol = by_precision(1e-14, 1e-6)
+
+    for n_pts in (
+        64,
+        4,
+    ):  # 64 > k_in=26 (dense parity path); 4 <= k_in (block fallback)
+        shape = (2, nl, nm, 1, 1, n_pts)
+        H = keep_moments(
+            jnp.asarray(rng.normal(size=shape) + 1j * rng.normal(size=shape)), moments
+        )
+        got = np.asarray(blocks.apply(H, moments=moments, **freq))
+        ref = np.asarray(keep_moments(blocks._apply_blocks(H, **freq), moments))
+        np.testing.assert_allclose(got, ref, rtol=0, atol=tol * np.abs(ref).max())
+        assert np.abs(got[1]).max() == 0.0
+
+        # Hermite parity decoupling: even-m input produces zero odd-m output and vice versa.
+        even_only = H.at[:, :, 1::2].set(0)
+        odd_only = H.at[:, :, 0::2].set(0)
+        assert (
+            np.abs(
+                np.asarray(blocks.apply(even_only, moments=moments, **freq))[:, :, 1::2]
+            ).max()
+            == 0.0
+        )
+        assert (
+            np.abs(
+                np.asarray(blocks.apply(odd_only, moments=moments, **freq))[:, :, 0::2]
+            ).max()
+            == 0.0
+        )
+
+
+def test_grouped_collision_flag_precedence_and_real_static_zero_dtype() -> None:
+    """Grouped RHS matches ungrouped precedence and normalized complex dtype."""
+
+    from gkx.terms.assembly import assemble_rhs_cached_with_fields
+
+    params, shape, equal, unequal = _species_collision_actions(
+        "landau", ((2, 4), (3, 6)), nus=(0.05, 0.0)
+    )
+    zero_f = jnp.zeros(
+        shape[3:], dtype=jnp.complex128 if jax.config.x64_enabled else jnp.complex64
+    )
+    fields = FieldState(zero_f, zero_f, zero_f)
+    G_cplx = jnp.zeros(shape, dtype=zero_f.dtype).at[1, 0, 1].set(1.0)
+    terms_on = TermConfig(
+        **dict.fromkeys(TermConfig.__dataclass_fields__, 0.0) | {"collisions": 1.0}
+    )
+    tol = by_precision(1e-13, 2e-6)
+
+    # 1. collisions_only=True overrides skip_dissipation=True, matching ungrouped.
+    got_skip = assemble_rhs_cached_with_fields(
+        G_cplx,
+        unequal.cache,
+        params,
+        fields,
+        terms=terms_on,
+        collisions_only=True,
+        skip_dissipation=True,
+    )
+    ref_skip = keep_moments(
+        assemble_rhs_cached_with_fields(
+            G_cplx,
+            equal.cache,
+            replace(params, moments=None),
+            fields,
+            terms=terms_on,
+            collisions_only=True,
+            skip_dissipation=True,
+        ),
+        params.moments,
+    )
+    assert float(jnp.max(jnp.abs(got_skip[0]))) > 0.0
+    np.testing.assert_allclose(
+        np.asarray(got_skip),
+        np.asarray(ref_skip),
+        rtol=0,
+        atol=tol * float(jnp.max(jnp.abs(ref_skip))),
+    )
+
+    # 2. per_term=True takes precedence over collisions_only=True, matching ungrouped.
+    got_pt = assemble_rhs_cached_with_fields(
+        G_cplx,
+        unequal.cache,
+        params,
+        fields,
+        terms=terms_on,
+        per_term=True,
+        collisions_only=True,
+    )
+    ref_pt = assemble_rhs_cached_with_fields(
+        G_cplx,
+        equal.cache,
+        replace(params, moments=None),
+        fields,
+        terms=terms_on,
+        per_term=True,
+        collisions_only=True,
+    )
+    assert isinstance(got_pt, dict) and set(got_pt) == set(ref_pt)
+    np.testing.assert_allclose(
+        np.asarray(got_pt["collisions"]),
+        np.asarray(keep_moments(ref_pt["collisions"], params.moments)),
+        rtol=0,
+        atol=tol * float(jnp.max(jnp.abs(ref_skip))),
+    )
+
+    # 3. Real G with collisions_only=True and static collisions=0 returns complex dtype.
+    real_dtype = jnp.float64 if jax.config.x64_enabled else jnp.float32
+    G_real = jnp.zeros(shape, dtype=real_dtype)
+    terms_off = TermConfig(collisions=0.0, nonlinear=0.0)
+    got_zero = assemble_rhs_cached_with_fields(
+        G_real, unequal.cache, params, fields, terms=terms_off, collisions_only=True
+    )
+    ref_zero = assemble_rhs_cached_with_fields(
+        G_real,
+        equal.cache,
+        replace(params, moments=None),
+        fields,
+        terms=terms_off,
+        collisions_only=True,
+    )
+    assert got_zero.dtype == ref_zero.dtype == jnp.result_type(G_real, jnp.complex64)
+    np.testing.assert_array_equal(np.asarray(got_zero), 0.0)
+
+
 def test_collision_split_matches_grouped_electromagnetic_rhs():
     from gkx.solvers.nonlinear.diagnostics import _explicit_collision_split_fn
 
@@ -4534,6 +4885,16 @@ def test_chain_factor_follows_each_species_moment_count():
     assert again.dims == grouped.dims
     cols = grouped.collisions, padded.collisions
     assert (cols[0].cmat.shape[0], cols[1].cmat.shape[0]) == (2 * 4 + 3 * 6, 36)
+    # The sub-step couples the species as with equal counts, on the moments they keep.
+    _, equal, uniform, _ = _tiny_kinetic_electron_box(nu=0.05, nl=3, nm=6)
+    _, fields_u, _, coll_u = stiff_linear_split(
+        uniform, equal, terms, compute_fields_cached
+    )
+    every = _LocalCollisions(coll_u, fields_u, shape, jnp.complex128).cmat
+    kept = cols[0].act
+    assert np.abs(every[np.ix_(kept[:8], kept[8:])]).max() > 0
+    error = np.abs(cols[0].cmat - every[np.ix_(kept, kept)]).max()
+    assert error < by_precision(1e-12, 1e-5) * np.abs(every).max()
     ya = cols[0].apply(G, cols[0].factor(5.0), 5.0)
     yb = cols[1].apply(G, cols[1].factor(5.0), 5.0)
     assert float(jnp.abs(ya - yb).max() / jnp.abs(yb).max()) < 1e-12
@@ -4633,6 +4994,37 @@ def test_chain_imex_dt_is_not_bound_by_the_electron_collision_rate():
     assert np.isfinite(np.asarray(run("implicit").Wg_t)).all()
     with pytest.raises(RuntimeError, match="non-finite"):
         run("explicit")
+
+
+def test_chain_imex_applies_collisions_of_unequal_moment_counts_once(monkeypatch):
+    """The sub-step replaces the explicit collisions: the runs differ by the splitting
+    error, far below the effect of the collisions, which a second application doubles."""
+    import gkx
+    from gkx.solvers.nonlinear import diagnostics
+
+    monkeypatch.setattr(diagnostics, "collisions_bind", lambda *_args: True)
+    deck = gkx.load(REPO_ROOT / "examples/05_kinetic_electrons/case.toml")
+    ion, electron = deck.species
+
+    def run(scheme, nu):
+        case = deck.replace(
+            species=(
+                replace(ion, nu=nu, Nl=2, Nm=4),
+                replace(electron, nu=nu / electron.mass**0.5, Nl=3, Nm=6),
+            ),
+            grid=replace(deck.grid, Nx=4, Ny=4, Nz=8, ntheta=8),
+            time=replace(
+                deck.time, method="imex-ars3", fixed_dt=True, dt=0.002, t_max=0.1,
+                run_to="t_max", collision_scheme=scheme,
+            ),
+        )  # fmt: skip
+        out = gkx.solve(case, ky_target=case.run.ky, Nl=3, Nm=6).diagnostics
+        return np.asarray(out.Wg_t)[-1]
+
+    explicit = run("explicit", 0.05)
+    effect = abs(explicit - run("explicit", 0.0))
+    assert effect > 1e-4 * explicit  # 8e-4; 7e-6 without the pairs of species
+    assert 0 < abs(run("implicit", 0.05) - explicit) < 0.1 * effect
 
 
 def test_second_identical_solve_compiles_nothing_and_repeats_bits():
