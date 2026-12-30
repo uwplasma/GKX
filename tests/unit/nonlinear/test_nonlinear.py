@@ -6230,6 +6230,50 @@ def test_ensemble_window_matches_weighted_sum_and_ad_matches_fd():
         atol=1e-14 if _float64_active() else 1e-7,
     )
 
+    # Checkpointed vs uncheckpointed ensemble gradients agree
+    grad_unckpt = jax.grad(
+        lambda t: nonlinear_heat_flux_ensemble_window(
+            seeds,
+            grid,
+            geom,
+            replace(params, tprim=jnp.asarray([t])),
+            dt=dt,
+            steps=steps,
+            weights=weights,
+            method="rk4",
+            terms=terms,
+            checkpoint=False,
+        )
+    )(x0[0])
+    np.testing.assert_allclose(
+        np.asarray(grad_unckpt),
+        np.asarray(grad_rev[0]),
+        rtol=1e-12 if _float64_active() else 1e-5,
+    )
+
+    # Reverse-mode compiled temporary memory stays flat between 2 and 8 seeds
+    def temp_bytes(n_seeds: int) -> int:
+        batch = jnp.stack([seeds[i % len(seeds)] for i in range(n_seeds)], axis=0)
+        fn = jax.jit(
+            jax.value_and_grad(
+                lambda t: nonlinear_heat_flux_ensemble_window(
+                    batch,
+                    grid,
+                    geom,
+                    replace(params, tprim=jnp.asarray([t])),
+                    dt=dt,
+                    steps=16,
+                    method="rk4",
+                    terms=terms,
+                    checkpoint=True,
+                )
+            )
+        )
+        return int(fn.lower(x0[0]).compile().memory_analysis().temp_size_in_bytes)
+
+    mem_2, mem_8 = temp_bytes(2), temp_bytes(8)
+    assert mem_8 <= int(1.1 * mem_2)
+
 
 def test_ensemble_window_validation_errors():
     from gkx.solvers.nonlinear.transport_window import (
@@ -6366,3 +6410,21 @@ def test_tangent_growth_matches_finite_difference_and_physical_regimes():
         nonlinear_window_tangent_growth(
             g0, grid, geom, params, dt=0.05, steps=2, perturbation=jnp.zeros_like(g0)
         )
+
+    # Non-finite states must propagate NaN, never -inf (which reads as damped)
+    for bad in (jnp.nan, jnp.inf):
+        bad_state = g0.at[0, 0, 0, 1, 1, 0].set(bad)
+        bad_res = nonlinear_window_tangent_growth(
+            bad_state,
+            grid,
+            geom,
+            params,
+            dt=dt,
+            steps=3,
+            perturbation=pert,
+            method="rk2",
+            terms=terms,
+        )
+        assert np.isnan(bad_res.log_amplification)
+        assert np.isnan(bad_res.ftle)
+        assert np.all(np.isnan(bad_res.log_amplification_trace))

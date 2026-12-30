@@ -3805,6 +3805,11 @@ def test_ensemble_gradient_diagnostics_coherence_edge_cases_and_gkx_window() -> 
         lambda _s, x: 0.0 * x[0], [jnp.asarray(0.0), jnp.asarray(1.0)], x0
     )
     assert zero_g.mean_pairwise_cosine == 0.0 and np.all(zero_g.grad_snr == 0.0)
+    nan_g = ensemble_gradient_diagnostics(
+        lambda s, x: s * x[0], [jnp.asarray(1.0), jnp.asarray(jnp.nan)], x0
+    )
+    assert np.isnan(nan_g.mean_pairwise_cosine)
+    assert np.isnan(nan_g.grad_mean[0])
 
     # 3. Validation errors
     with pytest.raises(ValueError, match="at least two"):

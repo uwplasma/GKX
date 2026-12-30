@@ -356,9 +356,10 @@ def nonlinear_heat_flux_ensemble_window(
 ) -> jnp.ndarray:
     """Weighted ensemble mean heat flux over ``M`` detached saturated seeds.
 
-    Reuses one compiled scan graph with single-seed checkpoint memory and
-    differentiates through ``geom``, ``params``, and ``weights`` in reverse and
-    forward AD modes.
+    Reuses one compiled scan graph over seeds; when ``checkpoint=True`` and
+    ``M > 1``, each seed body is checkpointed so reverse-mode temporary memory
+    stays flat in ``M`` rather than scaling with the seed count. Differentiable
+    through ``geom``, ``params``, and ``weights`` in reverse and forward AD.
     """
 
     states = _stack_ensemble_states(saturated_states)
@@ -417,7 +418,8 @@ def nonlinear_heat_flux_ensemble_window(
         )
         return None, total
 
-    _, seed_totals = jax.lax.scan(eval_seed, None, projected)
+    seed_step = jax.checkpoint(eval_seed) if (checkpoint and n_seeds > 1) else eval_seed
+    _, seed_totals = jax.lax.scan(seed_step, None, projected)
     return jnp.sum(norm_w * seed_totals) / options.tail
 
 
@@ -449,15 +451,25 @@ def _nonlinear_tangent_growth_scan(
     real_dtype = jnp.real(initial_state).dtype
     zero, one = jnp.zeros((), dtype=real_dtype), jnp.ones((), dtype=real_dtype)
     neg_inf = jnp.asarray(-jnp.inf, dtype=real_dtype)
+    nan_real = jnp.asarray(jnp.nan, dtype=real_dtype)
 
     def advance(carry: tuple[jnp.ndarray, jnp.ndarray, jnp.ndarray], _unused: None):
         state, tangent, cum_log = carry
         next_state, next_tangent = jax.jvp(step_fn, (state,), (tangent,))
         step_norm = jnp.linalg.norm(next_tangent)
-        positive = step_norm > zero
-        safe_norm = jnp.where(positive, step_norm, one)
-        next_log = cum_log + jnp.where(positive, jnp.log(safe_norm), neg_inf)
-        unit_tangent = jnp.where(positive, next_tangent / safe_norm, next_tangent)
+        state_finite = jnp.all(jnp.isfinite(next_state))
+        finite_pos = state_finite & jnp.isfinite(step_norm) & (step_norm > zero)
+        exact_zero = state_finite & (step_norm == zero)
+        safe_norm = jnp.where(finite_pos, step_norm, one)
+        step_log = jnp.where(
+            finite_pos, jnp.log(safe_norm), jnp.where(exact_zero, neg_inf, nan_real)
+        )
+        unit_tangent = jnp.where(
+            finite_pos,
+            next_tangent / safe_norm,
+            jnp.where(exact_zero, next_tangent, jnp.full_like(next_tangent, jnp.nan)),
+        )
+        next_log = cum_log + step_log
         return (next_state, unit_tangent, next_log), next_log
 
     (final_state, final_tangent, _), trace = jax.lax.scan(
@@ -482,7 +494,13 @@ def nonlinear_window_tangent_growth(
     laguerre_mode: str = "grid",
     collision_operator: CollisionOperator | None = None,
 ) -> TangentGrowthResult:
-    """Measure tangent amplification and FTLE via Benettin step-renormalized JVP."""
+    """Track one perturbation direction in coefficient L2 norm via renormalized JVP.
+
+    Returns cumulative log amplification and endpoint rate over ``steps * dt``.
+    Because a single random start includes the initial transient, estimate an
+    asymptotic growth rate from the post-transient slope of
+    ``log_amplification_trace``. Non-finite states propagate ``NaN``.
+    """
 
     if float(dt) <= 0.0:
         raise ValueError("dt must be positive")

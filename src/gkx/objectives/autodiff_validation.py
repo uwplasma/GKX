@@ -872,7 +872,11 @@ def ensemble_gradient_diagnostics(
     at least two detached states (for example, saturated nonlinear seeds passed
     to :func:`gkx.solvers.nonlinear.transport_window.nonlinear_heat_flux_window`)
     and summarizes whether the finite-window gradients agree on a descent
-    direction or are dominated by chaotic seed-to-seed variance.
+    direction or are dominated by chaotic seed-to-seed variance. Because
+    ``mean_pairwise_cosine`` uses the Euclidean inner product on the flattened
+    ``design`` vector, its value depends on the scaling and units of the design
+    variables. Any non-finite gradient propagates ``NaN`` to the mean, SNR, and
+    pairwise cosine.
     """
 
     state_list = (
@@ -906,10 +910,15 @@ def ensemble_gradient_diagnostics(
         np.where(np.abs(grad_mean) > 0.0, np.inf, 0.0),
     )
     norms = np.linalg.norm(grad_arr, axis=1)
+    finite_rows = np.all(np.isfinite(grad_arr), axis=1)
     cosines = [
-        float(np.dot(grad_arr[i], grad_arr[j]) / (norms[i] * norms[j]))
-        if norms[i] * norms[j] > 0.0
-        else 0.0
+        float("nan")
+        if not (finite_rows[i] and finite_rows[j])
+        else (
+            float(np.dot(grad_arr[i], grad_arr[j]) / (norms[i] * norms[j]))
+            if norms[i] * norms[j] > 0.0
+            else 0.0
+        )
         for i in range(n_seeds)
         for j in range(i + 1, n_seeds)
     ]
