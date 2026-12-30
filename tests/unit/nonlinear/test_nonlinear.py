@@ -6263,6 +6263,90 @@ def test_ensemble_window_matches_weighted_sum_and_ad_matches_fd():
         assert bool(jnp.isnan(bad_val)) and bool(jnp.isnan(bad_v2))
         assert bool(jnp.all(jnp.isnan(bad_g2)))
 
+    # Extreme weight scaling: val(a * w) == val(w) across full range including near-max,
+    # and a * grad(a * w) == grad(w) across normal-gradient scales (no sum(w)^2 overflow)
+    unit_w = jnp.ones((len(seeds),), dtype=real_dtype)
+    v_ref, g_ref = val_and_grad_w(unit_w)
+    normal_scales = (
+        (1e-200, 1.0, 1e200, 1e300) if _float64_active() else (1e-20, 1.0, 1e20, 1e30)
+    )
+    near_max = 1e308 if _float64_active() else 2e38
+    for alpha in (*normal_scales, near_max):
+        w_s = jnp.full((len(seeds),), alpha, dtype=real_dtype)
+        v_s, g_s = val_and_grad_w(w_s)
+        assert bool(jnp.isfinite(v_s)) and bool(jnp.all(jnp.isfinite(g_s)))
+        np.testing.assert_allclose(
+            np.asarray(v_s),
+            np.asarray(v_ref),
+            rtol=1e-12 if _float64_active() else 1e-5,
+        )
+        if alpha != near_max:
+            np.testing.assert_allclose(
+                np.asarray(g_s * jnp.asarray(alpha, dtype=real_dtype)),
+                np.asarray(g_ref),
+                rtol=1e-12 if _float64_active() else 1e-5,
+                atol=1e-14 if _float64_active() else 1e-7,
+            )
+    # Also verify eager extreme weights do not overflow sum()
+    eager_huge = nonlinear_heat_flux_ensemble_window(
+        seeds,
+        grid,
+        geom,
+        params,
+        dt=dt,
+        steps=steps,
+        weights=jnp.full((len(seeds),), near_max, dtype=real_dtype),
+        method="rk4",
+        terms=terms,
+    )
+    np.testing.assert_allclose(
+        np.asarray(eager_huge),
+        np.asarray(v_ref),
+        rtol=1e-12 if _float64_active() else 1e-5,
+    )
+
+    # Verify FP32 extreme scales explicitly even when running under x64
+    with jax.enable_x64(False):
+        grid32 = build_spectral_grid(GridConfig(Nx=4, Ny=4, Nz=4, Lx=12.0, Ly=12.0))
+        geom32 = SAlphaGeometry(q=1.4, s_hat=0.8, epsilon=0.18)
+        params32 = LinearParams(tprim=2.49, fprim=0.8, D_hyper=0.05)
+        s32 = [
+            jnp.zeros(
+                (1, 2, 2, grid32.ky.size, grid32.kx.size, grid32.z.size),
+                dtype=jnp.complex64,
+            )
+            .at[0, 0, 0, 1, 1, :]
+            .set(a)
+            for a in (0.04, 0.06)
+        ]
+        vg32 = jax.jit(
+            jax.value_and_grad(
+                lambda w: nonlinear_heat_flux_ensemble_window(
+                    s32,
+                    grid32,
+                    geom32,
+                    params32,
+                    dt=0.05,
+                    steps=2,
+                    weights=w,
+                    method="rk2",
+                    terms=terms,
+                )
+            )
+        )
+        v32_ref, g32_ref = vg32(jnp.ones((2,), dtype=jnp.float32))
+        for alpha32 in (1e-20, 1.0, 1e20, 1e30, 2e38):
+            v32, g32 = vg32(jnp.full((2,), alpha32, dtype=jnp.float32))
+            assert bool(jnp.isfinite(v32)) and bool(jnp.all(jnp.isfinite(g32)))
+            np.testing.assert_allclose(np.asarray(v32), np.asarray(v32_ref), rtol=1e-5)
+            if alpha32 != 2e38:
+                np.testing.assert_allclose(
+                    np.asarray(g32 * jnp.asarray(alpha32, dtype=jnp.float32)),
+                    np.asarray(g32_ref),
+                    rtol=1e-5,
+                    atol=1e-7,
+                )
+
     # Checkpointed vs uncheckpointed ensemble gradients agree
     grad_unckpt = jax.grad(
         lambda t: nonlinear_heat_flux_ensemble_window(

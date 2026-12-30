@@ -397,18 +397,24 @@ def nonlinear_heat_flux_ensemble_window(
             raise ValueError(f"weights must be a length-{n_seeds} 1D array")
         if not isinstance(w, jax.core.Tracer):
             w_np = np.asarray(w, dtype=float)
-            if not np.all(np.isfinite(w_np)) or np.any(w_np < 0.0) or w_np.sum() <= 0.0:
+            if (
+                not np.all(np.isfinite(w_np))
+                or np.any(w_np < 0.0)
+                or not np.any(w_np > 0.0)
+            ):
                 raise ValueError(
                     "weights must be finite, non-negative, and have positive sum"
                 )
         zero_w = jnp.asarray(0.0, dtype=heat_dtype)
+        one_w = jnp.asarray(1.0, dtype=heat_dtype)
         weights_valid = (
-            jnp.all(jnp.isfinite(w)) & jnp.all(w >= zero_w) & (jnp.sum(w) > zero_w)
+            jnp.all(jnp.isfinite(w)) & jnp.all(w >= zero_w) & jnp.any(w > zero_w)
         )
-        safe_denom = jnp.where(
-            weights_valid, jnp.sum(w), jnp.asarray(1.0, dtype=heat_dtype)
-        )
-        norm_w = w / safe_denom
+        w_max = jnp.max(jnp.where(jnp.isfinite(w) & (w > zero_w), w, zero_w))
+        scale = jax.lax.stop_gradient(jnp.where(w_max > zero_w, w_max, one_w))
+        w_scaled = w / scale
+        safe_denom = jnp.where(weights_valid, jnp.sum(w_scaled), one_w)
+        norm_w = w_scaled / safe_denom
 
     zero_heat, indices = jnp.zeros((), dtype=heat_dtype), jnp.arange(options.count)
 
