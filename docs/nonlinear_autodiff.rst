@@ -163,6 +163,24 @@ Cyclone case. It is a property of that trajectory's Lyapunov time, not a solver
 tolerance, so remeasure it for a new case and then pass
 ``divergence_knee_steps=<measured>`` (or ``None`` to silence the check).
 
+``nonlinear_window_tangent_growth`` measures the finite-time Lyapunov exponent
+and cumulative log tangent amplification
+:math:`\log(\|D\Phi^k(G_0) v_0\|_2 / \|v_0\|_2)` along the same discrete
+Runge--Kutta map via step-renormalized forward-mode AD (``jax.jvp``), without
+overflowing on long windows.
+
+Multi-seed ensembles
+--------------------
+
+``nonlinear_heat_flux_ensemble_window`` evaluates the weighted mean of
+``nonlinear_heat_flux_window`` across ``M`` detached saturated seeds using one
+compiled scan graph and single-seed checkpoint memory, supporting both reverse
+and forward AD. Pair it with
+``gkx.objectives.autodiff_validation.ensemble_gradient_diagnostics`` to measure
+seed-to-seed gradient standard error, signal-to-noise ratio, sign agreement,
+and mean pairwise cosine similarity before trusting a finite-window descent
+direction.
+
 Verification and scope
 ----------------------
 
