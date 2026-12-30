@@ -6208,9 +6208,9 @@ def test_ensemble_window_matches_weighted_sum_and_ad_matches_fd():
         )
         np.testing.assert_allclose(np.asarray(grad_rev), fd, rtol=1e-7)
 
-    # Traced weights gradient matches analytic derivative of normalized weighted mean
-    grad_w = jax.grad(
-        lambda w: nonlinear_heat_flux_ensemble_window(
+    # Traced weights: valid weights match analytic & FD gradient; invalid fail closed to NaN
+    def by_weights(w):
+        return nonlinear_heat_flux_ensemble_window(
             seeds,
             grid,
             geom,
@@ -6221,14 +6221,47 @@ def test_ensemble_window_matches_weighted_sum_and_ad_matches_fd():
             method="rk4",
             terms=terms,
         )
-    )(weights)
+
+    jit_by_weights = jax.jit(by_weights)
+    val_and_grad_w = jax.jit(jax.value_and_grad(by_weights))
+    val_w, grad_w = val_and_grad_w(weights)
     expected_grad_w = (per_seed - expected) / jnp.sum(weights)
+    np.testing.assert_allclose(
+        np.asarray(val_w),
+        np.asarray(expected),
+        rtol=1e-12 if _float64_active() else 1e-5,
+    )
     np.testing.assert_allclose(
         np.asarray(grad_w),
         np.asarray(expected_grad_w),
         rtol=1e-12 if _float64_active() else 1e-5,
         atol=1e-14 if _float64_active() else 1e-7,
     )
+    if _float64_active():
+        eps_w = 1e-6
+        fd_w = np.array(
+            [
+                float(
+                    (
+                        jit_by_weights(weights.at[i].add(eps_w))
+                        - jit_by_weights(weights.at[i].add(-eps_w))
+                    )
+                    / (2.0 * eps_w)
+                )
+                for i in range(len(seeds))
+            ]
+        )
+        np.testing.assert_allclose(np.asarray(grad_w), fd_w, rtol=1e-7, atol=1e-12)
+
+    for bad_w in (
+        jnp.asarray([-1.0, 2.0, 1.0], dtype=real_dtype),
+        jnp.asarray([0.0, 0.0, 0.0], dtype=real_dtype),
+        jnp.asarray([jnp.nan, 1.0, 1.0], dtype=real_dtype),
+    ):
+        bad_val = jit_by_weights(bad_w)
+        bad_v2, bad_g2 = val_and_grad_w(bad_w)
+        assert bool(jnp.isnan(bad_val)) and bool(jnp.isnan(bad_v2))
+        assert bool(jnp.all(jnp.isnan(bad_g2)))
 
     # Checkpointed vs uncheckpointed ensemble gradients agree
     grad_unckpt = jax.grad(

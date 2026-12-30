@@ -901,21 +901,36 @@ def ensemble_gradient_diagnostics(
         grads.append(np.asarray(flat, dtype=np.float64))
 
     val_arr = np.asarray(values, dtype=np.float64)
-    grad_arr = np.stack(grads, axis=0)
-    grad_mean = np.mean(grad_arr, axis=0)
-    grad_sem = np.std(grad_arr, axis=0, ddof=1) / np.sqrt(n_seeds)
-    grad_snr = np.where(
-        grad_sem > 0.0,
-        np.abs(grad_mean) / np.where(grad_sem > 0.0, grad_sem, 1.0),
-        np.where(np.abs(grad_mean) > 0.0, np.inf, 0.0),
+    val_finite = bool(np.all(np.isfinite(val_arr)))
+    value_mean = float(np.mean(val_arr)) if val_finite else float("nan")
+    value_sem = (
+        float(np.std(val_arr, ddof=1) / np.sqrt(n_seeds))
+        if val_finite
+        else float("nan")
     )
-    norms = np.linalg.norm(grad_arr, axis=1)
+    grad_arr = np.stack(grads, axis=0)
+    col_finite = np.all(np.isfinite(grad_arr), axis=0)
+    safe_grad = np.where(col_finite[None, :], grad_arr, 0.0)
+    raw_mean = np.mean(safe_grad, axis=0)
+    raw_sem = np.std(safe_grad, axis=0, ddof=1) / np.sqrt(n_seeds)
+    raw_snr = np.where(
+        raw_sem > 0.0,
+        np.abs(raw_mean) / np.where(raw_sem > 0.0, raw_sem, 1.0),
+        np.where(np.abs(raw_mean) > 0.0, np.inf, 0.0),
+    )
+    raw_sign = np.mean(np.sign(safe_grad) == np.sign(raw_mean)[None, :], axis=0)
+    grad_mean = np.where(col_finite, raw_mean, np.nan)
+    grad_sem = np.where(col_finite, raw_sem, np.nan)
+    grad_snr = np.where(col_finite, raw_snr, np.nan)
+    sign_agreement = np.where(col_finite, raw_sign, np.nan)
     finite_rows = np.all(np.isfinite(grad_arr), axis=1)
+    safe_rows = np.where(finite_rows[:, None], grad_arr, 0.0)
+    norms = np.linalg.norm(safe_rows, axis=1)
     cosines = [
         float("nan")
         if not (finite_rows[i] and finite_rows[j])
         else (
-            float(np.dot(grad_arr[i], grad_arr[j]) / (norms[i] * norms[j]))
+            float(np.dot(safe_rows[i], safe_rows[j]) / (norms[i] * norms[j]))
             if norms[i] * norms[j] > 0.0
             else 0.0
         )
@@ -925,16 +940,14 @@ def ensemble_gradient_diagnostics(
     return EnsembleGradientDiagnostics(
         n_seeds=n_seeds,
         value_per_seed=tuple(values),
-        value_mean=float(np.mean(val_arr)),
-        value_sem=float(np.std(val_arr, ddof=1) / np.sqrt(n_seeds)),
+        value_mean=value_mean,
+        value_sem=value_sem,
         grad_per_seed=grad_arr,
         grad_mean=grad_mean,
         grad_sem=grad_sem,
         grad_snr=grad_snr,
         mean_pairwise_cosine=float(np.mean(cosines)),
-        sign_agreement=np.mean(
-            np.sign(grad_arr) == np.sign(grad_mean)[None, :], axis=0
-        ),
+        sign_agreement=sign_agreement,
     )
 
 

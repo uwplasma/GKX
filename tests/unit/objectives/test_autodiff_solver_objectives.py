@@ -3805,11 +3805,36 @@ def test_ensemble_gradient_diagnostics_coherence_edge_cases_and_gkx_window() -> 
         lambda _s, x: 0.0 * x[0], [jnp.asarray(0.0), jnp.asarray(1.0)], x0
     )
     assert zero_g.mean_pairwise_cosine == 0.0 and np.all(zero_g.grad_snr == 0.0)
-    nan_g = ensemble_gradient_diagnostics(
-        lambda s, x: s * x[0], [jnp.asarray(1.0), jnp.asarray(jnp.nan)], x0
+    # Mixed valid + inf + nan columns: valid column intact, non-finite columns all NaN
+    x3 = jnp.asarray([1.5, 2.0, 3.0])
+    mixed_states = [
+        jnp.asarray([1.0, 1.0, 1.0]),
+        jnp.asarray([3.0, jnp.inf, jnp.nan]),
+    ]
+    mixed = ensemble_gradient_diagnostics(
+        lambda s, x: s[0] * x[0] + s[1] * x[1] + s[2] * x[2], mixed_states, x3
     )
-    assert np.isnan(nan_g.mean_pairwise_cosine)
-    assert np.isnan(nan_g.grad_mean[0])
+    assert np.isnan(mixed.value_mean) and np.isnan(mixed.value_sem)
+    assert np.isnan(mixed.mean_pairwise_cosine)
+    assert mixed.grad_mean[0] == pytest.approx(2.0)
+    assert mixed.grad_sem[0] == pytest.approx(1.0)
+    assert mixed.grad_snr[0] == pytest.approx(2.0)
+    assert mixed.sign_agreement[0] == pytest.approx(1.0)
+    for col in (1, 2):
+        assert np.isnan(mixed.grad_mean[col])
+        assert np.isnan(mixed.grad_sem[col])
+        assert np.isnan(mixed.grad_snr[col])
+        assert np.isnan(mixed.sign_agreement[col])
+
+    # Single-component inf and nan cases never report inf/0 SNR or 1.0 sign agreement
+    for bad in (jnp.inf, jnp.nan):
+        bad_diag = ensemble_gradient_diagnostics(
+            lambda s, x: s * x, [jnp.asarray(1.0), jnp.asarray(bad)], jnp.asarray(1.0)
+        )
+        assert np.isnan(bad_diag.value_mean) and np.isnan(bad_diag.value_sem)
+        assert np.isnan(bad_diag.grad_mean[0]) and np.isnan(bad_diag.grad_sem[0])
+        assert np.isnan(bad_diag.grad_snr[0]) and np.isnan(bad_diag.sign_agreement[0])
+        assert np.isnan(bad_diag.mean_pairwise_cosine)
 
     # 3. Validation errors
     with pytest.raises(ValueError, match="at least two"):

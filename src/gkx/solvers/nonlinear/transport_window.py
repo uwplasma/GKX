@@ -390,6 +390,7 @@ def nonlinear_heat_flux_ensemble_window(
     )
     if weights is None:
         norm_w = jnp.full((n_seeds,), 1.0 / n_seeds, dtype=heat_dtype)
+        weights_valid = jnp.asarray(True)
     else:
         w = jnp.asarray(weights, dtype=heat_dtype)
         if w.ndim != 1 or w.shape[0] != n_seeds:
@@ -400,7 +401,14 @@ def nonlinear_heat_flux_ensemble_window(
                 raise ValueError(
                     "weights must be finite, non-negative, and have positive sum"
                 )
-        norm_w = w / jnp.sum(w)
+        zero_w = jnp.asarray(0.0, dtype=heat_dtype)
+        weights_valid = (
+            jnp.all(jnp.isfinite(w)) & jnp.all(w >= zero_w) & (jnp.sum(w) > zero_w)
+        )
+        safe_denom = jnp.where(
+            weights_valid, jnp.sum(w), jnp.asarray(1.0, dtype=heat_dtype)
+        )
+        norm_w = w / safe_denom
 
     zero_heat, indices = jnp.zeros((), dtype=heat_dtype), jnp.arange(options.count)
 
@@ -420,7 +428,13 @@ def nonlinear_heat_flux_ensemble_window(
 
     seed_step = jax.checkpoint(eval_seed) if (checkpoint and n_seeds > 1) else eval_seed
     _, seed_totals = jax.lax.scan(seed_step, None, projected)
-    return jnp.sum(norm_w * seed_totals) / options.tail
+    result = jnp.sum(norm_w * seed_totals) / options.tail
+    gate = jnp.where(
+        weights_valid,
+        jnp.asarray(1.0, dtype=result.dtype),
+        jnp.asarray(jnp.nan, dtype=result.dtype),
+    )
+    return gate * result
 
 
 @dataclass(frozen=True)
