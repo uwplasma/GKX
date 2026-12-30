@@ -4331,6 +4331,100 @@ def test_landau_parity_subblock_matches_block_fallback_for_all_models(
         )
 
 
+def test_grouped_collision_flag_precedence_and_real_static_zero_dtype() -> None:
+    """Grouped RHS matches ungrouped precedence and normalized complex dtype."""
+
+    from gkx.terms.assembly import assemble_rhs_cached_with_fields
+
+    params, shape, equal, unequal = _species_collision_actions(
+        "landau", ((2, 4), (3, 6)), nus=(0.05, 0.0)
+    )
+    zero_f = jnp.zeros(
+        shape[3:], dtype=jnp.complex128 if jax.config.x64_enabled else jnp.complex64
+    )
+    fields = FieldState(zero_f, zero_f, zero_f)
+    G_cplx = jnp.zeros(shape, dtype=zero_f.dtype).at[1, 0, 1].set(1.0)
+    terms_on = TermConfig(
+        **dict.fromkeys(TermConfig.__dataclass_fields__, 0.0) | {"collisions": 1.0}
+    )
+    tol = by_precision(1e-13, 2e-6)
+
+    # 1. collisions_only=True overrides skip_dissipation=True, matching ungrouped.
+    got_skip = assemble_rhs_cached_with_fields(
+        G_cplx,
+        unequal.cache,
+        params,
+        fields,
+        terms=terms_on,
+        collisions_only=True,
+        skip_dissipation=True,
+    )
+    ref_skip = keep_moments(
+        assemble_rhs_cached_with_fields(
+            G_cplx,
+            equal.cache,
+            replace(params, moments=None),
+            fields,
+            terms=terms_on,
+            collisions_only=True,
+            skip_dissipation=True,
+        ),
+        params.moments,
+    )
+    assert float(jnp.max(jnp.abs(got_skip[0]))) > 0.0
+    np.testing.assert_allclose(
+        np.asarray(got_skip),
+        np.asarray(ref_skip),
+        rtol=0,
+        atol=tol * float(jnp.max(jnp.abs(ref_skip))),
+    )
+
+    # 2. per_term=True takes precedence over collisions_only=True, matching ungrouped.
+    got_pt = assemble_rhs_cached_with_fields(
+        G_cplx,
+        unequal.cache,
+        params,
+        fields,
+        terms=terms_on,
+        per_term=True,
+        collisions_only=True,
+    )
+    ref_pt = assemble_rhs_cached_with_fields(
+        G_cplx,
+        equal.cache,
+        replace(params, moments=None),
+        fields,
+        terms=terms_on,
+        per_term=True,
+        collisions_only=True,
+    )
+    assert isinstance(got_pt, dict) and set(got_pt) == set(ref_pt)
+    np.testing.assert_allclose(
+        np.asarray(got_pt["collisions"]),
+        np.asarray(keep_moments(ref_pt["collisions"], params.moments)),
+        rtol=0,
+        atol=tol * float(jnp.max(jnp.abs(ref_skip))),
+    )
+
+    # 3. Real G with collisions_only=True and static collisions=0 returns complex dtype.
+    real_dtype = jnp.float64 if jax.config.x64_enabled else jnp.float32
+    G_real = jnp.zeros(shape, dtype=real_dtype)
+    terms_off = TermConfig(collisions=0.0, nonlinear=0.0)
+    got_zero = assemble_rhs_cached_with_fields(
+        G_real, unequal.cache, params, fields, terms=terms_off, collisions_only=True
+    )
+    ref_zero = assemble_rhs_cached_with_fields(
+        G_real,
+        equal.cache,
+        replace(params, moments=None),
+        fields,
+        terms=terms_off,
+        collisions_only=True,
+    )
+    assert got_zero.dtype == ref_zero.dtype == jnp.result_type(G_real, jnp.complex64)
+    np.testing.assert_array_equal(np.asarray(got_zero), 0.0)
+
+
 def test_collision_split_matches_grouped_electromagnetic_rhs():
     from gkx.solvers.nonlinear.diagnostics import _explicit_collision_split_fn
 

@@ -925,15 +925,19 @@ def assemble_rhs_cached_with_fields(
             collisions_only=collisions_only,
         )
         collisions = None
-        if cache.landau_pairs is not None and not skip_dissipation:
+        if cache.landau_pairs is not None and (
+            (collisions_only and not per_term) or not skip_dissipation
+        ):
             if not _is_static_zero(term_cfg.collisions, jnp.real(G).dtype):
                 every = replace(cache, groups=None)
                 collisions = call(
                     G, every, params, fields, terms=term_cfg, collisions_only=True
                 )
                 term_cfg = replace(term_cfg, collisions=0.0)
-            if collisions_only:
-                return jnp.zeros_like(G) if collisions is None else collisions
+            if collisions_only and not per_term:
+                if collisions is not None:
+                    return collisions
+                return jnp.zeros(G.shape, dtype=jnp.result_type(G, jnp.complex64))
 
         def group(g, c, p, sl):  # species-shaped weights (the IMEX mirror) follow
             cut = lambda x: x[sl] if getattr(x, "ndim", 0) == 6 else x  # noqa: E731
