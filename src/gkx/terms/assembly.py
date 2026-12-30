@@ -64,6 +64,7 @@ class _SpeciesArrays:
     nu: jnp.ndarray
     nu_ei: jnp.ndarray | None
     closure: jnp.ndarray
+    moments: tuple | None = None
 
 
 @dataclass(frozen=True)
@@ -201,10 +202,11 @@ def _species_arrays(params: LinearParams, ns: int, real_dtype: Any) -> _SpeciesA
     return _SpeciesArrays(
         charge=array("charge", "charge_sign"),
         nu_ei=None if params._nu_ei is None else array("nu_ei", "_nu_ei"),
+        moments=params.moments,
         **{
             f.name: array(f.name)
             for f in dataclass_fields(_SpeciesArrays)
-            if f.name not in {"charge", "nu_ei"}
+            if f.name not in {"charge", "nu_ei", "moments"}
         },
     )
 
@@ -599,18 +601,13 @@ def _collisions_contribution(
                 "Hermite-sharded runs need collision_operator = 'lenard_bernstein'"
             )
         # Traced zero weights (collisions switched off) skip the matrix product.
+        freq = dict(nu=species.nu, density=species.density, charge=species.charge)
         collisions = jax.lax.cond(
             jnp.all(weights.collisions == 0.0),
             lambda: jnp.zeros_like(H),
             lambda: (
                 weights.collisions
-                * apply_linearized_landau(
-                    H,
-                    pairs,
-                    nu=species.nu,
-                    density=species.density,
-                    charge=species.charge,
-                )
+                * apply_linearized_landau(H, pairs, moments=species.moments, **freq)
             ),
         )
     else:
@@ -929,14 +926,14 @@ def assemble_rhs_cached_with_fields(
         )
         collisions = None
         if cache.landau_pairs is not None and not skip_dissipation:
-            # Exact entries do not depend on the truncation (quadratures can differ), so
-            # the operator at the state's counts, cut to the kept moments, has all pairs.
-            every = replace(cache, groups=None)
-            dG = call(G, every, params, fields, terms=term_cfg, collisions_only=True)
-            collisions = keep_moments(dG, params.moments)
+            if not _is_static_zero(term_cfg.collisions, jnp.real(G).dtype):
+                every = replace(cache, groups=None)
+                collisions = call(
+                    G, every, params, fields, terms=term_cfg, collisions_only=True
+                )
+                term_cfg = replace(term_cfg, collisions=0.0)
             if collisions_only:
-                return collisions
-            term_cfg = replace(term_cfg, collisions=0.0)
+                return jnp.zeros_like(G) if collisions is None else collisions
 
         def group(g, c, p, sl):  # species-shaped weights (the IMEX mirror) follow
             cut = lambda x: x[sl] if getattr(x, "ndim", 0) == 6 else x  # noqa: E731
@@ -965,7 +962,7 @@ def assemble_rhs_cached_with_fields(
         JlB=cache.JlB,
         hermite_window=hermite_window,
     )
-    if collisions_only:
+    if collisions_only and cache.landau_pairs is None:
         H = keep_moments(H, params.moments)
     rhs_fields = _RHSFields(fields=fields, H=H, h_apar=h_apar, h_bpar=h_bpar)
     if per_term:

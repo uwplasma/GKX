@@ -4225,6 +4225,112 @@ def test_unequal_moment_counts_collide_with_one_zero_rate() -> None:
     )
 
 
+def test_unequal_moment_zero_rate_preserves_nu_grad_and_static_zero_skip() -> None:
+    """Concrete zero-nu rows are skipped without breaking AD w.r.t. nu at nu=0."""
+
+    from gkx.terms.assembly import assemble_rhs_cached_with_fields
+
+    params, shape, equal, unequal = _species_collision_actions(
+        "landau", ((2, 4), (3, 6)), nus=(0.05, 0.0)
+    )
+    rng = np.random.default_rng(772)
+    G = keep_moments(
+        jnp.asarray(rng.normal(size=shape) + 1j * rng.normal(size=shape)),
+        params.moments,
+    )
+    probe = keep_moments(
+        jnp.asarray(rng.normal(size=shape) + 1j * rng.normal(size=shape)),
+        params.moments,
+    )
+    tol = by_precision(1e-13, 2e-6)
+
+    value = np.asarray(unequal(G))
+    reference = np.asarray(keep_moments(equal(G), params.moments))
+    assert np.abs(value[0]).max() > 0.0 == np.abs(value[1]).max()
+    np.testing.assert_allclose(
+        value, reference, rtol=0, atol=tol * np.abs(reference).max()
+    )
+
+    # Differentiating w.r.t. nu at nu=(0.05, 0.0) must keep traced electron rows live.
+    nu0 = jnp.asarray(params.nu)
+    grad_u = np.asarray(
+        jax.grad(lambda rate: jnp.vdot(probe, unequal(G, nu=rate)).real)(nu0)
+    )
+    grad_e = np.asarray(
+        jax.grad(
+            lambda rate: (
+                jnp.vdot(probe, keep_moments(equal(G, nu=rate), params.moments)).real
+            )
+        )(nu0)
+    )
+    assert abs(grad_e[1]) > 0.0
+    np.testing.assert_allclose(
+        grad_u, grad_e, rtol=0, atol=by_precision(1e-12, 2e-5) * np.abs(grad_e).max()
+    )
+
+    # Static zero collision weight on grouped RHS returns exact zeros.
+    zero_f = jnp.zeros(shape[3:], dtype=G.dtype)
+    fields = FieldState(zero_f, zero_f, zero_f)
+    terms_off = TermConfig(collisions=0.0, nonlinear=0.0)
+    off = assemble_rhs_cached_with_fields(
+        G, unequal.cache, params, fields, terms=terms_off, collisions_only=True
+    )
+    np.testing.assert_array_equal(np.asarray(off), 0.0)
+    per = assemble_rhs_cached_with_fields(
+        G, unequal.cache, params, fields, terms=terms_off, per_term=True
+    )
+    np.testing.assert_array_equal(np.asarray(per["collisions"]), 0.0)
+
+
+@pytest.mark.parametrize("model", ["landau", "sugama", "improved_sugama"])
+def test_landau_parity_subblock_matches_block_fallback_for_all_models(
+    model: str,
+) -> None:
+    """Dense Hermite-parity subblocks match the _apply_blocks fallback across models."""
+
+    from gkx.operators.linear.collision_tables import linearized_landau_blocks
+
+    nl, nm = 3, 6
+    moments = ((2, 4, 2.0), (3, 6, 3.0))
+    blocks = linearized_landau_blocks(nl, nm, [1.0, 1.0 / 3670.0], [1.0, 1.0], model)
+    freq = dict(
+        nu=jnp.asarray([0.05, 0.0]),
+        density=jnp.asarray([1.0, 1.0]),
+        charge=jnp.asarray([1.0, -1.0]),
+    )
+    rng = np.random.default_rng(773)
+    tol = by_precision(1e-14, 1e-6)
+
+    for n_pts in (
+        64,
+        4,
+    ):  # 64 > k_in=26 (dense parity path); 4 <= k_in (block fallback)
+        shape = (2, nl, nm, 1, 1, n_pts)
+        H = keep_moments(
+            jnp.asarray(rng.normal(size=shape) + 1j * rng.normal(size=shape)), moments
+        )
+        got = np.asarray(blocks.apply(H, moments=moments, **freq))
+        ref = np.asarray(keep_moments(blocks._apply_blocks(H, **freq), moments))
+        np.testing.assert_allclose(got, ref, rtol=0, atol=tol * np.abs(ref).max())
+        assert np.abs(got[1]).max() == 0.0
+
+        # Hermite parity decoupling: even-m input produces zero odd-m output and vice versa.
+        even_only = H.at[:, :, 1::2].set(0)
+        odd_only = H.at[:, :, 0::2].set(0)
+        assert (
+            np.abs(
+                np.asarray(blocks.apply(even_only, moments=moments, **freq))[:, :, 1::2]
+            ).max()
+            == 0.0
+        )
+        assert (
+            np.abs(
+                np.asarray(blocks.apply(odd_only, moments=moments, **freq))[:, :, 0::2]
+            ).max()
+            == 0.0
+        )
+
+
 def test_collision_split_matches_grouped_electromagnetic_rhs():
     from gkx.solvers.nonlinear.diagnostics import _explicit_collision_split_fn
 
