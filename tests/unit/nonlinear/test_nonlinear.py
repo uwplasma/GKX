@@ -6287,7 +6287,13 @@ def test_ensemble_window_matches_weighted_sum_and_ad_matches_fd():
                 rtol=1e-12 if _float64_active() else 1e-5,
                 atol=1e-14 if _float64_active() else 1e-7,
             )
-    # Also verify eager extreme weights do not overflow sum()
+    # Value-only jax.jit near-max check (3 seeds) and eager near-max check
+    jit_huge = jit_by_weights(jnp.full((len(seeds),), near_max, dtype=real_dtype))
+    np.testing.assert_allclose(
+        np.asarray(jit_huge),
+        np.asarray(v_ref),
+        rtol=1e-12 if _float64_active() else 1e-5,
+    )
     eager_huge = nonlinear_heat_flux_ensemble_window(
         seeds,
         grid,
@@ -6370,21 +6376,22 @@ def test_ensemble_window_matches_weighted_sum_and_ad_matches_fd():
 
     # Two-seed RK2 near-max weight patterns must not overflow via XLA scale cancellation
     two_seeds = seeds[:2]
-    vg_two = jax.jit(
-        jax.value_and_grad(
-            lambda w: nonlinear_heat_flux_ensemble_window(
-                two_seeds,
-                grid,
-                geom,
-                params,
-                dt=dt,
-                steps=2,
-                weights=w,
-                method="rk2",
-                terms=terms,
-            )
+
+    def two_seed_fn(w):
+        return nonlinear_heat_flux_ensemble_window(
+            two_seeds,
+            grid,
+            geom,
+            params,
+            dt=dt,
+            steps=2,
+            weights=w,
+            method="rk2",
+            terms=terms,
         )
-    )
+
+    jit_two = jax.jit(two_seed_fn)
+    vg_two = jax.jit(jax.value_and_grad(two_seed_fn))
     near_max_two = 1e308 if _float64_active() else 2e38
     half_max_two = 5e307 if _float64_active() else 1e38
     two_tol = 1e-12 if _float64_active() else 1e-5
@@ -6393,11 +6400,17 @@ def test_ensemble_window_matches_weighted_sum_and_ad_matches_fd():
         ([1.0, 0.5], [near_max_two, half_max_two]),
         ([0.0, 1.0], [0.0, near_max_two]),
     ):
+        w_huge_pair = jnp.asarray(huge_pair, dtype=real_dtype)
         v_pair_ref, g_pair_ref = vg_two(jnp.asarray(ref_pair, dtype=real_dtype))
-        v_pair_huge, g_pair_huge = vg_two(jnp.asarray(huge_pair, dtype=real_dtype))
+        v_pair_jit = jit_two(w_huge_pair)
+        v_pair_huge, g_pair_huge = vg_two(w_huge_pair)
         assert float(v_pair_ref) > 1.0e-7
+        assert bool(jnp.isfinite(v_pair_jit))
         assert bool(jnp.isfinite(v_pair_huge)) and bool(
             jnp.all(jnp.isfinite(g_pair_huge))
+        )
+        np.testing.assert_allclose(
+            np.asarray(v_pair_jit), np.asarray(v_pair_ref), rtol=two_tol
         )
         np.testing.assert_allclose(
             np.asarray(v_pair_huge), np.asarray(v_pair_ref), rtol=two_tol
