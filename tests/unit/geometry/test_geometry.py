@@ -1438,6 +1438,30 @@ def test_auto_fallback_closes_dataset_when_classic_reader_also_fails(monkeypatch
 # ---- from test_imported_vmec_geometry.py ----
 
 
+@pytest.mark.parametrize(
+    ("torflux", "expected"), [(None, 1.5), (0.0, 0.0), (0.25, 1.0)]
+)
+def test_vmec_profiles_minor_radius(torflux: float | None, expected: float) -> None:
+    geo = SimpleNamespace(
+        L_reference=2.0,
+        dpsidrho=1.0,
+        iota_input=0.5,
+        s_hat_input=0.1,
+        nfp=2,
+        alpha=0.0,
+        zeta_center=0.0,
+        mboz=4,
+        nboz=4,
+    )
+    line_R = np.array([5.0, 6.5, 3.5, 4.0])
+    profiles = vmec_backend._vmec_profiles_from_equal_arc(
+        geo, {}, line_R, torflux=torflux
+    )
+
+    assert profiles["Rmaj"] == pytest.approx(5.0)
+    assert profiles["aminor"] == pytest.approx(expected)
+
+
 def test_vmec_struct_accepts_named_fields_and_remains_mutable() -> None:
     geom = _Struct(theta=np.array([0.0]), nfp=5)
 
