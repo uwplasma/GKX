@@ -938,6 +938,7 @@ def test_circular_miller_reduces_to_s_alpha_at_small_inverse_aspect_ratio(
             output_path=tmp_path / "miller.eiknc.nc", request=request
         )
     )
+    assert miller.epsilon == pytest.approx(eps, rel=1e-6)
     s_alpha = SAlphaGeometry(q=1.4, s_hat=0.8, epsilon=eps, R0=r0)
     theta = miller.theta
     for coeffs in ("metric_coeffs", "drift_coeffs"):
@@ -949,8 +950,9 @@ def test_circular_miller_reduces_to_s_alpha_at_small_inverse_aspect_ratio(
 
 
 def test_generate_miller_eik_internal_writes_netcdf(tmp_path: Path) -> None:
+    req = _request()
     out = generate_miller_eik_internal(
-        output_path=tmp_path / "miller.eiknc.nc", request=_request()
+        output_path=tmp_path / "miller.eiknc.nc", request=req
     )
     assert out.exists()
 
@@ -959,9 +961,14 @@ def test_generate_miller_eik_internal_writes_netcdf(tmp_path: Path) -> None:
     with nc.Dataset(out) as ds:
         assert "theta" in ds.variables
         assert "bmag" in ds.variables
+        assert "aminor" in ds.variables
         assert ds.variables["theta"][:].size > 0
         assert float(ds.variables["q"].getValue()) == pytest.approx(1.4)
         assert float(ds.variables["shat"].getValue()) == pytest.approx(0.8)
+        assert float(ds.variables["aminor"].getValue()) == pytest.approx(req.rhoc)
+
+    loaded = load_imported_geometry_netcdf(out)
+    assert loaded.epsilon == pytest.approx(req.rhoc / loaded.R0, rel=1e-6)
 
 
 def test_generate_miller_eik_internal_publishes_atomically(
@@ -1156,6 +1163,7 @@ def _write_minimal_eik_cache(path: Path, *, include_closed_flag: bool = True) ->
         ds.createDimension("z", 1)
         for name in ("theta", "bmag", "gradpar", "zeta_plot"):
             ds.createVariable(name, "f8", ("z",))[:] = [1.0]
+        ds.createVariable("aminor", "f8").assignValue(0.5)
         ds.createVariable("q", "f8").assignValue(1.4)
         ds.createVariable("shat", "f8").assignValue(0.8)
         if include_closed_flag:
@@ -1428,6 +1436,30 @@ def test_auto_fallback_closes_dataset_when_classic_reader_also_fails(monkeypatch
 
 
 # ---- from test_imported_vmec_geometry.py ----
+
+
+@pytest.mark.parametrize(
+    ("torflux", "expected"), [(None, 1.5), (0.0, 0.0), (0.25, 1.0)]
+)
+def test_vmec_profiles_minor_radius(torflux: float | None, expected: float) -> None:
+    geo = SimpleNamespace(
+        L_reference=2.0,
+        dpsidrho=1.0,
+        iota_input=0.5,
+        s_hat_input=0.1,
+        nfp=2,
+        alpha=0.0,
+        zeta_center=0.0,
+        mboz=4,
+        nboz=4,
+    )
+    line_R = np.array([5.0, 6.5, 3.5, 4.0])
+    profiles = vmec_backend._vmec_profiles_from_equal_arc(
+        geo, {}, line_R, torflux=torflux
+    )
+
+    assert profiles["Rmaj"] == pytest.approx(5.0)
+    assert profiles["aminor"] == pytest.approx(expected)
 
 
 def test_vmec_struct_accepts_named_fields_and_remains_mutable() -> None:
@@ -2658,6 +2690,58 @@ def test_hngc_integrations_are_needed_only_for_enabled_corrections(
     assert observed["sfac"] == pytest.approx(shat / 0.1 if flags[0] else 1.0)
 
 
+def _synthetic_boozer_surface(shat, *, sign, flux, minor, pressure_gradient):
+    def const(value):
+        return lambda x: np.full_like(np.asarray(x, dtype=float), value)
+
+    return SimpleNamespace(
+        phiedge=sign * 2 * np.pi * flux,
+        Aminor_p=minor,
+        nfp=1,
+        raxis_cc=np.array([3.0]),
+        mnbooz=2,
+        mboz=1,
+        nboz=0,
+        xm_b=np.array([0, 1]),
+        xn_b=np.array([0, 0]),
+        rmnc_b=[const(3.0), const(0.1)],
+        zmns_b=[const(0.0), const(0.1)],
+        numns_b=[const(0.0), const(0.0)],
+        d_rmnc_b_d_s=[const(0.0), const(0.2)],
+        d_zmns_b_d_s=[const(0.0), const(0.2)],
+        d_numns_b_d_s=[const(0.0), const(0.0)],
+        gmnc_b=[const(-2.0), const(0.1)],
+        bmnc_b=[const(1.0), const(0.1)],
+        d_bmnc_b_d_s=[const(0.02), const(0.01)],
+        Gfun=const(-2.0 * sign),
+        Ifun=const(0.03 * sign),
+        iota=const(0.6),
+        d_iota_d_s=const(-shat * 0.6 / 0.5),
+        d_pressure_d_s=const(pressure_gradient),
+    )
+
+
+def _synthetic_vmec_request(boundary):
+    return SimpleNamespace(
+        vmec_file="synthetic",
+        torflux=0.25,
+        beta=0.0,
+        alpha=0.0,
+        include_shear_variation=False,
+        include_pressure_variation=False,
+        npol=1.0,
+        npol_min=None,
+        ntheta=32,
+        isaxisym=True,
+        boundary=boundary,
+        which_crossing=None,
+        betaprim=0.0,
+        y0=10.0,
+        x0=None,
+        jtwist=None,
+    )
+
+
 @pytest.mark.parametrize("shat", [0.4, -0.4])
 def test_vmec_field_reversal_is_a_radial_mirror_with_signed_outward_flux(
     tmp_path, monkeypatch, shat
@@ -2683,54 +2767,7 @@ def test_vmec_field_reversal_is_a_radial_mirror_with_signed_outward_flux(
     from gkx.terms.assembly import assemble_rhs_terms_cached
     from gkx.terms.config import TermConfig
 
-    def const(value):
-        return lambda x: np.full_like(np.asarray(x, dtype=float), value)
-
-    def surface(sign):
-        return SimpleNamespace(
-            phiedge=sign * 2 * np.pi * 0.01,
-            Aminor_p=0.2,
-            nfp=1,
-            raxis_cc=np.array([3.0]),
-            mnbooz=2,
-            mboz=1,
-            nboz=0,
-            xm_b=np.array([0, 1]),
-            xn_b=np.array([0, 0]),
-            rmnc_b=[const(3.0), const(0.1)],
-            zmns_b=[const(0.0), const(0.1)],
-            numns_b=[const(0.0), const(0.0)],
-            d_rmnc_b_d_s=[const(0.0), const(0.2)],
-            d_zmns_b_d_s=[const(0.0), const(0.2)],
-            d_numns_b_d_s=[const(0.0), const(0.0)],
-            gmnc_b=[const(-2.0), const(0.1)],
-            bmnc_b=[const(1.0), const(0.1)],
-            d_bmnc_b_d_s=[const(0.02), const(0.01)],
-            Gfun=const(-2.0 * sign),
-            Ifun=const(0.03 * sign),
-            iota=const(0.6),
-            d_iota_d_s=const(-shat * 0.6 / 0.5),
-            d_pressure_d_s=const(-700.0),
-        )
-
-    request = SimpleNamespace(
-        vmec_file="synthetic",
-        torflux=0.25,
-        beta=0.0,
-        alpha=0.0,
-        include_shear_variation=False,
-        include_pressure_variation=False,
-        npol=1.0,
-        npol_min=None,
-        ntheta=32,
-        isaxisym=True,
-        boundary="linked",
-        which_crossing=None,
-        betaprim=0.0,
-        y0=10.0,
-        x0=None,
-        jtwist=None,
-    )
+    request = _synthetic_vmec_request("linked")
     geoms = {}
     for sign in (1.0, -1.0):
         monkeypatch.setattr(
@@ -2738,7 +2775,9 @@ def test_vmec_field_reversal_is_a_radial_mirror_with_signed_outward_flux(
             "_load_vmec_boozer_splines",
             lambda _f, sign=sign, **_modes: (
                 SimpleNamespace(close=lambda: None),
-                surface(sign),
+                _synthetic_boozer_surface(
+                    shat, sign=sign, flux=0.01, minor=0.2, pressure_gradient=-700.0
+                ),
             ),
         )
         path = vmec_backend.generate_vmec_eik_internal(
@@ -3358,6 +3397,7 @@ def test_sheared_circular_vmec_tube_reduces_to_s_alpha(tmp_path: Path) -> None:
     with _tube(wout, 0.5, tmp_path) as got:
         path = got.filepath()
     tube = load_imported_geometry_netcdf(path)
+    assert tube.epsilon == pytest.approx(np.sqrt(0.5) / r0, rel=1e-6)
     s_alpha = SAlphaGeometry(
         q=tube.q, s_hat=tube.s_hat, epsilon=np.sqrt(0.5) / r0, R0=r0
     )
@@ -3901,7 +3941,7 @@ def test_infer_root_theta_closed_interval_metadata_and_open_vs_closed_grids(
 
     # A cache file under an unversioned key is not reused even if it contains
     # theta_closed_interval, because the default cache key includes eik_cache_version.
-    assert _EIK_CACHE_VERSION == 3
+    assert _EIK_CACHE_VERSION == 4
     cfg = _vmec_runtime_cfg(tmp_path, geometry_file=None)
     request = build_vmec_geometry_request(cfg)
     vmec_path = Path(request.vmec_file).resolve()
@@ -5609,55 +5649,7 @@ def test_zero_shear_miller_and_vmec_geometries_retain_radial_flr_and_drifts(
     )
 
     # 2. Imported VMEC runtime path at native shat = 0 vs shat = 1e-5.
-    def const(value: float):
-        return lambda x: np.full_like(np.asarray(x), value, dtype=float)
-
-    def _zero_shear_surface(shat_val: float) -> SimpleNamespace:
-        iota_val = 0.6
-        return SimpleNamespace(
-            phiedge=2.0 * np.pi * 0.02,
-            Aminor_p=0.25,
-            nfp=1,
-            raxis_cc=np.array([3.0]),
-            mnbooz=2,
-            mboz=1,
-            nboz=0,
-            xm_b=np.array([0, 1]),
-            xn_b=np.array([0, 0]),
-            rmnc_b=[const(3.0), const(0.1)],
-            zmns_b=[const(0.0), const(0.1)],
-            numns_b=[const(0.0), const(0.0)],
-            d_rmnc_b_d_s=[const(0.0), const(0.2)],
-            d_zmns_b_d_s=[const(0.0), const(0.2)],
-            d_numns_b_d_s=[const(0.0), const(0.0)],
-            gmnc_b=[const(-2.0), const(0.1)],
-            bmnc_b=[const(1.0), const(0.1)],
-            d_bmnc_b_d_s=[const(0.02), const(0.01)],
-            Gfun=const(-2.0),
-            Ifun=const(0.03),
-            iota=const(iota_val),
-            d_iota_d_s=const(-shat_val * iota_val / 0.5),
-            d_pressure_d_s=const(0.0),
-        )
-
-    vmec_req = SimpleNamespace(
-        vmec_file="synthetic",
-        torflux=0.25,
-        beta=0.0,
-        alpha=0.0,
-        include_shear_variation=False,
-        include_pressure_variation=False,
-        npol=1.0,
-        npol_min=None,
-        ntheta=32,
-        isaxisym=True,
-        boundary="periodic",
-        which_crossing=None,
-        betaprim=0.0,
-        y0=10.0,
-        x0=None,
-        jtwist=None,
-    )
+    vmec_req = _synthetic_vmec_request("periodic")
     vmec_geoms = {}
     for shat_val in (0.0, 1.0e-5):
         monkeypatch.setattr(
@@ -5665,7 +5657,9 @@ def test_zero_shear_miller_and_vmec_geometries_retain_radial_flr_and_drifts(
             "_load_vmec_boozer_splines",
             lambda _f, s=shat_val, **_modes: (
                 SimpleNamespace(close=lambda: None),
-                _zero_shear_surface(s),
+                _synthetic_boozer_surface(
+                    s, sign=1.0, flux=0.02, minor=0.25, pressure_gradient=0.0
+                ),
             ),
         )
         p = tmp_path / f"vmec_shat_{shat_val:.1e}.eik.nc"

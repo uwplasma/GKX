@@ -16,7 +16,7 @@ from gkx.geometry.flux_tube import NETCDF_LOCK
 from gkx.config import RuntimeConfig
 
 
-_MILLER_EIK_CACHE_VERSION = 2
+_MILLER_EIK_CACHE_VERSION = 3
 
 
 @dataclass(frozen=True)

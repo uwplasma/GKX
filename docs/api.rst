@@ -33,7 +33,10 @@ there:
    * - integrators and eigensolver (``integrate_linear``, ``KrylovConfig``)
      - ``gkx.solvers.linear.integrators``, ``gkx.solvers.linear.krylov``
    * - differentiable objectives (``solver_objective_vector_from_geometry``,
-       ``solver_growth_rate_from_geometry``, ``VMEXTransportObjectiveConfig``)
+       ``solver_objective_table_from_geometries``,
+       ``solver_growth_rate_from_geometry``,
+       ``solver_finite_time_growth_from_geometry``,
+       ``VMEXTransportObjectiveConfig``)
      - ``gkx.objectives``
    * - derivative checks (``covariance_diagnostics``, sensitivity reports)
      - ``gkx.objectives.autodiff_validation``

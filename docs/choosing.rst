@@ -188,7 +188,10 @@ Velocity resolution and tube length of the differentiable objectives
 
 ``VMEXTransportObjectiveConfig`` and the solver objectives of
 ``gkx.objectives`` default to ``n_laguerre = 2``, ``n_hermite = 3`` and
-``npol = 1`` (one poloidal turn with periodic ends). These defaults are a
+``npol = 1`` (one poloidal turn with periodic ends). Its default
+``kind="nonlinear_window_heat_flux"`` is an algebraic reduced
+linear-to-nonlinear proxy built from linear solver outputs, not a nonlinear
+trajectory window (:doc:`nonlinear_autodiff`). These defaults are a
 screening resolution, chosen for speed. One turn overestimates the Cyclone
 growth rate by 11% at :math:`k_y = 0.3` and 107% at 0.1, and at
 ``n_hermite = 3`` the default hypercollisions act on no moment. Check an

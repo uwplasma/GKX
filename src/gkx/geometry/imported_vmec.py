@@ -195,6 +195,9 @@ def write_vmec_eik_netcdf(
         ds.createVariable("drhodpsi", "f8").assignValue(drhodpsi)
         ds.createVariable("kxfac", "f8").assignValue(float(profiles.get("kxfac", 1.0)))
         ds.createVariable("Rmaj", "f8").assignValue(float(profiles["Rmaj"]))
+        ds.createVariable("aminor", "f8").assignValue(
+            float(profiles.get("aminor", 0.0))
+        )
         ds.createVariable("q", "f8").assignValue(float(profiles["q"]))
         ds.createVariable("shat", "f8").assignValue(float(profiles["shat"]))
         ds.createVariable("scale", "f8").assignValue(float(profiles["scale"]))
@@ -745,7 +748,11 @@ def _vmec_betaprim(request: Any) -> float:
 
 
 def _vmec_profiles_from_equal_arc(
-    geo: Any, arrays_equal_arc: dict[str, Any], line_R: np.ndarray
+    geo: Any,
+    arrays_equal_arc: dict[str, Any],
+    line_R: np.ndarray,
+    *,
+    torflux: float | None = None,
 ) -> dict[str, Any]:
     dpsidrho = float(geo.dpsidrho)
     qfac = abs(1.0 / float(geo.iota_input))
@@ -755,12 +762,17 @@ def _vmec_profiles_from_equal_arc(
     zeta_center_out = float(geo.zeta_center)
 
     Rmaj = float((np.max(line_R) + np.min(line_R)) / 2.0)
+    if torflux is not None:
+        aminor = float(np.sqrt(max(float(torflux), 0.0)) * float(geo.L_reference))
+    else:
+        aminor = float((np.max(line_R) - np.min(line_R)) / 2.0)
 
     return {
         **arrays_equal_arc,
         "dpsidrho": dpsidrho,
         "kxfac": 1.0,
         "Rmaj": Rmaj,
+        "aminor": aminor,
         "q": qfac,
         "shat": shat,
         "alpha": alpha_out,
@@ -815,7 +827,12 @@ def generate_vmec_eik_internal(
         arrays=arrays_cut,
         ntheta=grid.ntheta,
     )
-    profiles = _vmec_profiles_from_equal_arc(geo, arrays_equal_arc, arrays_cut["Rplot"])
+    profiles = _vmec_profiles_from_equal_arc(
+        geo,
+        arrays_equal_arc,
+        arrays_cut["Rplot"],
+        torflux=float(request.torflux),
+    )
     out = Path(output_path).expanduser().resolve()
     _write_vmec_eik_netcdf_atomically(out, profiles, request=request)
     return out
