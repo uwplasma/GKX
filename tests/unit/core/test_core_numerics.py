@@ -124,6 +124,18 @@ def test_solver_facade_exposes_only_supported_public_names(facade, required) -> 
     assert required <= set(facade.__all__)
 
 
+def test_objectives_package_exports_table_and_finite_time_helpers() -> None:
+    import gkx.objectives as objectives
+    from gkx.objectives import core
+
+    for name in (
+        "solver_finite_time_growth_from_geometry",
+        "solver_objective_table_from_geometries",
+    ):
+        assert name in objectives.__all__
+        assert getattr(objectives, name) is getattr(core, name)
+
+
 def test_gyrokinetic_moment_shape_preserves_caller_label() -> None:
     with pytest.raises(ValueError, match="G must have shape"):
         _gyrokinetic_moment_shape(jnp.empty((2, 3, 4, 5)), name="G")

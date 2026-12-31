@@ -476,7 +476,15 @@ def _pin_current_optional_backend_paths() -> None:
 
 @dataclass(frozen=True)
 class VMEXTransportObjectiveConfig:
-    """Configuration for VMEX to GKX objective evaluation.
+    """Configuration for VMEX to GKX linear and reduced-proxy objectives.
+
+    The default ``kind="nonlinear_window_heat_flux"`` evaluates an algebraic
+    reduced linear-to-nonlinear heat-flux proxy
+    (:func:`_solver_table_to_nonlinear_window_proxy`) built from the linear
+    solver objective table (``gamma``, ``linear_heat_flux_weight``, and
+    ``kperp_eff2``); it does not integrate a nonlinear gyrokinetic trajectory
+    window (see ``docs/nonlinear_autodiff.rst`` for nonlinear trajectory-window
+    differentiation).
 
     Each tube spans ``npol`` poloidal turns of ``ntheta`` points with periodic
     ends. One turn lets a mode extended along the field line reconnect to
@@ -624,7 +632,12 @@ def _solver_table_to_nonlinear_window_proxy(
     table: jnp.ndarray,
     config: VMEXTransportObjectiveConfig,
 ) -> jnp.ndarray:
-    """Map linear solver rows to a smooth reduced nonlinear heat-flux proxy."""
+    """Map linear solver rows to an algebraic reduced linear-to-nonlinear proxy.
+
+    Evaluates ``C_sat * weight * 2 * gamma_+ / max(1 + 2.2 * kperp_eff2 + 0.15 * gamma_+, floor)``
+    from the linear solver objective table; does not run a nonlinear trajectory
+    window.
+    """
 
     idx, beta = _SOLVER_OBJECTIVE_INDEX, _softplus_beta(config)
     gamma, weight = table[..., idx["gamma"]], table[..., idx["linear_heat_flux_weight"]]

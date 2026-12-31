@@ -710,6 +710,7 @@ def _pack_miller_profiles(
         "drhodpsi": abs(center.drhodpsi),
         "kxfac": float(kxfac),
         "Rmaj": float(rmaj_out),
+        "aminor": float(params.rhoc),
         "q": float(center.qfac[center.center]),
         "shat": float(params.shat),
     }
@@ -916,9 +917,16 @@ def write_miller_eik_netcdf(
         _vec("Zplot")[:] = np.asarray(profiles["Zplot"], dtype=float)[:-1]
         _vec("aprime")[:] = np.asarray(profiles["aprime"], dtype=float)[:-1]
 
+        rplot = np.asarray(profiles["Rplot"], dtype=float)[:-1]
+        aminor = (
+            float(profiles["aminor"])
+            if "aminor" in profiles
+            else 0.5 * float(np.max(rplot) - np.min(rplot))
+        )
         ds.createVariable("drhodpsi", "f8").assignValue(float(profiles["drhodpsi"]))
         ds.createVariable("kxfac", "f8").assignValue(float(profiles["kxfac"]))
         ds.createVariable("Rmaj", "f8").assignValue(float(profiles["Rmaj"]))
+        ds.createVariable("aminor", "f8").assignValue(aminor)
         ds.createVariable("q", "f8").assignValue(float(profiles["q"]))
         ds.createVariable("shat", "f8").assignValue(float(profiles["shat"]))
 

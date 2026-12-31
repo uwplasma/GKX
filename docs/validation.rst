@@ -138,6 +138,12 @@ whole GAM periods (:math:`\omega_{\rm GAM}=1.007\,v_t/a`, undamped at this
      - 0.093
      - 0.0916
 
+This table uses ``benchmarks/cases/collisional_zonal_response.toml``
+(:math:`N_z=32`, :math:`\Delta t=0.005`, averaged over :math:`t\in[100,300]`,
+giving 0.100 at :math:`(6,16)`); the shorter tutorial deck
+``examples/14_zonal_flows/run.py`` (:math:`N_z=16`, :math:`\Delta t=0.01`,
+averaged over :math:`t\in[50,150]`) prints 0.0964 at :math:`(6,16)`.
+
 At :math:`(8,24)` the residual at :math:`\epsilon=0.05, 0.1, 0.2` is 0.0757,
 0.0953, 0.1234 against 0.0666, 0.0916, 0.1248, and at :math:`k_x\rho_i=0.025`
 and 0.05 it is 0.0947 and 0.0953. The formula is the :math:`\epsilon\to0`

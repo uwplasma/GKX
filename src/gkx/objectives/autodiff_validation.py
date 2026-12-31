@@ -3,7 +3,8 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Any, Callable
+from typing import Any, Callable, Sequence
+from jax.flatten_util import ravel_pytree
 
 import jax
 import jax.numpy as jnp
@@ -828,10 +829,134 @@ def implicit_eigenpair_observable_sensitivity_report(
     )
 
 
+@dataclass(frozen=True)
+class EnsembleGradientDiagnostics:
+    """Seed-to-seed value and gradient variance, SNR, and directional coherence."""
+
+    n_seeds: int
+    value_per_seed: tuple[float, ...]
+    value_mean: float
+    value_sem: float
+    grad_per_seed: np.ndarray
+    grad_mean: np.ndarray
+    grad_sem: np.ndarray
+    grad_snr: np.ndarray
+    mean_pairwise_cosine: float
+    sign_agreement: np.ndarray
+
+    def to_dict(self) -> dict[str, Any]:
+        """Return a JSON-friendly dictionary representation."""
+
+        return {
+            "n_seeds": int(self.n_seeds),
+            "value_per_seed": list(self.value_per_seed),
+            "value_mean": float(self.value_mean),
+            "value_sem": float(self.value_sem),
+            "grad_per_seed": self.grad_per_seed.tolist(),
+            "grad_mean": self.grad_mean.tolist(),
+            "grad_sem": self.grad_sem.tolist(),
+            "grad_snr": self.grad_snr.tolist(),
+            "mean_pairwise_cosine": float(self.mean_pairwise_cosine),
+            "sign_agreement": self.sign_agreement.tolist(),
+        }
+
+
+def ensemble_gradient_diagnostics(
+    objective_from_state: Callable[[Any, Any], jnp.ndarray],
+    states: Sequence[Any] | jnp.ndarray,
+    design: Any,
+) -> EnsembleGradientDiagnostics:
+    """Measure seed-to-seed gradient variance, SNR, and directional coherence.
+
+    Evaluates ``jax.value_and_grad(objective_from_state, argnums=1)`` across
+    at least two detached states (for example, saturated nonlinear seeds passed
+    to :func:`gkx.solvers.nonlinear.transport_window.nonlinear_heat_flux_window`)
+    and summarizes whether the finite-window gradients agree on a descent
+    direction or are dominated by chaotic seed-to-seed variance. Because
+    ``mean_pairwise_cosine`` uses the Euclidean inner product on the flattened
+    ``design`` vector, its value depends on the scaling and units of the design
+    variables. Any non-finite gradient propagates ``NaN`` to the mean, SNR, and
+    pairwise cosine.
+    """
+
+    state_list = (
+        list(states)
+        if isinstance(states, (list, tuple))
+        else [states[i] for i in range(int(jnp.asarray(states).shape[0]))]
+    )
+    n_seeds = len(state_list)
+    if n_seeds < 2:
+        raise ValueError("ensemble_gradient_diagnostics requires at least two states")
+
+    val_and_grad = jax.value_and_grad(objective_from_state, argnums=1)
+    values: list[float] = []
+    grads: list[np.ndarray] = []
+    for state in state_list:
+        detached = jax.tree.map(jax.lax.stop_gradient, state)
+        val, grad = val_and_grad(detached, design)
+        flat, _ = ravel_pytree(grad)
+        if flat.size == 0:
+            raise ValueError("design must contain at least one scalar parameter")
+        values.append(float(val))
+        grads.append(np.asarray(flat, dtype=np.float64))
+
+    val_arr = np.asarray(values, dtype=np.float64)
+    val_finite = bool(np.all(np.isfinite(val_arr)))
+    value_mean = float(np.mean(val_arr)) if val_finite else float("nan")
+    value_sem = (
+        float(np.std(val_arr, ddof=1) / np.sqrt(n_seeds))
+        if val_finite
+        else float("nan")
+    )
+    grad_arr = np.stack(grads, axis=0)
+    col_finite = np.all(np.isfinite(grad_arr), axis=0)
+    safe_grad = np.where(col_finite[None, :], grad_arr, 0.0)
+    raw_mean = np.mean(safe_grad, axis=0)
+    raw_sem = np.std(safe_grad, axis=0, ddof=1) / np.sqrt(n_seeds)
+    raw_snr = np.where(
+        raw_sem > 0.0,
+        np.abs(raw_mean) / np.where(raw_sem > 0.0, raw_sem, 1.0),
+        np.where(np.abs(raw_mean) > 0.0, np.inf, 0.0),
+    )
+    raw_sign = np.mean(np.sign(safe_grad) == np.sign(raw_mean)[None, :], axis=0)
+    grad_mean = np.where(col_finite, raw_mean, np.nan)
+    grad_sem = np.where(col_finite, raw_sem, np.nan)
+    grad_snr = np.where(col_finite, raw_snr, np.nan)
+    sign_agreement = np.where(col_finite, raw_sign, np.nan)
+    finite_rows = np.all(np.isfinite(grad_arr), axis=1)
+    safe_rows = np.where(finite_rows[:, None], grad_arr, 0.0)
+    norms = np.linalg.norm(safe_rows, axis=1)
+    cosines = [
+        float("nan")
+        if not (finite_rows[i] and finite_rows[j])
+        else (
+            float(np.dot(safe_rows[i], safe_rows[j]) / (norms[i] * norms[j]))
+            if norms[i] * norms[j] > 0.0
+            else 0.0
+        )
+        for i in range(n_seeds)
+        for j in range(i + 1, n_seeds)
+    ]
+    return EnsembleGradientDiagnostics(
+        n_seeds=n_seeds,
+        value_per_seed=tuple(values),
+        value_mean=value_mean,
+        value_sem=value_sem,
+        grad_per_seed=grad_arr,
+        grad_mean=grad_mean,
+        grad_sem=grad_sem,
+        grad_snr=grad_snr,
+        mean_pairwise_cosine=float(np.mean(cosines)),
+        sign_agreement=sign_agreement,
+    )
+
+
 __all__ = [
+    "EnsembleGradientDiagnostics",
     "autodiff_finite_difference_report",
     "central_finite_difference_jacobian",
     "covariance_diagnostics",
+    "ensemble_gradient_diagnostics",
     "explicit_complex_operator_matrix",
     "implicit_eigenpair_observable_sensitivity_report",
     "isolated_eigenpair_observable_sensitivity_report",
