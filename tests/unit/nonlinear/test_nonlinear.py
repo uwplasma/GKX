@@ -6529,28 +6529,23 @@ def test_ensemble_window_matches_weighted_sum_and_ad_matches_fd():
         ]
     )
     expected = jnp.sum(weights * per_seed) / jnp.sum(weights)
-    ens_seq = nonlinear_heat_flux_ensemble_window(
-        seeds,
-        grid,
-        geom,
-        params,
-        dt=dt,
-        steps=steps,
-        weights=weights,
-        method="rk4",
-        terms=terms,
-    )
-    ens_arr = nonlinear_heat_flux_ensemble_window(
-        jnp.stack(seeds, axis=0),
-        grid,
-        geom,
-        params,
-        dt=dt,
-        steps=steps,
-        weights=weights,
-        method="rk4",
-        terms=terms,
-    )
+
+    def ensemble(batch, w, geometry=geom, physics=params, checkpoint=True):
+        return nonlinear_heat_flux_ensemble_window(
+            batch,
+            grid,
+            geometry,
+            physics,
+            dt=dt,
+            steps=steps,
+            weights=w,
+            method="rk4",
+            terms=terms,
+            checkpoint=checkpoint,
+        )
+
+    ens_seq = ensemble(seeds, weights)
+    ens_arr = ensemble(jnp.stack(seeds), weights)
     tol = 1e-13 if _float64_active() else 1e-6
     np.testing.assert_allclose(np.asarray(ens_seq), np.asarray(expected), rtol=tol)
     np.testing.assert_allclose(np.asarray(ens_arr), np.asarray(expected), rtol=tol)
@@ -6560,17 +6555,7 @@ def test_ensemble_window_matches_weighted_sum_and_ad_matches_fd():
         tprim_val, shat_val = vec[0], vec[1]
         g_local = SAlphaGeometry(q=1.4, s_hat=shat_val, epsilon=0.18)
         p_local = replace(params, tprim=jnp.asarray([tprim_val]))
-        return nonlinear_heat_flux_ensemble_window(
-            seeds,
-            grid,
-            g_local,
-            p_local,
-            dt=dt,
-            steps=steps,
-            weights=weights,
-            method="rk4",
-            terms=terms,
-        )
+        return ensemble(seeds, weights, g_local, p_local)
 
     x0 = jnp.asarray([2.49, 0.8], dtype=real_dtype)
     val_rev, grad_rev = jax.value_and_grad(objective)(x0)
@@ -6602,17 +6587,7 @@ def test_ensemble_window_matches_weighted_sum_and_ad_matches_fd():
 
     # Traced weights: valid weights match analytic & FD gradient; invalid fail closed to NaN
     def by_weights(w):
-        return nonlinear_heat_flux_ensemble_window(
-            seeds,
-            grid,
-            geom,
-            params,
-            dt=dt,
-            steps=steps,
-            weights=w,
-            method="rk4",
-            terms=terms,
-        )
+        return ensemble(seeds, w)
 
     jit_by_weights = jax.jit(by_weights)
     val_and_grad_w = jax.jit(jax.value_and_grad(by_weights))
@@ -6657,51 +6632,44 @@ def test_ensemble_window_matches_weighted_sum_and_ad_matches_fd():
 
     # Extreme weight scaling: val(a * w) == val(w) across full range including near-max,
     # and a * grad(a * w) == grad(w) across normal-gradient scales (no sum(w)^2 overflow)
-    unit_w = jnp.ones((len(seeds),), dtype=real_dtype)
-    v_ref, g_ref = val_and_grad_w(unit_w)
-    normal_scales = (
-        (1e-200, 1.0, 1e200, 1e300) if _float64_active() else (1e-20, 1.0, 1e20, 1e30)
+    def check_scaling(vg, count, dtype, scales, huge, rtol, atol):
+        ref, grad = vg(jnp.ones(count, dtype=dtype))
+        for alpha in (*scales, huge):
+            w = jnp.full(count, alpha, dtype=dtype)
+            v, g = vg(w)
+            assert bool(jnp.isfinite(v)) and bool(jnp.all(jnp.isfinite(g)))
+            np.testing.assert_allclose(v, ref, rtol=rtol)
+            if alpha != huge:
+                np.testing.assert_allclose(g * w, grad, rtol=rtol, atol=atol)
+        return ref
+
+    wide = _float64_active()
+    scales = (1e-200, 1.0, 1e200, 1e300) if wide else (1e-20, 1.0, 1e20, 1e30)
+    near_max = 1e308 if wide else 2e38
+    rtol, atol = (1e-12, 1e-14) if wide else (1e-5, 1e-7)
+    v_ref = check_scaling(
+        val_and_grad_w, len(seeds), real_dtype, scales, near_max, rtol, atol
     )
-    near_max = 1e308 if _float64_active() else 2e38
-    for alpha in (*normal_scales, near_max):
-        w_s = jnp.full((len(seeds),), alpha, dtype=real_dtype)
-        v_s, g_s = val_and_grad_w(w_s)
-        assert bool(jnp.isfinite(v_s)) and bool(jnp.all(jnp.isfinite(g_s)))
-        np.testing.assert_allclose(
-            np.asarray(v_s),
-            np.asarray(v_ref),
-            rtol=1e-12 if _float64_active() else 1e-5,
-        )
-        if alpha != near_max:
-            np.testing.assert_allclose(
-                np.asarray(g_s * jnp.asarray(alpha, dtype=real_dtype)),
-                np.asarray(g_ref),
-                rtol=1e-12 if _float64_active() else 1e-5,
-                atol=1e-14 if _float64_active() else 1e-7,
+    # The eager and value-only JIT graphs can lower differently from value_and_grad.
+    for evaluate in (by_weights, jit_by_weights):
+        huge = jnp.full(len(seeds), near_max, dtype=real_dtype)
+        np.testing.assert_allclose(evaluate(huge), v_ref, rtol=rtol)
+
+    def two_seed_window(batch, mesh, geometry, physics):
+        def evaluate(w):
+            return nonlinear_heat_flux_ensemble_window(
+                batch,
+                mesh,
+                geometry,
+                physics,
+                dt=dt,
+                steps=2,
+                weights=w,
+                method="rk2",
+                terms=terms,
             )
-    # Value-only jax.jit near-max check (3 seeds) and eager near-max check
-    jit_huge = jit_by_weights(jnp.full((len(seeds),), near_max, dtype=real_dtype))
-    np.testing.assert_allclose(
-        np.asarray(jit_huge),
-        np.asarray(v_ref),
-        rtol=1e-12 if _float64_active() else 1e-5,
-    )
-    eager_huge = nonlinear_heat_flux_ensemble_window(
-        seeds,
-        grid,
-        geom,
-        params,
-        dt=dt,
-        steps=steps,
-        weights=jnp.full((len(seeds),), near_max, dtype=real_dtype),
-        method="rk4",
-        terms=terms,
-    )
-    np.testing.assert_allclose(
-        np.asarray(eager_huge),
-        np.asarray(v_ref),
-        rtol=1e-12 if _float64_active() else 1e-5,
-    )
+
+        return evaluate
 
     # Verify FP32 extreme scales explicitly even when running under x64
     with jax.enable_x64(False):
@@ -6717,109 +6685,43 @@ def test_ensemble_window_matches_weighted_sum_and_ad_matches_fd():
             .set(a)
             for a in (0.04, 0.06)
         ]
-        vg32 = jax.jit(
-            jax.value_and_grad(
-                lambda w: nonlinear_heat_flux_ensemble_window(
-                    s32,
-                    grid32,
-                    geom32,
-                    params32,
-                    dt=0.05,
-                    steps=2,
-                    weights=w,
-                    method="rk2",
-                    terms=terms,
-                )
-            )
+        f32 = two_seed_window(s32, grid32, geom32, params32)
+        check_scaling(
+            jax.jit(jax.value_and_grad(f32)),
+            2,
+            jnp.float32,
+            (1e-20, 1.0, 1e20, 1e30),
+            2e38,
+            1e-5,
+            1e-7,
         )
-        v32_ref, g32_ref = vg32(jnp.ones((2,), dtype=jnp.float32))
-        for alpha32 in (1e-20, 1.0, 1e20, 1e30, 2e38):
-            v32, g32 = vg32(jnp.full((2,), alpha32, dtype=jnp.float32))
-            assert bool(jnp.isfinite(v32)) and bool(jnp.all(jnp.isfinite(g32)))
-            np.testing.assert_allclose(np.asarray(v32), np.asarray(v32_ref), rtol=1e-5)
-            if alpha32 != 2e38:
-                np.testing.assert_allclose(
-                    np.asarray(g32 * jnp.asarray(alpha32, dtype=jnp.float32)),
-                    np.asarray(g32_ref),
-                    rtol=1e-5,
-                    atol=1e-7,
-                )
 
     # Checkpointed vs uncheckpointed ensemble gradients agree
-    grad_unckpt = jax.grad(
-        lambda t: nonlinear_heat_flux_ensemble_window(
+    def uncheckpointed(t):
+        return ensemble(
             seeds,
-            grid,
-            geom,
-            replace(params, tprim=jnp.asarray([t])),
-            dt=dt,
-            steps=steps,
-            weights=weights,
-            method="rk4",
-            terms=terms,
+            weights,
+            physics=replace(params, tprim=jnp.asarray([t])),
             checkpoint=False,
         )
-    )(x0[0])
-    np.testing.assert_allclose(
-        np.asarray(grad_unckpt),
-        np.asarray(grad_rev[0]),
-        rtol=1e-12 if _float64_active() else 1e-5,
-    )
+
+    np.testing.assert_allclose(jax.grad(uncheckpointed)(x0[0]), grad_rev[0], rtol=rtol)
 
     # Two-seed RK2 near-max weight patterns must not overflow via XLA scale cancellation
-    two_seeds = seeds[:2]
-
-    def two_seed_fn(w):
-        return nonlinear_heat_flux_ensemble_window(
-            two_seeds,
-            grid,
-            geom,
-            params,
-            dt=dt,
-            steps=2,
-            weights=w,
-            method="rk2",
-            terms=terms,
-        )
-
+    two_seed_fn = two_seed_window(seeds[:2], grid, geom, params)
     jit_two = jax.jit(two_seed_fn)
     vg_two = jax.jit(jax.value_and_grad(two_seed_fn))
-    near_max_two = 1e308 if _float64_active() else 2e38
-    half_max_two = 5e307 if _float64_active() else 1e38
-    two_tol = 1e-12 if _float64_active() else 1e-5
-    for ref_pair, huge_pair in (
-        ([1.0, 1.0], [near_max_two, near_max_two]),
-        ([1.0, 0.5], [near_max_two, half_max_two]),
-        ([0.0, 1.0], [0.0, near_max_two]),
-    ):
-        w_huge_pair = jnp.asarray(huge_pair, dtype=real_dtype)
-        v_pair_ref, g_pair_ref = vg_two(jnp.asarray(ref_pair, dtype=real_dtype))
-        v_pair_jit = jit_two(w_huge_pair)
-        v_pair_huge, g_pair_huge = vg_two(w_huge_pair)
-        assert float(v_pair_ref) > 1.0e-7
-        assert bool(jnp.isfinite(v_pair_jit))
-        assert bool(jnp.isfinite(v_pair_huge)) and bool(
-            jnp.all(jnp.isfinite(g_pair_huge))
-        )
-        np.testing.assert_allclose(
-            np.asarray(v_pair_jit), np.asarray(v_pair_ref), rtol=two_tol
-        )
-        np.testing.assert_allclose(
-            np.asarray(v_pair_huge), np.asarray(v_pair_ref), rtol=two_tol
-        )
-    # Normal-scale a * grad(a * w) == grad(w) on the exact same two-seed RK2 graph
-    v_two_unit, g_two_unit = vg_two(jnp.asarray([1.0, 1.0], dtype=real_dtype))
-    for alpha_two in (1e-200, 1e200) if _float64_active() else (1e-20, 1e20):
-        v_t, g_t = vg_two(jnp.asarray([alpha_two, alpha_two], dtype=real_dtype))
-        np.testing.assert_allclose(
-            np.asarray(v_t), np.asarray(v_two_unit), rtol=two_tol
-        )
-        np.testing.assert_allclose(
-            np.asarray(g_t * jnp.asarray(alpha_two, dtype=real_dtype)),
-            np.asarray(g_two_unit),
-            rtol=two_tol,
-            atol=1e-14 if _float64_active() else 1e-7,
-        )
+    for pair in ([1.0, 1.0], [1.0, 0.5], [0.0, 1.0]):
+        unit = jnp.asarray(pair, dtype=real_dtype)
+        huge = jnp.asarray(np.array(pair) * near_max, dtype=real_dtype)
+        ref, _ = vg_two(unit)
+        v, g = vg_two(huge)
+        assert float(ref) > 1e-7
+        assert bool(jnp.all(jnp.isfinite(g)))
+        for result in (jit_two(huge), v):
+            assert bool(jnp.isfinite(result))
+            np.testing.assert_allclose(result, ref, rtol=rtol)
+    check_scaling(vg_two, 2, real_dtype, (scales[0], scales[2]), near_max, rtol, atol)
 
     # Reverse-mode compiled temporary memory stays flat between 2 and 8 seeds
     def temp_bytes(n_seeds: int) -> int:
