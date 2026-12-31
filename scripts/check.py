@@ -26,11 +26,11 @@ CHECKS_DIR = SCRIPTS_DIR / "checks"
 SUBCOMMANDS: dict[str, tuple[str, str]] = {
     "size": (
         "check_repository_size_manifest",
-        "tracked-file size policy, release-artifact manifest, preview compression",
+        "tracked-file size policy, release-artifact manifest",
     ),
     "architecture": (
         "check_package_architecture_manifest",
-        "package architecture, topology and line budgets; repository inventory",
+        "package architecture, topology and line budgets",
     ),
     "readiness": (
         "check_release_readiness",
@@ -38,7 +38,7 @@ SUBCOMMANDS: dict[str, tuple[str, str]] = {
     ),
     "validation-coverage": (
         "check_validation_coverage_manifest",
-        "validation coverage manifest and gate index",
+        "validation coverage manifest",
     ),
     "test-gates": (
         "run_test_gates",
