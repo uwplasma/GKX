@@ -6482,3 +6482,421 @@ def test_rk4_pi_nonfinite_and_ordinary_errors():
         for bad in (jnp.nan, jnp.inf):
             assert jnp.isnan(actual(err.at[1].set(bad), state))
             assert jnp.isnan(actual(err, state.at[1].set(bad)))
+
+
+def test_ensemble_window_matches_weighted_sum_and_ad_matches_fd():
+    """Ensemble window equals weighted per-seed mean and matches FD in both AD modes."""
+    from gkx.solvers.nonlinear.transport_window import (
+        nonlinear_heat_flux_ensemble_window,
+    )
+
+    grid = build_spectral_grid(GridConfig(Nx=4, Ny=4, Nz=8, Lx=12.0, Ly=12.0))
+    geom = SAlphaGeometry(q=1.4, s_hat=0.8, epsilon=0.18)
+    params = LinearParams(tprim=2.49, fprim=0.8, D_hyper=0.05)
+    terms = TermConfig(nonlinear=1.0, apar=0.0, bpar=0.0)
+    dtype = jnp.complex128 if _float64_active() else jnp.complex64
+    real_dtype = jnp.float64 if _float64_active() else jnp.float32
+
+    seeds = []
+    for k, amp in enumerate((0.04, 0.06, 0.05)):
+        g = jnp.zeros((1, 2, 4, grid.ky.size, grid.kx.size, grid.z.size), dtype=dtype)
+        g = g.at[0, 0, 0, 1, 1, :].set(amp * np.exp(1j * (0.4 + 0.7 * k)))
+        g = g.at[0, 0, 1, 1, 0, :].set(0.3 * amp * np.exp(-1j * (0.2 + 0.5 * k)))
+        seeds.append(g)
+    weights = jnp.asarray([1.0, 2.0, 3.0], dtype=real_dtype)
+    dt, steps = 0.05, 4
+
+    # Single-seed ensemble matches nonlinear_heat_flux_window to roundoff
+    single = nonlinear_heat_flux_window(
+        seeds[0], grid, geom, params, dt=dt, steps=steps, method="rk4", terms=terms
+    )
+    ens_single = nonlinear_heat_flux_ensemble_window(
+        [seeds[0]], grid, geom, params, dt=dt, steps=steps, method="rk4", terms=terms
+    )
+    np.testing.assert_allclose(
+        np.asarray(ens_single),
+        np.asarray(single),
+        rtol=1e-13 if _float64_active() else 1e-6,
+    )
+
+    # Sequence and stacked array match explicit weighted mean of individual windows
+    per_seed = jnp.stack(
+        [
+            nonlinear_heat_flux_window(
+                s, grid, geom, params, dt=dt, steps=steps, method="rk4", terms=terms
+            )
+            for s in seeds
+        ]
+    )
+    expected = jnp.sum(weights * per_seed) / jnp.sum(weights)
+
+    def ensemble(batch, w, geometry=geom, physics=params, checkpoint=True):
+        return nonlinear_heat_flux_ensemble_window(
+            batch,
+            grid,
+            geometry,
+            physics,
+            dt=dt,
+            steps=steps,
+            weights=w,
+            method="rk4",
+            terms=terms,
+            checkpoint=checkpoint,
+        )
+
+    ens_seq = ensemble(seeds, weights)
+    ens_arr = ensemble(jnp.stack(seeds), weights)
+    tol = 1e-13 if _float64_active() else 1e-6
+    np.testing.assert_allclose(np.asarray(ens_seq), np.asarray(expected), rtol=tol)
+    np.testing.assert_allclose(np.asarray(ens_arr), np.asarray(expected), rtol=tol)
+
+    # Reverse AD and forward JVP match central FD for both drive and geometry
+    def objective(vec):
+        tprim_val, shat_val = vec[0], vec[1]
+        g_local = SAlphaGeometry(q=1.4, s_hat=shat_val, epsilon=0.18)
+        p_local = replace(params, tprim=jnp.asarray([tprim_val]))
+        return ensemble(seeds, weights, g_local, p_local)
+
+    x0 = jnp.asarray([2.49, 0.8], dtype=real_dtype)
+    val_rev, grad_rev = jax.value_and_grad(objective)(x0)
+    tangents = jnp.eye(2, dtype=real_dtype)
+    grad_fwd = jnp.stack(
+        [jax.jvp(objective, (x0,), (tangents[i],))[1] for i in range(2)]
+    )
+    assert bool(jnp.isfinite(val_rev)) and bool(jnp.all(jnp.isfinite(grad_rev)))
+    np.testing.assert_allclose(
+        np.asarray(grad_fwd),
+        np.asarray(grad_rev),
+        rtol=1e-12 if _float64_active() else 1e-5,
+    )
+    if _float64_active():
+        eps = 1e-6
+        fd = np.array(
+            [
+                float(
+                    (
+                        objective(x0 + eps * tangents[i])
+                        - objective(x0 - eps * tangents[i])
+                    )
+                    / (2.0 * eps)
+                )
+                for i in range(2)
+            ]
+        )
+        np.testing.assert_allclose(np.asarray(grad_rev), fd, rtol=1e-7)
+
+    # Traced weights: valid weights match analytic & FD gradient; invalid fail closed to NaN
+    def by_weights(w):
+        return ensemble(seeds, w)
+
+    jit_by_weights = jax.jit(by_weights)
+    val_and_grad_w = jax.jit(jax.value_and_grad(by_weights))
+    val_w, grad_w = val_and_grad_w(weights)
+    expected_grad_w = (per_seed - expected) / jnp.sum(weights)
+    np.testing.assert_allclose(
+        np.asarray(val_w),
+        np.asarray(expected),
+        rtol=1e-12 if _float64_active() else 1e-5,
+    )
+    np.testing.assert_allclose(
+        np.asarray(grad_w),
+        np.asarray(expected_grad_w),
+        rtol=1e-12 if _float64_active() else 1e-5,
+        atol=1e-14 if _float64_active() else 1e-7,
+    )
+    if _float64_active():
+        eps_w = 1e-6
+        fd_w = np.array(
+            [
+                float(
+                    (
+                        jit_by_weights(weights.at[i].add(eps_w))
+                        - jit_by_weights(weights.at[i].add(-eps_w))
+                    )
+                    / (2.0 * eps_w)
+                )
+                for i in range(len(seeds))
+            ]
+        )
+        np.testing.assert_allclose(np.asarray(grad_w), fd_w, rtol=1e-7, atol=1e-12)
+
+    for bad_w in (
+        jnp.asarray([-1.0, 2.0, 1.0], dtype=real_dtype),
+        jnp.asarray([0.0, 0.0, 0.0], dtype=real_dtype),
+        jnp.asarray([jnp.nan, 1.0, 1.0], dtype=real_dtype),
+    ):
+        bad_val = jit_by_weights(bad_w)
+        bad_v2, bad_g2 = val_and_grad_w(bad_w)
+        assert bool(jnp.isnan(bad_val)) and bool(jnp.isnan(bad_v2))
+        assert bool(jnp.all(jnp.isnan(bad_g2)))
+
+    # Extreme weight scaling: val(a * w) == val(w) across full range including near-max,
+    # and a * grad(a * w) == grad(w) across normal-gradient scales (no sum(w)^2 overflow)
+    def check_scaling(vg, count, dtype, scales, huge, rtol, atol):
+        ref, grad = vg(jnp.ones(count, dtype=dtype))
+        for alpha in (*scales, huge):
+            w = jnp.full(count, alpha, dtype=dtype)
+            v, g = vg(w)
+            assert bool(jnp.isfinite(v)) and bool(jnp.all(jnp.isfinite(g)))
+            np.testing.assert_allclose(v, ref, rtol=rtol)
+            if alpha != huge:
+                np.testing.assert_allclose(g * w, grad, rtol=rtol, atol=atol)
+        return ref
+
+    wide = _float64_active()
+    scales = (1e-200, 1.0, 1e200, 1e300) if wide else (1e-20, 1.0, 1e20, 1e30)
+    near_max = 1e308 if wide else 2e38
+    rtol, atol = (1e-12, 1e-14) if wide else (1e-5, 1e-7)
+    v_ref = check_scaling(
+        val_and_grad_w, len(seeds), real_dtype, scales, near_max, rtol, atol
+    )
+    # The eager and value-only JIT graphs can lower differently from value_and_grad.
+    for evaluate in (by_weights, jit_by_weights):
+        huge = jnp.full(len(seeds), near_max, dtype=real_dtype)
+        np.testing.assert_allclose(evaluate(huge), v_ref, rtol=rtol)
+
+    def two_seed_window(batch, mesh, geometry, physics):
+        def evaluate(w):
+            return nonlinear_heat_flux_ensemble_window(
+                batch,
+                mesh,
+                geometry,
+                physics,
+                dt=dt,
+                steps=2,
+                weights=w,
+                method="rk2",
+                terms=terms,
+            )
+
+        return evaluate
+
+    # Verify FP32 extreme scales explicitly even when running under x64
+    with jax.enable_x64(False):
+        grid32 = build_spectral_grid(GridConfig(Nx=4, Ny=4, Nz=4, Lx=12.0, Ly=12.0))
+        geom32 = SAlphaGeometry(q=1.4, s_hat=0.8, epsilon=0.18)
+        params32 = LinearParams(tprim=2.49, fprim=0.8, D_hyper=0.05)
+        s32 = [
+            jnp.zeros(
+                (1, 2, 2, grid32.ky.size, grid32.kx.size, grid32.z.size),
+                dtype=jnp.complex64,
+            )
+            .at[0, 0, 0, 1, 1, :]
+            .set(a)
+            for a in (0.04, 0.06)
+        ]
+        f32 = two_seed_window(s32, grid32, geom32, params32)
+        check_scaling(
+            jax.jit(jax.value_and_grad(f32)),
+            2,
+            jnp.float32,
+            (1e-20, 1.0, 1e20, 1e30),
+            2e38,
+            1e-5,
+            1e-7,
+        )
+
+    # Checkpointed vs uncheckpointed ensemble gradients agree
+    def uncheckpointed(t):
+        return ensemble(
+            seeds,
+            weights,
+            physics=replace(params, tprim=jnp.asarray([t])),
+            checkpoint=False,
+        )
+
+    np.testing.assert_allclose(jax.grad(uncheckpointed)(x0[0]), grad_rev[0], rtol=rtol)
+
+    # Two-seed RK2 near-max weight patterns must not overflow via XLA scale cancellation
+    two_seed_fn = two_seed_window(seeds[:2], grid, geom, params)
+    jit_two = jax.jit(two_seed_fn)
+    vg_two = jax.jit(jax.value_and_grad(two_seed_fn))
+    for pair in ([1.0, 1.0], [1.0, 0.5], [0.0, 1.0]):
+        unit = jnp.asarray(pair, dtype=real_dtype)
+        huge = jnp.asarray(np.array(pair) * near_max, dtype=real_dtype)
+        ref, _ = vg_two(unit)
+        v, g = vg_two(huge)
+        assert float(ref) > 1e-7
+        assert bool(jnp.all(jnp.isfinite(g)))
+        for result in (jit_two(huge), v):
+            assert bool(jnp.isfinite(result))
+            np.testing.assert_allclose(result, ref, rtol=rtol)
+    check_scaling(vg_two, 2, real_dtype, (scales[0], scales[2]), near_max, rtol, atol)
+
+    # Reverse-mode compiled temporary memory stays flat between 2 and 8 seeds
+    def temp_bytes(n_seeds: int) -> int:
+        batch = jnp.stack([seeds[i % len(seeds)] for i in range(n_seeds)], axis=0)
+        fn = jax.jit(
+            jax.value_and_grad(
+                lambda t: nonlinear_heat_flux_ensemble_window(
+                    batch,
+                    grid,
+                    geom,
+                    replace(params, tprim=jnp.asarray([t])),
+                    dt=dt,
+                    steps=16,
+                    method="rk4",
+                    terms=terms,
+                    checkpoint=True,
+                )
+            )
+        )
+        return int(fn.lower(x0[0]).compile().memory_analysis().temp_size_in_bytes)
+
+    mem_2, mem_8 = temp_bytes(2), temp_bytes(8)
+    assert mem_8 <= int(1.1 * mem_2)
+
+
+def test_ensemble_window_validation_errors():
+    from gkx.solvers.nonlinear.transport_window import (
+        nonlinear_heat_flux_ensemble_window,
+    )
+
+    grid = build_spectral_grid(GridConfig(Nx=4, Ny=4, Nz=4, Lx=12.0, Ly=12.0))
+    geom = SAlphaGeometry(q=1.4, s_hat=0.8, epsilon=0.18)
+    params = LinearParams()
+    s5 = jnp.zeros((2, 2, grid.ky.size, grid.kx.size, grid.z.size), dtype=jnp.complex64)
+    with pytest.raises(ValueError, match="at least one"):
+        nonlinear_heat_flux_ensemble_window([], grid, geom, params, dt=0.05, steps=2)
+    with pytest.raises(ValueError, match="share one 5D or 6D"):
+        nonlinear_heat_flux_ensemble_window(
+            [s5, s5[None, ...]], grid, geom, params, dt=0.05, steps=2
+        )
+    with pytest.raises(ValueError, match="leading seed axis"):
+        nonlinear_heat_flux_ensemble_window(s5, grid, geom, params, dt=0.05, steps=2)
+    with pytest.raises(ValueError, match="length-2"):
+        nonlinear_heat_flux_ensemble_window(
+            [s5, s5], grid, geom, params, dt=0.05, steps=2, weights=[1.0]
+        )
+    with pytest.raises(ValueError, match="non-negative"):
+        nonlinear_heat_flux_ensemble_window(
+            [s5, s5], grid, geom, params, dt=0.05, steps=2, weights=[-1.0, 2.0]
+        )
+
+
+def test_tangent_growth_matches_finite_difference_and_physical_regimes():
+    """Step-renormalized JVP tangent growth matches central FD and tracks damping/drive."""
+    from gkx.solvers.nonlinear.transport_window import (
+        _make_window_step,
+        _prepare_window_setup,
+        nonlinear_window_tangent_growth,
+    )
+
+    grid = build_spectral_grid(GridConfig(Nx=4, Ny=4, Nz=8, Lx=12.0, Ly=12.0))
+    geom = SAlphaGeometry(q=1.4, s_hat=0.8, epsilon=0.18)
+    params = LinearParams(tprim=2.49, fprim=0.8, D_hyper=0.05)
+    terms = TermConfig(nonlinear=1.0, apar=0.0, bpar=0.0)
+    dtype = jnp.complex128 if _float64_active() else jnp.complex64
+
+    g0 = jnp.zeros((1, 2, 4, grid.ky.size, grid.kx.size, grid.z.size), dtype=dtype)
+    g0 = g0.at[0, 0, 0, 1, 1, :].set(0.05 + 0.02j)
+    pert = jnp.zeros_like(g0).at[0, 0, 0, 1, 0, :].set(0.3 - 0.1j)
+    dt, steps = 0.05, 5
+
+    res = nonlinear_window_tangent_growth(
+        g0,
+        grid,
+        geom,
+        params,
+        dt=dt,
+        steps=steps,
+        perturbation=pert,
+        method="rk4",
+        terms=terms,
+    )
+    assert res.steps == steps
+    assert res.horizon == pytest.approx(steps * dt)
+    assert res.log_amplification_trace.shape == (steps,)
+    assert res.log_amplification == pytest.approx(
+        float(res.log_amplification_trace[-1])
+    )
+    assert res.ftle == pytest.approx(res.log_amplification / res.horizon)
+    assert float(jnp.linalg.norm(res.final_tangent)) == pytest.approx(1.0, abs=1e-6)
+
+    # Compare against unrenormalized central FD of the exact same discrete map
+    cache, _, bound, options = _prepare_window_setup(
+        g0.shape,
+        grid,
+        geom,
+        params,
+        dt,
+        steps,
+        None,
+        terms,
+        "rk4",
+        False,
+        True,
+        "grid",
+        None,
+        None,
+        None,
+        "saturated_state",
+    )
+    _, step_fn = _make_window_step(cache, params, bound, options)
+    from gkx.operators.nonlinear.projection import hermitian_projector_for_signature
+
+    proj = hermitian_projector_for_signature(options.projector_signature)
+    v0 = proj(pert)
+    v0 = v0 / jnp.linalg.norm(v0)
+
+    def rollout(state):
+        cur = proj(state)
+        for _ in range(steps):
+            cur = step_fn(cur)
+        return cur
+
+    if _float64_active():
+        eps = 1e-6
+        fd_tangent = (rollout(g0 + eps * v0) - rollout(g0 - eps * v0)) / (2.0 * eps)
+        fd_norm = float(jnp.linalg.norm(fd_tangent))
+        np.testing.assert_allclose(np.exp(res.log_amplification), fd_norm, rtol=1e-7)
+        np.testing.assert_allclose(
+            np.asarray(res.final_tangent),
+            np.asarray(fd_tangent / fd_norm),
+            rtol=1e-7,
+            atol=1e-8,
+        )
+
+    # Default seeded perturbation runs cleanly and strong damping gives negative FTLE
+    damped = nonlinear_window_tangent_growth(
+        g0,
+        grid,
+        geom,
+        LinearParams(tprim=0.0, fprim=0.0, D_hyper=2.0, nu_hyper=1.0),
+        dt=0.02,
+        steps=6,
+        seed=7,
+        method="rk2",
+        terms=terms,
+    )
+    assert damped.ftle < 0.0
+
+    # Validation guards
+    with pytest.raises(ValueError, match="dt must be positive"):
+        nonlinear_window_tangent_growth(g0, grid, geom, params, dt=0.0, steps=2)
+    with pytest.raises(ValueError, match="shape"):
+        nonlinear_window_tangent_growth(
+            g0, grid, geom, params, dt=0.05, steps=2, perturbation=g0[0]
+        )
+    with pytest.raises(ValueError, match="zero or non-finite"):
+        nonlinear_window_tangent_growth(
+            g0, grid, geom, params, dt=0.05, steps=2, perturbation=jnp.zeros_like(g0)
+        )
+
+    # Non-finite states must propagate NaN, never -inf (which reads as damped)
+    for bad in (jnp.nan, jnp.inf):
+        bad_state = g0.at[0, 0, 0, 1, 1, 0].set(bad)
+        bad_res = nonlinear_window_tangent_growth(
+            bad_state,
+            grid,
+            geom,
+            params,
+            dt=dt,
+            steps=3,
+            perturbation=pert,
+            method="rk2",
+            terms=terms,
+        )
+        assert np.isnan(bad_res.log_amplification)
+        assert np.isnan(bad_res.ftle)
+        assert np.all(np.isnan(bad_res.log_amplification_trace))

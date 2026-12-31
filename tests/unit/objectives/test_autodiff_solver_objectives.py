@@ -3763,3 +3763,129 @@ def test_vmex_transport_default_wout_matches_real_wout_and_differentiates_aminor
     assert abs(fd_auto - grad_auto) <= 1.0e-5 * abs(fd_auto), (grad_auto, fd_auto)
     grad_fixed = float(jax.grad(loss_fixed)(0.0))
     assert abs(grad_auto - grad_fixed) > 0.01 * abs(grad_fixed)
+
+
+def test_ensemble_gradient_diagnostics_coherence_edge_cases_and_gkx_window() -> None:
+    """Ensemble gradient diagnostics track variance, SNR, cosine coherence, and GKX windows."""
+    from dataclasses import replace
+    from gkx.config import GridConfig
+    from gkx.core_grid import build_spectral_grid
+    from gkx.geometry import SAlphaGeometry
+    from gkx.objectives.autodiff_validation import ensemble_gradient_diagnostics
+    from gkx.operators.linear.params import LinearParams
+    from gkx.solvers.nonlinear.transport_window import (
+        nonlinear_heat_flux_ensemble_window,
+        nonlinear_heat_flux_window,
+    )
+    from gkx.terms.config import TermConfig
+
+    # 1. Coherent analytic ensemble
+    scales = [jnp.asarray(1.0), jnp.asarray(2.0), jnp.asarray(3.0)]
+    x0 = jnp.asarray([1.5, -2.0])
+    diag = ensemble_gradient_diagnostics(
+        lambda s, x: s * (2.0 * x[0] - 3.0 * x[1]), scales, x0
+    )
+    assert diag.n_seeds == 3
+    np.testing.assert_allclose(diag.grad_mean, [4.0, -6.0], rtol=1e-12)
+    assert diag.mean_pairwise_cosine == pytest.approx(1.0, abs=1e-12)
+    np.testing.assert_allclose(diag.sign_agreement, [1.0, 1.0])
+    payload = diag.to_dict()
+    assert payload["n_seeds"] == 3 and len(payload["value_per_seed"]) == 3
+
+    # 2. Opposing directions, identical seeds (zero SEM -> inf SNR), and zero gradient
+    opp = ensemble_gradient_diagnostics(
+        lambda s, x: s * jnp.sum(x), [jnp.asarray(1.0), jnp.asarray(-1.0)], x0
+    )
+    assert opp.mean_pairwise_cosine == pytest.approx(-1.0, abs=1e-12)
+    ident = ensemble_gradient_diagnostics(
+        lambda _s, x: 3.0 * x[0], [jnp.asarray(0.0), jnp.asarray(1.0)], x0
+    )
+    assert np.isinf(ident.grad_snr[0]) and ident.grad_snr[1] == 0.0
+    zero_g = ensemble_gradient_diagnostics(
+        lambda _s, x: 0.0 * x[0], [jnp.asarray(0.0), jnp.asarray(1.0)], x0
+    )
+    assert zero_g.mean_pairwise_cosine == 0.0 and np.all(zero_g.grad_snr == 0.0)
+    # Mixed valid + inf + nan columns: valid column intact, non-finite columns all NaN
+    x3 = jnp.asarray([1.5, 2.0, 3.0])
+    mixed_states = [
+        jnp.asarray([1.0, 1.0, 1.0]),
+        jnp.asarray([3.0, jnp.inf, jnp.nan]),
+    ]
+    mixed = ensemble_gradient_diagnostics(
+        lambda s, x: s[0] * x[0] + s[1] * x[1] + s[2] * x[2], mixed_states, x3
+    )
+    assert np.isnan(mixed.value_mean) and np.isnan(mixed.value_sem)
+    assert np.isnan(mixed.mean_pairwise_cosine)
+    assert mixed.grad_mean[0] == pytest.approx(2.0)
+    assert mixed.grad_sem[0] == pytest.approx(1.0)
+    assert mixed.grad_snr[0] == pytest.approx(2.0)
+    assert mixed.sign_agreement[0] == pytest.approx(1.0)
+    for col in (1, 2):
+        assert np.isnan(mixed.grad_mean[col])
+        assert np.isnan(mixed.grad_sem[col])
+        assert np.isnan(mixed.grad_snr[col])
+        assert np.isnan(mixed.sign_agreement[col])
+
+    # Single-component inf and nan cases never report inf/0 SNR or 1.0 sign agreement
+    for bad in (jnp.inf, jnp.nan):
+        bad_diag = ensemble_gradient_diagnostics(
+            lambda s, x: s * x, [jnp.asarray(1.0), jnp.asarray(bad)], jnp.asarray(1.0)
+        )
+        assert np.isnan(bad_diag.value_mean) and np.isnan(bad_diag.value_sem)
+        assert np.isnan(bad_diag.grad_mean[0]) and np.isnan(bad_diag.grad_sem[0])
+        assert np.isnan(bad_diag.grad_snr[0]) and np.isnan(bad_diag.sign_agreement[0])
+        assert np.isnan(bad_diag.mean_pairwise_cosine)
+
+    # 3. Validation errors
+    with pytest.raises(ValueError, match="at least two"):
+        ensemble_gradient_diagnostics(
+            lambda s, x: s * x, [jnp.asarray(1.0)], jnp.asarray(1.0)
+        )
+    with pytest.raises(ValueError, match="at least one scalar"):
+        ensemble_gradient_diagnostics(
+            lambda s, _x: s, [jnp.asarray(1.0), jnp.asarray(2.0)], ()
+        )
+
+    # 4. Real GKX nonlinear window consistency with nonlinear_heat_flux_ensemble_window
+    grid = build_spectral_grid(GridConfig(Nx=4, Ny=4, Nz=8, Lx=12.0, Ly=12.0))
+    geom = SAlphaGeometry(q=1.4, s_hat=0.8, epsilon=0.18)
+    params = LinearParams(tprim=2.49, fprim=0.8, D_hyper=0.05)
+    terms = TermConfig(nonlinear=1.0, apar=0.0, bpar=0.0)
+    dtype = jnp.complex128 if bool(jax.config.read("jax_enable_x64")) else jnp.complex64
+    states = jnp.stack(
+        [
+            jnp.zeros((1, 2, 4, grid.ky.size, grid.kx.size, grid.z.size), dtype=dtype)
+            .at[0, 0, 0, 1, 1, :]
+            .set(amp + 0.01j * k)
+            for k, amp in enumerate((0.04, 0.05, 0.06))
+        ]
+    )
+
+    def one_seed(state, tprim_val):
+        return nonlinear_heat_flux_window(
+            state,
+            grid,
+            geom,
+            replace(params, tprim=jnp.asarray([tprim_val])),
+            dt=0.05,
+            steps=3,
+            method="rk2",
+            terms=terms,
+        )
+
+    gkx_diag = ensemble_gradient_diagnostics(one_seed, states, jnp.asarray(2.49))
+    ens_grad = jax.grad(
+        lambda tprim_val: nonlinear_heat_flux_ensemble_window(
+            states,
+            grid,
+            geom,
+            replace(params, tprim=jnp.asarray([tprim_val])),
+            dt=0.05,
+            steps=3,
+            method="rk2",
+            terms=terms,
+        )
+    )(jnp.asarray(2.49))
+    tol = 1e-12 if bool(jax.config.read("jax_enable_x64")) else 1e-5
+    np.testing.assert_allclose(gkx_diag.grad_mean[0], float(ens_grad), rtol=tol)
+    assert -1.0 <= gkx_diag.mean_pairwise_cosine <= 1.0

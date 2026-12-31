@@ -5,9 +5,9 @@ from __future__ import annotations
 import jax
 import jax.numpy as jnp
 import numpy as np
-from dataclasses import replace
+from dataclasses import dataclass, replace
 from functools import partial
-from typing import Any, Callable
+from typing import Any, Callable, Sequence
 from gkx.config import method_error, resolve_nonlinear_cfl_fac
 from gkx.core_grid import SpectralGrid, _gyrokinetic_moment_shape
 from gkx.geometry import FluxTubeGeometryLike, ensure_flux_tube_geometry_data
@@ -75,22 +75,68 @@ from gkx.solvers.nonlinear.diagnostics import (
 )
 
 
-@partial(
-    jax.jit,
-    static_argnames=(
-        "dt",
-        "count",
-        "tail",
-        "method",
-        "term_cfg",
-        "compressed_real_fft",
-        "laguerre_mode",
-        "collision_operator",
-        "checkpoint",
-        "projector_signature",
-        "memory_budget_bytes",
-    ),
-)
+@dataclass(frozen=True)
+class _WindowOptions:
+    dt: float
+    count: int
+    tail: int
+    method: str
+    term_cfg: TermConfig
+    compressed_real_fft: bool
+    laguerre_mode: str
+    collision_operator: CollisionOperator | None
+    checkpoint: bool
+    projector_signature: tuple[int, bool, int] | None
+    memory_budget_bytes: int | None
+
+
+def _make_window_step(
+    cache: LinearCache,
+    params: LinearParams,
+    bound_operator: CollisionOperator | None,
+    options: _WindowOptions,
+) -> tuple[
+    Callable[[jnp.ndarray], tuple[jnp.ndarray, FieldState]],
+    Callable[[jnp.ndarray], jnp.ndarray],
+]:
+    project_state: Callable[[jnp.ndarray], jnp.ndarray] = (
+        _identity_state
+        if options.projector_signature is None
+        else hermitian_projector_for_signature(options.projector_signature)
+    )
+    active_collision = (
+        options.collision_operator if bound_operator is None else bound_operator
+    )
+
+    def rhs(state: jnp.ndarray) -> tuple[jnp.ndarray, FieldState]:
+        return nonlinear_rhs_cached(
+            state,
+            cache,
+            params,
+            options.term_cfg,
+            compressed_real_fft=options.compressed_real_fft,
+            laguerre_mode=options.laguerre_mode,
+            collision_operator=active_collision,
+            differentiable=True,
+        )
+
+    def step_fn(state: jnp.ndarray) -> jnp.ndarray:
+        projected = project_state(state)
+        derivative, _ = rhs(projected)
+        return advance_explicit_nonlinear_state(
+            projected,
+            derivative,
+            jnp.asarray(options.dt, dtype=jnp.real(projected).dtype),
+            method=options.method,
+            rhs_fn=rhs,
+            project_state=project_state,
+            state_dtype=projected.dtype,
+        )
+
+    return rhs, step_fn
+
+
+@partial(jax.jit, static_argnames=("options",))
 def _nonlinear_heat_flux_window_total(
     initial_state: jnp.ndarray,
     cache: LinearCache,
@@ -101,62 +147,19 @@ def _nonlinear_heat_flux_window_total(
     indices: jnp.ndarray,
     bound_operator: CollisionOperator | None = None,
     *,
-    dt: float,
-    count: int,
-    tail: int,
-    method: str,
-    term_cfg: TermConfig,
-    compressed_real_fft: bool,
-    laguerre_mode: str,
-    collision_operator: CollisionOperator | None,
-    checkpoint: bool,
-    projector_signature: tuple[int, bool, int] | None,
-    memory_budget_bytes: int | None = None,
+    options: _WindowOptions,
 ) -> jnp.ndarray:
     """Compile a reusable heat-flux sum for fixed shapes and static options.
 
-    Arrays are operands, not captured geometry constants. A module-level JIT
-    avoids rebuilding eager scan/cond executables on each objective call and
-    permits reuse through ``value_and_grad``. Projector layout is static and
-    has no derivative; configuration or topology changes may recompile.
-
-    Keep ``total_heat / tail`` outside this graph: fusing the mean into the
-    accumulation changed float32 rounding in the reference comparison.
+    Arrays are operands, not captured geometry constants. Keep ``total_heat /
+    tail`` outside this graph to preserve float32 reference rounding.
     """
 
-    project_state: Callable[[jnp.ndarray], jnp.ndarray] = (
-        _identity_state
-        if projector_signature is None
-        else hermitian_projector_for_signature(projector_signature)
-    )
-
-    def rhs(state: jnp.ndarray) -> tuple[jnp.ndarray, FieldState]:
-        return nonlinear_rhs_cached(
-            state,
-            cache,
-            params,
-            term_cfg,
-            compressed_real_fft=compressed_real_fft,
-            laguerre_mode=laguerre_mode,
-            collision_operator=(
-                collision_operator if bound_operator is None else bound_operator
-            ),
-            differentiable=True,
-        )
+    rhs, step_fn = _make_window_step(cache, params, bound_operator, options)
 
     def advance(carry: tuple[jnp.ndarray, jnp.ndarray], index: jnp.ndarray):
         state, total_heat = carry
-        state = project_state(state)
-        derivative, _ = rhs(state)
-        next_state = advance_explicit_nonlinear_state(
-            state,
-            derivative,
-            jnp.asarray(dt, dtype=jnp.real(state).dtype),
-            method=method,
-            rhs_fn=rhs,
-            project_state=project_state,
-            state_dtype=state.dtype,
-        )
+        next_state = step_fn(state)
         _, fields = rhs(next_state)
         zero = jnp.zeros_like(fields.phi)
         heat = heat_flux_total(
@@ -169,17 +172,81 @@ def _nonlinear_heat_flux_window_total(
             params,
             flux_factor,
         )
-        include = jnp.asarray(index >= count - tail, dtype=heat.dtype)
+        include = jnp.asarray(index >= options.count - options.tail, dtype=heat.dtype)
         return (next_state, total_heat + include * heat), None
 
     (_, total_heat), _ = checkpointed_explicit_scan(
         advance,
         (jax.lax.stop_gradient(initial_state), initial_heat),
         indices,
-        checkpoint=checkpoint,
-        memory_budget_bytes=memory_budget_bytes,
+        checkpoint=options.checkpoint,
+        memory_budget_bytes=options.memory_budget_bytes,
     )
     return total_heat
+
+
+def _prepare_window_setup(
+    state_shape: tuple[int, ...],
+    grid: SpectralGrid,
+    geom: FluxTubeGeometryLike,
+    params: LinearParams,
+    dt: float,
+    steps: int,
+    tail_steps: int | None,
+    terms: TermConfig | None,
+    method: str,
+    checkpoint: bool,
+    compressed_real_fft: bool,
+    laguerre_mode: str,
+    collision_operator: CollisionOperator | None,
+    divergence_knee_steps: int | None,
+    adjoint_memory_budget_bytes: int | None,
+    state_label: str,
+) -> tuple[LinearCache, jnp.ndarray, CollisionOperator | None, _WindowOptions]:
+    count = int(steps)
+    tail = count if tail_steps is None else int(tail_steps)
+    if count < 1 or not 1 <= tail <= count:
+        raise ValueError("steps must be positive and tail_steps must lie within it")
+    _warn_if_window_exceeds_divergence_knee(count, divergence_knee_steps)
+    if len(state_shape) not in (5, 6):
+        raise ValueError(
+            f"{state_label} must have shape (Nl, Nm, Ny, Nx, Nz) or "
+            "(Ns, Nl, Nm, Ny, Nx, Nz)"
+        )
+    Nl, Nm = state_shape[len(state_shape) - 5 : len(state_shape) - 3]
+    term_cfg = terms or TermConfig(nonlinear=1.0)
+    geometry = ensure_flux_tube_geometry_data(geom, grid.z)
+    cache = build_linear_cache(grid, geometry, params, Nl=Nl, Nm=Nm)
+    _, flux_factor = fieldline_quadrature_weights(geometry, grid)
+    proj_sig = (
+        hermitian_projector_signature(
+            np.asarray(grid.ky), int(np.asarray(grid.kx).size)
+        )
+        if compressed_real_fft
+        else None
+    )
+    bound, op = None, collision_operator
+    if hasattr(op, "bind"):
+        bound, op = bind_collision_operator(op, cache), None
+    budget = (
+        None
+        if adjoint_memory_budget_bytes is None
+        else int(adjoint_memory_budget_bytes)
+    )
+    options = _WindowOptions(
+        dt=dt,
+        count=count,
+        tail=tail,
+        method=method,
+        term_cfg=term_cfg,
+        compressed_real_fft=compressed_real_fft,
+        laguerre_mode=laguerre_mode,
+        collision_operator=op,
+        checkpoint=checkpoint,
+        projector_signature=proj_sig,
+        memory_budget_bytes=budget,
+    )
+    return cache, flux_factor, bound, options
 
 
 def nonlinear_heat_flux_window(
@@ -202,66 +269,31 @@ def nonlinear_heat_flux_window(
 ) -> jnp.ndarray:
     r"""Mean physical heat flux over a differentiable nonlinear window.
 
-    ``saturated_state`` is detached: first run GKX to saturation,
-    then differentiate this finite window through ``geom`` and ``params``.
-    Reverse-mode AD follows the exact discrete Runge--Kutta map. Block
-    checkpointing retains :math:`O(\sqrt{N})` distribution states instead of
-    :math:`O(N)` for a window of ``N`` steps.
-
-    On a linked (twist-shift) deck ``saturated_state`` is projected onto the
-    linked chain cover before the window starts: it is a state
-    this function did not build, and the ExB bracket takes the whole state to
-    real space while dealiasing only its output, so off-chain rows would alias
-    back onto the chain rows and change the flux this objective returns. The
-    projection does not change the gradient contract, which is that
-    ``saturated_state`` is detached and only ``geom`` and ``params`` carry
-    derivatives. Periodic and full-cover decks are untouched.
-
-    ``collision_operator`` is the same custom model
-    :func:`integrate_nonlinear` accepts, and must be passed here too: a run
-    saturated with a custom operator and then differentiated without one is a
-    derivative of different physics from the trajectory it starts on.
-
-    ``steps`` above ``divergence_knee_steps`` warns. Past the measured knee the
-    windowed adjoint grows with the leading Lyapunov exponent and stops being a
-    useful design direction; pass ``None`` to silence the check when the knee
-    has been checked against centered finite differences for the case at hand.
-
-    ``adjoint_memory_budget_bytes`` bounds the reverse pass's checkpoint
-    storage. When the block-only schedule fits, each step's forward runs twice
-    in a gradient instead of three times; otherwise, or with ``None``, the
-    nested :math:`O(\sqrt{N})` schedule is used. It changes cost, not the
-    discrete adjoint.
-
-    Host-side geometry/layout preparation stays here. The differentiated scan
-    in :func:`_nonlinear_heat_flux_window_total` reuses its executable for
-    matching shapes, topology and static options, with geometry arrays passed
-    as operands. See ``docs/nonlinear_autodiff.rst`` for scope and evidence.
+    ``saturated_state`` is detached: first run GKX to saturation, then
+    differentiate this finite window through ``geom`` and ``params``. Reverse
+    and forward AD follow the exact discrete Runge--Kutta map; block
+    checkpointing retains :math:`O(\sqrt{N})` distribution states. Linked decks
+    project ``saturated_state`` onto the chain cover before stepping. See
+    ``docs/nonlinear_autodiff.rst`` for scope and divergence-knee guidance.
     """
 
-    count = int(steps)
-    tail = count if tail_steps is None else int(tail_steps)
-    if count < 1 or not 1 <= tail <= count:
-        raise ValueError("steps must be positive and tail_steps must lie within it")
-    _warn_if_window_exceeds_divergence_knee(count, divergence_knee_steps)
-    if saturated_state.ndim not in (5, 6):
-        raise ValueError(
-            "saturated_state must have shape (Nl, Nm, Ny, Nx, Nz) or "
-            "(Ns, Nl, Nm, Ny, Nx, Nz)"
-        )
-    offset = saturated_state.ndim - 5
-    Nl, Nm = saturated_state.shape[offset : offset + 2]
-
-    term_cfg = terms or TermConfig(nonlinear=1.0)
-    geometry = ensure_flux_tube_geometry_data(geom, grid.z)
-    cache = build_linear_cache(grid, geometry, params, Nl=Nl, Nm=Nm)
-    _volume_factor, flux_factor = fieldline_quadrature_weights(geometry, grid)
-    projector_signature = (
-        hermitian_projector_signature(
-            np.asarray(grid.ky), int(np.asarray(grid.kx).size)
-        )
-        if compressed_real_fft
-        else None
+    cache, flux_factor, bound, options = _prepare_window_setup(
+        saturated_state.shape,
+        grid,
+        geom,
+        params,
+        dt,
+        steps,
+        tail_steps,
+        terms,
+        method,
+        checkpoint,
+        compressed_real_fft,
+        laguerre_mode,
+        collision_operator,
+        divergence_knee_steps,
+        adjoint_memory_budget_bytes,
+        "saturated_state",
     )
     initial_state = jax.lax.stop_gradient(
         mask_supplied_state(jnp.asarray(saturated_state), cache)
@@ -269,11 +301,6 @@ def nonlinear_heat_flux_window(
     heat_dtype = jnp.result_type(
         jnp.real(initial_state), flux_factor, *jax.tree_util.tree_leaves(params)
     )
-    # A cache-dependent operator is evaluated here once; its matrices are operands.
-    bound = None
-    if hasattr(collision_operator, "bind"):
-        bound = bind_collision_operator(collision_operator, cache)
-        collision_operator = None
     total_heat = _nonlinear_heat_flux_window_total(
         initial_state,
         cache,
@@ -281,25 +308,285 @@ def nonlinear_heat_flux_window(
         params,
         flux_factor,
         jnp.zeros((), dtype=heat_dtype),
-        jnp.arange(count),
+        jnp.arange(options.count),
         bound,
-        dt=dt,
-        count=count,
-        tail=tail,
-        method=method,
-        term_cfg=term_cfg,
-        compressed_real_fft=compressed_real_fft,
-        laguerre_mode=laguerre_mode,
-        collision_operator=collision_operator,
-        checkpoint=checkpoint,
-        projector_signature=projector_signature,
-        memory_budget_bytes=(
-            None
-            if adjoint_memory_budget_bytes is None
-            else int(adjoint_memory_budget_bytes)
-        ),
+        options=options,
     )
-    return total_heat / tail
+    return total_heat / options.tail
+
+
+def _stack_ensemble_states(
+    saturated_states: jnp.ndarray | Sequence[jnp.ndarray],
+) -> jnp.ndarray:
+    if isinstance(saturated_states, (list, tuple)):
+        if not saturated_states:
+            raise ValueError("saturated_states must contain at least one state")
+        items = [jnp.asarray(s) for s in saturated_states]
+        if len(items[0].shape) not in (5, 6) or any(
+            x.shape != items[0].shape for x in items[1:]
+        ):
+            raise ValueError("saturated_states elements must share one 5D or 6D shape")
+        return jnp.stack(items, axis=0)
+    stacked = jnp.asarray(saturated_states)
+    if stacked.ndim not in (6, 7) or stacked.shape[0] < 1:
+        raise ValueError(
+            "saturated_states must have leading seed axis over 5D/6D states"
+        )
+    return stacked
+
+
+def nonlinear_heat_flux_ensemble_window(
+    saturated_states: jnp.ndarray | Sequence[jnp.ndarray],
+    grid: SpectralGrid,
+    geom: FluxTubeGeometryLike,
+    params: LinearParams,
+    dt: float,
+    steps: int,
+    *,
+    weights: jnp.ndarray | Sequence[float] | None = None,
+    terms: TermConfig | None = None,
+    method: str = "rk2",
+    tail_steps: int | None = None,
+    checkpoint: bool = True,
+    compressed_real_fft: bool = True,
+    laguerre_mode: str = "grid",
+    collision_operator: CollisionOperator | None = None,
+    divergence_knee_steps: int | None = DIVERGENCE_KNEE_STEPS,
+    adjoint_memory_budget_bytes: int | None = ADJOINT_MEMORY_BUDGET_BYTES,
+) -> jnp.ndarray:
+    """Weighted ensemble mean heat flux over ``M`` detached saturated seeds.
+
+    Reuses one compiled scan graph over seeds; when ``checkpoint=True`` and
+    ``M > 1``, each seed body is checkpointed so reverse-mode temporary memory
+    stays flat in ``M`` rather than scaling with the seed count. Differentiable
+    through ``geom``, ``params``, and ``weights`` in reverse and forward AD.
+    """
+
+    states = _stack_ensemble_states(saturated_states)
+    n_seeds = int(states.shape[0])
+    cache, flux_factor, bound, options = _prepare_window_setup(
+        states.shape[1:],
+        grid,
+        geom,
+        params,
+        dt,
+        steps,
+        tail_steps,
+        terms,
+        method,
+        checkpoint,
+        compressed_real_fft,
+        laguerre_mode,
+        collision_operator,
+        divergence_knee_steps,
+        adjoint_memory_budget_bytes,
+        "saturated_states[i]",
+    )
+    projected = jax.lax.stop_gradient(
+        jax.vmap(lambda s: mask_supplied_state(s, cache))(states)
+    )
+    heat_dtype = jnp.result_type(
+        jnp.real(projected), flux_factor, *jax.tree_util.tree_leaves(params)
+    )
+    if weights is None:
+        norm_w = jnp.full((n_seeds,), 1.0 / n_seeds, dtype=heat_dtype)
+        weights_valid = jnp.asarray(True)
+    else:
+        w = jnp.asarray(weights, dtype=heat_dtype)
+        if w.ndim != 1 or w.shape[0] != n_seeds:
+            raise ValueError(f"weights must be a length-{n_seeds} 1D array")
+        if not isinstance(w, jax.core.Tracer):
+            w_np = np.asarray(w, dtype=float)
+            if (
+                not np.all(np.isfinite(w_np))
+                or np.any(w_np < 0.0)
+                or not np.any(w_np > 0.0)
+            ):
+                raise ValueError(
+                    "weights must be finite, non-negative, and have positive sum"
+                )
+        zero_w = jnp.asarray(0.0, dtype=heat_dtype)
+        one_w = jnp.asarray(1.0, dtype=heat_dtype)
+        weights_valid = (
+            jnp.all(jnp.isfinite(w)) & jnp.all(w >= zero_w) & jnp.any(w > zero_w)
+        )
+        w_max = jnp.max(jnp.where(jnp.isfinite(w) & (w > zero_w), w, zero_w))
+        scale = jax.lax.stop_gradient(jnp.where(w_max > zero_w, w_max, one_w))
+        scale_vec = jax.lax.optimization_barrier(jnp.broadcast_to(scale, w.shape))
+        w_scaled = jax.lax.optimization_barrier(jax.lax.div(w, scale_vec))
+        safe_denom = jnp.where(weights_valid, jnp.sum(w_scaled), one_w)
+        norm_w = w_scaled / safe_denom
+
+    zero_heat, indices = jnp.zeros((), dtype=heat_dtype), jnp.arange(options.count)
+
+    def eval_seed(_carry: None, seed_state: jnp.ndarray) -> tuple[None, jnp.ndarray]:
+        total = _nonlinear_heat_flux_window_total(
+            seed_state,
+            cache,
+            grid,
+            params,
+            flux_factor,
+            zero_heat,
+            indices,
+            bound,
+            options=options,
+        )
+        return None, total
+
+    seed_step = jax.checkpoint(eval_seed) if (checkpoint and n_seeds > 1) else eval_seed
+    _, seed_totals = jax.lax.scan(seed_step, None, projected)
+    result = jnp.sum(norm_w * seed_totals) / options.tail
+    gate = jnp.where(
+        weights_valid,
+        jnp.asarray(1.0, dtype=result.dtype),
+        jnp.asarray(jnp.nan, dtype=result.dtype),
+    )
+    return gate * result
+
+
+@dataclass(frozen=True)
+class TangentGrowthResult:
+    """Finite-time Lyapunov exponent and tangent amplification over a window."""
+
+    steps: int
+    dt: float
+    horizon: float
+    log_amplification: float
+    ftle: float
+    log_amplification_trace: np.ndarray
+    final_tangent: jnp.ndarray
+    final_state: jnp.ndarray
+
+
+@partial(jax.jit, static_argnames=("options",))
+def _nonlinear_tangent_growth_scan(
+    initial_state: jnp.ndarray,
+    initial_tangent: jnp.ndarray,
+    cache: LinearCache,
+    params: LinearParams,
+    bound_operator: CollisionOperator | None = None,
+    *,
+    options: _WindowOptions,
+) -> tuple[jnp.ndarray, jnp.ndarray, jnp.ndarray]:
+    _, step_fn = _make_window_step(cache, params, bound_operator, options)
+    real_dtype = jnp.real(initial_state).dtype
+    zero, one = jnp.zeros((), dtype=real_dtype), jnp.ones((), dtype=real_dtype)
+    neg_inf = jnp.asarray(-jnp.inf, dtype=real_dtype)
+    nan_real = jnp.asarray(jnp.nan, dtype=real_dtype)
+
+    def advance(carry: tuple[jnp.ndarray, jnp.ndarray, jnp.ndarray], _unused: None):
+        state, tangent, cum_log = carry
+        next_state, next_tangent = jax.jvp(step_fn, (state,), (tangent,))
+        step_norm = jnp.linalg.norm(next_tangent)
+        state_finite = jnp.all(jnp.isfinite(next_state))
+        finite_pos = state_finite & jnp.isfinite(step_norm) & (step_norm > zero)
+        exact_zero = state_finite & (step_norm == zero)
+        safe_norm = jnp.where(finite_pos, step_norm, one)
+        step_log = jnp.where(
+            finite_pos, jnp.log(safe_norm), jnp.where(exact_zero, neg_inf, nan_real)
+        )
+        unit_tangent = jnp.where(
+            finite_pos,
+            next_tangent / safe_norm,
+            jnp.where(exact_zero, next_tangent, jnp.full_like(next_tangent, jnp.nan)),
+        )
+        next_log = cum_log + step_log
+        return (next_state, unit_tangent, next_log), next_log
+
+    (final_state, final_tangent, _), trace = jax.lax.scan(
+        advance, (initial_state, initial_tangent, zero), None, length=options.count
+    )
+    return final_state, final_tangent, trace
+
+
+def nonlinear_window_tangent_growth(
+    saturated_state: jnp.ndarray,
+    grid: SpectralGrid,
+    geom: FluxTubeGeometryLike,
+    params: LinearParams,
+    dt: float,
+    steps: int,
+    *,
+    perturbation: jnp.ndarray | None = None,
+    seed: int = 0,
+    terms: TermConfig | None = None,
+    method: str = "rk2",
+    compressed_real_fft: bool = True,
+    laguerre_mode: str = "grid",
+    collision_operator: CollisionOperator | None = None,
+) -> TangentGrowthResult:
+    """Track one perturbation direction in coefficient L2 norm via renormalized JVP.
+
+    Returns cumulative log amplification and endpoint rate over ``steps * dt``.
+    Because a single random start includes the initial transient, estimate an
+    asymptotic growth rate from the post-transient slope of
+    ``log_amplification_trace``. Non-finite states propagate ``NaN``.
+    """
+
+    if float(dt) <= 0.0:
+        raise ValueError("dt must be positive")
+    cache, _, bound, options = _prepare_window_setup(
+        saturated_state.shape,
+        grid,
+        geom,
+        params,
+        float(dt),
+        steps,
+        None,
+        terms,
+        method,
+        False,
+        compressed_real_fft,
+        laguerre_mode,
+        collision_operator,
+        None,
+        None,
+        "saturated_state",
+    )
+    project_state: Callable[[jnp.ndarray], jnp.ndarray] = (
+        _identity_state
+        if options.projector_signature is None
+        else hermitian_projector_for_signature(options.projector_signature)
+    )
+    initial_state = project_state(
+        mask_supplied_state(jnp.asarray(saturated_state), cache)
+    )
+    if perturbation is None:
+        rng = np.random.default_rng(int(seed))
+        raw = rng.standard_normal(initial_state.shape) + 1j * rng.standard_normal(
+            initial_state.shape
+        )
+        raw_tangent = (
+            jnp.asarray(raw, dtype=initial_state.dtype) * cache.dealias_mask[..., None]
+        )
+    else:
+        raw_tangent = jnp.asarray(perturbation, dtype=initial_state.dtype)
+        if raw_tangent.shape != initial_state.shape:
+            raise ValueError("perturbation shape must match saturated_state")
+    projected_tangent = project_state(mask_supplied_state(raw_tangent, cache))
+    tangent_norm = float(jnp.linalg.norm(projected_tangent))
+    if not np.isfinite(tangent_norm) or tangent_norm == 0.0:
+        raise ValueError(
+            "perturbation has zero or non-finite norm in the active subspace"
+        )
+    unit_tangent = projected_tangent / jnp.asarray(
+        tangent_norm, dtype=jnp.real(initial_state).dtype
+    )
+    final_state, final_tangent, trace = _nonlinear_tangent_growth_scan(
+        initial_state, unit_tangent, cache, params, bound, options=options
+    )
+    trace_np = np.asarray(trace, dtype=np.float64)
+    horizon, log_amp = float(options.count) * float(dt), float(trace_np[-1])
+    return TangentGrowthResult(
+        steps=options.count,
+        dt=float(dt),
+        horizon=horizon,
+        log_amplification=log_amp,
+        ftle=log_amp / horizon,
+        log_amplification_trace=trace_np,
+        final_tangent=final_tangent,
+        final_state=final_state,
+    )
 
 
 def _integrate_nonlinear_sheared_scan(
@@ -868,7 +1155,10 @@ def integrate_nonlinear_sheared_transport(
 
 
 __all__ = [
+    "TangentGrowthResult",
     "integrate_nonlinear_sheared",
     "integrate_nonlinear_sheared_transport",
+    "nonlinear_heat_flux_ensemble_window",
     "nonlinear_heat_flux_window",
+    "nonlinear_window_tangent_growth",
 ]
