@@ -16,9 +16,12 @@ from gkx.operators.linear.collisions import (
     TabulatedMultispeciesCollisionOperator as TabulatedMultispeciesCollisionOperator,
     _chandrasekhar_safe,
     _positive,
+    apply_finite_wavelength_field_three_term as apply_finite_wavelength_field_three_term,
+    apply_finite_wavelength_species_field_three_term as apply_finite_wavelength_species_field_three_term,
     build_finite_wavelength_coulomb_operator as build_finite_wavelength_coulomb_operator,
     collision_operator_from_config as collision_operator_from_config,
     interpolate_collision_moment_matrix as interpolate_collision_moment_matrix,
+    reconstruct_finite_wavelength_field_matrix as reconstruct_finite_wavelength_field_matrix,
 )
 from gkx.operators.linear.params import BLOCK_COLLISION_MODELS
 
@@ -379,6 +382,33 @@ def _species_on_one_wavenumber(
     return ray_b, masses, temps, bessel
 
 
+def _finite_wavelength_species_pair_grid(
+    nl: int,
+    nm: int,
+    values: jnp.ndarray,
+    masses: np.ndarray,
+    temps: np.ndarray,
+    bessel: np.ndarray,
+    pair_function: Any,
+) -> list[list[Any]]:
+    """Evaluate ``pair_function`` for every ordered species pair."""
+
+    return [
+        [
+            pair_function(
+                values[a],
+                nl,
+                nm,
+                float(masses[a] / masses[c]),
+                float(temps[a] / temps[c]),
+                float(bessel[c] / bessel[a]),
+            )
+            for c in range(masses.size)
+        ]
+        for a in range(masses.size)
+    ]
+
+
 def _finite_wavelength_species_field_matrices(
     nl: int,
     nm: int,
@@ -391,20 +421,10 @@ def _finite_wavelength_species_field_matrices(
 
     return jnp.stack(
         [
-            jnp.stack(
-                [
-                    _pair_field_matrices(
-                        values[a],
-                        nl,
-                        nm,
-                        float(masses[a] / masses[c]),
-                        float(temps[a] / temps[c]),
-                        float(bessel[c] / bessel[a]),
-                    )
-                    for c in range(masses.size)
-                ]
+            jnp.stack(row)
+            for row in _finite_wavelength_species_pair_grid(
+                nl, nm, values, masses, temps, bessel, _pair_field_matrices
             )
-            for a in range(masses.size)
         ]
     )
 
@@ -434,6 +454,151 @@ def finite_wavelength_coulomb_species_matrices(
     )
     field = _finite_wavelength_species_field_matrices(nl, nm, *checked)
     return jnp.stack([t0 + values[:, None, None, None] * k, field])
+
+
+@lru_cache(maxsize=32)
+def _pair_field_three_term_factors(
+    nl: int,
+    nm: int,
+    mass_ratio: float,
+    temperature_ratio: float,
+    bessel_ratio: float,
+) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
+    """Host static factors ``(eps, weights, perp, scale, offset)`` for the three-term field identity.
+
+    Along each even Hermite anti-diagonal ``p + q = 2 h``, the parallel overlap
+    factor scales as ``(-1)^p sqrt(C(2h, p)) r^(-p)`` with
+    ``r^2 = mass_ratio / temperature_ratio``. Anchoring at the clamped peak
+    ``p0 = clip(floor((2 h + 1) / (1 + r^2)), lo, hi)`` guarantees
+    ``|scale[p, q]| <= 1`` with no large compensating factor, keeping float32
+    intermediates finite even for ion-electron pairs at high ``nm``.
+    """
+
+    from scipy.special import gammaln
+
+    eps, par, perp = _pair_field_factors(
+        nl, nm, mass_ratio, temperature_ratio, bessel_ratio
+    )
+    r = float(np.sqrt(mass_ratio / temperature_ratio))
+    log_r = float(np.log(r))
+    h = np.arange(nm)
+    p0 = np.clip(
+        np.floor((2 * h + 1) / (1.0 + r * r)).astype(int),
+        np.maximum(0, 2 * h - (nm - 1)),
+        np.minimum(2 * h, nm - 1),
+    )
+    q0 = 2 * h - p0
+
+    p, q = np.indices((nm, nm))
+    diag = (p + q) // 2
+    delta = p - p0[diag]
+    log_mag = (
+        0.5
+        * (
+            gammaln(p0[diag] + 1)
+            + gammaln(q0[diag] + 1)
+            - gammaln(p + 1)
+            - gammaln(q + 1)
+        )
+        - delta * log_r
+    )
+    valid = (p + q) % 2 == 0
+    scale = np.where(valid, (-1.0) ** delta * np.exp(np.minimum(log_mag, 0.0)), 0.0)
+    scale[p0, q0] = 1.0
+    offset = np.where(valid, delta, 0.0)
+
+    # par channels: [z0, z_b, -2 p z0, -2 p z_b]; substitute p = p0 + d, q = q0 - d.
+    z0, zb = par[0][:, p0, q0].T, par[1][:, p0, q0].T
+    p0_col, two_over_tau = p0[:, None].astype(float), 2.0 / float(temperature_ratio)
+    weights = np.zeros((nm, 3, 4, eps.size), dtype=float)
+    weights[:, 0] = np.stack([z0, zb, -2.0 * p0_col * z0, -2.0 * p0_col * zb], axis=1)
+    weights[:, 1, 1] = two_over_tau * z0
+    weights[:, 1, 2] = -2.0 * z0
+    weights[:, 1, 3] = -2.0 * (zb + two_over_tau * p0_col * z0)
+    weights[:, 2, 3] = -(2.0 * two_over_tau) * z0
+
+    for array in (weights, scale, offset):
+        array.setflags(write=False)
+    return eps, weights, perp, scale, offset
+
+
+def finite_wavelength_coulomb_pair_three_term_coefficients(
+    b_a: jnp.ndarray,
+    nl: int,
+    nm: int,
+    mass_ratio: float = 1.0,
+    temperature_ratio: float = 1.0,
+    bessel_ratio: float = 1.0,
+) -> tuple[jnp.ndarray, jnp.ndarray, jnp.ndarray]:
+    """Return compressed ``(coeffs, scale, offset)`` for one pair's field matrix.
+
+    ``coeffs`` has shape ``(nm, 3, nl, nl) + b_a.shape`` storing ``(A_h, B_h, C_h)``
+    along each even anti-diagonal ``p + q = 2 h``. Expects finite non-negative
+    float32/float64 ``b_a``, uses the same exponential tail cutoff as
+    :func:`_pair_field_matrices`, and evaluates pointwise so geometry derivatives
+    stay exact when distinct points share equal ``b_a``.
+    """
+
+    if nl < 1 or nm < 1:
+        raise ValueError(f"nl and nm must be positive, got ({nl}, {nm})")
+    if not (_positive(mass_ratio) and _positive(temperature_ratio)):
+        raise ValueError("mass_ratio and temperature_ratio must be finite and positive")
+    if not np.isfinite(bessel_ratio):
+        raise ValueError("bessel_ratio must be finite")
+    b_values = jnp.asarray(b_a)
+    b_values = b_values.astype(jnp.result_type(b_values, float))
+    eps, weights, perp, scale, offset = (
+        jnp.asarray(factor, dtype=b_values.dtype)
+        for factor in _pair_field_three_term_factors(
+            nl, nm, float(mass_ratio), float(temperature_ratio), float(bessel_ratio)
+        )
+    )
+    exact = jax.lax.Precision.HIGHEST
+    cut = -float(np.log(float(jnp.finfo(b_values.dtype).tiny))) - 4.0
+
+    def at_point(b_pt: jnp.ndarray) -> jnp.ndarray:
+        x = eps * b_pt
+        far = x >= cut
+        x = jnp.where(far, 0.0, x)
+        terms = [jnp.where(far, 0.0, jnp.exp(-x))]
+        for j in range(1, perp.shape[-1]):
+            terms.append(terms[-1] * x / j)
+        lines = jnp.einsum("ktlmj,jt->ktlm", perp, jnp.stack(terms), precision=exact)
+        return jnp.einsum("hdkt,ktab->hdab", weights, lines, precision=exact)
+
+    values = jax.lax.map(at_point, b_values.reshape(-1), batch_size=_FIELD_BATCH)
+    coeffs = jnp.moveaxis(values, 0, -1).reshape((nm, 3, nl, nl) + b_values.shape)
+    return coeffs, scale, offset
+
+
+def finite_wavelength_coulomb_species_three_term_coefficients(
+    b: jnp.ndarray,
+    nl: int,
+    nm: int,
+    mass: Any,
+    temperature: Any,
+    *,
+    charge: Any = None,
+) -> tuple[jnp.ndarray, jnp.ndarray, jnp.ndarray]:
+    """Return multi-species three-term field factors ``(coeffs, scale, offset)``."""
+
+    values, masses, temps, bessel = _species_on_one_wavenumber(
+        b, mass, temperature, charge
+    )
+    grid = _finite_wavelength_species_pair_grid(
+        nl,
+        nm,
+        values,
+        masses,
+        temps,
+        bessel,
+        finite_wavelength_coulomb_pair_three_term_coefficients,
+    )
+    stacked = tuple(
+        jnp.stack([jnp.stack([cell[part] for cell in row]) for row in grid])
+        for part in range(3)
+    )
+    return stacked[0], stacked[1], stacked[2]
 
 
 # ---- Linearized Landau operator at any Hermite-Laguerre resolution ----

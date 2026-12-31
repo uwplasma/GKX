@@ -25,6 +25,112 @@ from gkx.operators.linear.params import (
 _exact_einsum = partial(jnp.einsum, precision=jax.lax.Precision.HIGHEST)
 
 
+def reconstruct_finite_wavelength_field_matrix(
+    coeffs: jnp.ndarray, scale: jnp.ndarray, offset: jnp.ndarray
+) -> jnp.ndarray:
+    """Reconstruct dense field matrix ``(nm*nl, nm*nl) + spatial`` from three-term factors."""
+
+    if scale.ndim == 4:
+        return jax.vmap(jax.vmap(reconstruct_finite_wavelength_field_matrix))(
+            coeffs, scale, offset
+        )
+    nm, _, nl, _ = coeffs.shape[:4]
+    p, q = np.indices((nm, nm))
+    dense = jnp.einsum(
+        "tpq,pqtab...->paqb...",
+        jnp.stack([scale, scale * offset, scale * offset * offset]),
+        coeffs[(p + q) // 2],
+        precision=jax.lax.Precision.HIGHEST,
+    )
+    return dense.reshape((nm * nl, nm * nl) + coeffs.shape[4:])
+
+
+def apply_finite_wavelength_field_three_term(
+    coeffs: jnp.ndarray, scale: jnp.ndarray, offset: jnp.ndarray, state: jnp.ndarray
+) -> jnp.ndarray:
+    """Apply one pair's compressed field factors to ``state`` without dense materialization."""
+
+    nm, _, nl, _ = coeffs.shape[:4]
+    spatial = coeffs.shape[4:]
+    if state.shape != (nm * nl,) + spatial:
+        raise ValueError(
+            f"state must have shape {(nm * nl,) + spatial}, got {state.shape}"
+        )
+    n_points = int(np.prod(spatial)) if spatial else 1
+    is_complex = jnp.iscomplexobj(state)
+    parts = jnp.stack([jnp.real(state), jnp.imag(state)]) if is_complex else state[None]
+    g = parts.reshape((parts.shape[0], nm, nl, n_points))
+    c_flat = coeffs.reshape((nm, 3, nl, nl, n_points))
+    exact = jax.lax.Precision.HIGHEST
+
+    p_idx = np.arange(nm)[None, :]
+    q_raw = 2 * np.arange(nm)[:, None] - p_idx
+    valid = (q_raw >= 0) & (q_raw < nm)
+    q_safe = np.where(valid, q_raw, 0)
+    mask = jnp.asarray(valid, dtype=scale.dtype)
+    s_tab = scale[p_idx, q_safe] * mask
+    d_tab = offset[p_idx, q_safe] * mask
+    w_tab = jnp.stack([s_tab, s_tab * d_tab, s_tab * d_tab * d_tab], axis=1)
+    q_tab = jnp.asarray(q_safe, dtype=jnp.int32)
+
+    def step(acc: jnp.ndarray, item: tuple[jnp.ndarray, jnp.ndarray, jnp.ndarray]):
+        c_h, w_h, q_h = item
+        g_h = g[:, q_h]
+        for term in range(3):
+            prod = jnp.einsum("abx,cpbx->cpax", c_h[term], g_h, precision=exact)
+            acc = acc + w_h[term][None, :, None, None] * prod
+        return acc, None
+
+    acc_dtype = jnp.result_type(g, coeffs, scale, offset)
+    out, _ = jax.lax.scan(
+        step, jnp.zeros_like(g, dtype=acc_dtype), (c_flat, w_tab, q_tab)
+    )
+    result = jax.lax.complex(out[0], out[1]) if is_complex else out[0]
+    return result.reshape((nm * nl,) + spatial)
+
+
+def apply_finite_wavelength_species_field_three_term(
+    coeffs: jnp.ndarray,
+    scale: jnp.ndarray,
+    offset: jnp.ndarray,
+    pair_frequency: jnp.ndarray,
+    state: jnp.ndarray,
+) -> jnp.ndarray:
+    """Apply multi-species three-term field factors weighted by ``pair_frequency``."""
+
+    if coeffs.ndim < 6:
+        raise ValueError(f"coeffs must have at least 6 axes, got {coeffs.shape}")
+    ns, ns_b, nm, _, nl, _ = coeffs.shape[:6]
+    spatial = coeffs.shape[6:]
+    freq = jnp.asarray(pair_frequency, dtype=coeffs.dtype)
+    if ns != ns_b or freq.shape != (ns, ns):
+        raise ValueError(f"pair_frequency must have shape {(ns, ns)}, got {freq.shape}")
+    if state.shape != (ns, nm * nl) + spatial:
+        raise ValueError(
+            f"state must have shape {(ns, nm * nl) + spatial}, got {state.shape}"
+        )
+
+    def target_step(_: None, row: tuple[Any, ...]):
+        c_row, s_row, o_row, f_row = row
+
+        def source_step(acc: jnp.ndarray, item: tuple[Any, ...]):
+            c_ab, s_ab, o_ab, f_ab, g_b = item
+            return acc + f_ab * apply_finite_wavelength_field_three_term(
+                c_ab, s_ab, o_ab, g_b
+            ), None
+
+        acc_dtype = jnp.result_type(state, coeffs, scale, offset)
+        out_a, _ = jax.lax.scan(
+            source_step,
+            jnp.zeros_like(state[0], dtype=acc_dtype),
+            (c_row, s_row, o_row, f_row, state),
+        )
+        return None, out_a
+
+    _, stacked = jax.lax.scan(target_step, None, (coeffs, scale, offset, freq))
+    return stacked
+
+
 def parallel_electric_field_source(
     maximum_hermite_order: int,
     maximum_laguerre_order: int,
