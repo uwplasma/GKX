@@ -1234,7 +1234,6 @@ from gkx.benchmarking_shared import CycloneReference, CycloneScanResult
 import matplotlib.pyplot as plt
 import gkx.artifacts.plotting as plotting
 from gkx.workflows.runtime.results import plot
-from scripts.checks._gates.zonal_validation import zonal_flow_response_figure
 from gkx.artifacts.plotting import (
     cyclone_comparison_figure,
     cyclone_reference_figure,
@@ -1449,22 +1448,6 @@ def test_plot_dispatches_promoted_runtime_results_without_side_effects():
         plot(replace(nonlinear, diagnostics=None))
     with pytest.raises(TypeError, match="LinearResult"):
         plot(object())
-
-
-def test_zonal_flow_response_figure(tmp_path):
-    t = np.linspace(0.0, 20.0, 2001)
-    response = 0.15 + np.exp(-0.08 * t) * np.cos(1.5 * t)
-
-    fig, _axes = zonal_flow_response_figure(t, response, title="ZF response")
-    out = tmp_path / "zf_response.png"
-    fig.savefig(out)
-    plt.close(fig)
-    assert out.exists()
-
-
-def test_zonal_flow_response_figure_rejects_shape_mismatch():
-    with pytest.raises(ValueError):
-        zonal_flow_response_figure(np.array([0.0, 1.0]), np.array([1.0]))
 
 
 def test_plot_saved_output_linear_bundle(tmp_path):

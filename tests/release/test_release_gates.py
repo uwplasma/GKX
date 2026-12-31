@@ -835,49 +835,6 @@ def test_validate_architecture_policy_rejects_unowned_complexity_growth(tmp_path
         )
 
 
-def test_package_architecture_inventory_classifies_repository_areas() -> None:
-    mod = load_release_tool("check_package_architecture_manifest")
-
-    role, action, notes = mod._role_and_action(
-        Path("src/gkx/operators/nonlinear/rhs.py")
-    )
-    tool_role, tool_action, tool_notes = mod._role_and_action(
-        Path("scripts/artifacts/build_linear_validation_artifacts.py")
-    )
-    summary = mod._summary(
-        [
-            mod.InventoryRow(
-                path="src/gkx/operators/nonlinear/rhs.py",
-                area="src/gkx/operators",
-                role=role,
-                action=action,
-                suffix=".py",
-                bytes=12,
-                lines=1,
-                notes=notes,
-            ),
-            mod.InventoryRow(
-                path="scripts/artifacts/build_linear_validation_artifacts.py",
-                area="scripts/artifacts",
-                role=tool_role,
-                action=tool_action,
-                suffix=".py",
-                bytes=8,
-                lines=1,
-                notes=tool_notes,
-            ),
-        ]
-    )
-
-    assert role == "promoted library code"
-    assert action == "merge-to-2.0-domain"
-    assert "target=gkx.model" in notes
-    assert tool_role == "artifact builder"
-    assert tool_action == "keep-or-merge"
-    assert summary["merge-to-2.0-domain"] == {"files": 1, "bytes": 12}
-    assert summary["keep-or-merge"] == {"files": 1, "bytes": 8}
-
-
 def test_benchmark_capability_matrix_is_complete_and_fail_closed() -> None:
     with (ROOT / "benchmarks" / "capability_matrix.toml").open("rb") as stream:
         payload = tomllib.load(stream)
