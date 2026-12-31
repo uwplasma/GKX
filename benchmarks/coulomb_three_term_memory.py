@@ -9,16 +9,43 @@ time, apply time, and accuracy:
     with dense matrices
   - ``masked_three_term``: three-term identity combined with fixed 2/3-mask sharing
 
+Trade-off note: the factorized ``apply`` path targets memory reduction for an
+opt-in low-memory path rather than runtime speedup. Where the dense table fits,
+factorized ``apply`` is slower than the dense baseline on CPU (typically ~4-19x
+depending on grid size) and on GPU (~2.2-3.5x); no solver-level runtime speedups
+are claimed.
+
+Relative accuracy metric (``--verify-accuracy``):
+    ``max(abs(out - ref)) / max(abs(ref))`` (floored at ``1e-30`` in the
+    denominator to avoid division by zero).
+
 By default only ``small_4x16`` runs and each ``(case, mode)`` pair executes in a
 fresh subprocess so peak memory is never inherited across modes and the parent
 process does not initialize a JAX/GPU runtime:
 
     JAX_ENABLE_X64=true GKX_X64=1 python benchmarks/coulomb_three_term_memory.py
 
-Larger presets are opt-in via ``--cases`` or ``--all-cases``:
+Larger presets and the exact single-species float32 GPU presets from the PR
+table (``gpu_8x24``, ``gpu_16x32``, ``gpu_16x32_large``) are opt-in via
+``--cases`` or ``--all-cases``. Pass ``--sample-nvidia-smi`` (enabled
+automatically on CUDA/GPU backends when ``nvidia-smi`` is available) to record
+per-process ``nvidia-smi`` peak memory and peak increase above baseline
+alongside JAX ``peak_bytes_in_use``:
 
-    JAX_ENABLE_X64=false GKX_X64=0 python benchmarks/coulomb_three_term_memory.py \\
-        --cases med_8x16 --modes dense three_term --max-gib 24 --rounds 5
+    XLA_PYTHON_CLIENT_PREALLOCATE=false JAX_ENABLE_X64=false GKX_X64=0 \\
+        python benchmarks/coulomb_three_term_memory.py \\
+        --cases gpu_8x24 gpu_16x32 --modes dense three_term \\
+        --species 1 --rounds 5 --sample-nvidia-smi
+
+    XLA_PYTHON_CLIENT_PREALLOCATE=false JAX_ENABLE_X64=false GKX_X64=0 \\
+        python benchmarks/coulomb_three_term_memory.py \\
+        --cases gpu_16x32_large --modes three_term \\
+        --species 1 --rounds 5 --max-gib 12 --sample-nvidia-smi
+
+    # Accuracy spot-check for gpu_16x32_large without building the 32 GiB dense table:
+    XLA_PYTHON_CLIENT_PREALLOCATE=false JAX_ENABLE_X64=false GKX_X64=0 \\
+        python benchmarks/coulomb_three_term_memory.py \\
+        --cases gpu_16x32_large --species 1 --verify-accuracy --max-gib 4
 
 Pass ``--verify-accuracy`` to run an isolated accuracy comparison against dense.
 """
@@ -30,8 +57,10 @@ from collections.abc import Callable
 import gc
 import json
 import os
+import shutil
 import subprocess
 import sys
+import threading
 import time
 from typing import Any
 
@@ -41,9 +70,14 @@ except ImportError:  # pragma: no cover - non-POSIX fallback
     resource = None
 
 DEFAULT_CASES: dict[str, tuple[int, int, int, int, int]] = {
-    # name: (Nx, Ny, Nz, Nl, Nm)
+    # name: (Nx, Ny, Nz, Nl, Nm); real-FFT spectral grid has Nky = Ny // 2 + 1.
     "small_4x16": (16, 16, 16, 4, 16),
     "med_8x16": (32, 32, 16, 8, 16),
+    # Exact single-species float32 GPU table presets:
+    # spectral shapes (16, 16, 32), (16, 16, 4), and (64, 64, 8).
+    "gpu_8x24": (16, 30, 32, 8, 24),
+    "gpu_16x32": (16, 30, 4, 16, 32),
+    "gpu_16x32_large": (64, 126, 8, 16, 32),
     "large_8x24": (64, 64, 32, 8, 24),
     "large_16x32": (64, 64, 32, 16, 32),
 }
@@ -79,6 +113,85 @@ def _device_stats(jax_mod: Any) -> tuple[float | None, float | None]:
         return None, None
     scale = 2**30 if sys.platform == "darwin" else 2**20
     return None, round(resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / scale, 4)
+
+
+def _query_nvidia_smi_mib(pid: int) -> float | None:
+    """Query used GPU memory in MiB for ``pid`` via ``nvidia-smi``."""
+
+    if shutil.which("nvidia-smi") is None:
+        return None
+    proc = subprocess.run(
+        [
+            "nvidia-smi",
+            "--query-compute-apps=pid,used_gpu_memory",
+            "--format=csv,noheader,nounits",
+        ],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if proc.returncode != 0:
+        return None
+    total = 0.0
+    found = False
+    for line in proc.stdout.splitlines():
+        parts = [part.strip() for part in line.split(",")]
+        if len(parts) < 2:
+            continue
+        try:
+            if int(parts[0]) == pid:
+                total += float(parts[1])
+                found = True
+        except ValueError:
+            continue
+    return total if found else None
+
+
+class _NvidiaSmiSampler:
+    """Sample current-process ``nvidia-smi`` GPU memory peak in a background thread."""
+
+    def __init__(self, enabled: bool, interval_s: float = 0.05) -> None:
+        self.enabled = enabled and shutil.which("nvidia-smi") is not None
+        self.interval_s = interval_s
+        self.pid = os.getpid()
+        self.baseline_mib: float | None = None
+        self.peak_mib: float | None = None
+        self._stop = threading.Event()
+        self._thread: threading.Thread | None = None
+
+    def _poll_once(self) -> float | None:
+        used = _query_nvidia_smi_mib(self.pid)
+        if used is not None and (self.peak_mib is None or used > self.peak_mib):
+            self.peak_mib = used
+        return used
+
+    def _loop(self) -> None:
+        while not self._stop.wait(self.interval_s):
+            self._poll_once()
+
+    def __enter__(self) -> _NvidiaSmiSampler:
+        if self.enabled:
+            self.baseline_mib = self._poll_once()
+            self._thread = threading.Thread(target=self._loop, daemon=True)
+            self._thread.start()
+        return self
+
+    def __exit__(self, *_: object) -> None:
+        if self._thread is not None:
+            self._stop.set()
+            self._thread.join(timeout=1.0)
+            self._poll_once()
+
+    def stats_gib(self) -> tuple[float | None, float | None]:
+        """Return ``(smi_peak_gib, smi_peak_increase_gib)``."""
+
+        if self.peak_mib is None:
+            return None, None
+        peak_gib = round(self.peak_mib / 1024.0, 4)
+        if self.baseline_mib is None:
+            return peak_gib, None
+        inc_gib = round(max(0.0, self.peak_mib - self.baseline_mib) / 1024.0, 4)
+        return peak_gib, inc_gib
 
 
 def _prepare_case(
@@ -315,12 +428,14 @@ def run_benchmark(
     rounds: int,
     max_gib: float,
     dtype: Any,
+    sample_nvidia_smi: bool = False,
 ) -> list[dict[str, Any]]:
     """Measure table storage, peak memory, build time, and apply time."""
 
     import jax
     import numpy as np
 
+    smi_enabled = sample_nvidia_smi or jax.default_backend() == "gpu"
     ctx = _prepare_case(spec, ns, dtype)
     nl, nm, itemsize = ctx["nl"], ctx["nm"], ctx["itemsize"]
     dense_full_bytes = _dense_bytes(ns, nl, nm, ctx["n_total"], itemsize)
@@ -363,13 +478,15 @@ def run_benchmark(
 
         b_in = ctx["b_masked"] if is_masked else ctx["b_flat"]
         try:
-            apply_fn, call_args, actual_bytes, table_finite, build_s = _build_mode(
-                mode, b_in, ctx
-            )
-            cold_ms, warm_median_ms, warm_min_ms, out_finite = _time_apply(
-                jax.jit(apply_fn), call_args, rounds
-            )
-            live_with_table_gib, peak_gib = _device_stats(jax)
+            with _NvidiaSmiSampler(smi_enabled) as smi:
+                apply_fn, call_args, actual_bytes, table_finite, build_s = _build_mode(
+                    mode, b_in, ctx
+                )
+                cold_ms, warm_median_ms, warm_min_ms, out_finite = _time_apply(
+                    jax.jit(apply_fn), call_args, rounds
+                )
+                live_with_table_gib, peak_gib = _device_stats(jax)
+            smi_peak_gib, smi_peak_increase_gib = smi.stats_gib()
             del call_args
             gc.collect()
 
@@ -384,6 +501,8 @@ def run_benchmark(
                 finite=finite,
                 live_with_table_gib=live_with_table_gib,
                 peak_gib=peak_gib,
+                smi_peak_gib=smi_peak_gib,
+                smi_peak_increase_gib=smi_peak_increase_gib,
             )
         except Exception as exc:
             row.update(
@@ -522,6 +641,8 @@ def _run_isolated_subprocess(case: str, mode: str, args: argparse.Namespace) -> 
         "--max-gib",
         str(args.max_gib),
     ]
+    if args.sample_nvidia_smi:
+        cmd.append("--sample-nvidia-smi")
     return subprocess.run(cmd, check=False).returncode
 
 
@@ -537,7 +658,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--all-cases",
         action="store_true",
-        help="Run all four presets (small_4x16 through large_16x32).",
+        help="Run all configured presets in DEFAULT_CASES.",
     )
     parser.add_argument(
         "--modes",
@@ -569,6 +690,11 @@ def main(argv: list[str] | None = None) -> int:
         "--in-process",
         action="store_true",
         help="Run modes in the current process instead of isolating each mode in a fresh subprocess.",
+    )
+    parser.add_argument(
+        "--sample-nvidia-smi",
+        action="store_true",
+        help="Sample current-process GPU memory with nvidia-smi (also enabled automatically on GPU backends).",
     )
     args = parser.parse_args(argv)
     cases = list(DEFAULT_CASES) if args.all_cases else args.cases
@@ -609,6 +735,7 @@ def main(argv: list[str] | None = None) -> int:
                 rounds=args.rounds,
                 max_gib=args.max_gib,
                 dtype=dtype,
+                sample_nvidia_smi=args.sample_nvidia_smi,
             )
             failed = failed or any(_row_failed(row) for row in rows)
 
