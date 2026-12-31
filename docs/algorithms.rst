@@ -70,7 +70,7 @@ there are fewer parameters than outputs:
      - Reverse
      - Forward
      - Note
-   * - ``gkx.integrate_linear``
+   * - ``gkx.solvers.linear.integrators.integrate_linear``
      - yes
      - yes
      - the field solve is rematerialised (``jax.checkpoint``) in both
