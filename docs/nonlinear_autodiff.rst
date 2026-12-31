@@ -163,6 +163,34 @@ Cyclone case. It is a property of that trajectory's Lyapunov time, not a solver
 tolerance, so remeasure it for a new case and then pass
 ``divergence_knee_steps=<measured>`` (or ``None`` to silence the check).
 
+``nonlinear_window_tangent_growth`` tracks the growth of one perturbation
+direction in the plain :math:`L_2` norm of the stored spectral coefficients,
+:math:`\log(\|D\Phi^k(G_0) v_0\|_2 / \|v_0\|_2)`, along the same discrete
+Runge--Kutta map via step-renormalized forward-mode AD (``jax.jvp``) without
+overflowing on long windows. With a single random start direction, the endpoint
+rate depends on the window and includes the initial transient, so use the slope
+of ``log_amplification_trace`` after the transient as the effective growth rate.
+There is no universal closed-form rule converting that rate into
+``divergence_knee_steps``; use the inverse post-transient slope to set the scale
+of trial horizons and verify the knee for the case at hand against centered
+finite differences.
+
+Multi-seed ensembles
+--------------------
+
+``nonlinear_heat_flux_ensemble_window`` evaluates the weighted mean of
+``nonlinear_heat_flux_window`` across ``M`` detached saturated seeds using one
+compiled scan graph in reverse and forward AD. When ``checkpoint=True`` and
+``M > 1``, each seed body is checkpointed so reverse-mode temporary memory stays
+flat with ``M`` (for ``M = 1`` the outer seed checkpoint is skipped to avoid
+extra recomputation). Pair it with
+``gkx.objectives.autodiff_validation.ensemble_gradient_diagnostics`` to measure
+seed-to-seed gradient standard error, signal-to-noise ratio, sign agreement,
+and mean pairwise cosine similarity before trusting a finite-window descent
+direction. Note that ``mean_pairwise_cosine`` uses the Euclidean inner product
+on the flattened design vector and therefore depends on the scaling and units of
+the design variables.
+
 Verification and scope
 ----------------------
 

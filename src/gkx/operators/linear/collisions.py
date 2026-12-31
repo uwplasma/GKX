@@ -300,31 +300,71 @@ class LandauBlocks:
             + (pair * self.field_diagonal)[own, own]
         )
 
-    def apply(self, hamiltonian: jnp.ndarray, **frequencies: Any) -> jnp.ndarray:
+    def apply(
+        self,
+        hamiltonian: jnp.ndarray,
+        *,
+        moments: tuple | None = None,
+        **frequencies: Any,
+    ) -> jnp.ndarray:
         """Apply the operator to the ``(s, l, m, ...)`` response ``H``.
 
-        With ``k = s Nl Nm`` velocity slots, the blocks applied to the ``k``
-        unit vectors give the dense ``k x k`` operator, and one real matrix
-        product applies it at every point. That is faster than the batched
-        block products while ``k <= DENSE_LANDAU_SLOTS`` (see there) and there
-        are more points than slots. The matrix is rebuilt on every call rather
-        than cached: building it is one block application to ``k`` columns,
-        ``k / points`` of the work on the state, and the frequencies it
-        depends on may be traced.
+        The rotationally invariant Landau/Sugama operator conserves Hermite
+        parity ``m % 2``, so the dense matrix splits into two independent
+        even/odd parity blocks. When ``moments`` is given, only each species'
+        kept ``(Nl_s, Nm_s)`` slots enter the input columns and output rows;
+        species with concrete ``nu == 0`` skip output rows entirely. The dense
+        parity blocks are built from the active input columns while their count
+        stays within ``DENSE_LANDAU_SLOTS`` and below the spatial point count.
         """
 
         state = jnp.asarray(hamiltonian)
         ns, nl, nm = map(int, state.shape[:3])
         k = ns * nl * nm
-        if k > DENSE_LANDAU_SLOTS or k >= int(np.prod(state.shape[3:])):
-            return self._apply_blocks(state, **frequencies)
+        nu = frequencies.get("nu")
+        if nu is not None and not isinstance(nu, jax.core.Tracer):
+            nu_host = np.broadcast_to(np.asarray(nu).reshape(-1), (ns,))
+            active_out = [s for s in range(ns) if nu_host[s] != 0.0]
+            if not active_out:
+                return jnp.zeros_like(state)
+        else:
+            active_out = list(range(ns))
+        in_p, out_p = _landau_parity_slots(ns, nl, nm, moments, active_out)
+        active_pars = [par for par in (0, 1) if in_p[par].size and out_p[par].size]
+        if not active_pars:
+            return jnp.zeros_like(state)
+        k_in = sum(int(in_p[par].size) for par in active_pars)
+        if k_in > DENSE_LANDAU_SLOTS or k_in >= int(np.prod(state.shape[3:])):
+            if moments is not None:
+                state = _mask_species_moments(state, moments)
+            out = self._apply_blocks(state, **frequencies)
+            return _mask_species_moments(out, moments) if moments is not None else out
         dtype = jnp.real(state).dtype
-        unit = jnp.eye(k, dtype=dtype).reshape(ns, nl, nm, k)
-        dense = self._apply_blocks(unit, **frequencies).reshape(k, k)
+        in_all = np.concatenate([in_p[par] for par in active_pars])
+        unit = (
+            jnp.zeros((k, k_in), dtype=dtype)
+            .at[in_all, np.arange(k_in)]
+            .set(1.0)
+            .reshape(ns, nl, nm, k_in)
+        )
+        dense_cols = self._apply_blocks(unit, **frequencies).reshape(k, k_in)
+        blocks = []
+        col = 0
+        for par in active_pars:
+            width = int(in_p[par].size)
+            blocks.append(
+                (out_p[par], in_p[par], dense_cols[out_p[par], col : col + width])
+            )
+            col += width
 
         def product(part: jnp.ndarray) -> jnp.ndarray:
             flat = part.reshape(k, -1)
-            return jnp.matmul(dense, flat, precision=_HIGHEST).reshape(state.shape)
+            out = jnp.zeros_like(flat)
+            for o_idx, i_idx, d_mat in blocks:
+                out = out.at[o_idx].set(
+                    jnp.matmul(d_mat, flat[i_idx], precision=_HIGHEST)
+                )
+            return out.reshape(state.shape)
 
         if jnp.iscomplexobj(state):  # two real products, as in the block path
             return jax.lax.complex(product(state.real), product(state.imag))
@@ -383,12 +423,52 @@ class LandauBlocks:
         return result
 
 
+def _landau_parity_slots(
+    ns: int,
+    nl: int,
+    nm: int,
+    moments: tuple | None,
+    active_out: list[int],
+) -> tuple[list[np.ndarray], list[np.ndarray]]:
+    """Return active flat ``(s, l, m)`` input/output slot indices split by ``m % 2``."""
+
+    in_p: list[list[int]] = [[], []]
+    out_p: list[list[int]] = [[], []]
+    active_set = set(active_out)
+    for s in range(ns):
+        nl_s = nl if moments is None or moments[s][0] is None else int(moments[s][0])
+        nm_s = nm if moments is None or moments[s][1] is None else int(moments[s][1])
+        base = s * nl * nm
+        for par in (0, 1):
+            idx = [base + j * nm + m for j in range(nl_s) for m in range(par, nm_s, 2)]
+            in_p[par].extend(idx)
+            if s in active_set:
+                out_p[par].extend(idx)
+    return (
+        [np.asarray(x, dtype=np.int32) for x in in_p],
+        [np.asarray(x, dtype=np.int32) for x in out_p],
+    )
+
+
+def _mask_species_moments(state: jnp.ndarray, moments: tuple) -> jnp.ndarray:
+    """Zero unkept moments of each species in a ``(Ns, Nl, Nm, ...)`` array."""
+
+    for i, (nl_s, nm_s, _) in enumerate(moments):
+        state = state.at[i, nl_s or state.shape[1] :].set(0)
+        state = state.at[i, :, nm_s or state.shape[2] :].set(0)
+    return state
+
+
 def apply_linearized_landau(
-    hamiltonian: jnp.ndarray, blocks: LandauBlocks, **frequencies: Any
+    hamiltonian: jnp.ndarray,
+    blocks: LandauBlocks,
+    *,
+    moments: tuple | None = None,
+    **frequencies: Any,
 ) -> jnp.ndarray:
     """Apply the linearized Landau operator (see :class:`LandauBlocks`)."""
 
-    return blocks.apply(hamiltonian, **frequencies)
+    return blocks.apply(hamiltonian, moments=moments, **frequencies)
 
 
 @jax.tree_util.register_pytree_node_class
