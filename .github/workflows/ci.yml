@@ -214,7 +214,7 @@ jobs:
       # The QHS and QI wouts wide shard 5 solves and caches (same key); on a miss,
       # the first run after an input change, those two cases skip with the reason.
       - name: Restore the QHS and QI wouts
-        uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25  # v5
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
         with:
           path: |
             examples/vmec/wout_NuhrenbergZille_1988_QHS.nc
@@ -316,7 +316,7 @@ jobs:
       - name: Restore the QHS and QI wouts
         if: matrix.shard == 5
         id: wouts
-        uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25  # v5
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
         with:
           path: |
             examples/vmec/wout_NuhrenbergZille_1988_QHS.nc
@@ -509,7 +509,7 @@ jobs:
           if-no-files-found: ignore
 
       - name: Upload wide coverage report
-        uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5  # v7.1.1
+        uses: codecov/codecov-action@84b928902c8a96b3233d9019a0c1384c2a593d32  # v7.2.0
         with:
           files: coverage-wide.xml
           flags: wide-package
@@ -698,7 +698,7 @@ jobs:
       - name: Restore the QHS and QI wouts
         if: matrix.group == 'rest'
         id: wouts
-        uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25  # v5
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
         with:
           path: |
             examples/vmec/wout_NuhrenbergZille_1988_QHS.nc
