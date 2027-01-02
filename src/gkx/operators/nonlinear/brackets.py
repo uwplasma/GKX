@@ -178,7 +178,8 @@ def _spectral_bracket_half_core(
     ``nx_full`` marks operands that hold only the kept 2/3 block
     (:func:`gkx.operators.linear.cache_model.compact_cache`): they and the
     gradient multipliers are zero-padded to ``Nyc x nx_full`` for the transforms
-    and the product is cut back to the block, which is the dealias mask.
+    and the product is cut back to the block, which is the dealias mask. On CPU
+    the omitted ``ky`` rows are added after the transform in ``kx`` instead.
     """
 
     complex_dtype = jnp.result_type(G_hat, chi_hat, jnp.complex64)
@@ -273,31 +274,65 @@ def _spectral_bracket_half_core(
     ky_half = jnp.abs(ky[: ny // 2 + 1, :1])
     own = (scale * (imag * real_fft_ordered_kx(kx)[None, :] - ky_half))[..., None]
     mirror = (scale * (imag * kx[:1] + ky_half))[..., None]
-    pad = (
-        (lambda f: f)
-        if nx_full is None
-        else partial(pad_kept_block, rows=ny // 2 + 1, nx=nx)
-    )
-    own, mirror = pad(own), pad(mirror)
 
-    def gradient_fft(f: jnp.ndarray) -> jnp.ndarray:
-        f = to_half(pad(f), ny_full=ny)
-        stored = own * f
-        for row in self_conjugate_rows(ny):
-            mine = f[..., row : row + 1, :, :]
-            partner = mirror[row] * jnp.conj(mine[..., kx_order, :])
-            stored = stored.at[..., row : row + 1, :, :].add(
-                (partner - own[row] * mine) / 2
+    def transform(
+        g: jnp.ndarray, chi: jnp.ndarray, *, kept_ky: bool = False
+    ) -> jnp.ndarray:
+        pad = (
+            (lambda f: f)
+            if nx_full is None
+            else partial(pad_kept_block, rows=rows if kept_ky else ny // 2 + 1, nx=nx)
+        )
+        own_weights, mirror_weights = pad(own), pad(mirror)
+        self_rows = (0,) if kept_ky else self_conjugate_rows(ny)
+
+        def gradient_fft(f: jnp.ndarray) -> jnp.ndarray:
+            f = pad(f)
+            if not kept_ky:
+                f = to_half(f, ny_full=ny)
+            stored = own_weights * f
+            for row in self_rows:
+                mine = f[..., row : row + 1, :, :]
+                partner = mirror_weights[row] * jnp.conj(mine[..., kx_order, :])
+                stored = stored.at[..., row : row + 1, :, :].add(
+                    (partner - own_weights[row] * mine) / 2
+                )
+            reflected = mirror_weights[pairs] * jnp.conj(
+                f[..., pairs, :, :][..., kx_order, :]
             )
-        reflected = mirror[pairs] * jnp.conj(f[..., pairs, :, :][..., kx_order, :])
-        spectrum = jnp.concatenate([stored, reflected[..., ::-1, :, :]], axis=-3)
-        return jnp.fft.fft2(jnp.conj(spectrum), axes=(-3, -2))  # conj(d_x f + i d_y f)
+            spectrum = jnp.concatenate([stored, reflected[..., ::-1, :, :]], axis=-3)
+            if kept_ky:
+                # Omitted ky rows are zero in every kx column. Transform
+                # just the kept rows in x, then pad for the transform in y.
+                radial = jnp.fft.fft(jnp.conj(spectrum), axis=-2)
+                radial = jnp.swapaxes(radial, -3, -2)
+                radial = pad_kept_block(radial, rows=nx, nx=ny)
+                return jnp.fft.fft(jnp.swapaxes(radial, -3, -2), axis=-3)
+            return jnp.fft.fft2(jnp.conj(spectrum), axes=(-3, -2))
 
-    z_G, z_chi = gradient_fft(G_hat), gradient_fft(chi_hat)
-    bracket = jnp.imag((z_G[None, ...] if multiple_fields else z_G) * jnp.conj(z_chi))
-    if combine is not None:  # linear in the real-space products: one forward FFT
-        bracket = combine(bracket)
-    positive_ky = jnp.fft.rfft2(bracket, axes=(-2, -3)) * fft_scale
+        z_G, z_chi = gradient_fft(g), gradient_fft(chi)
+        bracket = jnp.imag(
+            (z_G[None, ...] if multiple_fields else z_G) * jnp.conj(z_chi)
+        )
+        if combine is not None:  # linear in the real-space products: one forward FFT
+            bracket = combine(bracket)
+        if kept_ky:
+            binormal = jnp.fft.rfft(bracket, axis=-3)[..., :rows, :, :]
+            return jnp.fft.fft(binormal, axis=-2)
+        positive = jnp.fft.rfft2(bracket, axes=(-2, -3))
+        return positive[..., :rows, :, :] if nx_full is not None else positive
+
+    if (
+        nx_full is not None
+        and 0 < rows < ny // 2 + 1
+        and G_hat.shape[-3:-1] == chi_hat.shape[-3:-1] == (rows, nkx)
+    ):
+        positive_ky = lax.platform_dependent(
+            G_hat, chi_hat, cpu=partial(transform, kept_ky=True), default=transform
+        )
+    else:
+        positive_ky = transform(G_hat, chi_hat)
+    positive_ky *= fft_scale
     if nx_full is not None:
         positive_ky = kept_block(positive_ky, rows=rows, nkx=nkx)
     else:

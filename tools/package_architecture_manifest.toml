@@ -699,7 +699,8 @@ recursive = true
 # 75798 -> 76309: Shear, damping, wall energy, time stepping and conservation checks (#733).
 # 76309 -> 76494: Check finite Laguerre truncation, species weights, cache shapes and self-conjugate transport rows.
 # 76494 -> 75332: self-tests of the unused gate reports, zonal fit and inventory code removed.
-baseline = 75332
+# 75332 -> 75364: compact-layout and derivative checks of the half-layout bracket.
+baseline = 75364
 target = 35000
 
 [[line_budget_policy.counts]]
