@@ -2927,7 +2927,7 @@ def test_build_implicit_operator_preconditioner_aliases_and_errors(monkeypatch) 
 
     size = int(np.prod(np.asarray(G0.shape)))
     x = jnp.ones((size,), dtype=G0.dtype)
-    for key in ("pas-coarse", "hermite-line", "hermite-line-coarse", "identity"):
+    for key in ("pas-coarse", "hermite-line", "hermite-line-coarse"):
         _G, _shape, _size, _dt_val, precond_op, _matvec, _squeeze = (
             _build_implicit_operator(
                 G0,
@@ -2941,6 +2941,19 @@ def test_build_implicit_operator_preconditioner_aliases_and_errors(monkeypatch) 
         y = precond_op(x)
         assert y.shape == x.shape
         assert np.isfinite(np.asarray(y)).all()
+
+    # An identity preconditioner never reads the cache's coefficient arrays.
+    identity_cache = SimpleNamespace(open_ends=False)
+    for key in ("identity", "none", "off"):
+        _, _, _, _, precond_op, _, _ = _build_implicit_operator(
+            G0, identity_cache, params, 0.2, LinearTerms(), key
+        )
+        assert precond_op is None
+    identity_cache.open_ends = True
+    with pytest.raises(NotImplementedError, match="periodic or linked z"):
+        _build_implicit_operator(
+            G0, identity_cache, params, 0.2, LinearTerms(), "identity"
+        )
 
     _G, _shape, _size, _dt_val, callable_precond, _matvec, _squeeze = (
         _build_implicit_operator(
