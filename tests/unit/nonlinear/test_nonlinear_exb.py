@@ -6,7 +6,7 @@ from __future__ import annotations
 from gkx.config import GridConfig
 from gkx.config import InitializationConfig, TimeConfig
 from gkx.core_grid import build_spectral_grid, real_fft_mesh, real_fft_ordered_kx
-from gkx.core_ky_layout import ky_row_weights
+from gkx.core_ky_layout import kept_block, kept_rows, ky_row_weights
 from gkx.core_velocity import (
     _laguerre_bpar_correction,
     _laguerre_bpar_correction_precomputed,
@@ -674,7 +674,10 @@ def test_compressed_real_fft_bracket_preserves_full_hermitian_symmetry():
 
 
 @pytest.mark.parametrize("ny", (8, 9))
-def test_half_layout_bracket_matches_real_transforms_and_conserves_free_energy(ny):
+@pytest.mark.parametrize("compact", (False, True))
+def test_half_layout_bracket_matches_real_transforms_and_conserves_free_energy(
+    ny, compact
+):
     """The paired-gradient kernel equals the separate real transforms.
 
     The state is dealiased, as the evolved one always is, and the check runs
@@ -706,13 +709,6 @@ def test_half_layout_bracket_matches_real_transforms_and_conserves_free_energy(n
         kxfac=jnp.asarray(1.0),
         ny_full=ny,
     )
-    got = _spectral_bracket_multi_real_fft(
-        jnp.asarray(G),
-        jnp.asarray(chi),
-        combine=lambda products: products[0] - 2.0 * products[1],
-        **kwargs,
-    )
-
     kx_nyc = np.asarray(real_fft_ordered_kx(grid.kx_grid))[None, :, None]
     ky_nyc = np.asarray(grid.ky_grid)[:, :1, None]
 
@@ -729,13 +725,49 @@ def test_half_layout_bracket_matches_real_transforms_and_conserves_free_energy(n
     ]
     reference = np.fft.rfft2(products[0] - 2.0 * products[1], axes=(-2, -3)) / (nx * ny)
     reference = reference * mask
+    weights = np.asarray(ky_row_weights(ny))[:, None, None]
+    if compact:
+        rows, nkx = kept_rows(ny), 1 + 2 * ((nx - 1) // 3)
+        G = kept_block(G, rows=rows, nkx=nkx)
+        chi = kept_block(chi, rows=rows, nkx=nkx)
+        reference = kept_block(reference, rows=rows, nkx=nkx)
+        weights = weights[:rows]
+        for name in ("kx_grid", "ky_grid", "dealias_mask"):
+            kwargs[name] = kept_block(kwargs[name], rows=rows, nkx=nkx, axis=0)
+        kwargs["nx_full"] = nx
+
+    @jax.jit
+    def combined(g, fields):
+        return _spectral_bracket_multi_real_fft(
+            g,
+            fields,
+            combine=lambda products: products[0] - 2.0 * products[1],
+            **kwargs,
+        )
+
+    got = combined(jnp.asarray(G), jnp.asarray(chi))
     scale = np.max(np.abs(reference))
     tol = 1.0e-11 if got.dtype == jnp.complex128 else 2.0e-5
     assert scale > 0.0
     np.testing.assert_allclose(np.asarray(got), reference, rtol=0.0, atol=tol * scale)
 
-    rate = _spectral_bracket(jnp.asarray(G), jnp.asarray(chi[0]), **kwargs)
-    weights = np.asarray(ky_row_weights(ny))[:, None, None]
+    # The bracket is linear in each operand, so its derivative is exact.
+    primals = (jnp.asarray(G), jnp.asarray(chi))
+    tangents = (primals[0][:, ::-1], primals[1][::-1])
+    _, derivative = jax.jvp(combined, primals, tangents)
+    expected = combined(tangents[0], primals[1]) + combined(primals[0], tangents[1])
+    size = jnp.max(jnp.abs(expected))
+    np.testing.assert_allclose(derivative, expected, rtol=0.0, atol=tol * size)
+    # The reverse derivative gives the same inner product as the forward one.
+    pulled = jax.vjp(combined, *primals)[1](got)
+    backward = sum(jnp.sum(p * t).real for p, t in zip(pulled, tangents, strict=True))
+    forward = jnp.sum(got * derivative).real
+    bound = jnp.sum(jnp.abs(got) * jnp.abs(derivative))
+    assert abs(backward - forward) < tol * bound
+
+    rate = jax.jit(lambda g, field: _spectral_bracket(g, field, **kwargs))(
+        jnp.asarray(G), jnp.asarray(chi[0])
+    )
     free_energy_rate = np.sum(weights * np.real(np.conj(G) * np.asarray(rate)))
     assert abs(free_energy_rate) < tol * np.sum(
         weights * np.abs(np.conj(G) * np.asarray(rate))
