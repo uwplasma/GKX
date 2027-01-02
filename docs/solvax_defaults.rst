@@ -17,7 +17,9 @@ certification gates and branch selection stay in GKX.
        (``gkx.solvers.linear.implicit``); the nonlinear IMEX field solve
        (``gkx.solvers.nonlinear.imex``); the
        propagator fixed-point solve of the adaptive eigenpair sensitivity
-       (``gkx.objectives.core``)
+       (``gkx.objectives.core``). With ``implicit_preconditioner="identity"``
+       (also ``"none"`` or ``"off"``), GKX builds no preconditioner factors
+       and uses SOLVAX's unpreconditioned solve.
    * - ``KrylovSolution``
      - result type of the implicit and IMEX GMRES solves, read into
        ``ImplicitSolveStats``

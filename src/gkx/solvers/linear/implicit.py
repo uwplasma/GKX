@@ -653,8 +653,6 @@ def _build_implicit_preconditioner_callable(
             )
         )
         return lambda x_flat: solver(x_flat.reshape(state.shape)).reshape(state.size)
-    if canonical == "identity":
-        return lambda x_flat: x_flat
     if canonical == "pr3_cm":
         return pr3.pr3_implicit_preconditioner(state, cache, params)
     raise ValueError(f"Unknown canonical implicit_preconditioner '{canonical}'")
@@ -842,10 +840,14 @@ def _select_implicit_preconditioner(
     cache: LinearCache,
     params: LinearParams,
     state: _ImplicitState,
-    data: _ImplicitPreconditionerData,
     implicit_preconditioner: PreconditionerSpec,
-) -> Callable[[jnp.ndarray], jnp.ndarray]:
+) -> Callable[[jnp.ndarray], jnp.ndarray] | None:
+    refuse_open(cache, "the implicit GMRES solve")
     canonical = _canonical_implicit_preconditioner(implicit_preconditioner)
+    if isinstance(canonical, str) and canonical == "identity":
+        # Skip coefficient setup and let SOLVAX handle the identity choice.
+        return None
+    data = _build_implicit_preconditioner_data(cache, params, state)
     if callable(canonical):
         return canonical
     return _build_implicit_preconditioner_callable(
@@ -890,17 +892,15 @@ def _build_implicit_operator(
     tuple[int, ...],
     int,
     jnp.ndarray,
-    Callable[[jnp.ndarray], jnp.ndarray],
+    Callable[[jnp.ndarray], jnp.ndarray] | None,
     Callable[[jnp.ndarray], jnp.ndarray],
     bool,
 ]:
     state = _prepare_implicit_state(G0, dt, terms)
-    data = _build_implicit_preconditioner_data(cache, params, state)
     precond_op = _select_implicit_preconditioner(
         cache=cache,
         params=params,
         state=state,
-        data=data,
         implicit_preconditioner=implicit_preconditioner,
     )
     matvec = _build_implicit_matvec(cache=cache, params=params, state=state)
@@ -1064,7 +1064,7 @@ def _build_implicit_solve_step(
     size: int,
     shape: tuple[int, ...],
     matvec: Callable[[jnp.ndarray], jnp.ndarray],
-    precond_op: Callable[[jnp.ndarray], jnp.ndarray],
+    precond_op: Callable[[jnp.ndarray], jnp.ndarray] | None,
     options: _ImplicitSolveOptions,
 ) -> ImplicitSolveStepFn:
     """Return the per-step GMRES solve closure used by scan paths.
